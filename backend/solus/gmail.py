@@ -246,6 +246,7 @@ async def _one_meta(mid: str, sem: asyncio.Semaphore) -> dict:
 
 
 async def mail_search(args, ctx, app=None) -> str:
+    gauth.require()
     q = str(args.get("query") or "").strip()
     if not q:
         raise MailError("mail_search needs a query: Gmail's own search words "
@@ -286,6 +287,7 @@ async def mail_search(args, ctx, app=None) -> str:
 # ---------- read ----------
 
 async def mail_read(args, ctx, app=None) -> str:
+    gauth.require()
     mid = str(args.get("message_id") or "").strip()
     if not mid:
         raise MailError("mail_read needs message_id (from mail_search).")
@@ -408,6 +410,7 @@ async def _compose(args, ctx) -> tuple:
 
 
 async def mail_draft(args, ctx, app=None) -> str:
+    gauth.require()
     raw, to, subject, thread_id = await _compose(args, ctx)
     body: dict = {"message": {"raw": raw}}
     if thread_id:
@@ -419,6 +422,7 @@ async def mail_draft(args, ctx, app=None) -> str:
 
 
 async def mail_send(args, ctx, app=None) -> str:
+    gauth.require()
     raw, to, subject, thread_id = await _compose(args, ctx)
     body: dict = {"raw": raw}
     if thread_id:

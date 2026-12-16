@@ -55,12 +55,16 @@ def gcall(monkeypatch):
 # ---------- registry ----------
 
 def test_every_tool_has_a_schema_a_group_and_an_impl():
+    # one Google surface, four rows: mail, calendar, Drive and Docs
     names = {t["function"]["name"] for t in tools.google_tools()}
     assert names == {"mail_search", "mail_read", "mail_send", "mail_draft",
-                     "calendar_list", "calendar_manage"}
+                     "calendar_list", "calendar_manage",
+                     "drive_search", "drive_read", "drive_list",
+                     "docs_read", "docs_structure"}
     for name in names:
         assert name in tools._IMPLS, name
-        assert tools._toolset_of(name) in ("mail", "calendar"), name
+        assert tools._toolset_of(name) in ("mail", "calendar", "drive",
+                                           "docs"), name
         assert name in tools._REQUIRED
 
 

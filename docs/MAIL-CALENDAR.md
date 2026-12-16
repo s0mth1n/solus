@@ -65,7 +65,10 @@ https://www.googleapis.com/auth/calendar
 ```
 
 `gmail.modify` is what search, read, draft and send need; `calendar` covers
-list and the writes. Nothing wider.
+list and the writes. One grant covers Drive and Docs too, whose two read-only
+scopes are in `docs/DRIVE-DOCS.md`; a token issued before that row existed does
+not carry them, and a Drive call answers 403 naming what it needs. Nothing
+wider than the four.
 
 Until all three are there, a mail or calendar tool answers with exactly which
 names are missing and the hosts to allow, and a mail read asked of a worker is
@@ -80,8 +83,9 @@ on the public web.
 - **Gmail labels, filters, threads-as-a-unit, send-as signatures**: real
   features, but the daily asks are read, send, draft. The label API is the same
   client if it is wanted later.
-- **Drive, Docs, Sheets, Slides, Tasks, Contacts, Chat**: the source covers all
-  of them; they are outside the mail/calendar rows.
+- **Sheets, Slides, Tasks, Contacts, Chat**: the source covers all of them;
+  they are outside these rows. Drive and Docs have their own row now
+  (`docs/DRIVE-DOCS.md`).
 - **CalDAV / IMAP**: another open-source agent (moltis, MIT) splits its mail and
   calendar into connector crates for exactly this. Left out because his
   accounts are Google, and a second auth surface doubles the setup for no gain
@@ -89,3 +93,9 @@ on the public web.
 - **Out-of-office, focus time, free/busy queries, recurring-series splitting**:
   in the source, not in the port. They are the next useful additions, not
   guesses about what he needs.
+- **A call that never answers**: one Google call is cut off at 12 seconds and
+  a download at 30 (`solus/gauth.py`), so a stalled Google ends the turn in
+  words - a read says nothing was read, a send says it cannot tell whether the
+  mail went out and to check Sent - instead of leaving him looking at a
+  reaction with nothing behind it (live 12-16). A missing credential is one
+  plain sentence naming every secret to add, in every lane.
