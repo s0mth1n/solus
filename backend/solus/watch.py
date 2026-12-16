@@ -418,7 +418,10 @@ def register(app) -> Watcher:
     cfg = app.cfg
 
     async def send(text):
-        await app.tg.send(text)
+        # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this called
+        # app.tg.send directly, so a watch that fired skipped every guard and
+        # left no delivery row behind it.
+        await app._say(text, proactive=True)
         api = getattr(app, "appapi", None)
         if api is not None:
             api.emit("proactive", text=text)

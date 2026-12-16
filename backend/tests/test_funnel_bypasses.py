@@ -75,3 +75,21 @@ def test_a_goal_speaking_is_recorded_like_every_other_send(tmp_path):
         assert _rows(app) == sent, (_rows(app), sent)
     finally:
         srv.stop()
+
+
+# ---- watch.py, a watch firing ----
+
+def test_a_watch_firing_is_recorded_like_every_other_send(tmp_path):
+    """The watcher builds the same kind of closure, with the same hole: a
+    watch that fired reached him with no row behind it."""
+    from solus import watch as _watch
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        _watch.register(app)
+        run(app.watch._say(["solus: the page changed - look at it."]))
+        sent = _said(app)
+        assert len(sent) == 1, sent
+        assert "the page changed" in sent[0], sent[0]
+        assert _rows(app) == sent, (_rows(app), sent)
+    finally:
+        srv.stop()
