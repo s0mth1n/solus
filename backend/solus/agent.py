@@ -16503,6 +16503,28 @@ class Solus:
         self._delegated_this_turn = True
         self._seen_this_turn = True
         self.trace("delegate_group", gid=gid, tasks=ids)
+        # ONE RECEIPT PER ASK (main 12-16): a group is one thing he said,
+        # so it gets one authored ack - not one per sibling, and not the
+        # synthesized line his own words would make. The tasks are marked
+        # told as well, so the silence sweep does not come back later and
+        # ack each of them separately.
+        if mid:
+            try:
+                if not self.store.kv_get(f"ack_origin:{mid}"):
+                    _line = _ack_line(goal, goal)
+                    _amid = await self._say(_line, reply_to=mid)
+                    self.store.kv_set(f"ack_origin:{mid}", f"group:{gid}")
+                    for tid in ids:
+                        try:
+                            self.store.task_mark_acked(tid)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _line)
+                    self.trace("group_acked", gid=gid, mid=_amid)
+            except Exception as e:  # noqa: BLE001 - the work still runs
+                self.trace("group_ack_failed", gid=gid,
+                           err=type(e).__name__)
         return json.dumps({"group": gid, "task_ids": ids,
                            "state": "started"})
 
