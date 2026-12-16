@@ -84,3 +84,87 @@ def test_a_picture_with_no_text_is_never_refused_for_a_text_reason():
     img = vision.read(buf.getvalue())
     assert img["text"] == {}
     assert vision.too_small(img) is None
+
+
+def blind(band: int = 4, gap: int = 6) -> bytes:
+    """A venetian blind: regular bands, nothing written on them."""
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (1080, 720), (235, 232, 228))
+    d = ImageDraw.Draw(im)
+    y = 0
+    while y < 720:
+        d.rectangle([0, y, 1080, min(720, y + band)], fill=(40, 40, 44))
+        y += band + gap
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def noise() -> bytes:
+    """A field with no structure at all: every row carries something."""
+    import random
+    from PIL import Image
+    random.seed(7)
+    im = Image.new("L", (360, 240))
+    im.putdata([random.randint(0, 255) for _ in range(360 * 240)])
+    # three-pixel blocks, so the runs are below the six-pixel floor and the
+    # only thing standing between this and a refusal is the clean-gap check
+    im = im.convert("RGB").resize((1080, 720), Image.NEAREST)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_banding_is_not_text_and_is_not_refused():
+    """The gate's finding: a venetian blind gives many similar-height runs
+    and read as 113 lines of text. Every row of a band is the same row
+    again, which is what tells it apart from a line of words."""
+    img = vision.read(blind())
+    assert vision.too_small(img) is None
+    assert img["text"] == {}
+
+
+def test_noise_is_not_text_and_is_not_refused():
+    """Noise has rows of every shade, so nothing between the runs is the
+    paper: a page of text has clean gaps, this has none."""
+    img = vision.read(noise())
+    assert vision.too_small(img) is None
+    assert img["text"] == {}
+
+
+def test_banding_at_one_row_is_still_not_text():
+    """The three-row floor and the flatness check must not be the only thing
+    between banding and a refusal."""
+    img = vision.read(blind(band=1, gap=2))
+    assert vision.too_small(img) is None
+
+
+def shirt() -> bytes:
+    """A striped shirt: irregular stripes two or three rows deep, each with a
+    lighter edge row, so a check that only compares whole rows to each other
+    can be fooled. Every stripe is one shade all the way across."""
+    import random
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (900, 1200), (232, 228, 222))
+    d = ImageDraw.Draw(im)
+    random.seed(3)
+    y = 0
+    while y < 1200:
+        h = random.choice([2, 2, 2, 3])
+        shade = random.choice([(60, 60, 70), (95, 95, 105)])
+        d.rectangle([0, y, 900, min(1200, y + h)], fill=shade)
+        d.rectangle([0, min(1199, y + h - 1), 900, min(1200, y + h)],
+                    fill=(160, 158, 150))
+        y += h + random.choice([3, 4, 5, 6])
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_striped_shirt_is_not_text_and_is_not_refused():
+    """The same shape as the blind with an edge row that changes shade, which
+    is what defeats a check that only compares one row's mean to the next."""
+    img = vision.read(shirt())
+    assert vision.too_small(img) is None
+    assert img["text"] == {}
+

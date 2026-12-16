@@ -355,28 +355,71 @@ def text_lines(data: bytes) -> dict:
     if bg - lo < 8:               # no contrast anywhere: not a page of text
         return {}
     cut = bg - max(6, (bg - lo) // 6)
-    runs, cur = [], 0
-    for v in vals:
+    runs, start, cur = [], 0, 0
+    for i, v in enumerate(vals):
         if v < cut:
+            if cur == 0:
+                start = i
             cur += 1
         elif cur:
-            runs.append(cur)
+            runs.append((start, cur))
             cur = 0
     if cur:
-        runs.append(cur)
+        runs.append((start, cur))
+    # no floor on a run's height: two rows of ink IS what a line of text
+    # looks like when the page has been shrunk past legible, and dropping it
+    # here would let exactly that page through to be guessed at. Grain and
+    # banding are excluded by what the rows contain (across-the-row
+    # uniformity, clean paper between runs), not by how tall they are
     # a line of text is at least three rows of ink; one or two rows is the
-    # grain of a photograph, a gradient or noise, and counting those as text
-    # is how a picture of a room gets refused for text it does not have
-    runs = [r for r in runs if r >= 3]
+    # grain of a photograph or a gradient, and counting those as text is
+    # how a picture of a room gets refused for text it does not have
+    runs = [(s, n) for s, n in runs if n >= 3]
     if len(runs) < LEGIBLE_MIN_LINES:
         return {}
-    runs.sort()
-    mid = float(runs[len(runs) // 2])
+    contrast = float(bg - cut)
+
+    def inside(s: int, n: int) -> float:
+        """How much the pixels of a run differ ACROSS the picture.
+
+        A line of words puts ink in some columns and paper in others, so a
+        row through it varies from left to right. A band of colour, a blind
+        slat, a stripe on a shirt, does not: the row is one shade all the
+        way across, however the shade changes from row to row. That is the
+        difference between a line of text and a band, and it is measured on
+        the rows themselves rather than inferred."""
+        best = 0.0
+        for i in range(s, s + n):
+            row = list(g.crop((0, i, w, i + 1)).tobytes())
+            if len(row) < 8:
+                continue
+            m = sum(row) / float(len(row))
+            sd = (sum((x - m) ** 2 for x in row) / float(len(row))) ** 0.5
+            best = max(best, sd / contrast)
+        return best
+
+    ink = [False] * h
+    for s, n in runs:
+        for i in range(s, s + n):
+            ink[i] = True
+    gaps = [vals[i] for i in range(h) if not ink[i]]
+    if not gaps:
+        return {}
+    # a page of text has clean paper between its lines. Noise does not: every
+    # row carries something, so nothing between the runs is the background.
+    clean = sum(1 for v in gaps if v >= bg - 3) / float(len(gaps))
+    if clean < 0.6:
+        return {}
+    lens = sorted(n for _, n in runs)
+    mid = float(lens[len(lens) // 2])
     # text repeats: lines of a similar height, one after another. Anything
     # whose heights are all over the place is texture, not lines of words
-    even = [r for r in runs if 0.5 * mid <= r <= 2.0 * mid]
+    even = [(s, n) for s, n in runs if 0.5 * mid <= n <= 2.0 * mid]
     if len(even) < LEGIBLE_MIN_LINES:
         return {}
+    varied = sorted(inside(s, n) for s, n in even)
+    if varied[len(varied) // 2] < 0.05:
+        return {}                      # identical rows: a band, not a line
     return {"line_px": mid, "lines": len(runs),
             "ink": round(sum(1 for v in vals if v < cut) / float(h), 3)}
 
