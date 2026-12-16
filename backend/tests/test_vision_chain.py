@@ -119,6 +119,26 @@ def test_the_receipt_lane_answers_a_chain_failure_with_the_shared_line(
         srv.stop()
 
 
+def test_a_prose_answer_to_a_question_is_his_answer(tmp_path):
+    """DECIDED, not missed (12-16): the front lane keeps the model's prose.
+
+    The doc and receipt lanes ask for JSON and treat prose as a failure to
+    parse, because they must produce a file or a verdict. The front lane asks
+    a question about a photo, and prose IS the answer to a question - turning
+    it into "I couldn't read that image" would refuse a reply that was fine.
+    This test pins that difference so the next reader knows the asymmetry was
+    chosen: prose is an answer here, and a parse failure there.
+    """
+    app, srv = _app(tmp_path, "prose")
+    try:
+        assert _turn(app, "what is this?"), "no reply"
+        reply = _texts(app)[-1]
+        assert "bill from a supplier" in reply, reply
+        assert reply != app._vision_failed_line(), reply
+    finally:
+        srv.stop()
+
+
 def test_a_prose_answer_is_not_typed_up_as_a_document(tmp_path):
     """A real model that answers in prose instead of JSON must not become a
     file, and the line says what it could not do."""
