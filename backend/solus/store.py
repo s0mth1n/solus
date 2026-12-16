@@ -267,6 +267,16 @@ CREATE TABLE IF NOT EXISTS tasks (
   ack_sent INTEGER NOT NULL DEFAULT 0   -- the owner was told the task started
 );
 
+CREATE TABLE IF NOT EXISTS turns (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  msg_id INTEGER,            -- the provider's message id, when there is one
+  chat TEXT NOT NULL,        -- the chat he sent it from
+  text TEXT NOT NULL,        -- his words, as he sent them
+  ts REAL NOT NULL,          -- when it arrived
+  stage TEXT NOT NULL DEFAULT 'running',  -- running | answered | interrupted
+  since_msg INTEGER          -- messages.id when the turn opened
+);
+
 CREATE TABLE IF NOT EXISTS task_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL,
@@ -5421,6 +5431,54 @@ class Store:
                        f"{removed.get('history', 0)}")
         return {"ok": True, "topic": topic, "removed": removed,
                 "remaining": remaining}
+
+    # ---- the turn ledger: an ask survives the box ----
+
+    def turn_begin(self, chat: str, text: str, msg_id=None) -> int:
+        """His message, written down before any work starts on it. One
+        insert and one commit: the same cost as the chat row the turn writes
+        anyway, so an ordinary turn does not wait on it."""
+        since = self.db.execute(
+            "SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
+        cur = self.db.execute(
+            "INSERT INTO turns(msg_id, chat, text, ts, stage, since_msg)"
+            " VALUES (?,?,?,?,'running',?)",
+            (msg_id, chat, text or "", time.time(), since))
+        self.db.commit()
+        return cur.lastrowid
+
+    def turn_close(self, tid: int, stage: str = "answered") -> None:
+        if not tid:
+            return
+        self.db.execute(
+            "UPDATE turns SET stage=? WHERE id=? AND stage='running'",
+            (stage, tid))
+        self.db.commit()
+
+    def turns_open(self) -> list:
+        return self.db.execute(
+            "SELECT id, msg_id, chat, text, ts, since_msg FROM turns"
+            " WHERE stage='running' ORDER BY id").fetchall()
+
+    def turn_answered(self, row) -> bool:
+        """Did a reply go out for this turn? Every reply path records an
+        assistant message, so the messages table answers it without a second
+        bookkeeping path that could drift from the one that sends."""
+        n = self.db.execute(
+            "SELECT count(*) c FROM messages WHERE role='assistant'"
+            " AND id>?", (row["since_msg"] or 0,)).fetchone()["c"]
+        return bool(n)
+
+    def turn_seen_answered(self, chat: str, msg_id) -> bool:
+        """A message already answered is never answered twice: a restart (or
+        a replayed outbox) that hands the same id in again finds the closed
+        turn and stands down."""
+        if msg_id in (None, ""):
+            return False
+        r = self.db.execute(
+            "SELECT stage FROM turns WHERE chat=? AND msg_id=?"
+            " ORDER BY id DESC LIMIT 1", (chat, msg_id)).fetchone()
+        return bool(r and r["stage"] == "answered")
 
     def memory_dump(self, limit: int = 40, now: float | None = None) -> list:
         """What he holds NOW: live rows only, newest first. A superseded
