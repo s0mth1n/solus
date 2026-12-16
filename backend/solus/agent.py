@@ -36,7 +36,8 @@ import threading
 import time
 import types
 
-from . import (docread, lookup, memfiles, photo_doc, prompts, reacts,
+from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
+               prompts, reacts,
                risk,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
@@ -12162,6 +12163,15 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", _line)
                 await self._say(_line, reply_to=item.get("message_id"))
                 return
+            if photo_pdf.wants(text):
+                # PHOTOS OF A PAGE BECOME A PDF (12-16): the pages he can
+                # send on, corrected, and with only text that was read
+                self.tg.typing_start()
+                try:
+                    await self._photo_pdf_turn(item, text)
+                finally:
+                    await self.tg.typing_stop()
+                return
             _doc_kind = photo_doc.wants_document(text)
             if _doc_kind:
                 # "PUT THIS IN A DOC" IS A FILE, NOT A DESCRIPTION (12-16):
@@ -16811,6 +16821,118 @@ class Solus:
         return ("I couldn't read that image this time. It's not your photo - "
                 "the image reader failed on it. Send it again, or tell me "
                 "what it says and I'll work from that.")
+
+    async def _answer_without_front_turn(self, line: str, text: str,
+                                         reply_to) -> None:
+        """Say a line that answers the message itself, with no front turn.
+
+        Main has no such helper - the branch this was ported from carried
+        one - so this is the shim that keeps the ported body unchanged: the
+        line is stored and sent, exactly as a turn's own answer would be.
+        """
+        self.store.add_message(CHAT_SESSION, "assistant", line)
+        await self._say(line, reply_to=reply_to)
+
+    async def _photo_pdf_turn(self, item: dict, text: str) -> None:
+        """Photos of a document become one PDF, in his order, corrected, and
+        only with text that was actually read."""
+        reply_to = item.get("message_id")
+        pids = list(item.get("photo_file_ids") or [])
+        if not pids and item.get("photo_file_id"):
+            pids = [item["photo_file_id"]]
+        try:
+            await self._probe_eyes()
+            images = [vision.read(await self._photo_bytes(pid))
+                      for pid in pids]
+        except vision.ImageRefused as e:
+            await self._answer_without_front_turn(e.line(), text, reply_to)
+            return
+        except (NoVisionProvider, VisionUnavailable):
+            await self._answer_without_front_turn(
+                "I can't read images on this setup, so I can't scan that "
+                "into a PDF.", text, reply_to)
+            return
+        except Exception as e:      # noqa: BLE001 - a failed fetch is a fact
+            self.trace("photo_pdf_unfetched", error=type(e).__name__)
+            await self._answer_without_front_turn(
+                "I couldn't pull those photos in - the download failed. Send "
+                "them again and I'll make the PDF.", text, reply_to)
+            return
+        kept, _left = vision.fit(images)
+        try:
+            out = await self.llm.chat(
+                [{"role": "system",
+                  "content": "You look at photographs of paper and say which "
+                             "are pages, and what they say."},
+                 {"role": "user",
+                  "content": vision.parts(kept, photo_pdf.PROMPT)}],
+                max_tokens=2000, needs_vision=True)
+        except (NoVisionProvider, VisionUnavailable):
+            await self._answer_without_front_turn(
+                "I couldn't read those photos just now - the model that "
+                "reads images returned an error. Try again in a few "
+                "minutes.", text, reply_to)
+            return
+        parsed = photo_pdf.parse((out or {}).get("content") or "")
+        if not parsed:
+            await self._answer_without_front_turn(
+                "I couldn't read those photos well enough to scan them. Send "
+                "sharper ones (flat, straight on, whole page in frame) and "
+                "I'll make the PDF.", text, reply_to)
+            return
+        by_photo = {p["photo"]: p for p in parsed["pages"]}
+        pages, left_out, unread = [], [], []
+        outbox = os.path.join(self.cfg.data_dir, "outbox")
+        os.makedirs(outbox, exist_ok=True)
+        for i, img in enumerate(kept, 1):
+            info = by_photo.get(i) or {}
+            if not info.get("is_document"):
+                left_out.append((i, info.get("what") or "not a page"))
+                continue
+            src = os.path.join(outbox, f"page-{i}-raw.jpg")
+            with open(src, "wb") as f:
+                import base64 as _b64
+                f.write(_b64.b64decode(img["b64"]))
+            fixed = photo_pdf.correct(src, os.path.join(
+                outbox, f"page-{i}.jpg"))
+            page = {"image": fixed["path"], "readable": info.get("readable"),
+                    "text": info.get("text") if info.get("readable") else ""}
+            if not info.get("readable"):
+                unread.append((i, info.get("why_not") or "I couldn't read it"))
+            pages.append(page)
+        if not pages:
+            await self._answer_without_front_turn(
+                "None of those look like a page of a document, so there is "
+                "nothing to scan. Send the page itself and I'll make the "
+                "PDF.", text, reply_to)
+            return
+        _title = photo_pdf.doc_name(parsed.get("document") or "")
+        name = photo_pdf.slug(_title or f"scan-{self._local_now():%Y-%m-%d}")
+        path = photo_pdf.build(pages, os.path.join(outbox, f"{name}.pdf"),
+                               title=_title or name)
+        if path is None:
+            await self._answer_without_front_turn(
+                "This box has no PDF renderer, so I can't make the PDF. The "
+                "corrected pages are on my side - say the word and I'll send "
+                "them as images.", text, reply_to)
+            return
+        await self._deliver_files([path], reply_to, title=name)
+        size = os.path.getsize(path)
+        line = (f"Made {os.path.basename(path)} from {len(pages)} photo"
+                f"{'' if len(pages) == 1 else 's'} - {len(pages)} page"
+                f"{'' if len(pages) == 1 else 's'}, "
+                f"{photo_pdf.human_size(size)}, saved at {path}.")
+        for n, why in unread:
+            line += (f"\nPage {n}: I couldn't read its text ({why}), so it is "
+                     f"the image alone.")
+        for n, what in left_out:
+            line += (f"\nPhoto {n} looks like {what}, not a page, so I left it "
+                     f"out.")
+        self._mark(item, "photo_pdf")
+        self.trace("photo_pdf_built", pages=len(pages), size=size,
+                   left_out=[n for n, _ in left_out],
+                   unread=[n for n, _ in unread])
+        await self._answer_without_front_turn(line, text, reply_to)
 
     async def _photo_wait_note(self) -> None:
         """ONE LINE IF THE PHOTO IS SLOW, ONCE PER TURN (measured 12-16).
