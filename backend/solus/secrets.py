@@ -36,6 +36,13 @@ def configure(data_dir: str) -> None:
     global _path, _cache
     _path = os.path.join(data_dir, "secrets.json")
     _cache = {}
+    # A RESTART MUST NOT REOPEN THE WINDOW (main 12-16): the redactor's literal
+    # set is per process, and the chat egress path masks only registered
+    # literals. Without this, every stored secret is in clear on that path from
+    # boot until something happens to save again.
+    for ent in _load().values():
+        if isinstance(ent, dict):
+            _register(str(ent.get("value") or ""))
 
 
 def _key_path() -> str:
@@ -202,6 +209,30 @@ def _write(store: dict) -> None:
     _cache = store
 
 
+def _register(value: str) -> None:
+    """Register a value with the redactor's literal filter, or refuse the save.
+
+    The store has two consumers and they are not the same filter: redact()
+    masks registered literals AND scrubs the store, while redact_literals() -
+    the chat egress path, telegram.py and whatsapp.py - masks registered
+    literals only. A value that is stored and not registered is therefore
+    masked on the reply and summary paths and in clear on egress. Refusing the
+    save when registration cannot happen is the strict half: a store that
+    cannot protect what it holds should not accept it.
+
+    The floor lives in redact.register_secret (8), not here; this only calls
+    it. Imported inside the function because redact imports this module.
+    """
+    if not value:
+        return
+    try:
+        from .redact import register_secret
+    except Exception as e:            # noqa: BLE001
+        raise SecretError("cannot register this value for redaction ("
+                          + type(e).__name__ + "), so it was not stored")
+    register_secret(value)
+
+
 def save(name: str, value: str, hosts: list) -> None:
     """Write-only: the value is stored, never returned by any call."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name or ""):
@@ -214,6 +245,11 @@ def save(name: str, value: str, hosts: list) -> None:
         raise SecretError("empty value")
     store = dict(_load())
     store[name] = {"value": value, "hosts": hosts}
+    # ONE PLACE, AT THE WRITE (main 12-16): nothing is stored without being
+    # registered, so no caller - a tool, an import, a migration - can walk
+    # through a window between the write and the registration. Registration
+    # before the write: a value registered and not stored only over-masks.
+    _register(value)
     _write(store)
 
 
