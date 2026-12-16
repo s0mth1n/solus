@@ -332,3 +332,25 @@ def test_the_ack_names_the_work_from_the_title_when_his_ask_does_not():
     # the generic line is the last resort, when there is no name at all
     assert _ack_line("", "") == (
         "Working on that now. I'll send you the result when it's done.")
+
+def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
+    """A failure line may only use a reason the worker gave. The old
+    composer appended "That job needs a login I do not have" to any reply
+    that mentioned being blocked, which the worker never said."""
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def boom(*a, **k):
+        raise RuntimeError("")
+    app._worker_run = boom
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts[0] == ACK
+        assert "login" not in texts[-1].lower(), texts[-1]
+        assert texts[-1] == (
+            '"Best llm apis and compare them" stopped before it could '
+            "answer: it stopped on an error (RuntimeError). Say retry and "
+            "I'll run it again."), texts[-1]
+    finally:
+        srv.stop()

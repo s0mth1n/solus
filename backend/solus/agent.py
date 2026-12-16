@@ -5125,6 +5125,12 @@ class Solus:
             # whole message in 2 of 5 runs (live 12-09)
             self.trace("null_text_dropped", id=tid)
             line = ""
+        if line and not re.search(r"[^\W_]", line):
+            # punctuation is not an answer either: a run whose only text was
+            # "?" reached him as "? (Part of this is unfinished.)", which
+            # reads like scaffolding rather than a person (verifier 12-16)
+            self.trace("wordless_text_dropped", id=tid, text=line[:20])
+            line = ""
         if _ERR_LEAK.search(line or ""):
             line = ""
             self.trace("error_text_dropped", id=tid)
@@ -22879,22 +22885,23 @@ def _back_blocked_report(reply: str, ask: str) -> str:
     label = _access_label_from(ask) or _access_label_from(reply)
     if not label:
         # nothing named: keep the honest text, without the internal label
+        # NO LOGIN WAS NAMED, SO NO LOGIN IS MENTIONED: the line used to
+        # append "That job needs a login I do not have" to any reply that
+        # merely said "blocked", which is a cause the worker never gave
+        # (verifier 12-16). What is left is the worker's own words, with
+        # the internal label gone.
         _clean = _INTERNAL_LABEL.sub("", stripped or reply).strip()
-        _line = ("That job needs a login I do not have. Tell me which one "
-                 "and I will carry on from where it stopped.")
         if _clean and _clean[-1] not in ".!?":
             _clean += "."
-        return (_clean + " " + _line).strip() if _clean else _line
+        return _clean
     service = re.sub(r"(?i)\s*log ?in$", "", label).strip()
     if not _plausible_service(service):
         # no service named, so there is no sentence to fill: say the honest
         # thing and never print the internal label (REG-627)
         _clean = _INTERNAL_LABEL.sub("", stripped or reply).strip()
-        _line = ("That job needs a login I do not have. Tell me which one "
-                 "and I will carry on from where it stopped.")
         if _clean and _clean[-1] not in ".!?":
             _clean += "."
-        return (_clean + " " + _line).strip() if _clean else _line
+        return _clean
     return (f"I need your {service} login to do that. Type it on the "
             f"{service}'s own sign-in page when I hand over, or tell me if "
             "there is a saved login I should use. What is done so far is "
