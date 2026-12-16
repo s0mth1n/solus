@@ -847,6 +847,8 @@ class Solus:
             loops.append(self._heartbeat_loop())
         if self.appapi is not None:
             loops.append(self.appapi.serve())
+        if getattr(self, "gateway", None) is not None:
+            loops.append(self.gateway.serve())
         if getattr(self, "mcp", None) is not None and self.mcp.configured:
             loops.append(self._mcp_start())
         await asyncio.gather(*loops)
@@ -1013,6 +1015,13 @@ class Solus:
             appapi.register(self)
             self.appapi.reply_meta = self._reply_meta
             self.tg = mirror.MirrorTG(self.tg, self.appapi)
+        # the key gateway: one owner for the model keys, shared by every
+        # instance that points its provider at it (gateway.enabled)
+        self.gateway = None
+        if getattr(cfg, "gateway_enabled", False) and not getattr(
+                self, "_worker_child", False):
+            from . import gateway as gateway_mod
+            self.gateway = gateway_mod.register(self)
         if cfg.browser_enabled:
             browser.register(self)
             self._extra_tools += self.browser_tools

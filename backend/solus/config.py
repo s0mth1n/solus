@@ -49,7 +49,13 @@ def expand_provider_keys(raw_providers: list) -> list:
     per key (name, name-k2, name-k3), each its own quota account, so a
     rate-bound free tier multiplies its requests per minute with the keys
     the owner has. The router already spreads load and fails over across
-    entries; a key rate-limited or rejected cools down alone."""
+    entries; a key rate-limited or rejected cools down alone.
+
+    AN EXPLICIT `account:` IS SHARED (12-16): when the owner declares the
+    account a set of keys belongs to, every key of that set keeps the same
+    account name, so the gateway counts the account's ceiling once instead
+    of multiplying it by the number of keys. Keys on one account are one
+    40 RPM tier, not two."""
     out = []
     for p in raw_providers:
         p = dict(p)
@@ -61,7 +67,8 @@ def expand_provider_keys(raw_providers: list) -> list:
             q = dict(p)
             q["api_key_env"] = env
             q["name"] = p["name"] if i == 1 else f"{p['name']}-k{i}"
-            q["account"] = (p.get("account") or p["name"]) + f"-k{i}"
+            q["account"] = (p["account"] if p.get("account")
+                            else f"{p['name']}-k{i}")
             out.append(Provider(**q))
     return out
 
@@ -179,6 +186,14 @@ class Config:
     worker_timeout: int = 1800   # hard cap on one task, seconds
     llm_max_concurrent: int = 0  # in-flight model calls; 0 = no cap (the learned pace guards the rate)
     app_api: bool = False        # serve the app interface on loopback
+    # --- key gateway (solus/gateway.py): the one owner of the model keys ---
+    gateway_enabled: bool = False   # serve the OpenAI-compatible key pool
+    gateway_host: str = "127.0.0.1"
+    gateway_port: int = 8788
+    gateway_token_env: str = "SOLUS_GATEWAY_TOKEN"  # optional bearer for instances
+    gateway_probe: bool = True      # ask each key which models it can call at start
+    gateway_account_rpm: int = 40   # published per-ACCOUNT ceiling (not per key)
+    gateway_account_rpd: int = 10000
     net_allow: list = None       # domain allow list (empty: any public host)
     net_deny: list = None        # domain deny list (wins over allow)
     app_port: int = 8787
@@ -452,6 +467,16 @@ def load(path: str) -> Config:
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         app_api=bool(raw.get("services", {}).get("app_api", False)),
+        gateway_enabled=bool((raw.get("gateway") or {}).get("enabled", False)),
+        gateway_host=str((raw.get("gateway") or {}).get("host", "127.0.0.1")),
+        gateway_port=int((raw.get("gateway") or {}).get("port", 8788)),
+        gateway_token_env=str((raw.get("gateway") or {}).get(
+            "token_env", "SOLUS_GATEWAY_TOKEN")),
+        gateway_probe=bool((raw.get("gateway") or {}).get("probe", True)),
+        gateway_account_rpm=int((raw.get("gateway") or {}).get(
+            "account_rpm", 40)),
+        gateway_account_rpd=int((raw.get("gateway") or {}).get(
+            "account_rpd", 10000)),
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
         approval_mode=(raw.get("approval_mode") if raw.get("approval_mode")
                        in ("smart", "manual", "off") else "smart"),
