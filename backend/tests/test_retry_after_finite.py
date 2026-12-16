@@ -82,3 +82,24 @@ def test_a_clamped_wait_is_still_not_a_wait_when_the_clamp_meets_nan():
     clamped = min(max(float("nan"), 1.0), 8.0)
     assert clamped != clamped, "the clamps were expected to pass the NaN"
     assert finite_wait(clamped) == 0.0
+
+
+def test_the_validator_itself_refuses_what_is_not_a_wait():
+    """The only test that fails when this specific guard is removed.
+
+    The seven above pass through more than one door: agent._retry_after calls
+    the same validator, and the clamp sites refuse nan on their own, so a
+    mutation that deletes the guard inside _finite_secs leaves them green and
+    the evidence blind - the file stops telling you the guard is still there.
+    Redundancy is good for him and bad for the evidence, which is why this test
+    exists alongside them rather than instead of them (main 12-16)."""
+    from solus.llm import _finite_secs
+
+    for raw in (float("nan"), float("inf"), float("-inf"),
+                "nan", "inf", "-inf", "1e999"):
+        assert _finite_secs(raw) is None, raw
+    assert _finite_secs(None) is None
+    assert _finite_secs("not a number") is None
+    assert _finite_secs(7) == 7.0
+    assert _finite_secs("7") == 7.0
+    assert _finite_secs(-5) == -5.0     # finite: the caller clamps it to zero
