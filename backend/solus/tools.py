@@ -2033,11 +2033,21 @@ def _forget(args, ctx, app):
     # composed and returned as soon as a fact was removed, so the chat
     # history, the summaries and the memory files were never scrubbed and
     # the same words came straight back through history search.
+    _files_err = ""
     try:
         from . import memfiles
         n += memfiles.forget(ctx.cfg.data_dir, q)
-    except Exception:
-        pass
+    except Exception as e:                # noqa: BLE001 - said, never silent
+        # A SCRUB THAT FAILED IS NOT A SCRUB THAT FOUND NOTHING (main 12-16).
+        # This swallowed the failure, so the reply could say "nothing matched:
+        # I hold nothing about X" while the memory files still held it. The
+        # store's own copies are reported by name elsewhere; the files were the
+        # one place a failure left no trace.
+        _files_err = f"{type(e).__name__}: {e}"[:200]
+        try:
+            ctx.trace("forget_files_failed", err=_files_err)
+        except Exception:
+            pass
     rep = None
     if len(ctx.store._topic_words(q)) >= 2:
         # two or more words name a topic: scrub the archive and summaries
@@ -2060,9 +2070,12 @@ def _forget(args, ctx, app):
         if gone == 0 and not m.get("history") and not m.get("pinned_memories") \
                 and not m.get("partial_mentions"):
             # nothing anywhere: say that, rather than "removed 0 items"
+            _tail = (" The memory files could not be scrubbed ("
+                     + _files_err + "), so a copy may still be in them."
+                     if _files_err else "")
             return (f"nothing matched: I hold nothing about "
                     f"{', '.join(rep0.get('words') or []) or 'that'} in "
-                    f"facts, notes, history or summaries")
+                    f"facts, notes, history or summaries." + _tail)
         # a row that mentions only part of the topic is still a copy of it:
         # it goes in the reply rather than being swallowed by "removed 0"
         txt = (f"forgotten: removed {gone} item(s) across facts, notes, "
@@ -2077,6 +2090,9 @@ def _forget(args, ctx, app):
             left.append(f"{m['partial_mentions']} row(s) still mention part "
                         "of it (not the whole topic)")
         left.append("anything already exported or copied elsewhere stays")
+        if _files_err:
+            left.append("the memory files could not be scrubbed ("
+                        + _files_err + "), so a copy may still be in them")
         return txt + "; " + "; ".join(left)
     if n:
         return (f"forgotten: removed {n} fact(s) about "
@@ -2084,8 +2100,11 @@ def _forget(args, ctx, app):
                 f"passive writer cannot put it back (your own words would). "
                 "One word names no topic, so name it with two or more words "
                 "to scrub history too")
+    _tail4 = (" The memory files could not be scrubbed ("
+              + _files_err + "), so a copy may still be in them."
+              if _files_err else "")
     return ("nothing matched (pinned facts are never removed here; use two "
-            "or more words to scrub history)")
+            "or more words to scrub history)" + _tail4)
 
 
 def _memory_timeline(args, ctx, app):
