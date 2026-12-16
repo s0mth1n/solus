@@ -22555,7 +22555,34 @@ class Solus:
         # the false claim on screen followed by a denial of it, and nothing he
         # gave us is ever deleted (gate 12-17: a guard that judges too much must
         # not be able to remove his words)
-        out = _correct_claims(reply, claims, line, echoes)
+        # A JUDGED CLAIM THAT IS NEVER REPLACED IS A CORRECTION THAT DID NOT
+        # HAPPEN (12-17). On the live photo reply the span the splitter judged
+        # was "the quick check ran and the page shows th.and thenI've moved" -
+        # not a contiguous substring of the reply, because the clause splitter
+        # ran across a full stop and a removed space. The replace matched
+        # nothing, the reply went out unchanged, and the trace said the claim
+        # was unbacked as though it had been dealt with. Two things now: the
+        # span is searched in a form that can be found, and a correction that
+        # changes nothing is traced as such instead of passing for one.
+        _forms, _how = [], ""
+        for _c in claims:
+            _f = _c
+            if _f and _f not in reply:
+                _head = _f.split("\n")[0].strip()
+                _sent = next((x for x in sents if _f[:20] in x), "")
+                if _head and _head in reply:
+                    _f, _how = _head, "the first line of the span"
+                elif _sent and _sent in reply:
+                    _f, _how = _sent, "the sentence the span sits in"
+                if _how:
+                    self.trace("reminder_claim_span_form", how=_how,
+                               span=_c[:60])
+            _forms.append(_f)
+        out = _correct_claims(reply, _forms, line, echoes)
+        if out == reply:
+            self.trace("reminder_claim_span_not_found", claim=claim[:60],
+                       span=claims[0][:60], fallback=_how or "none")
+            return reply
         return out or line
 
     def _claim_backed_by_store(self, claim: str) -> bool:
