@@ -1673,7 +1673,59 @@ class Solus:
             self._task_stopped(_name, t, _oneshot)
 
         task.add_done_callback(_done)
+        # THE START AND THE END ARE WRITTEN DOWN, NOT ONLY TRACED (main 12-17):
+        # health is a separate process (solus --health, the doctor, the box
+        # report) and it cannot see this registry, which is memory inside the
+        # running agent. So the one fact only this process knows - which loops
+        # are running, and which ended, when and why - goes to the store where
+        # health already reads. A loop that starts again clears its old end.
+        self.__dict__.setdefault("_loop_starts", {})[name] = time.time()
+        self.__dict__.setdefault("_loop_ends", {}).pop(name, None)
+        self._loops_state_write()
         return task
+
+    def _loops_state_write(self) -> None:
+        """Say, in the store, which loops are running and which have ended.
+
+        health reads kv ages today, so a dead box says PULSE STALE and a
+        climbing poll age: the symptom, never the loop. With this key it can
+        say which loop's task has ended, when, and with what. Guarded in both
+        directions - a store that cannot be written is already reported by
+        health's own write probe, and this must never be the reason a loop
+        stops."""
+        try:
+            running = {}
+            starts = self.__dict__.get("_loop_starts") or {}
+            for n, t in (self.__dict__.get("_named_tasks") or {}).items():
+                if not t.done():
+                    running[n] = float(starts.get(n) or 0.0)
+            state = {"at": time.time(), "running": running,
+                     "ended": dict(self.__dict__.get("_loop_ends") or {})}
+            # A STATE THAT WILL NOT FIT IS SAID, NOT CUT (gate 12-17): json
+            # sliced at a byte offset is not json, so a state that outgrew the
+            # key was stored unreadable and health answered "no registry yet"
+            # rather than saying the registry was too big. The ended list is
+            # capped instead, oldest first, and if even the running set does
+            # not fit the key says so.
+            cap = int(getattr(self, "LOOPS_STATE_MAX", 8000) or 8000)
+            payload = json.dumps(state)
+            if len(payload) > cap:
+                ends = state["ended"]
+                while ends and len(payload) > cap:
+                    ends.pop(next(iter(ends)))
+                    state["dropped"] = int(state.get("dropped") or 0) + 1
+                    payload = json.dumps(state)
+                if len(payload) > cap:
+                    state = {"at": state["at"], "running": {}, "ended": {},
+                             "dropped": int(state.get("dropped") or 0),
+                             "overflow": len(payload)}
+                    payload = json.dumps(state)
+            self.store.kv_set("loops_state", payload)
+        except Exception as e:  # noqa: BLE001 - the health line never breaks a loop
+            try:
+                self.trace("loops_state_unsaved", err=type(e).__name__)
+            except Exception:   # noqa: BLE001 - and a trace never does either
+                pass
 
     def _task_stopped(self, name: str, task, oneshot: bool = False) -> None:
         """A long-lived task ended: say it by name, whatever the reason.
@@ -1681,36 +1733,61 @@ class Solus:
         The cancellation of a shutdown is not news. Anything else is: a
         task that raised, and a task that returned while the app is still
         running, are both a feature that stopped, and neither is visible
-        anywhere unless this line is written (main 12-17)."""
+        anywhere unless this line is written (main 12-17). A startup step
+        (oneshot) is not a loop: its normal return is its end, and it says
+        task_finished rather than a false "stopped"."""
+        # A REPLACEMENT IS NOT THIS TASK'S END (gate 12-17): a loop that is
+        # restarted through _hold_task before its old task finishes would have
+        # the old task's callback pop the NEW task out of the registry and
+        # write an end for the name, so the loop was reported STOPPED while
+        # its replacement ran and the replacement was no longer held against
+        # collection. An end only counts when the registry still points at
+        # this task; anything else is superseded and says so.
+        current = self.__dict__.get("_named_tasks", {}).get(name)
+        if current is not None and current is not task:
+            try:
+                self.trace("task_stopped_superseded", task=name)
+            except Exception:   # noqa: BLE001 - a trace never breaks a callback
+                pass
+            return
         try:
-            # ONLY IF THIS IS THE TASK THAT ENDED (gate, 12-17): a loop that
-            # restarts under the same name would otherwise be deregistered by
-            # its predecessor's callback, and the live task would look gone.
+            # ONLY IF THIS IS THE TASK THAT ENDED (gate, 12-17): the same
+            # rule as above, from the registry's side.
             held = self.__dict__.get("_named_tasks", {})
             if held.get(name) is task:
                 held.pop(name, None)
         except Exception:       # noqa: BLE001 - a registry is never load-bearing
             pass
+        how, err = "returned", ""
         try:
             if task.cancelled():
+                how = "cancelled"
                 self.trace("task_cancelled", task=name,
                            stopping=bool(self._stopping))
-                return
-            exc = task.exception()
+            else:
+                exc = task.exception()
+                if exc is not None:
+                    how = "died"
+                    err = f"{type(exc).__name__}: {exc}"[:200]
+                    self.trace("task_died", task=name, err=err)
+                elif oneshot:
+                    # a startup step that finishes is not a loop that stopped
+                    self.trace("task_finished", task=name)
+                    return
+                else:
+                    self.trace("task_returned", task=name,
+                               stopping=bool(self._stopping))
         except Exception as e:  # noqa: BLE001 - asyncio raises here if cancelled
-            self.trace("task_stopped_unreadable", task=name,
-                       err=type(e).__name__)
-            return
-        if exc is not None:
-            self.trace("task_died", task=name,
-                       err=f"{type(exc).__name__}: {exc}"[:200])
-            return
-        if oneshot:
-            # a startup step that finishes is not a loop that stopped
-            self.trace("task_finished", task=name)
-            return
-        self.trace("task_returned", task=name,
-                   stopping=bool(self._stopping))
+            how, err = "unreadable", type(e).__name__
+            self.trace("task_stopped_unreadable", task=name, err=err)
+        # written down as well as traced: the trace is read by a person
+        # afterwards, this is read by health while the box is still up
+        self.__dict__.setdefault("_loop_ends", {})[name] = {
+            "at": time.time(), "how": how, "err": err}
+        self._loops_state_write()
+
+    #: how many bytes of loop registry health can read back
+    LOOPS_STATE_MAX = 8000
 
     #: how often one kind of background failure may be said, in seconds
     BG_FAIL_SAY_S = 600
