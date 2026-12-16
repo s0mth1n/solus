@@ -2953,6 +2953,21 @@ class Solus:
         touched = list(dict.fromkeys(
             list(files) + [e["detail"] for e in evs
                            if e["kind"] == "file"]))
+        # A FILE THE TASK MADE CAN BE GONE BY THE TIME HE OPENS THE REPORT,
+        # and this payload used to say the same thing either way - the app
+        # listed it and the tap 404'd. Measured 12-16: the list was identical
+        # before and after the file was removed. Same shape as
+        # _inbound_files: the entry stays, carrying `gone`, because dropping
+        # it hides what the task produced while claiming nothing was made.
+        def _file_entry(pth) -> dict:
+            pth = str(pth)
+            # a file-tool event's detail is sometimes a line of prose ("built
+            # /data/out.pdf"), not a path: it is evidence and stays, but it is
+            # not a file that can be gone
+            is_path = os.path.isabs(pth)
+            return {"path": pth, "name": os.path.basename(pth),
+                    "gone": bool(is_path and not os.path.exists(pth))}
+        marked = [_file_entry(x) for x in touched]
         errors = [{"tool": e["name"], "detail": e["detail"], "ts": e["ts"]}
                   for e in evs if e["kind"] == "error"][-20:]
         if r["status"] == "failed" and r["result"]:
@@ -2965,7 +2980,7 @@ class Solus:
             "result": str(r["result"] or "")[:4000],
             "brief": _original_brief(r["brief"])[:1000],
             "steps": plan["steps"], "goal": plan.get("goal", ""),
-            "files": touched, "errors": errors,
+            "files": marked, "errors": errors,
             "retryable": r["status"] in ("failed", "cancelled", "interrupted"),
             "cancellable": r["status"] == "running",
             "recent": [{"ts": e["ts"], "tool": e["name"], "ok": bool(e["ok"])}

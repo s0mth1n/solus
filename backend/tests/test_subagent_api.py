@@ -127,7 +127,11 @@ def test_report_has_steps_with_evidence_files_and_errors(tmp_path):
                                                           "web_fetch"]
     assert first["evidence"] == []      # no file made in that window
     assert rep["steps"][1]["recent_calls"] == []
-    assert "/data/out.pdf" in rep["files"]
+    # each entry carries its own path and whether the file is still there
+    # (12-16): the report used to name a file the same way whether it existed
+    # or not, and the app listed one whose tap 404'd
+    named = [f for f in rep["files"] if f["path"] == "/data/out.pdf"]
+    assert named and named[0]["gone"] is True, rep["files"]
     assert any("timeout" in e["detail"] for e in rep["errors"])
     assert any(e["tool"] == "task" and "ran out of time" in e["detail"]
                for e in rep["errors"])
