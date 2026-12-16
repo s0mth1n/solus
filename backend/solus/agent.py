@@ -22281,30 +22281,55 @@ class Solus:
         the executor with no card and no refusal, because nothing on this path
         asked the classifier anything. Returns "" to go ahead, else what the
         model sees instead of the run.
+
+        ONE COMMAND IS ONE CARD (main 12-17). The network ask and the tier ask
+        are two questions about the same tap, and they were two cards - the
+        network one offered first, the tier one after it - so `git push` and
+        every install cost him two answers for one command, which is the thing
+        he says most often he does not want. The network is still asked about
+        per call and the tier check still runs; they are asked together, on a
+        line that says both.
         """
         cmd = str(args.get("command" if name == "shell" else "code") or "")
         if not cmd.strip():
             return ""
+        from . import shellrun as _srF
+        net = name == "shell" and _srF.wants_network(cmd)
+        if net:
+            # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
+            # (main 12-16): one helper, so the front turn and the task path
+            # cannot drift apart about it.
+            _no_card = _network_without_a_sandbox(cmd)
+            if _no_card:
+                return _no_card
         tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
         self.trace("risk_tier", lane="front", tier=tier,
                    mode=self.cfg.approval_mode)
         if tier == risk.BLOCK:
+            # a refusal needs no card, and a command that would be refused is
+            # refused rather than asked about, network or not
             return ("denied: this command could destroy the device or its "
                     "data and is never run. Use a narrower command, or tell "
                     "him what you could not do.")
-        if risk.needs_ask(tier, self.cfg.approval_mode):
-            try:
-                granted = await self._ask_approval(
-                    self._new_request_id(), cmd, "", tier=tier,
-                    kind="command", park_front=True)
-            except Exception:          # noqa: BLE001 - no card, nothing runs
-                return ("I didn't run that: the approval could not be shown, "
-                        "so nothing ran.")
-            self.trace("front_command_card", granted=granted, tier=tier,
-                       cmd=_redact_cut(cmd, 80))
-            if not granted:
-                return ("denied: he did not approve this command, so nothing "
-                        "ran.")
+        if not (net or risk.needs_ask(tier, self.cfg.approval_mode)):
+            return ""
+        wants = (_net_card_line(tier, cmd,
+                                getattr(self.cfg, "data_dir", "") or "")
+                 if net else "")
+        try:
+            granted = await self._ask_approval(
+                self._new_request_id(), cmd, "", tier=tier,
+                kind="command", wants=wants, park_front=True)
+        except Exception:          # noqa: BLE001 - no card, nothing runs
+            return ("I didn't run that: the approval could not be shown, "
+                    "so nothing ran.")
+        self.trace("front_command_card", granted=granted, tier=tier,
+                   net=net, cmd=_redact_cut(cmd, 80))
+        if not granted:
+            return ("denied: he did not approve this command, so nothing "
+                    "ran.")
+        if net:
+            self._front_net_ok = True
         return ""
 
     async def _front_tool_inner(self, call: dict) -> str:
@@ -22335,37 +22360,10 @@ class Solus:
                 return ("the file work for this message is already "
                         "delegated - the task writes and delivers it. "
                         "Do not write a file here; answer in text.")
-        if name == "shell":
-            # THE FRONT TURN CARDS THE NETWORK TOO (main 12-16). run_tool
-            # refuses a network command without an approval for that call, so
-            # the card has to be offered here as well, or his own curl is
-            # refused with an answer that promises a card it never shows.
-            try:
-                _fsc = json.loads(call["function"].get("arguments")
-                                  or "{}").get("command", "")
-            except (ValueError, AttributeError):
-                _fsc = ""
-            from . import shellrun as _srF
-            if _srF.wants_network(_fsc):
-                # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
-                # (main 12-16): one helper, so the front turn and the task
-                # path cannot drift apart about it.
-                _no_card = _network_without_a_sandbox(_fsc)
-                if _no_card:
-                    return _no_card
-                try:
-                    _fgranted = await self._ask_approval(
-                        self._new_request_id(), _fsc, "", kind="command",
-                        wants=_NET_CARD, park_front=True)
-                except Exception:      # noqa: BLE001 - no card, no network
-                    return ("I didn't run that: it needs the network and the "
-                            "approval could not be shown, so nothing ran.")
-                self.trace("front_net_card", granted=_fgranted,
-                           cmd=_fsc[:80])
-                if not _fgranted:
-                    return ("denied: he did not approve the network for this "
-                            "command, so nothing ran.")
-                self._front_net_ok = True
+        # THE NETWORK ASK LIVES IN THE GATE NOW (main 12-17). It was a card
+        # here and a second card in _front_command_gate, so a high command
+        # that also wanted the network cost him two answers for one command.
+        # One card, both questions, built where the tier is known.
         if getattr(self, "_delegated_this_turn", False) \
                 and name != "delegate_task":
             # the front is now poking at the running task's world: whatever
@@ -34679,6 +34677,26 @@ _CS_CARD = ("Okay to run this? I could not read the structure of this "
 _NET_CARD = ("Okay to run this? It needs the network: it can reach the "
              "internet, and it still cannot read my keys or write outside "
              "your folder.")
+
+
+def _net_card_line(tier: str, cmd: str, data_dir: str = "") -> str:
+    """The network ask and what the command does, on one card (main 12-17).
+
+    Both questions are about the same tap: the network for this one call, and
+    the tier that made the command a question at all. They were two cards, and
+    a second tap for one command is the thing he has said most often he does
+    not want. Folding them costs him nothing: the sentence still names what
+    the command does.
+    """
+    said = _NET_CARD
+    try:
+        what = risk.plain(tier or risk.HIGH, cmd, data_dir or "")
+    except Exception:                     # noqa: BLE001 - a card, not state
+        what = ""
+    what = " ".join(str(what or "").split()).rstrip(".")
+    if what:
+        said += " What it does: " + what + "."
+    return said
 
 _REMIND_ASK_S = re.compile(
     r"(?i)\b(?:remind me|set (?:a |an )?reminder(?: for me)?)\b")
