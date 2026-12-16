@@ -1518,7 +1518,17 @@ class Solus:
         self._wire_modules()
         self._task_msg: dict[int, int] = {}      # task -> requesting message_id
         self._progress: dict[int, asyncio.Task] = {}
-        self.progress_after = 240                # seconds before one nudge
+        # TEN MINUTES, NOT FOUR (main 12-17): the start line already said the
+        # work is running, and routine progress on work he has delegated is
+        # the thing he does not want. A second "still on it" four minutes in is
+        # noise; ten minutes in it is information, and the elapsed figure is
+        # what makes each later one new. progress_cap bounds how many a single
+        # task may send before it goes quiet until the result.
+        self.progress_after = 600                # seconds to the first line
+        self.progress_every = 600                # seconds between them after
+        self.progress_cap = 3                    # lines in the fast phase
+        self.progress_hourly = 3600              # then one an hour, no cap
+        self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
         self._front_tasks: set[asyncio.Task] = set()  # live handle() runs
@@ -26265,8 +26275,13 @@ class Solus:
             kw["timeout"] = timeout
         self.workers[task_id] = asyncio.create_task(
             self._worker(task_id, title, brief, **kw))
+        _old = self._progress.get(task_id)
+        if _old is not None and not _old.done():
+            # one watcher per task: two armed nudges sent the same line twice
+            # (captest2 D1), and a re-armed task would restart the cadence
+            _old.cancel()
         self._progress[task_id] = asyncio.create_task(
-            self._progress_nudge(task_id, title))
+            self._progress_watch(task_id, title))
 
     def _task_reopen(self, task_id: int) -> None:
         """An interrupted task with a checkpoint runs again."""
@@ -26447,17 +26462,83 @@ class Solus:
                 return "done", r
         return None
 
-    async def _progress_nudge(self, task_id: int, title: str) -> None:
-        """Long tasks get exactly one short progress line (Instinct-style:
-        no narration, but never silence for many minutes either)."""
+    async def _progress_watch(self, task_id: int, title: str) -> None:
+        """A long task's progress lines, spaced and capped (main 12-17).
+
+        One ask produced three messages - the start line, a nudge four minutes
+        later saying the same thing again, and the result - and the middle one
+        carried nothing. So the first line waits ten minutes, each later one
+        carries a new elapsed figure, and a single task sends at most
+        progress_cap of them. After the cap it is quiet until the result: a
+        fourth "still going" line is the noise this exists to avoid, not
+        information.
+        """
         try:
-            await asyncio.sleep(self.progress_after)
+            delay = float(self.progress_after)
+            for _n in range(int(self.progress_cap)):
+                await asyncio.sleep(delay)
+                if not self._task_running(task_id):
+                    return
+                await self._progress_nudge(task_id, title)
+                delay = float(getattr(self, "progress_every", delay))
+            self.trace("progress_cap_reached", id=task_id)
+            # HOURLY FROM HERE (main 12-17): a task that has run two hours
+            # should say so twice, not once at thirty minutes and then nothing.
+            # The elapsed figure is what makes each hourly line new, so this
+            # phase has no cap - the number is the information, and a task that
+            # is still going after two hours is the one case where a line an
+            # hour is the least it can say.
+            _hourly = float(getattr(self, "progress_hourly", 3600) or 3600)
+            while True:
+                await asyncio.sleep(_hourly)
+                if not self._task_running(task_id):
+                    return
+                await self._progress_nudge(task_id, title, delay=0)
+        except asyncio.CancelledError:
+            pass
+
+    def _running_minutes(self, row) -> int:
+        """Whole minutes this row has been running, at least 1."""
+        try:
+            created = float(row["created"] or 0)
+        except (KeyError, IndexError, TypeError, ValueError):
+            return 1
+        if not created:
+            return 1
+        clock = self.__dict__.get("_clock") or time.time
+        try:
+            return max(1, int((clock() - created) // 60))
+        except Exception:              # noqa: BLE001 - never lose the line
+            return 1
+
+    def _task_running(self, task_id: int) -> bool:
+        try:
+            return any(r["id"] == task_id and r["status"] == "running"
+                       for r in self.store.tasks(50))
+        except Exception:              # noqa: BLE001 - a read failure is not
+            return False               # a reason to narrate
+
+    async def _progress_nudge(self, task_id: int, title: str,
+                              delay: float | None = None) -> None:
+        """One short progress line, carrying how long it has been running.
+
+        Instinct-style: no narration, but never silence for many minutes
+        either - and never the same sentence twice, which is why the elapsed
+        figure is in the line and the dedupe keys on it.
+        """
+        try:
+            await asyncio.sleep(self.progress_after if delay is None
+                                else delay)
             rows = [r for r in self.store.tasks(50)
                     if r["id"] == task_id and r["status"] == "running"]
             if rows:
                 # the title comes from the live row: a steer may have
                 # retitled the task after this nudge was scheduled
-                line = f"Still on it: {_say_title(rows[0]['title'])}."
+                _mins = self._running_minutes(rows[0])
+                line = (f"Still on it: {_say_title(rows[0]['title'])}. "
+                        + (f"{_mins} minute" if _mins == 1
+                           else f"{_mins} minutes")
+                        + " so far.")
                 sent = self.__dict__.setdefault("_progress_sent", {})
                 if sent.get(task_id) == line:
                     # captest2 D1: the same line went out twice (two

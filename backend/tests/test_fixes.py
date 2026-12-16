@@ -22113,11 +22113,24 @@ def test_every_task_in_a_batch_gets_its_own_progress_line(tmp_path,
     asks = ["compare three free LLM tiers and pick one",
             "write me a shopping list file for the weekend",
             "summarise the notes I sent into three lines"]
-    front = []
-    for i in range(3):
-        front.append({"tool_calls": [("delegate_task",
-                      {"title": f"task {i}", "brief": f"do job {i}"})]})
-        front.append({"content": ""})
+    # ONE DELEGATE STEP PER ASK, AND NO EMPTY-CONTENT STEPS (main 12-17).
+    # This test was red on main and the product was not at fault: two of the
+    # three asks are fast-delegated in code before the front model runs, so a
+    # script that spends two steps per ask drifts out of step. The third ask
+    # then reached the steer judge, whose scripted answer was empty, and an
+    # empty judge is AMEND by design (agent.py:12470 - the cheap failure is a
+    # note in a running task), so the ask was noted on task 1, reacted to with
+    # a thumbs up and never became a task at all. Two start lines, three asks.
+    # The steering trade has its own tests; here the judge is held out of the
+    # way so the thing under test - one start line per task - is what runs.
+    import solus.agent as _A
+
+    async def _not_a_steer(self, text, task):
+        return False
+    monkeypatch.setattr(_A.Solus, "_is_steer", _not_a_steer)
+    front = [{"tool_calls": [("delegate_task",
+                              {"title": f"task {i}", "brief": f"do job {i}"})]}
+             for i in range(6)]
     worker = []
     for i in range(3):
         for _ in range(3):

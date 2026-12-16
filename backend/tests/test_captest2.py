@@ -154,4 +154,10 @@ def test_progress_nudge_never_repeats_a_line(tmp_path):
     a._origin = lambda task_id, pop=False: None
     run(a._progress_nudge(tid, "research the two APIs"))
     run(a._progress_nudge(tid, "research the two APIs"))
-    assert sent == ["Still on it: research the two APIs."]
+    # THE LINE NOW CARRIES THE ELAPSED FIGURE (main 12-17): that is what makes
+    # a second one information rather than a repeat, so the pin is the line's
+    # shape and the fact that the second call added nothing - not its exact
+    # text, which changes with the clock.
+    assert len(sent) == 1, sent
+    assert sent[0].startswith("Still on it: research the two APIs."), sent
+    assert "so far." in sent[0], sent
