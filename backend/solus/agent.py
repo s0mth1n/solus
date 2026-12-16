@@ -26711,7 +26711,13 @@ def _digest_rows(prev: str, rows: list, cap: int = SUMMARY_CAP) -> str:
     The previous summary's tail opens mid-word when it is a slice of longer
     text, so the opening is trimmed forward to a word boundary. The opening
     is what gives way: the tail is the newest part and is never the part
-    trimmed."""
+    trimmed.
+
+    The trim is skipped when the first boundary sits past the half-way point
+    of the head - on a head that is one very long token, trimming there
+    would gut it. That is the guard deliberately giving up rather than
+    making the head worse, not an oversight, and such a head may still open
+    mid-word."""
     lines = []
     for r in rows:
         c = r["content"] if isinstance(r["content"], str) else ""
