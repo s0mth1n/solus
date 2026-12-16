@@ -101,3 +101,15 @@ def test_a_worker_proxy_says_it_cannot_see_whether_it_landed(tmp_path):
         _ctx(tmp_path), app=app))
     assert "cannot see whether it landed" in out, out
     assert not out.startswith("reacted"), out
+
+
+def test_a_box_with_no_channel_says_nothing_was_sent(tmp_path):
+    """NullTG is the no-channel box: it must not answer as though it asked."""
+    from solus.telegram import NullTG
+    app = _App()
+    app.tg = NullTG()
+    out = asyncio.run(T.run_tool(
+        "react", {"message_id": "12345", "emoji": "\U0001f44d"},
+        _ctx(tmp_path), app=app))
+    assert "could not react" in out, out
+    assert "asked the channel" not in out, out

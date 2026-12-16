@@ -2060,7 +2060,9 @@ class NullTG:
         return True
 
     async def react(self, message_id, emoji=""):
-        pass
+        # there is no channel at all, so nothing was sent: False, so a caller
+        # never says it asked something that was never asked (12-17)
+        return False
 
     async def answer_callback(self, callback_id, text=""):
         pass
