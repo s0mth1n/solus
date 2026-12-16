@@ -140,6 +140,10 @@ def test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish(
     assert "step 5/9" in out and "python venv + dependencies" in out, out
     assert "network, not a missing package" in out, out
     assert "attempt 1 of 3" in out, out
+    # the first attempt alone does not prove a retry: the second one does, and
+    # the loop then has to run out rather than stop early
+    assert "attempt 2 of 3" in out, out
+    assert "after 3 attempts" in out, out
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
