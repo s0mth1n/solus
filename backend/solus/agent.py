@@ -22208,6 +22208,18 @@ class Solus:
             # as a multi-file ask (live twojobs 12-09 run 7)
             ctx.multi = bool(_MULTI_FILES.search(brief or title))
             ctx.brief_text = f"{title} {brief}"
+            # the catalog this run is offered, so the permission check can
+            # answer from it instead of from a group table that says "every
+            # group on" (row 37, 12-16). Built once: a worker has no tool
+            # that widens its own groups, so the set cannot grow mid-run
+            try:
+                ctx.offered = {t["function"]["name"] for t in
+                               tools.filter_tools(tools.worker_catalog(
+                                   ctx, self._extra_tools
+                                   + (self.mcp.tools() if getattr(
+                                       self, "mcp", None) else [])), ctx)}
+            except Exception:
+                ctx.offered = None
             ctx.media_asked = bool(tools.MEDIA_ASK.search(
                 f"{title} {brief}"))
             ctx.rec_asked = bool(tools.REC_ASK.search(f"{title} {brief}"))
@@ -24200,6 +24212,14 @@ class Solus:
             # for a worker (row 37, 12-16)
             return _depth_refusal(int(getattr(ctx, "depth", 0) or 0))
         if not tools.tool_allowed(name, ctx):
+            if getattr(ctx, "offered", None) is not None \
+                    and name not in ctx.offered:
+                # "use use_toolsets" was advice a worker cannot take: it has
+                # no use_toolsets tool and no group holds the name, so the
+                # message pointed at a door that is not there (row 37, 12-16)
+                return (f"error: {name} is not a tool a worker can use: "
+                        "nothing ran. Do this piece with the tools you have "
+                        "and report it.")
             group = tools._toolset_of(name) or "unlisted"
             return (f"error: {name} is off for this task (toolset "
                     f"'{group}'). Use use_toolsets to switch groups.")

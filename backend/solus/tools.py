@@ -1216,7 +1216,16 @@ def tool_allowed(name: str, ctx) -> bool:
     """A tool runs when its group is enabled and not disabled for this
     task. Ungrouped tools run freely only while nothing is enabled or
     pinned; under a pin everything unlisted stays out except the small
-    always-allowed set."""
+    always-allowed set.
+
+    A run that was handed a catalog also has to find the name in it. Before
+    this, a worker answered True for every group because enabled_toolsets
+    was None ("every group on"), so the check passed for delegate_task - a
+    tool no worker can run - and the model got "unknown tool" back instead
+    of a decision (row 37, 12-16)."""
+    offered = getattr(ctx, "offered", None) if ctx is not None else None
+    if offered is not None and name not in offered:
+        return False
     en = getattr(ctx, "enabled_toolsets", None) if ctx is not None else None
     group = _toolset_of(name)
     if group is None:
@@ -1270,6 +1279,11 @@ class ToolContext:
         self.searches = 0            # web_search / web_fetch attempts
         self.search_bounced = False
         self.enabled_toolsets = None    # None: every group on
+        # the tool names this run was actually offered, when the caller
+        # builds a catalog for it (a worker). None means "no catalog": the
+        # front, whose schema is its own business. A name outside it is not
+        # runnable however the group table reads (row 37, 12-16)
+        self.offered = None
         self.disabled_toolsets = None
         self.toolset_ceiling = None     # delegate pin: enable never exceeds it
         self.scheduled_reduced = False  # fired by an unmarked schedule
@@ -1542,6 +1556,10 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     try:
         fn = _IMPLS[name]
     except KeyError:
+        if getattr(ctx, "offered", None) is not None:
+            return (f"error: {name} is not a tool a worker can use: nothing "
+                    "ran. Do this piece with the tools you have and report "
+                    "it.")
         return f"error: unknown tool {name}"
     if not tool_allowed(name, ctx):
         group = _toolset_of(name)
