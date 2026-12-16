@@ -165,3 +165,20 @@ def test_the_row_assertion_reds_when_the_row_is_missing(tmp_path):
         "SELECT text, every_seconds, cron FROM schedules").fetchall()
     assert rows, "a daily reminder wrote no schedule row"
     assert any(r["cron"] == "0 8 * * *" for r in rows), [dict(r) for r in rows]
+
+
+def test_the_reader_supplies_the_cadence_when_the_model_passes_no_when(tmp_path):
+    """THE SHAPE THE BOX ACTUALLY HIT (gate 12-17): the model calls
+    set_reminder with only the text, and the cadence comes from his own words
+    through _recurrence_from_turn. Every scripted call above passes when=
+    itself, so the row came from _parse_when(when) and the reader was never
+    consulted on the tool path - mutating it to None left the file green."""
+    app, srv, events = _drive(
+        tmp_path, "remind me every day at 8 to check the box",
+        [{"tool_calls": [("set_reminder", {"text": "check the box"})]},
+         {"content": "Set for 8 every morning."}])
+    rows = app.store.db.execute(
+        "SELECT text, every_seconds, cron FROM schedules").fetchall()
+    assert rows, ("a daily reminder with no 'when' from the model wrote no "
+                  "schedule row: " + str([e for e, _f in events][-10:]))
+    assert any(r["cron"] == "0 8 * * *" for r in rows), [dict(r) for r in rows]
