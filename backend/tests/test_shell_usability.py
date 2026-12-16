@@ -57,6 +57,21 @@ def test_ordinary_shell_is_not_refused(tmp_path, command, want):
     assert want in out
 
 
+def test_pwd_expands_to_the_runs_directory_not_the_processes():
+    """The line that was red on main: $PWD means the directory the command
+    RUNS in, which is the scratch the run was handed - not the directory the
+    agent process happens to sit in. Expanding it from the process made an
+    ordinary write inside the scratch read as "outside my own space"."""
+    assert shellrun._expand_run_vars("$PWD/v.txt", "/x/y") == "/x/y/v.txt"
+    assert shellrun._expand_run_vars("${PWD}/v.txt", "/x/y") == "/x/y/v.txt"
+    # a name that merely begins with PWD is a different variable
+    assert "$PWDX" in shellrun._expand_run_vars("$PWDX/v.txt", "/x/y")
+    # the one the guard cannot know is left alone rather than guessed
+    assert "$OLDPWD" in shellrun._expand_run_vars("$OLDPWD/v.txt", "/x/y")
+    real, why = shellrun.confine("$OLDPWD/v.txt", "/x/y", write=True)
+    assert why == "variable", (real, why)
+
+
 def test_a_loop_counter_is_not_a_path_token():
     assert shellrun.confine_cmd("for i in 1 2; do echo $i; done", "/tmp",
                                 confined=True) == []
