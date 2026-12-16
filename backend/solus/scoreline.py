@@ -1,0 +1,263 @@
+"""The project's score, as a run of the audit produced it.
+
+He asks how the project scores. A stored figure is a claim about a tree, and
+the tree moves: a branch merges, a file is renamed, a test stops passing. So
+the answer path runs `backend/scripts/score_audit.py` and reports what it
+printed, with the two facts that make the number mean anything - how many rows
+were scored out of how many the matrix carries, and how many of those name
+nothing checkable.
+
+Three states, and only three:
+
+  fresh     a run happened, and the number, the rows and the unverifiable
+            count are that run's output.
+  stale     the run could not happen: the figure is the stored one, said with
+            the date it was produced and said not to be fresh.
+  mismatch  a run happened and the stored document disagrees with it. The
+            disagreement is what gets reported, and the document is left
+            alone, so the next reader sees the same mismatch instead of a
+            number that quietly changed.
+
+`guard` is the part that does not depend on the model cooperating. A reply
+that states a score has to state one a run produced - in this turn, or in the
+dated audit the document records. A figure that no run produced is replaced by
+one that did, or refused, because a score is the kind of number that gets
+quoted back at him a week later.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BACKEND = os.path.dirname(HERE)
+REPO = os.path.dirname(BACKEND)
+
+AUDIT_REL = os.path.join("backend", "scripts", "score_audit.py")
+MATRIX_REL = os.path.join("docs", "COMPARISON.md")
+TIMEOUT = 120
+
+
+def _repo(repo=None) -> str:
+    return os.path.abspath(repo or REPO)
+
+
+def _num(x) -> str:
+    """One decimal, the way the audit prints it: 43.0, 52.9."""
+    try:
+        return f"{float(x):.1f}"
+    except (TypeError, ValueError):
+        return str(x)
+
+
+# ---------- the run ----------
+
+def run(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
+    """One run of the audit script, and what it printed.
+
+    `tests` decides whether each row's own test is run. It is off by default
+    because a chat answer cannot wait for a 40-second pass, and the answer
+    says so rather than implying a check that did not happen.
+    """
+    root = _repo(repo)
+    script = os.path.join(root, AUDIT_REL)
+    if not os.path.exists(script):
+        return {"ok": False, "error": "the audit script is not in this tree"}
+    cmd = [sys.executable, script, "--json"]
+    if not tests:
+        cmd.append("--no-tests")
+    try:
+        p = subprocess.run(cmd, cwd=os.path.join(root, "backend"),
+                           capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": False,
+                "error": f"the audit ran past {timeout:g} seconds"}
+    except OSError as exc:
+        return {"ok": False, "error": f"the audit could not start ({exc})"}
+    if p.returncode != 0:
+        lines = (p.stderr or p.stdout or "").strip().splitlines()
+        return {"ok": False, "error": (lines[-1][:200] if lines else
+                                       f"the audit exited {p.returncode}")}
+    try:
+        out = json.loads(p.stdout)
+        a = out["audited"]
+        scored = int(a["scored"])
+        fresh = {"ok": True, "score": float(a["score"]), "scored": scored,
+                 "rows": scored + len(a.get("skipped") or []),
+                 "unverified": len(out.get("unverified") or []),
+                 "weight": int(a["weight"]), "tests": bool(tests),
+                 "at": time.strftime("%Y-%m-%d %H:%M")}
+    except (ValueError, KeyError, TypeError):
+        return {"ok": False, "error": "the audit printed no score"}
+    return fresh
+
+
+# ---------- the stored figure ----------
+
+_SCORE_OUT = re.compile(r"(?i)\bscore:?\s*(\d{1,3}(?:\.\d)?)\s*out of 100")
+_SCORED = re.compile(r"(\d{1,3}(?:\.\d)?)\s+over\s+(\d+)\s+scored rows", re.I)
+_WEIGHT = re.compile(r"weight\s+(\d+)", re.I)
+_DATE = re.compile(r"audited\s+(\d{4}-\d{2}-\d{2})", re.I)
+
+_STORED_CACHE: dict = {}
+
+
+def stored(repo=None) -> dict | None:
+    """The figure the matrix itself carries, with the date it was produced.
+
+    Read from the matrix rather than from a number typed into code: the
+    document is what he reads, so it is what a mismatch has to be measured
+    against.
+    """
+    path = os.path.join(_repo(repo), MATRIX_REL)
+    try:
+        mtime = os.path.getmtime(path)
+    except OSError:
+        return None
+    hit = _STORED_CACHE.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return None
+    out = None
+    for line in text.splitlines():
+        m = _SCORE_OUT.search(line)
+        if not m:
+            continue
+        dec = _SCORED.search(line)
+        date = _DATE.search(line)
+        weight = _WEIGHT.search(line)
+        out = {"score": float(dec.group(1) if dec else m.group(1)),
+               "date": date.group(1) if date else "",
+               "scored": int(dec.group(2)) if dec else None,
+               "weight": int(weight.group(1)) if weight else None,
+               "where": MATRIX_REL}
+        break
+    _STORED_CACHE[path] = (mtime, out)
+    return out
+
+
+# ---------- the answer ----------
+
+def _fresh_text(fresh: dict) -> str:
+    unv = (f"{fresh['unverified']} of the {fresh['scored']} name nothing "
+           f"checkable, so they count and prove nothing")
+    how = ("each row's own test was run" if fresh["tests"] else
+           "the artefacts were resolved and the per-row tests were not re-run")
+    return (f"{_num(fresh['score'])} out of 100, from a run of the audit just "
+            f"now: {fresh['scored']} of the {fresh['rows']} rows in the matrix "
+            f"carry a weight, weight {fresh['weight']}, {unv}; {how}.")
+
+
+def answer(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
+    """The reply for "how does the project score", and what it rests on."""
+    fresh = run(repo, tests, timeout)
+    old = stored(repo)
+    if fresh["ok"] and old and abs(fresh["score"] - old["score"]) >= 0.05:
+        text = (f"The documents say {_num(old['score'])} out of 100"
+                + (f", audited {old['date']}" if old["date"] else "")
+                + f"; a run of the audit just now says "
+                f"{_num(fresh['score'])} over {fresh['scored']} of "
+                f"{fresh['rows']} rows, {fresh['unverified']} of them "
+                f"unverifiable. The stored figure is out of date and I have "
+                f"left it in place, so the difference stays visible instead "
+                f"of being quietly rewritten.")
+        return {"state": "mismatch", "text": text, "fresh": fresh,
+                "stored": old}
+    if fresh["ok"]:
+        return {"state": "fresh", "text": _fresh_text(fresh), "fresh": fresh,
+                "stored": old}
+    if old:
+        text = (f"The audit did not run ({fresh['error']}). The last figure "
+                f"is {_num(old['score'])} out of 100, from the audit dated "
+                f"{old['date'] or 'an unstated date'} in {old['where']}. That "
+                f"is not fresh: it describes the tree as it was on that date, "
+                f"not as it is now.")
+        return {"state": "stale", "text": text, "fresh": fresh, "stored": old}
+    return {"state": "unknown", "fresh": fresh, "stored": None,
+            "text": (f"There is no score to give: the audit did not run "
+                     f"({fresh['error']}), and no document in the tree states "
+                     f"a figure with a date.")}
+
+
+# ---------- the guard ----------
+#
+# A score is a number he will quote back a week later, so a reply does not get
+# to state one that no run produced. Shapes: "43 out of 100", "43.0/100".
+
+_FIGURE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)(\s*(?:/\s*100\b|out of 100\b))",
+                     re.I)
+_DATE_ANY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+
+_FRESH: dict = {}
+
+
+def _key(store) -> str | None:
+    if store is None:
+        return None
+    d = (getattr(store, "path", None) or getattr(store, "dir", None)
+         or getattr(store, "data_dir", None))
+    if not d:
+        d = getattr(getattr(store, "cfg", None), "data_dir", None)
+    return os.path.abspath(str(d)) if d else None
+
+
+def note(store, fresh) -> None:
+    """Record that a run happened, for the reply guard in the same run."""
+    k = _key(store)
+    if k and fresh:
+        _FRESH[k] = dict(fresh)
+
+
+def fresh_run(store):
+    k = _key(store)
+    return _FRESH.get(k) if k else None
+
+
+def guard(reply: str, fresh=None, old=None) -> str:
+    """Correct a reply that states a score no run produced."""
+    if not reply:
+        return reply
+    hits = list(_FIGURE.finditer(reply))
+    if not hits:
+        return reply
+    nums = [float(m.group(1)) for m in hits]
+    fresh_score = fresh.get("score") if fresh and fresh.get("ok") else None
+    old_score = old.get("score") if old and old.get("date") else None
+
+    if fresh_score is not None and all(abs(n - fresh_score) < 0.05
+                                       for n in nums):
+        return reply                    # this turn's run produced it
+    if old_score is not None and all(abs(n - old_score) < 0.05 for n in nums):
+        if old["date"] in reply:
+            return reply                # it already says which audit
+        return (reply.rstrip() + f" That is the figure from the audit dated "
+                f"{old['date']}; it has not been re-run since, so it is not "
+                f"fresh.")
+
+    # a figure no run produced: swap in the one a run did, or refuse it
+    if fresh_score is not None:
+        good, when, kind = fresh_score, "a run just now", "just now"
+    elif old_score is not None:
+        good, when, kind = old_score, f"the audit dated {old['date']}", "dated"
+    else:
+        return (_FIGURE.sub("no figure I can stand behind", reply).rstrip()
+                + " The audit has not run and no dated figure exists to "
+                  "quote, so there is no score to give.")
+    fixed = _FIGURE.sub(lambda m: f"{_num(good)}{m.group(2)}", reply)
+    return (fixed.rstrip() + f" The number I gave first was not from a run; "
+            f"{_num(good)} out of 100 is from {when}.")
+
+
+def guard_reply(reply: str, store=None, repo=None) -> str:
+    """`guard`, with the run and the document found for itself."""
+    if not reply or not _FIGURE.search(reply):
+        return reply
+    return guard(reply, fresh_run(store), stored(repo))

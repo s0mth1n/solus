@@ -15,6 +15,14 @@ That run resolves every row's claim against the tree, checks every "this is
 missing" claim for the absence it asserts, and runs the test a row names, one
 file at a time.
 
+He is never told a stored figure. `backend/solus/scoreline.py` runs this
+script for the answer and states the number with the rows scored and the
+unverifiable count; when the run cannot happen it gives the figure with the
+date it was produced and says it is not fresh, and when a fresh run disagrees
+with this document the disagreement is what gets reported and the document is
+left alone. A reply that states a score no run produced is corrected in
+`backend/solus/agent.py` before it is sent.
+
 ## Checkable against before
 
 | | At the start of the audit | Now |

@@ -13306,6 +13306,16 @@ class Solus:
                 if styled != reply:
                     self.trace("style_cleaned", before=len(reply))
                     reply = styled
+            if reply and not delegated:
+                # a score is quoted back at him a week later, so a reply may
+                # only state one a run produced: this turn's, or the dated
+                # audit the matrix records. Anything else is corrected here,
+                # not trusted to the model
+                from . import scoreline as _scoreline
+                scored = _scoreline.guard_reply(reply, self.store)
+                if scored != reply:
+                    self.trace("score_guard", before=reply[:60])
+                    reply = scored
             if reply and not delegated and _THIRD_PERSON.search(reply):
                 fixed = await self._second_person(reply)
                 if fixed != reply:

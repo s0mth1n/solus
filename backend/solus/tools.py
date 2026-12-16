@@ -237,6 +237,13 @@ FRONT_TOOLS = [
         "phone apply after the next restart.",
         {"service": {"type": "string", "enum": ["shell", "browser", "phone"]},
          "enabled": {"type": "boolean"}}, ["service", "enabled"]),
+    _fn("project_score",
+        "How the project scores right now. Runs the score audit over the "
+        "comparison matrix and returns the number with the rows it scored "
+        "and how many of them name nothing checkable. Call this whenever he "
+        "asks how the project scores, how the comparison stands or what the "
+        "score is; never answer from a document or from memory, because a "
+        "stored figure describes the tree on the day it was written.", {}, []),
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
         "time is it' or 'battery', never phone_* screen tools. Pass zone "
@@ -696,7 +703,7 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
-                "request_secret"}
+                "request_secret", "project_score"}
 
 _GROUPED: set | None = None
 
@@ -6696,6 +6703,16 @@ def _zone_time(zone: str, now=None) -> tuple:
             f"in {zone} (UTC{diff.total_seconds() / 3600:+g})"), ""
 
 
+def _project_score(args, ctx, app):
+    """The score, from a run of the audit - never from a stored figure."""
+    from . import scoreline
+    out = scoreline.answer()
+    # the reply guard reads this: a figure a run produced in this turn is the
+    # one the answer is allowed to state
+    scoreline.note(getattr(ctx, "store", None), out.get("fresh"))
+    return out["text"]
+
+
 def _device_status(args, ctx, app):
     now = app._local_now()
     out = [now.strftime("%A %d %B %Y, %H:%M"), f"timezone {app.cfg.timezone}"]
@@ -7223,6 +7240,7 @@ _IMPLS = {
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
     "device_status": _device_status,
+    "project_score": _project_score,
     "skills_admin": _skills_admin,
     "agent_settings": _agent_settings,
     "service_set": _service_set,
