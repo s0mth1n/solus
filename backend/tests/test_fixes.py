@@ -21467,9 +21467,18 @@ def test_a_milestone_line_shows_his_words_not_a_clipped_fragment(tmp_path):
     "providers"."""
     app, srv, texts, edits = _dogfood_weak_run(tmp_path)
     try:
-        line = [t for t in texts if t.endswith(", researching")][0]
-        assert "providers" in line, line
-        assert "three LLM provider," not in line, line
+        # REG-700's rule still holds: a synthesized title is never shown in
+        # pieces, so the singularised "three LLM provider," must not reach him
+        joined = " ".join(texts + edits)
+        assert "three LLM provider," not in joined, joined
+        # but the milestone line is no longer a title at all (solus/
+        # never-silent, 12-16): the ack is the app's own words, and the
+        # progress line is an EDIT of that same message rather than a second
+        # message carrying a fragment of our title
+        assert any(t.startswith("Checking that now.") for t in texts), texts
+        assert not any(t.endswith(", researching") for t in texts + edits), texts
+        assert edits and all("Checking" in e for e in edits), edits
+        assert not any("no answer" in t for t in texts), texts
     finally:
         srv.stop()
 
