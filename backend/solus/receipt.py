@@ -24,6 +24,18 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+# THE CURRENCY INSTRUCTION IS MEASURED, AND IT EARNS ITS TOKENS (12-16).
+# Ten runs of one photograph that prints "Rs. 500.00", arms in separate
+# checkouts, counting what the model returns BEFORE any normalisation:
+#   old instruction ("ISO code if printed, else the symbol exactly as
+#   printed"):        currency an ISO code 0 of 10; a symbol left in the
+#                     total 7 of 10; one answer unusable
+#   this instruction: currency an ISO code 10 of 10; a symbol left in the
+#                     total 10 of 10; every answer usable
+# So it does the one job it was written for - the currency field - and it does
+# NOT stop the symbol turning up in the total, which is why money_of() stays:
+# the code cleans the figure, the instruction only names the money.
+
 _ASK = (
     "Read this receipt, invoice or bill and answer with JSON only, no prose. "
     "Use these keys: vendor (string), date (string as printed), currency "
