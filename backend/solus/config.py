@@ -502,13 +502,27 @@ def load(path: str) -> Config:
     # JSON config may carry secrets as an "env" map (the app stores them);
     # they go to the process environment, never into logs
     for k, v in (raw.get("env") or {}).items():
-        if isinstance(v, str) and v and not os.environ.get(k):
-            os.environ[k] = v
+        if isinstance(v, str) and v:
+            # A SECRET THE APP CARRIES IS STILL A SECRET (main 12-16): these
+            # went into the environment unregistered, so anything that echoed
+            # one printed it in the clear
+            try:
+                from . import redact
+                redact.register_secret(v)
+            except Exception:
+                pass
+            if not os.environ.get(k):
+                os.environ[k] = v
 
     try:                               # keys the app saved on its API keys screen
         from . import providerenv
+        # the config's own providers name their key env vars, and those names
+        # are not in the catalog, so they are passed in rather than guessed
+        _envs = [p.get("api_key_env") for p in (raw.get("providers") or [])
+                 if isinstance(p, dict) and p.get("api_key_env")]
         providerenv.ProviderEnv(
-            (raw.get("paths") or {}).get("data", "./data")).load_into_env()
+            (raw.get("paths") or {}).get("data", "./data"),
+            extra_names=_envs).load_into_env()
     except Exception:
         pass
     tg = dict(raw.get("telegram") or {})   # optional: app-only mode has none

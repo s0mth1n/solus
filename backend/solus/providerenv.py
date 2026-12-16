@@ -151,7 +151,15 @@ class ProviderEnv:
             redact.register_secret(v)
             if k in rotated or not os.environ.get(k):
                 os.environ[k] = v
-        for k in list(rotated) + list(_NAMES):
+        # EVERY NAME WE CAN SEE, not only the catalog (main 12-16). A config
+        # can declare its own provider with its own env name, and those names
+        # arrive in self.extra; walking the catalog alone left that key
+        # unregistered, which is the same defect one door further along.
+        # A name nothing tells us about is not registered: the environment is
+        # not enumerated looking for key-shaped values, because a guess that is
+        # wrong either scrubs ordinary text or misses a secret while looking
+        # thorough.
+        for k in set(rotated) | _NAMES | self.extra:
             v = os.environ.get(k)
             if v:
                 redact.register_secret(v)
