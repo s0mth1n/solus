@@ -9914,11 +9914,18 @@ class Solus:
         _plural = _head.endswith("s") and not _head.endswith("ss")
         # a possessive subject already carries its determiner: "my sister's
         # flight", never "the sister's flight"
-        # keep his own possessive: "my sister's flight" is his sister, and
-        # "the sister's flight" is not the same sentence
-        if re.match(r"(?i)^my\s+", q) and not re.match(
-                r"(?i)^(?:my|his|her|their|our|your|the|a|an)\b", subject):
-            subject = "my " + subject
+        # keep the determiner he used: "the landlord's email" is not
+        # "landlord's email", and "his sister's flight" is not "the
+        # sister's flight" (main 12-16)
+        _qdet = re.sub(
+            r"(?i)^(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|but|"
+            r"also|then|now|just)[\s,]+)+", "", q).strip()
+        _dm = re.match(r"(?i)^(the|this|that|my|his|her|their|our|your)\s+",
+                       _qdet)
+        if _dm and not re.match(
+                r"(?i)^(?:my|his|her|their|our|your|the|this|that|a|an)\b",
+                subject):
+            subject = _dm.group(1).lower() + " " + subject
         _first = (subject.split() or [""])[0].lower()
         _has_det = bool(re.match(
             r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \

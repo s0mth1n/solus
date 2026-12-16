@@ -70,3 +70,18 @@ def test_a_prepositional_phrase_keeps_the_article_it_had(tmp_path,
     line = [f for f in facts if "meeting" in f][0]
     assert re.match(r"^the meeting about the lease is on \w+day ", line), line
     srv.stop()
+
+
+def test_the_determiner_he_used_is_kept(tmp_path, monkeypatch):
+    app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
+    cases = [("the landlord's email is on friday", "the landlord's email is on"),
+             ("his sister's flight is on friday", "his sister's flight is on"),
+             ("her dentist appointment is on monday",
+              "her dentist appointment is on"),
+             ("no, his flight is to Delhi on friday",
+              "his flight to Delhi is on")]
+    for i, (text, want) in enumerate(cases, 1):
+        _send(app, text, i)
+        facts = _facts(app)
+        assert any(f.startswith(want) for f in facts), (text, want, facts)
+    srv.stop()
