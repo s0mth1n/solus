@@ -19452,6 +19452,22 @@ class Solus:
             self.trace("check_back_scheduled",
                        when=_tz_dt(due, self.cfg.timezone).strftime(
                            "%a %H:%M"))
+            # The roll is right and the sentence was what lied: a promise
+            # made with "today" or "this morning" that has already passed
+            # lands tomorrow, while the reply he keeps still says today
+            # (12-16). Name the day the reminder actually landed on.
+            try:
+                _due_day = _tz_dt(due, self.cfg.timezone).date()
+                _now_day = _tz_dt(_now_ts, self.cfg.timezone).date()
+            except Exception:
+                return reply
+            if _due_day != _now_day:
+                fixed = re.sub(r"\btoday\b", "tomorrow", promise)
+                fixed = re.sub(r"\btonight\b", "tomorrow night", fixed)
+                fixed = re.sub(r"\bthis (morning|afternoon|evening)\b",
+                               r"tomorrow \1", fixed)
+                if fixed != promise:
+                    return reply.replace(promise, fixed, 1)
             return reply
         kept = [s for s in sents if not _CHECK_BACK.search(s)]
         out = " ".join(kept).strip()
