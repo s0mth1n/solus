@@ -25,6 +25,8 @@ it came from, and see for itself which URLs the run actually opened.
 """
 from __future__ import annotations
 
+from .words import words
+
 import asyncio
 import re
 from dataclasses import dataclass, field
@@ -169,7 +171,7 @@ async def research(question: str, cfg, *, queries=None, max_pages: int = None,
             lines, who = await search_fn(q, cfg)
         except Exception as e:                              # noqa: BLE001
             brief.notes.append(
-                f"the search for \"{q}\" failed ({type(e).__name__}), so no "
+                f"the search for \"{q}\" failed (" + words(e) + "), so no "
                 "result came from it")
             continue
         brief.provider = brief.provider or who

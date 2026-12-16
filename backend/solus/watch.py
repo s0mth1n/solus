@@ -23,6 +23,8 @@ State lives in kv, so a restart does not re-say what it already said.
 """
 from __future__ import annotations
 
+from .words import words
+
 import json
 import os
 import shutil
@@ -93,7 +95,7 @@ def chain_state(db_path: str) -> tuple[str, str]:
         finally:
             con.close()
     except sqlite3.Error as e:
-        return "unknown", f"{type(e).__name__}: {e}"
+        return "unknown", words(e)
     prev, broken = "", []
     for rid, h, ph in rows:
         if (ph or "") != prev:
@@ -144,7 +146,7 @@ class Watcher:
         except Exception as e:      # noqa: BLE001
             out[name] = {"ok": False, "level": level,
                          "detail": f"the {name} check could not run "
-                                   f"({type(e).__name__})"}
+                                   "(" + words(e) + ")"}
             return
         sig.setdefault("level", level)
         out[name] = sig
@@ -260,8 +262,8 @@ class Watcher:
             states = self._states()
         except Exception as e:      # noqa: BLE001
             return {"ok": False, "level": "degraded",
-                    "detail": f"provider state will not read "
-                              f"({type(e).__name__})"}
+                    "detail": "provider state will not read "
+                              "(" + words(e) + ")"}
         if states is None:
             return {"ok": True, "level": "degraded",
                     "detail": "no provider states to read"}

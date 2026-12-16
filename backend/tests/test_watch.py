@@ -226,7 +226,11 @@ def test_a_check_that_cannot_run_is_not_healthy(tmp_path):
         rig.w._probe_app = boom
         rig.ticks(2)
         assert len(rig.sent) == 1
-        assert "the channel check could not run (RuntimeError)" in rig.sent[0]
+        # THE LINE NAMES THE CAUSE, NOT THE CLASS (main 12-16): this pinned
+        # "(RuntimeError)", which is the class name the fix removes from every
+        # sentence a person reads. The exception's own words are the fact the
+        # line has to carry, so the pin is on those.
+        assert "the channel check could not run (probe died)" in rig.sent[0]
     finally:
         rig.close()
 
