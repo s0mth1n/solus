@@ -132,8 +132,11 @@ def collect(cfg_path: str) -> dict:
 
 
 def render(r: dict) -> str:
+    # "ALL FINE" CLAIMED THE WHOLE BOX FROM A LIST OF CHECKS (main 12-16).
+    # The header now names its scope: these checks are ok, not the box is.
     lines = [f"solus {r['version']}: "
-             + ("all fine" if r["ok"] else "something is wrong")]
+             + ("every check below is ok" if r["ok"]
+                else "something is wrong")]
     for s in r["sections"]:
         mark = "ok  " if s.get("ok", True) else "BAD "
         lines.append(f"  [{mark}] {s['line']}")

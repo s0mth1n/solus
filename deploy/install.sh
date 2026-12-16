@@ -892,7 +892,11 @@ PY
       "$USER_NAME" "$sandbox_why"
     printf '  It is required, so a shell command is refused with that reason\n'
     printf '  instead of running unconfined: the shell is unusable until this\n'
-    printf '  is fixed. Nothing else about this box is wrong.\n'
+    # NOT "nothing else about this box is wrong" (main 12-16): that claimed a
+    # verdict on the whole box from a check of one thing, and on his box it
+    # printed while the shell was working fine. Say what this install
+    # actually knows, which is the one thing it could not prove.
+    printf '  is fixed. This is the one thing the install could not prove.\n'
   fi
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in
