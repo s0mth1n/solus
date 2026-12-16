@@ -42,8 +42,8 @@ from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  VisionUnavailable, _ContextTooLong, is_void_text,
-                  vision_budget)
+                  VisionUnavailable, _ContextTooLong, finite_wait,
+                  is_void_text, vision_budget)
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
@@ -9276,7 +9276,8 @@ class Solus:
                     # beats losing the fact (chat is never blocked by this)
                     if attempt:
                         raise
-                    await asyncio.sleep(min(float(e.retry_after) + 1, 25))
+                    await asyncio.sleep(finite_wait(
+                        min(float(e.retry_after) + 1, 25)))
             body = (out.get("content") or "").strip()
             lines = body.splitlines()[:3]
             if not body or body.upper().startswith("NOTHING"):

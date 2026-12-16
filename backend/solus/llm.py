@@ -1083,7 +1083,7 @@ class LLM:
                     pass
             if _round == 0 and wait <= 25:
                 # the shortest cooldown is short: wait it out, not fail
-                await asyncio.sleep(wait)
+                await asyncio.sleep(finite_wait(wait))
                 continue
             soonest = min(
                 self.cfg.providers,
@@ -1104,7 +1104,7 @@ class LLM:
         free = [p for p in providers if _gap(p) <= 0]
         if not free:
             soonest = min(providers, key=_gap)
-            await asyncio.sleep(max(_gap(soonest), 0))
+            await asyncio.sleep(finite_wait(_gap(soonest)))
             free = [soonest]
         if len(free) > 1 and not background \
                 and self._same_slot_pair(free[0], free[1]):
@@ -1268,7 +1268,7 @@ class LLM:
                                         await _r
                                 except Exception:
                                     pass
-                        await asyncio.sleep(wait_s)
+                        await asyncio.sleep(finite_wait(wait_s))
                         continue
                     wait = self._fail(p, "429", server_wait=ra)
                     self._down_reason[p.name] = (
@@ -2661,6 +2661,34 @@ def _finite_secs(raw) -> float | None:
     if v != v or v in (float("inf"), float("-inf")):
         return None
     return v
+
+
+def finite_wait(wait) -> float:
+    """A delay that is safe to hand to asyncio, and why that is not automatic.
+
+    asyncio.sleep(nan) does not raise: it is call_later(nan), and a handle
+    whose when is NaN breaks the loop's heap, because a NaN compares false
+    against everything. heapq's ordering stops being an ordering, _scheduled[0]
+    stops being the earliest, _run_once computes max(0, nan - now) which is
+    nan, and select() parks with no deadline while call_soon callbacks keep
+    draining. The loop looks alive, every timer in the process stops, and a
+    profiler sees an idle epoll with no Python frame - which is exactly the
+    hang we chased for four deploys (main 12-16). An infinite delay is the
+    quieter twin: the task is parked for the life of the process.
+
+    Neither is ever a wait we meant, so a non-finite delay becomes 0.0, one
+    pass round the loop, rather than a timer that exists with a broken when.
+    The parsers refuse non-finite headers at the door; this is the second
+    gate, for the next cause of the same shape - a division, a subtraction of
+    two infinities, or a config field that reached arithmetic before it was
+    validated."""
+    try:
+        w = float(wait)
+    except (TypeError, ValueError):
+        return 0.0
+    if w != w or w in (float("inf"), float("-inf")):
+        return 0.0
+    return max(0.0, w)
 
 
 def _retry_after_secs(r) -> float:

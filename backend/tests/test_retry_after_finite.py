@@ -39,3 +39,34 @@ def test_a_real_retry_after_still_passes_through():
 def test_a_nan_quota_reset_header_is_skipped_not_returned():
     assert _retry_after_secs(
         _Resp(**{"x-ratelimit-reset": "nan"})) == 0.0
+
+
+# ---- the second gate: the sleep boundary itself ----
+
+def test_the_boundary_turns_a_broken_wait_into_no_wait():
+    from solus.llm import finite_wait
+    assert finite_wait(float("nan")) == 0.0
+    assert finite_wait(float("inf")) == 0.0
+    assert finite_wait(float("-inf")) == 0.0
+    assert finite_wait(-5) == 0.0
+    assert finite_wait(7) == 7.0
+    assert finite_wait("7") == 7.0
+
+
+def test_a_nan_wait_creates_no_timer_at_all():
+    """The bug is a timer that exists with a broken when, so the test asserts
+    the absence of the timer rather than the presence of a corrected number:
+    sleep(0) yields without scheduling anything, sleep(nan) leaves a NaN
+    handle in _scheduled that stops every other timer in the process."""
+    import asyncio
+    from solus.llm import finite_wait
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        assert not loop._scheduled
+        await asyncio.sleep(finite_wait(float("nan")))
+        assert not loop._scheduled, "a NaN wait left a timer behind"
+        await asyncio.sleep(finite_wait(float("inf")))
+        assert not loop._scheduled, "an infinite wait left a timer behind"
+
+    asyncio.run(go())
