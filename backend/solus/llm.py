@@ -1227,7 +1227,7 @@ class LLM:
                     return out
                 except _RateLimited as rl:
                     self._learn_429(p)
-                    self._count_429(p)
+                    self._count_429(p, getattr(rl, "retry_after", 0) or 0)
                     if background:
                         # a quiet job never cools a provider the front
                         # chat needs, but a dead entry is benched for
@@ -1722,20 +1722,60 @@ class LLM:
         worker auto-scale)."""
         return self._rate_of(p)
 
-    def _count_429(self, p: Provider) -> None:
-        """A key that is rate limited over and over is set aside for a stated
-        time. Retrying it every turn is how one exhausted key holds up the
-        whole chain."""
+    #: a per-minute limit is never sat out longer than this, however many
+    #: 429s arrive: half an hour of a working box for a limit that clears in
+    #: sixty seconds is the box blaming the provider for our own arithmetic
+    #: (main 12-16).
+    SETASIDE_CAP_S = 300.0
+
+    def _window_of(self, p: Provider, retry_after: float = 0.0):
+        """How long this entry's own limit runs, and what to call it.
+
+        The number comes from the provider: its Retry-After, or its daily cap
+        when that is what is spent. When nothing is known the answer is a
+        minute, because a short backoff that fails costs one more request
+        while a long one costs him a box that cannot answer."""
+        now = time.time()
+        try:
+            rpd = float(getattr(p, "rpd", 0) or 0)
+        except (TypeError, ValueError):
+            rpd = 0.0
+        if rpd and len(self._win_day.get(p.name, [])) >= rpd:
+            return max(60.0, 86400.0 - (now % 86400.0)), "daily"
+        if retry_after and retry_after > 0:
+            return (float(retry_after),
+                    "minute" if retry_after <= 120 else "window")
+        last = max(0.0, self._down_until.get(p.name, 0) - now)
+        if last:
+            return last, ("minute" if last <= 120 else "window")
+        return 60.0, "minute"
+
+    def _count_429(self, p: Provider, retry_after: float = 0.0) -> None:
+        """A key that is rate limited over and over is set aside for as long
+        as its own limit runs. Retrying it every turn is how one exhausted key
+        holds up the whole chain; sitting it out for half an hour is how a
+        working box went dead on a limit that resets every minute (main
+        12-16)."""
         n = self._key_429s.get(p.name, 0) + 1
         self._key_429s[p.name] = n
         after = int(getattr(self.cfg, "key_setaside_after", 3) or 3)
         if n < after:
             return
-        mins = int(getattr(self.cfg, "key_setaside_minutes", 30) or 30)
-        self._setaside[p.name] = time.time() + mins * 60
-        self._setaside_reason[p.name] = (f"rate limited {n} times in a row, "
-                                         f"set aside for {mins} minutes")
-        self._down_reason[p.name] = self._setaside_reason[p.name]
+        window, kind = self._window_of(p, retry_after)
+        secs = window * (2 ** max(0, n - after))
+        if kind != "daily":
+            secs = min(secs, max(window, self.SETASIDE_CAP_S))
+        until = time.time() + secs
+        self._setaside[p.name] = until
+        when = time.strftime("%H:%M", time.localtime(until))
+        if kind == "daily":
+            said = (f"rate limited {n} times in a row and its daily cap is "
+                    f"spent, so it is out until about {when}")
+        else:
+            said = (f"rate limited {n} times in a row, out until about "
+                    f"{when} (its own {kind} limit)")
+        self._setaside_reason[p.name] = said
+        self._down_reason[p.name] = said
 
     def key_report(self) -> str:
         """How many keys each provider pool has usable right now, and why
@@ -1745,11 +1785,12 @@ class LLM:
         now = time.time()
         # a timed set-aside is this branch's own state; folding it into the
         # parked map is what keeps the report from calling it usable
-        mins = int(getattr(self.cfg, "key_setaside_minutes", 30) or 30)
         parked = dict(self.__dict__.get("_parked") or {})
         for name, until in (self._setaside or {}).items():
             if until > now:
-                parked[name] = f"set aside {mins}m"
+                parked[name] = ("out until about "
+                                + time.strftime("%H:%M",
+                                                time.localtime(until)))
         rows = _keys.describe(self.cfg.providers, self._down_until, parked,
                               now, enabled=lambda p: p.enabled)
         return _keys.report_line(rows)
@@ -1783,10 +1824,10 @@ class LLM:
                 if mins else f"{int(max(wait, 1))} seconds")
         bits = []
         if keys:
-            setaside_mins = int(getattr(self.cfg, "key_setaside_minutes", 30)
-                                or 30)
-            bits.append(f"{len(keys)} key{'s' if len(keys) != 1 else ''} set "
-                        f"aside for {setaside_mins} minutes")
+            _until = min(self._setaside.get(p.name, 0) for p in keys)
+            bits.append(f"{len(keys)} key{'s' if len(keys) != 1 else ''} out "
+                        f"until about "
+                        + time.strftime("%H:%M", time.localtime(_until)))
         if cooling:
             bits.append(f"{len(cooling)} cooling off")
         return (f"every key is rate limited right now ({'; '.join(bits)}); "
