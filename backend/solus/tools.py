@@ -10200,6 +10200,36 @@ def _sched_resolve(store, query: str):
     return (top[0] if len(top) == 1 else None), top
 
 
+_DELTA = re.compile(
+    r"(?i)^\s*(?:(half\s+an?|an?|one|\d+)\s*"
+    r"(hour|hr|minute|min|day)s?\s*)?(later|earlier|sooner)\s*$")
+_WORDS = {"half an": 0.5, "a": 1, "an": 1, "one": 1}
+_UNIT = {"hour": 3600, "hr": 3600, "minute": 60, "min": 60, "day": 86400}
+
+
+def _relative_delta(when: str):
+    """Seconds to add to a job's own next fire, or None when the phrase is
+    not a relative move. Negative for "earlier"."""
+    m = _DELTA.match(str(when or "").strip().lower())
+    if not m:
+        return None
+    amount, unit, word = m.group(1), m.group(2), m.group(3)
+    if not amount:
+        amount, unit = "a", "hour"     # "later" alone is an hour
+    n = _WORDS.get(amount)
+    if n is None:
+        try:
+            n = float(amount)
+        except ValueError:
+            return None
+    secs = n * _UNIT[unit]
+    return -secs if word in ("earlier", "sooner") else secs
+
+
+def job_of(row) -> str:
+    return f'"{str(row["text"])[:80]}"'
+
+
 def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     """Move a job to a new time, with the SAME refusals a create gives.
 
@@ -10227,6 +10257,23 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
             now = app._local_now().timestamp()
     except Exception:       # noqa: BLE001 - a clock that cannot be read
         now = None          # is the wall clock, which is what we had
+    # A RELATIVE MOVE IS RELATIVE TO THE JOB (12-17): "an hour later",
+    # "30 minutes later", "half an hour earlier", "a day later". _parse_when
+    # reads "in 30 minutes" against now and does not read "later" at all, so
+    # the way a person says it was refused - and the one relative phrasing
+    # that worked moved the job to half an hour from now, a different fire
+    # from half an hour after its own.
+    from .agent import _owner_str
+    _delta = _relative_delta(when)
+    if _delta is not None:
+        target = float(row["next_due"]) + _delta
+        if target <= (now if now is not None else time.time()):
+            return (f"error: that would put {job_of(row)} in the past. "
+                    "Say a later time, or move it to a clock time.")
+        ctx.store.schedule_defer(row["id"], target)
+        after = ctx.store.schedule_get(row["id"])
+        clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
+        return f"moved {job_of(row)} to {clock}; that is its next fire."
     try:
         parsed = _parse_when(when, tz, now=now)
     except _WhenError as e:
@@ -10235,7 +10282,6 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
         return ("error: could not read the time. Use 'in 30 minutes', "
                 "'tomorrow 8am', 'friday 8am', 'daily 08:00' or a cron "
                 "expression.")
-    from .agent import _owner_str
     job = f'"{str(row["text"])[:80]}"'
     every, due, cron = parsed
     if every or cron:
