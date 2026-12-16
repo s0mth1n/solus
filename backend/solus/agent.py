@@ -13657,6 +13657,21 @@ class Solus:
         self.store.kv_set("waiting_ask", json.dumps(
             {"kind": kind, "n": n, "cards": cards, "ts": time.time()}))
 
+    def _stored_ask(self) -> dict:
+        """The last numbered question, however old."""
+        try:
+            a = json.loads(self.store.kv_get("waiting_ask", "null"))
+        except (TypeError, ValueError):
+            return {}
+        return a if isinstance(a, dict) else {}
+
+    def _anything_waiting(self) -> bool:
+        for p in self.pending_approvals.values():
+            if not p.get("answered") and not p.get("granted") \
+                    and not self._approval_expired(p):
+                return True
+        return self._pending_offer() in ("rerun", "fresh", "text")
+
     def _live_ask(self) -> dict:
         try:
             a = json.loads(self.store.kv_get("waiting_ask", "null"))
@@ -13726,6 +13741,22 @@ class Solus:
         never a guess."""
         ask = self._live_ask()
         if not ask:
+            # THE QUESTION WENT STALE (12-16): ten minutes is how long the
+            # numbering means anything. A pick that arrives after that is
+            # answered - the question is put again if the things it named are
+            # still waiting, and said to be stale if they are not. Silence
+            # here let "1" reach the model as if he had said nothing.
+            stale = self._stored_ask()
+            if stale and _pick_index(text):
+                if self._anything_waiting():
+                    await self._ask_again(stale, item.get("message_id"))
+                else:
+                    await self._say(
+                        "That question is stale - what it was about is not "
+                        "waiting any more. Nothing was done.",
+                        reply_to=item.get("message_id"))
+                self.store.kv_set("waiting_ask", "null")
+                return True
             return None
         mid = item.get("message_id")
         word = " ".join((text or "").strip().strip(".!").lower().split())
@@ -13820,6 +13851,18 @@ class Solus:
                 if not p.get("answered") and not p.get("granted")
                 and not self._approval_expired(p)]
         if not live:
+            # AN EXPIRED CARD IS NOT NOTHING (12-16): a yes that arrives after
+            # the card timed out used to fall through to the model, which
+            # answered as if he had said nothing in particular. It says the
+            # card expired and that nothing ran, so he knows to ask again.
+            if any(not p.get("answered") and not p.get("granted")
+                   and self._approval_expired(p)
+                   for p in self.pending_approvals.values()):
+                self.store.kv_set("waiting_ask", "null")
+                await self._say("That approval expired, so nothing was run. "
+                                "Ask me again and I'll put a fresh card up.",
+                                reply_to=mid)
+                return True
             # WITH NO CARD OPEN THE WORDS ARE NOT AN ANSWER TO ONE. Main
             # already answers a bare yes with "yes to what?", reacts to a
             # bare ok, and sends "do it" to the model as the instruction it
@@ -15141,9 +15184,18 @@ class Solus:
                 self.store.kv_set("fresh_offer", "null")
                 self.store.kv_set("text_offer", "null")
                 redone = []
+                already = []
                 for tid in offer:
                     t = self.store.task_get(tid)
                     if t is not None:
+                        if str(t["status"]) in ("done", "completed"):
+                            # A JOB THAT ALREADY FINISHED IS NOT RUN AGAIN
+                            # (12-16): the offer was made when it was cut off,
+                            # and by the time he says yes it may have been
+                            # finished another way. Running it twice is the
+                            # one outcome he cannot undo.
+                            already.append(str(t["title"])[:50])
+                            continue
                         keys = t.keys()
                         await self.delegate(
                             t["title"], t["brief"] or "",
@@ -15152,6 +15204,19 @@ class Solus:
                                     and t["origin_msg"]
                                     else self._current_msg_id))
                         redone.append(t["title"][:50])
+                if already and not redone:
+                    # it is done, so there is nothing to rerun and the offer
+                    # is spent. Asking again for the work is an ordinary
+                    # request, not a second yes.
+                    await self._say(
+                        "That one already finished - \"" + already[0]
+                        + "\". Nothing was run. Ask me for it again if you "
+                        "want it built from scratch.", reply_to=self._current_msg_id)
+                    self._dup_silence = True
+                    self._delegated_this_turn = True
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.trace("rerun_already_done", n=len(already))
+                    return
                 if redone:
                     self._delegated_this_turn = True
                     self.trace("rerun_confirmed", count=len(redone))
