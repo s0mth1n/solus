@@ -31,6 +31,8 @@ import urllib.parse
 import httpx
 
 from . import netpolicy, secrets
+from .redact import redact as _redact_text
+from .redact import register_secret as _register_secret
 from .browser_ops import FormOps
 from .browser_ax import AxError, AxPage, AxTimeout
 
@@ -1260,6 +1262,20 @@ class Fail(str):
 STEP_TIMEOUT = 90.0   # one tool call: a page that cannot finish in this is wedged
 
 
+def _remember_typed(value) -> None:
+    """Register a value the browser typed into a page with the shared
+    redactor, so no later result can hand it back. A page that echoes what it
+    was given (a confirmation line, a summary of the address just entered)
+    turns the next read into a channel from the page to the model and from
+    there into the transcript. The redactor's own floor keeps a short value out
+    of the literal filter, where masking it would mangle every result that
+    happens to contain those letters."""
+    try:
+        _register_secret(str(value or ""))
+    except Exception:      # a redactor problem must never break the page step
+        pass
+
+
 async def run(name: str, args: dict, b: Browser, out_dir: str = ".",
               deadline: float = STEP_TIMEOUT) -> str:
     """Execute one browser tool under a deadline. Never raises; errors come
@@ -1267,8 +1283,13 @@ async def run(name: str, args: dict, b: Browser, out_dir: str = ".",
     browser is reset, so the next call never queues behind a CDP call that
     never returned."""
     try:
-        return await asyncio.wait_for(
+        out = await asyncio.wait_for(
             _run_inner(name, dict(args or {}), b, out_dir), deadline)
+        # the boundary for this family: a value typed into the page never
+        # leaves here, whichever tool reads the page that now holds it
+        if isinstance(out, str):
+            return type(out)(_redact_text(out))
+        return out
     except asyncio.TimeoutError:
         reset = getattr(b, "reset", None)
         if reset is not None:
@@ -1364,6 +1385,7 @@ async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
                                     (await ax._info()).get("url", ""))
         except secrets.SecretError as e:
             return Fail(f"error: {e}")
+        _remember_typed(value)
         line = await ax.type(node, value, False)
         return _wrap(line + "\n\n" + await _page(b))
     return None
@@ -1433,6 +1455,8 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
                 _url = (await b.info()).get("url", "")
                 for f in clean:
                     f["value"] = secrets.resolve(f["value"], _url)
+                    if isinstance(f["value"], str) and f["value"]:
+                        _remember_typed(f["value"])
             except secrets.SecretError as e:
                 return Fail(f"error: {e}")
             res = await b.fill(clean, bool(args.get("submit")))
