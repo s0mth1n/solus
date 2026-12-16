@@ -21549,6 +21549,20 @@ class Solus:
         out = " ".join(kept).strip()
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
+        # AN EVENT HE NAMED IS STILL A QUESTION TO ASK (12-17): when the
+        # turn anchors the time to something ("before my flight"), the
+        # honest answer is the question for its clock, not a line about a
+        # change that never happened. Nothing is claimed and nothing is
+        # invented.
+        try:
+            _anchor = _EVENT_ANCHOR.search(_TURN_TEXT.get() or "")
+        except Exception:          # noqa: BLE001
+            _anchor = None
+        if _anchor:
+            _rel = _anchor.group(1).lower()
+            _thing = _anchor.group(2).lower()
+            line = (_anchor_ask(_rel, _thing)
+                    + f" Tell me and I'll set the reminder {_rel} it.")
         self.trace("reminder_claim_unbacked", claim=claim[:60])
         return (out + " " + line).strip() if out else line
 
@@ -27960,7 +27974,11 @@ _REMINDER_CLAIM = re.compile(
     r"\breminders?\b[^.!?]{0,80}?\b(?:moved|rescheduled|shifted|"
     r"cancell?ed|deleted|removed|set|created|scheduled)\b"
     r"|\b(?:i'?ve|i have|i just|i)\s+(?:just\s+)?(?:moved|rescheduled|"
-    r"shifted|cancell?ed|deleted|removed|set)\b[^.!?]{0,80}?\breminders?\b",
+    r"shifted|cancell?ed|deleted|removed|set)\b[^.!?]{0,80}?\breminders?\b"
+    # THE VERB, NOT THE NOUN (12-17): "I'll remind you before your flight"
+    # is how a model says it set one, and the guard only knew the noun, so
+    # the promise went out with no reminder, no schedule and no question.
+    r"|\bi(?:'ll| will)\s+(?:just\s+)?remind\s+you\b",
     re.I)
 # The same claim in the words a schedule is talked about in. Measured on
 # the tree before this existed: 11 of 14 shapes walked past the guard,
