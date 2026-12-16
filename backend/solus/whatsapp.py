@@ -412,10 +412,11 @@ class WhatsApp:
                                or "").strip()
             return item
         if kind in ("image", "sticker"):
+            from . import vision
             media = msg.get(kind) or {}
             item["photo_file_id"] = "wa:" + str(media.get("id") or "")
             item["text"] = str(media.get("caption") or "").strip() or (
-                "What is in this photo?" if kind == "image"
+                vision.BARE_PHOTO_ASK if kind == "image"
                 else "What is in this sticker?")
             return item
         if kind in ("voice", "audio"):
