@@ -22717,18 +22717,35 @@ class Solus:
             if _mcp:
                 base_front_tools = list(base_front_tools) + _mcp
                 self.trace("mcp_turn_in_front", tools=len(_mcp))
-        from .tools import _reminder_asked as _asked_reminder
-        if isinstance(user_content, str) and _asked_reminder(user_content):
-            # A REMINDER IS A ROW, NOT A TASK (12-17). When the model
-            # delegated his reminder ask, the worker could not write it -
-            # set_reminder is not a worker tool - and the refusal is what he
-            # heard back, as "that reminder change did not go through", with
-            # nothing in the schedules table. Delegation is taken off this
-            # turn and set_reminder stays on it, so the ask lands where it
-            # can be honoured.
+        # A TURN THAT CARRIES FRONT-ONLY TOOLS CANNOT DELEGATE (12-17).
+        #
+        # The harm: a worker is never offered set_reminder, schedule_task,
+        # manage_schedule, list_schedules or the phone, google and mcp
+        # tools, so a turn that delegates an ask only one of them can serve
+        # ends with the worker's "not a tool a worker can use: nothing ran"
+        # and the model's own claim on top of it. He asked for a reminder
+        # and heard "that reminder change did not go through"; he asked for
+        # a recurring job and heard "Scheduled. (Part of this unfinished.)".
+        #
+        # The rule is structural rather than a list of phrasings: whatever
+        # put a front-only tool on this turn's list - the page, phone,
+        # google or mcp selection, or the schedule tools the ask names -
+        # also takes delegation off it. A phrasing nobody thought of cannot
+        # defeat it, because the rule does not depend on the phrasing.
+        _base_names = {t["function"]["name"] for t in tools.FRONT_TOOLS}
+        _now_names = {t["function"]["name"] for t in base_front_tools}
+        # "not a worker tool" is the test, not "in FRONT_TOOLS": the phone,
+        # google and mcp tools are added to a turn and live in neither list
+        _added_only = {n for n in (_now_names - _base_names)
+                       if n not in tools.WORKER_NAMES}
+        _sched_turn = (isinstance(user_content, str)
+                       and bool(_SCHED_CUE.search(user_content)
+                                or _TIME_IMPERATIVE.search(user_content)))
+        if (_added_only or _sched_turn) and "delegate_task" in _now_names:
             base_front_tools = [t for t in base_front_tools
                                 if t["function"]["name"] != "delegate_task"]
-            self.trace("reminder_turn_no_delegate")
+            self.trace("front_only_turn_no_delegate",
+                       added=sorted(_added_only)[:6], sched=_sched_turn)
         for _ in range(steps):
             try:
                 msg = await self._chat(msgs, tools=tools.filter_tools(

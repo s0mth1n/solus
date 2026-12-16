@@ -10828,6 +10828,16 @@ def _briefcase(args, ctx, app):
     return out
 
 
+# TOOLS ONLY THE FRONT CAN RUN (12-17). A worker is never offered these,
+# so a turn that delegates an ask only one of them can serve ends in the
+# worker's refusal and nothing else. Computed, never listed by hand: a tool
+# added to FRONT_TOOLS and not to WORKER_TOOLS joins this set the moment it
+# is defined, which is what makes the rule impossible to forget.
+WORKER_NAMES = frozenset(w["function"]["name"] for w in WORKER_TOOLS)
+FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
+                       if t["function"]["name"] not in WORKER_NAMES)
+
+
 _IMPLS = {
     "group_state": _group_state,
     "group_memory": _group_memory,
