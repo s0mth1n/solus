@@ -1773,6 +1773,13 @@ class Solus:
                 elif oneshot:
                     # a startup step that finishes is not a loop that stopped
                     self.trace("task_finished", task=name)
+                    # AND IT IS NOT STILL RUNNING EITHER (12-17): the registry
+                    # popped it above, so the written state has to be refreshed
+                    # or health keeps naming a startup step that finished as a
+                    # loop that is running, which is the same lie in the other
+                    # direction. No end is recorded: a finished startup step is
+                    # not a stopped loop.
+                    self._loops_state_write()
                     return
                 else:
                     self.trace("task_returned", task=name,

@@ -326,3 +326,46 @@ def test_a_state_that_will_not_fit_is_said_not_cut(tmp_path):
     assert state.get("overflow")
     h = H.health(_cfg(tmp_path, tmp_path), probe_telegram=False)
     assert "too big to write" in H.render(h)
+
+
+# ---- the one semantic choice the merge made: a startup step is not a loop
+
+def test_a_oneshot_startup_step_that_finishes_is_not_a_stopped_loop(tmp_path):
+    """`startup:mcp` is a startup step, not a loop: its normal return is its
+    end. Without the oneshot flag every boot that finishes the MCP start
+    would leave an ended task behind and the health line would report a
+    stopped loop, and a problem line, for a box that is working."""
+    st = Store(str(tmp_path))
+    stub = _stub(st)
+    traced = []
+    stub.trace = lambda event, **kw: traced.append((event, kw))
+
+    async def startup():
+        return None
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        task = Solus._hold_task(stub, "startup:mcp", startup(), oneshot=True)
+        loop.run_until_complete(task)
+    finally:
+        loop.close()
+        asyncio.set_event_loop(None)
+
+    events = [e for e, _ in traced]
+    assert "task_finished" in events, events
+    assert "task_returned" not in events, events
+    state = json.loads(st.kv_get("loops_state") or "{}")
+    assert "startup:mcp" not in (state.get("ended") or {})
+    assert "startup:mcp" not in (state.get("running") or {})
+
+    # and the line a person reads says nothing about it, with the box up
+    lock = _hold_lock(tmp_path)
+    try:
+        h = H.health(_cfg(tmp_path, tmp_path), probe_telegram=False)
+        text = H.render(h)
+    finally:
+        lock.close()
+    assert "startup:mcp" not in text, text
+    assert not [ln for ln in text.splitlines() if ln.startswith("loop:")], text
+    assert not [p for p in h["problems"] if "loop" in p], h["problems"]
