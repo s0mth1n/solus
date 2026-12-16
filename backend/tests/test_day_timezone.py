@@ -67,8 +67,8 @@ def test_the_prompt_states_the_utc_instant_beside_his_time(tmp_path):
     run(app.handle({"text": "what's on today", "message_id": 940}))
     srv.stop()
     system = str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
-    assert "the time in his zone is 00:30, which is 2026-12-18 19:00 UTC" \
-        in system, system[:400]
+    assert "his time is 00:30, which is 2026-12-18 19:00 UTC" in system, \
+        system[:400]
     assert "Asia/Calcutta" in system, system[:400]
 
 
