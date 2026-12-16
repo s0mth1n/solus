@@ -51,18 +51,42 @@ def test_a_confirmed_send_is_never_marked_in_doubt(tmp_path):
         ch.deliveries())
 
 
-def test_a_late_delivery_receipt_cannot_correct_the_record_today(tmp_path):
-    """The honest third answer: WhatsApp confirms delivery with a `statuses`
-    payload, and this channel never reads one - inbound() only walks
-    `messages`. So an unconfirmed record is permanent today, not because a
-    correction is refused but because the event that would carry it is not
-    parsed (12-16)."""
+def test_a_receipt_with_no_candidate_changes_nothing(tmp_path):
+    """The other side of the rule: a receipt that fits nothing must not be
+    attached to a send it cannot be shown to belong to."""
     ch, _calls = _channel(tmp_path, lambda c: {})
     asyncio.run(ch.send("the answer"))
     receipt = {"object": "whatsapp_business_account", "entry": [{"changes": [
         {"field": "messages", "value": {"statuses": [
             {"id": "wamid.UNKNOWN", "status": "delivered",
              "recipient_id": "REDACTED"}]}}]}]}
-    items = ch.inbound(receipt)
-    assert items == [], items
+    ch.unconfirmed.clear()            # nothing left to match against
+    ch.inbound(receipt)
     assert ch.deliveries()[0]["state"] == "unconfirmed"
+
+
+def _receipt(status="delivered"):
+    return {"object": "whatsapp_business_account", "entry": [{"changes": [
+        {"field": "messages", "value": {"statuses": [
+            {"id": "wamid.X", "status": status,
+             "recipient_id": "REDACTED"}]}}]}]}
+
+
+def test_one_candidate_is_resolved_by_a_receipt(tmp_path):
+    ch, _calls = _channel(tmp_path, lambda c: {})
+    asyncio.run(ch.send("the answer"))
+    assert ch.deliveries()[0]["state"] == "unconfirmed"
+    ch.inbound(_receipt())
+    assert ch.unconfirmed == [], ch.unconfirmed
+    assert ch.deliveries()[0]["state"] == "sent", ch.deliveries()
+
+
+def test_two_candidates_stay_unconfirmed(tmp_path):
+    """Picking the most recent of several is a guess dressed as a fact."""
+    ch, _calls = _channel(tmp_path, lambda c: {})
+    asyncio.run(ch.send("the first answer"))
+    asyncio.run(ch.send("the second answer"))
+    assert len(ch.unconfirmed) == 2
+    ch.inbound(_receipt())
+    assert len(ch.unconfirmed) == 2, ch.unconfirmed
+    assert all(r["state"] == "unconfirmed" for r in ch.deliveries())
