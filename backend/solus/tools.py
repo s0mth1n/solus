@@ -9192,7 +9192,10 @@ async def _watch_add(args, ctx, app):
     if mode == "topic":
         # the first check IS the baseline: nothing to say about a search he
         # has not seen yet
-        return (f"watch #{wid} set: topic '{topic}' (every {every // 60}min)"
+        # the id is written without a '#': the outgoing id scrubber eats
+        # "#1", so the owner was told a watch was running and never saw the
+        # handle he needs to stop it (12-16)
+        return (f"watch set (id {wid}): topic '{topic}' (every {every // 60}min)"
                 + (f"; on fire: {action}" if action else "")
                 + "; the first check stores the baseline and says nothing")
     # one immediate baseline fetch: the owner hears what the page has NOW,
@@ -9225,7 +9228,7 @@ async def _watch_add(args, ctx, app):
             note = "; current page captured as the baseline"
     except Exception:
         pass                  # a failed baseline: the first tick sets it
-    return (f"watch #{wid} set: {url} ({mode}"
+    return (f"watch set (id {wid}): {url} ({mode}"
             + (f" '{pattern}'" if pattern else "")
             + f", every {every // 60}min)"
             + (f"; on fire: {action}" if action else "") + note)
@@ -9248,7 +9251,8 @@ def _watch_stop(args, ctx, app):
                          f"{w['action'] or ''} {w.get('topic') or ''}".lower()
                   for x in words)]
     if not hit:
-        return "no active watch matches that"
+        return ("no active watch matches that; /watches lists them with "
+                "their ids, and watch_stop takes one")
     for w in hit:
         ctx.store.watch_cancel(w["id"])
     return "watch stopped: " + "; ".join(

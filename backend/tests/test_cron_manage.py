@@ -324,7 +324,9 @@ def test_watch_action_asks_before_armed(tmp_path):
     out = run(run_tool("watch", {"url": "https://example.com",
                                  "mode": "any", "action": "summarise it"},
                        ctx_for(st, tmp_path, task_id=4), app=granted))
-    assert out.startswith("watch #")
+    # the ack names the id in a form the outgoing id scrubber does not eat:
+    # "#1" never reached him, so the old assertion tested a string nobody saw
+    assert out.startswith("watch set (id ")
     tid, cmd = granted.asked[0]
     assert "summarise it" in cmd
 
