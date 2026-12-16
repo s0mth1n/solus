@@ -1696,7 +1696,7 @@ class Solus:
         ("/wyd", "/wyd", "What the agent is doing", True),
         ("/model", "/model", "Provider and model status", True),
         ("/schedules", "/schedules", "Scheduled jobs", True),
-        ("/watches", "/watches", "URL watches", True),
+        ("/watches", "/watches", "Page and topic watches", True),
         ("/help", "/help", "List commands", True),
         ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
