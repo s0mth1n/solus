@@ -570,6 +570,16 @@ def note(images: list, left_out: int = 0) -> str:
     if left_out:
         out += (f"\n[{left_out} more were too big to send - say so if he "
                 f"asks about them]")
+    # A TRANSCRIPTION NEEDS A HANDLE, NOT A HOPE (main 12-17). Nothing asked
+    # the model to separate what it read from what it said, so the reply was
+    # the transcription, the reminder guard read a sentence inside it as a
+    # claim we made, and his 677-character transcription came back cut to 193
+    # with a denial spliced in. A fenced block is what the guard already treats
+    # as material, so asking for the transcription inside one gives the mask
+    # something to hold; the guard keeps a fallback for a reply that ignores
+    # this, because a prompt is not a guarantee.
+    out += ("\n[when you transcribe this image, put the transcription inside "
+            "a ``` fenced block and write your own answer below it]")
     return out
 
 
