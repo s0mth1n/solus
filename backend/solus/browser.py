@@ -640,7 +640,13 @@ class Browser(FormOps):
     async def reset(self):
         """Drop a wedged session and its process; the next call relaunches.
         Used when an action blew its deadline: half-answered CDP calls would
-        otherwise pile up behind the one that never returned."""
+        otherwise pile up behind the one that never returned.
+
+        This is the only place a page is genuinely destroyed, so it is the
+        only place the typed-value memory is cleared: a page that timed out
+        still displays what was typed, and clearing it on an ordinary call
+        would hand back a picture of it."""
+        self._typed = set()
         self._ax = None
         try:
             await self.close()
@@ -1158,6 +1164,13 @@ class AutoBrowser:
         return b.ax if b is self.cdp else None
 
     async def reset(self):
+        """Drop the process and relaunch blank.
+
+        This is the only place a page is genuinely destroyed, so it is the
+        only place the typed-value memory is cleared: a page that timed out
+        still displays what was typed, and clearing it on an ordinary call
+        would hand back a picture of it."""
+        self._typed = set()
         await self.cdp.reset()
 
     async def close(self):
@@ -1231,6 +1244,10 @@ BROWSER_TOOLS = [
         "this over guessing CSS selectors. Numbers change after the page "
         "changes, so call it again then.", {}, []),
     _fn("browser_links", "List links on the open page.", {}, []),
+    _fn("browser_reset", "Start over with a blank browser: closes the page, "
+        "drops the session, and forgets any value typed into it. Use it when "
+        "a screenshot is refused, or when a flow is finished and the next one "
+        "should not inherit this page.", {}, []),
     _fn("browser_screenshot", "Save a PNG screenshot of the open page and "
         "return its file name.",
         {"full": {"type": "boolean"}}, []),
@@ -1350,7 +1367,7 @@ class Fail(str):
 STEP_TIMEOUT = 90.0   # one tool call: a page that cannot finish in this is wedged
 
 
-def _remember_typed(value) -> None:
+def _remember_typed(b, value) -> None:
     """Register a value the browser typed into a page with the shared
     redactor, so no later result can hand it back. A page that echoes what it
     was given (a confirmation line, a summary of the address just entered)
@@ -1358,10 +1375,41 @@ def _remember_typed(value) -> None:
     there into the transcript. The redactor's own floor keeps a short value out
     of the literal filter, where masking it would mangle every result that
     happens to contain those letters."""
+    v = str(value or "")
     try:
-        _register_secret(str(value or ""))
+        _register_secret(v)
     except Exception:      # a redactor problem must never break the page step
         pass
+    # and remember it on the session, because a screenshot is pixels: the
+    # redactor is text, so the only safe thing to do with a picture of a page
+    # that holds a value this session typed is refuse it
+    try:
+        if v:
+            if getattr(b, "_typed", None) is None:
+                b._typed = set()
+            b._typed.add(v)
+    except Exception:
+        pass
+
+
+def _screenshot_refusal(b) -> str:
+    """Why a screenshot must not be taken now, or "" when it may.
+
+    The redaction boundary is text. A page that displays a value this session
+    typed is, in a screenshot, a picture of that value, and scrubbing pixels
+    needs OCR of the region: a scrubber that misses one is worse than a
+    refusal because it looks safe. So a session that has typed anything does
+    not hand back a picture of the page it typed into; it says so and points
+    at the read that does pass through the redactor.
+    """
+    typed = getattr(b, "_typed", None) or set()
+    if not typed:
+        return ""
+    return ("refusing to screenshot: this session typed a value into the page, "
+            "and a screenshot is pixels, which the redactor cannot scrub. Use "
+            "browser_state for this page - it passes through the boundary - or "
+            "call browser_reset to start a blank session, which forgets what "
+            "was typed.")
 
 
 async def run(name: str, args: dict, b: Browser, out_dir: str = ".",
@@ -1473,7 +1521,7 @@ async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
                                     (await ax._info()).get("url", ""))
         except secrets.SecretError as e:
             return Fail(f"error: {e}")
-        _remember_typed(value)
+        _remember_typed(b, value)
         line = await ax.type(node, value, False)
         return _wrap(line + "\n\n" + await _page(b))
     return None
@@ -1544,7 +1592,7 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
                 for f in clean:
                     f["value"] = secrets.resolve(f["value"], _url)
                     if isinstance(f["value"], str) and f["value"]:
-                        _remember_typed(f["value"])
+                        _remember_typed(b, f["value"])
             except secrets.SecretError as e:
                 return Fail(f"error: {e}")
             res = await b.fill(clean, bool(args.get("submit")))
@@ -1615,7 +1663,13 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             rows = await b.links()
             return _wrap("\n".join(f"{t or '(no text)'} -> {u}" for t, u in rows)
                          or "(no links)", "browser")
+        if name == "browser_reset":
+            await b.reset()
+            return "browser session reset; a page opened now starts blank"
         if name == "browser_screenshot":
+            why = _screenshot_refusal(b)
+            if why:
+                return why
             os.makedirs(out_dir, exist_ok=True)
             fn = os.path.join(out_dir, f"shot-{os.urandom(3).hex()}.png")
             if ax is not None and not ax.broken:
