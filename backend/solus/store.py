@@ -740,13 +740,24 @@ def strip_imperative(text: str) -> str:
     """The cue words are his request to remember, never part of the fact.
     Applied in the store so every writer is covered, not only the one
     composer that was fixed first (live 12-11: "the remember my delhi
-    flight is on ..." survived three separate fixes in the agent)."""
+    flight is on ..." survived three separate fixes in the agent).
+
+    A SINGLE LETTER AFTER THE CUE IS A LABEL, NOT A SENTENCE (live 12-16):
+    "note a is filed" is a note called a, and stripping the cue stored it
+    as "a is filed" - the subject gone before any comparator saw it. The
+    cue stays when what follows it is one letter; "note the plumber comes
+    monday" still loses its cue, because nothing there is a label."""
     t = (text or "").strip()
     for _ in range(3):
-        new = _IMPERATIVE_CUE_S.sub("", t, count=1)
-        if new == t:
+        m = _IMPERATIVE_CUE_S.match(t)
+        if not m:
             break
-        t = new.strip()
+        rest = t[m.end():].strip()
+        if re.match(r"[a-z]\b", rest or ""):
+            break
+        if rest == t:
+            break
+        t = rest
     return t
 
 
@@ -789,10 +800,24 @@ def _currency_only_diff(ns: set, rs: set) -> bool:
 def _fact_key(text: str) -> str:
     """Entity+value shape of a fact: lowercase alnum tokens, copulas and
     filler dropped, dates, months and currency words canonical, so
-    wording variants of one fact compare equal."""
-    return " ".join(
-        _key_token(w) for w in _fact_norm(text).split()
-        if w not in _KEY_DROP)
+    wording variants of one fact compare equal.
+
+    AN ARTICLE IS ONLY AN ARTICLE WHEN A NOUN FOLLOWS IT (live 12-16): in
+    "note a is filed" nothing follows the "a" but a copula, so it labels
+    the note instead of introducing one. Dropped like any other article it
+    left the key "filed", which sits inside the second note's "b filed",
+    and the write-side dedupe read that as one fact worded with more
+    detail - so "note b is filed" retired "note a is filed"."""
+    words = _fact_norm(text).split()
+    out = []
+    for i, w in enumerate(words):
+        if w in _KEY_DROP:
+            if w in ("a", "an", "the") and (
+                    i + 1 == len(words) or words[i + 1] in _KEY_DROP):
+                out.append(_key_token(w))
+            continue
+        out.append(_key_token(w))
+    return " ".join(out)
 
 
 # a comparable VALUE is a bare scalar, time, amount or date - never an
