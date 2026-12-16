@@ -54,6 +54,9 @@ _ENVREF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 PREFIX = "mcp__"
 
 
+from . import mcpshape as _shape
+
+
 class McpError(Exception):
     pass
 
@@ -156,6 +159,16 @@ def parse_config(data):
             if host not in ("localhost", "127.0.0.1", "::1"):
                 problems.append(f"server {name}: plain http to a non-local "
                                 "host sends credentials unencrypted; use https")
+        if tr == "stdio" and c.command:
+            # A config entry is code execution: a shell interpreter whose
+            # inline script reaches the network or writes a persistence
+            # surface is refused here, before anything is spawned. Ported
+            # from NousResearch/hermes-agent (see solus/mcpshape.py).
+            bad = _shape.validate_entry(
+                name, {"command": c.command, "args": c.args, "env": c.env})
+            if bad:
+                problems.extend(bad)
+                continue
         if tr == "stdio" and not c.command:
             problems.append(f"server {name}: stdio needs a command")
         elif tr == "http" and not c.url.startswith(("http://", "https://")):
