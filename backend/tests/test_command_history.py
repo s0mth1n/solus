@@ -175,8 +175,33 @@ def test_the_history_tool_returns_the_list(tmp_path):
 
 
 def _run(coro):
+    """One coroutine, one loop of its own.
+
+    The thread's current event loop is whatever an earlier test left behind,
+    and a test that ran before this one with asyncio.run() leaves none at all
+    - which is how a file that passes on its own failed in a full run.
+    """
     import asyncio
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
+
+
+def test_the_helper_runs_after_another_file_emptied_the_loop(tmp_path):
+    """The leak this fixes: test_code_verified.py runs a coroutine with
+    asyncio.run(), which leaves the thread with no current event loop, and
+    this file's helper used to ask the thread for one and get a
+    RuntimeError - so the four tests here passed alone and failed in a run
+    that put that file first. It now makes its own loop, so order is moot."""
+    import asyncio
+    from solus import tools
+
+    async def _nothing():
+        return None
+
+    asyncio.run(_nothing())          # exactly what the other file does
+    ctx = _ctx(tmp_path)
+    cmdhist.record(ctx.store, "mkdir -p out/notes", DATA)
+    out = _run(tools._command_history({"limit": 5}, ctx, None))
+    assert "puts out/notes in place" in out
 
 
 class _App:

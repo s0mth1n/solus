@@ -240,7 +240,13 @@ class _App:
 
 
 def _run(coro):
-    return asyncio.get_event_loop().run_until_complete(coro)
+    """One coroutine, one loop of its own.
+
+    The thread's current event loop is whatever an earlier test left behind,
+    and a test that ran before this one with asyncio.run() leaves none at all
+    - which is how a file that passes on its own failed in a full run.
+    """
+    return asyncio.run(coro)
 
 
 def test_the_tool_cards_the_diff_then_fixes_and_re_reviews(tmp_path):
