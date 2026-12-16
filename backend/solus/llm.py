@@ -1485,14 +1485,14 @@ class LLM:
                 0.0 if _perm else wait,
                 provider=soonest.name if soonest else "",
                 model=soonest.model if soonest else "",
-                reason=(self.pool_line()
+                reason=(self.pool_line() or self.refused_line()
                         or (str(last_err)[:200]
                             if isinstance(last_err, _RequestError) else "")),
                 permanent=_perm) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
             model=soonest.model if soonest else "",
-            reason=self.pool_line())
+            reason=self.pool_line() or self.refused_line())
 
     async def chat_stream(self, messages: list, tools: list | None = None,
                           max_tokens: int | None = None,
@@ -1754,6 +1754,11 @@ class LLM:
                               now, enabled=lambda p: p.enabled)
         return _keys.report_line(rows)
 
+    def refused_line(self) -> str:
+        """Which entries answered 429 since the last served call, or ""."""
+        names = sorted(getattr(self, "_refused", ()) or ())
+        return "rate-limited (429) on " + ", ".join(names) if names else ""
+
     def pool_line(self) -> str:
         """One line, in plain words, when every key is limited: how many are
         set aside and how long the wait is. Empty when something can serve."""
@@ -1788,6 +1793,12 @@ class LLM:
                 f"the next one is usable in {when}")
 
     def _learn_429(self, p: Provider) -> None:
+        # EVERY 429 PASSES THROUGH HERE (main 12-16), whichever loop caught it:
+        # the inner call path raises _RateLimited and the outer loop is not
+        # always the one that handles it, so this is the only place a marker
+        # can be set that the sentence below is guaranteed to see.
+        self._refused = getattr(self, "_refused", set())
+        self._refused.add(p.name)
         cur = self._rate_of(p)
         if cur >= _OPEN:                      # a local server that said 429
             cur = float(self._pcfg("pace_start_rpm", 20))
@@ -1808,6 +1819,7 @@ class LLM:
         self._bucket[p.name] = (min(tokens, 1.0), time.time())
 
     def _learn_ok(self, p: Provider) -> None:
+        self._refused = set()
         st = self._learn.get(p.name)
         if st is None:
             st = self._learn.setdefault(
