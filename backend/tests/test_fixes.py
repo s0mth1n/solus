@@ -4223,8 +4223,10 @@ def test_plain_reason_passes_plain_and_classifies_raw():
     from solus.agent import _plain_reason
     assert _plain_reason("ran out of time") == "ran out of time"
     assert _plain_reason("no pdf was produced") == "no pdf was produced"
+    # the line names what happened and claims no interval (no-time-promises,
+    # 12-16): "try again in a moment" was a promise nothing enforced
     assert _plain_reason("ConnectError: boom") == \
-        "The network dropped; try again in a moment"
+        "The network dropped; say it again"
     assert _plain_reason("") == "something broke on my side"
 
 

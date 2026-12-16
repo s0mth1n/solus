@@ -75,7 +75,10 @@ def test_two_failures_give_the_plain_line_and_stop(tmp_path):
     _photo_turn(app, tmp_path)
     said = " ".join(_texts(app)).lower()
     assert "couldn't read that image just now" in said, said
-    assert "try again in a few minutes" in said, said
+    # the invented wait is gone (no-time-promises, 12-16): the line names
+    # what failed and offers the way through, and claims no interval
+    assert "describe it and i'll work with that" in said, said
+    assert "try again in a few minutes" not in said, said
     # TWO CALLS PER PHOTO, TOTAL, across the turn's retry and the chain's own
     # in-place round: the cap is spent where the request is made, so the two
     # layers cannot multiply. A photo that fails twice ends here.
