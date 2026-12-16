@@ -5143,38 +5143,48 @@ class Solus:
                                seconds=15)
             await asyncio.sleep(15)
             try:
-                started = getattr(self, "_turn_started", None)
-                if not started:
-                    continue
-                loop = asyncio.get_event_loop()
-                if self._turn_alive(loop.time()):
-                    continue
-                stale = loop.time() - getattr(self, "_turn_progress",
-                                              loop.time())
-                tasks = [t for t in list(self._front_tasks) if not t.done()]
-                self.trace("turn_reaper_fired", stale=round(stale),
-                           live_tasks=len(tasks),
-                           scheduled=len(getattr(loop, "_scheduled", [])))
-                for t in tasks:
-                    self._stopped_tasks.add(t)
-                    t.cancel()
-                if self.front_lock.locked() and not tasks:
-                    try:
-                        self.front_lock.release()
-                    except RuntimeError:
-                        pass
-                self._turn_started = None
-                note = ("That turn went silent past its limit, so I "
-                        "dropped it. The model chain may be hung; try "
-                        "again?")
-                try:
-                    self.store.add_message(CHAT_SESSION, "assistant", note)
-                    self._emit_app("reply", text=note)
-                    await self._say(note)
-                except Exception:
-                    pass
+                await self._reap_once()
             except Exception:
                 pass
+
+    async def _reap_once(self) -> bool:
+        """One reaper decision, callable on its own.
+
+        The loop sleeps a hard 15 seconds before its first decision, so
+        nothing in the suite could drive it, and the coupling with
+        _turn_alive - the whole point of that function - was written but not
+        held: re-inlining the comparison at the call site left every test
+        green. This is the body, so a test can call it once and see the
+        drop. Returns whether it dropped a turn."""
+        started = getattr(self, "_turn_started", None)
+        if not started:
+            return False
+        loop = asyncio.get_event_loop()
+        if self._turn_alive(loop.time()):
+            return False
+        stale = loop.time() - getattr(self, "_turn_progress", loop.time())
+        tasks = [t for t in list(self._front_tasks) if not t.done()]
+        self.trace("turn_reaper_fired", stale=round(stale),
+                   live_tasks=len(tasks),
+                   scheduled=len(getattr(loop, "_scheduled", [])))
+        for t in tasks:
+            self._stopped_tasks.add(t)
+            t.cancel()
+        if self.front_lock.locked() and not tasks:
+            try:
+                self.front_lock.release()
+            except RuntimeError:
+                pass
+        self._turn_started = None
+        note = ("That turn went silent past its limit, so I dropped it. "
+                "The model chain may be hung; try again?")
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", note)
+            self._emit_app("reply", text=note)
+            await self._say(note)
+        except Exception:
+            pass
+        return True
 
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
