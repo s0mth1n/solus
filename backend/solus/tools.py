@@ -10004,6 +10004,24 @@ def _sched_matches(row, query: str) -> int:
     return score
 
 
+def _quiet_note(cfg, due: float) -> str:
+    """A job moved into his quiet hours starts when they end, and the reply
+    says so rather than naming a time the job will not keep (12-17)."""
+    try:
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from . import quiet
+        win = quiet.window(cfg)
+        hour = datetime.fromtimestamp(
+            due, ZoneInfo(str(getattr(cfg, "timezone", "") or ""))).hour
+        if not quiet.in_window(hour, win):
+            return ""
+        return (f" - that is inside your quiet hours, so it starts at "
+                f"{int(cfg.quiet_end):02d}:00")
+    except Exception:              # noqa: BLE001 - a note is not the reply
+        return ""
+
+
 class _Tz:
     """Just enough of a config for _owner_str: his zone, nothing else."""
 
@@ -10095,6 +10113,7 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     ctx.store.schedule_defer(row["id"], due)
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
+    clock += _quiet_note(ctx.cfg, after["next_due"])
     if not after["active"]:
         return (f"moved {job} to {clock}; it is paused, so that is the "
                 "time it fires when you resume it.")

@@ -6464,7 +6464,23 @@ class Solus:
             old_local = _tz_dt(replaced[0]["next_due"],
                                self.cfg.timezone).strftime("%H:%M")
             moved = f"; the earlier {old_local} one is cancelled"
-        return f"scheduled #{sid} ({kind}), first fire {local}{moved}"
+        return (f"scheduled #{sid} ({kind}), first fire {local}"
+                f"{self._quiet_note(due)}{moved}")
+
+    def _quiet_note(self, due: float) -> str:
+        """A job that lands inside his quiet hours does not fire then: it
+        starts when they end. Say it in the same breath, or the
+        confirmation promises a time the job will not keep and a held job
+        is indistinguishable from a dropped one (12-17)."""
+        try:
+            from . import quiet
+            win = quiet.window(self.cfg)
+            if not quiet.in_window(self._local_now(due).hour, win):
+                return ""
+            return (f" - that is inside your quiet hours, so it starts at "
+                    f"{int(self.cfg.quiet_end):02d}:00")
+        except Exception:          # noqa: BLE001 - a note is not the reply
+            return ""
 
     async def _reminder_backstop(self, text: str) -> None:
         """Create the reminder his own message asks for when the turn set
