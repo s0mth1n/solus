@@ -181,6 +181,23 @@ def _clip(text: str, n: int) -> str:
     return cut.rstrip(" ,.;:-") + "\u2026"
 
 
+_DATA_URL = re.compile(r"data:[^\s,]{0,80};base64,[A-Za-z0-9+/=\s]{20,}", re.I)
+_B64_RUN = re.compile(r"[A-Za-z0-9+/]{60,}={0,2}")
+
+
+def _scrub_error(text, cap: int = 300) -> str:
+    """An error text with any encoded payload taken out before it is logged.
+
+    A provider that echoes the request back on a 400 puts the picture in the
+    message as a base64 data URL - "Invalid image data: data:image/jpeg;
+    base64,..." - and a log line is not a place his photo may land. This is
+    exactly the failure the vision log exists to surface, so the two meet by
+    construction, not by accident."""
+    t = _DATA_URL.sub("data:...;base64,<removed>", str(text))
+    t = _B64_RUN.sub("<removed>", t)
+    return t[:cap]
+
+
 def _vision_failure(exc) -> dict:
     """Provider, HTTP status and the error text behind a vision failure.
 
@@ -210,9 +227,14 @@ def _vision_failure(exc) -> dict:
         err = str(cause)
     except Exception:                                      # noqa: BLE001
         err = ""
-    return {"provider": provider[:60], "status": status[:20],
-            "kind": type(cause).__name__[:40], "error": err[:300],
-            "timed_out": bool(getattr(exc, "timed_out", False))}
+    seen = getattr(exc, "attempts", None)
+    out = {"provider": provider[:60], "status": status[:20],
+           "kind": type(cause).__name__[:40], "error": _scrub_error(err),
+           "timed_out": bool(getattr(exc, "timed_out", False))}
+    if isinstance(seen, dict) and seen:
+        out["attempts"] = "; ".join(
+            f"{k}={_scrub_error(v, 80)}" for k, v in list(seen.items())[:4])[:400]
+    return out
 
 
 def _reject_line(model: str, reason: str) -> str:
@@ -19388,6 +19410,15 @@ class Solus:
             _te.timed_out = True
             raise _te from None
 
+    def _vision_refused_line(self) -> str:
+        """He gets this when the model refused the file itself, not when the
+        reader broke: a different fact, and only one of them is worth acting
+        on. "I could not read that image" tells him nothing he can do."""
+        return ("I couldn't read that image - the model would not take the "
+                "file itself, so retrying the same one will not help. Send a "
+                "smaller copy, or a screenshot of the part that matters, and "
+                "I'll read that.")
+
     def _vision_failed_line(self) -> str:
         """What he is told when the reader failed on a photo that was fine.
 
@@ -20125,8 +20156,19 @@ class Solus:
                             # a stall is not a flake: asking again buys the
                             # same twenty seconds, not a second chance
                             raise
-                        _w = finite_wait(min(max(float(getattr(
-                            _ve, "wait", 0) or 0), 1.0), 8.0))
+                        if type(_ve).__name__ == "VisionRefused":
+                            # the provider refused the request itself: the
+                            # same call cannot succeed a second time, and
+                            # retrying only turns a fast failure into a slow
+                            # one
+                            raise
+                        _wait = float(getattr(_ve, "wait", 0) or 0)
+                        if _wait > 8.0:
+                            # the server asked for longer than a photo turn
+                            # should spend waiting: say so now rather than
+                            # retry early into the same wall
+                            raise
+                        _w = finite_wait(min(max(_wait, 1.0), 8.0))
                         self.trace("turn_vision_retry", wait=round(_w, 1))
                         await asyncio.sleep(_w)
                         reply = direct or await self._vision_answer(
@@ -20194,7 +20236,9 @@ class Solus:
                            final_error=str(getattr(_ve_last, "provider", "")
                                            or "")[:60],
                            **_vision_failure(_ve_first or _ve_last))
-                _vf = self._vision_failed_line()
+                _vf = (self._vision_refused_line()
+                       if type(_ve_first or _ve_last).__name__ == "VisionRefused"
+                       else self._vision_failed_line())
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)
                 return

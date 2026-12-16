@@ -179,3 +179,130 @@ def test_a_vision_failure_records_why_it_failed(tmp_path):
     assert "500" in str(rec.get("status") or "") + str(rec.get("error") or ""), rec
     assert rec.get("error"), rec
     srv.stop()
+
+
+def test_a_413_is_not_retried_and_says_the_file_was_refused(tmp_path):
+    """A 4xx on the image path cannot succeed on a second ask. Retrying it
+    turns a fast failure into a slow one and ends in the same sentence, and
+    "I could not read that image" is not actionable for him."""
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(413, text="payload too large"))
+    _photo_turn(app, tmp_path)
+    said = " ".join(_texts(app)).lower()
+    assert len(calls) == 1, calls                 # no blind retry
+    assert "would not take the file" in said, said
+    assert "couldn't read that image this time" not in said, said
+    srv.stop()
+
+
+def test_a_retry_after_is_waited_not_flattened_to_one_second(tmp_path):
+    """The server said 3 seconds; the retry happens after 3, not after the
+    1.0s floor the old code always used because VisionBusy was never raised."""
+    import time as _t
+    stamps = []
+
+    def h(request):
+        stamps.append(_t.time())
+        return (httpx.Response(503, text="busy", headers={"Retry-After": "3"})
+                if len(stamps) == 1 else _ok("The page says 4471."))
+
+    app, srv, calls = _wired(tmp_path, h)
+    _photo_turn(app, tmp_path)
+    assert len(calls) == 2, calls
+    # the chain has its own 2-5s jittered retry, so this is a floor, not the
+    # exact number: the point is that the 1.0s path is not the only wait
+    assert stamps[1] - stamps[0] >= 2.0, stamps[1] - stamps[0]
+    srv.stop()
+
+
+def test_the_failure_kind_comes_from_the_provider_answer():
+    """The classification itself, without a turn around it: a 413 cannot
+    succeed on a second ask, a 503 carries the wait the server asked for, and
+    a 429 is a wait too."""
+    from solus.llm import (VisionBusy, VisionRefused, vision_failure,
+                           _RequestError, _ServerError)
+    refused = vision_failure("p", _RequestError("p 413: too large", status=413))
+    assert isinstance(refused, VisionRefused) and refused.status == 413
+    busy = vision_failure("p", _ServerError("p 503", status=503, retry_after=3))
+    assert isinstance(busy, VisionBusy) and busy.wait == 3.0
+    slow = vision_failure("p", _ServerError("p 502", status=502, retry_after=30))
+    assert isinstance(slow, VisionBusy) and slow.wait == 30.0
+
+
+def test_a_long_retry_after_is_not_waited_inside_the_turn(tmp_path):
+    """Thirty seconds is longer than a photo turn should spend waiting. The
+    chain still spends its own two calls, but the turn does not sit on a
+    thirty-second sleep: he has the line inside a few seconds."""
+    import time as _t
+    t0 = _t.time()
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(503, text="busy",
+                                           headers={"Retry-After": "30"}))
+    _photo_turn(app, tmp_path)
+    elapsed = _t.time() - t0
+    assert elapsed < 12, elapsed                  # not a 30s wait
+    assert len(calls) <= 2, calls                 # the chain's own round only
+    assert "couldn't read that image this time" in " ".join(_texts(app)).lower()
+    srv.stop()
+
+
+def test_an_echoing_provider_cannot_put_the_photo_in_the_log(tmp_path):
+    """A provider that echoes the request on a 400 puts the image in the
+    message as base64. The log line must not carry it: this is the failure
+    the log exists to surface, so the two meet by construction."""
+    import base64 as _b64
+    import json as _json
+    payload = _b64.b64encode(bytes(range(256)) * 8).decode()   # ~2.7 KB
+    echo = ("Invalid image data: data:image/png;base64," + payload)
+    app, srv, calls = _wired(tmp_path, lambda n: httpx.Response(400, text=echo))
+    _photo_turn(app, tmp_path)
+    log = open(app._log_path, encoding="utf-8").read()
+    assert payload[:120] not in log, "the image's encoded bytes reached the log"
+    assert "base64," + payload[:40] not in log
+    recs = [_json.loads(ln) for ln in log.splitlines()
+            if '"turn_vision' in ln]
+    assert recs, log[-800:]
+    # the payload is gone and the line says something was taken out of it:
+    # either the shared redactor or this path's own scrub can be the one that
+    # catches it, but one of them must
+    for r in recs:
+        assert len(str(r.get("error", ""))) < 200, r
+        assert ("[redacted]" in str(r.get("error", ""))
+                or "<removed>" in str(r.get("error", ""))), r
+    srv.stop()
+
+
+def test_the_failure_detail_is_scrubbed_before_it_is_returned():
+    """The trace redacts what it is given, but _vision_failure() hands the
+    text to whoever calls it, so the scrub has to happen here: this asserts
+    on the dict itself, not on the log."""
+    from solus.agent import _vision_failure
+    from solus.llm import VisionRefused
+    import base64 as _b64
+    payload = _b64.b64encode(bytes(range(256)) * 4).decode()
+    cause = Exception("Invalid image data: data:image/png;base64," + payload)
+    exc = VisionRefused("p", status=400, detail="x")
+    exc.__cause__ = cause
+    exc.attempts = {"p": "400: data:image/png;base64," + payload}
+    out = _vision_failure(exc)
+    blob = " ".join(str(v) for v in out.values())
+    assert payload[:80] not in blob, blob[:200]
+    assert "<removed>" in blob, blob[:200]
+
+
+def test_the_first_provider_failure_is_recorded_on_its_own(tmp_path):
+    """The final line alone is not the diagnosis: the attempt=1 record has to
+    exist, or deleting it leaves everything green."""
+    import json as _json
+    app, srv, calls = _wired(
+        tmp_path, lambda n: httpx.Response(500, text="boom"))
+    _photo_turn(app, tmp_path)
+    log = open(app._log_path, encoding="utf-8").read()
+    first = [_json.loads(ln) for ln in log.splitlines()
+             if '"turn_vision_error"' in ln]
+    assert first, log[-800:]
+    assert first[0].get("attempt") == 1, first[0]
+    assert first[0].get("provider"), first[0]
+    assert "500" in str(first[0].get("error") or "") + \
+        str(first[0].get("status") or ""), first[0]
+    srv.stop()
