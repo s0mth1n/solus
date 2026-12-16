@@ -192,10 +192,18 @@ def test_every_user_row_write_in_the_front_turn_passes_the_id():
     start = src.index("async def _front_turn_inner")
     end = src.index("\n    async def ", start + 10)
     body = src[start:end]
-    writes = re.findall(
-        r'add_message\(CHAT_SESSION, "user",[^)]*\)', body, re.S)
+    base_line = src[:start].count("\n") + 1
+    writes = []
+    for m in re.finditer(
+            r'add_message\(CHAT_SESSION, "user",[^)]*\)', body, re.S):
+        line = base_line + body[:m.start()].count("\n")
+        writes.append((line, m.group(0)))
     assert writes, "no user-row writes found: the function moved"
-    bad = [w.replace("\n", " ")[:90] for w in writes
-           if "msg_id=reply_to" not in w]
-    assert not bad, (f"{len(bad)} of {len(writes)} user-row writes in "
-                     f"_front_turn_inner do not pass the message id: {bad}")
+    # THE FAILURE NAMES THE LINE, NOT ONLY THE COUNT (main 12-16): two stripped
+    # writes produce two identical call texts, so a list of texts says how many
+    # are wrong and not where they are.
+    bad = ["line %d: %s" % (n, w.replace(chr(10), " ")[:80])
+           for n, w in writes if "msg_id=reply_to" not in w]
+    assert not bad, ("%d of %d user-row writes in _front_turn_inner do not "
+                     "pass the message id:\n" % (len(bad), len(writes))
+                     + "\n".join(bad))
