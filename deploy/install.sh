@@ -962,6 +962,31 @@ else
       "pip install -r $PREFIX/backend/requirements.txt"
     exit "$_pip_rc"
   fi
+  # A SHORT ENVIRONMENT IS NOT A BROKEN BUILD (main 12-16): a venv thirty
+  # packages short does not fail loudly, it makes every import that needs one
+  # of them fail as a test, and a box with a short environment was read as a
+  # box with broken code. This asks the venv it just built whether it has what
+  # requirements.txt declares, and says it in his terms - how many of how many,
+  # and which - before anything reports a result from here. A guard, not a
+  # resolver: it installs nothing.
+  # ONLY A REAL VENV IS JUDGED (main 12-16): a test root symlinks the system
+  # python into venv/bin and installs nothing, and calling that a short
+  # environment would fail every test root for a condition it is not. A venv
+  # made by python -m venv always has pyvenv.cfg; a symlink does not.
+  if [ ! -f "$PREFIX/venv/pyvenv.cfg" ]; then
+    printf '  environment: not judged (no pyvenv.cfg: this is a test root, not a built venv)\n'
+    _dep_rc=0
+  else
+  _dep_rc=0
+  _dep_said=$(cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus.envcheck \
+      "$PREFIX/backend/requirements.txt" 2>&1) || _dep_rc=$?
+  if [ "$_dep_rc" -ne 0 ]; then
+    printf '\ninstall: %s\n' "$_dep_said"
+    unfinished "$_dep_rc" \
+      "python -m solus.envcheck $PREFIX/backend/requirements.txt"
+    exit "$_dep_rc"
+  fi
+  fi
 fi
 
 # ------------------------------------------------------------- 6. config file
