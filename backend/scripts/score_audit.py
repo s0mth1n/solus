@@ -1186,6 +1186,12 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          f"counts a row as not there when its code is not on the tree, is "
          f"**{s['score']}** over {s['scored']} rows carrying weight "
          f"{s['weight']}.", "",
+         "When the audited number and the published number disagree, that is "
+         "a finding and not a rounding: a row claims something this tree does "
+         "not have, or a test it names fails here. Each such row is listed "
+         "under \"Verdicts that moved\" with the reason the resolver gave, "
+         "and it is fixed by changing the row or the tree, never by editing "
+         "the figure.", "",
          "## The arithmetic", "",
          f"- {n['scored']} scored rows, total weight {n['weight']}, points "
          f"{n['got']} (a tie is half its weight, a row Solus leads is all of "
