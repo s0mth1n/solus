@@ -211,11 +211,26 @@ paced run.**
 
 ## Tests
 
-`backend/tests/test_key_gateway.py` (14 tests) covers: rotation across the
-keys, a 429 honouring `Retry-After` and the same request landing elsewhere,
-the cooling key staying quiet, the last eligible key retried in place, a long
-wait on a lone key answered as a 429 with the real number, same-account
-collapse (and the same shape on separate accounts serving), per-key model
-learning from the probe and from a 404, a model no key can call, no key
-value in a body/status/stats, the HTTP route, the honest 429, SSE
-passthrough, and the instance token.
+`backend/tests/test_key_gateway.py` (21 tests) covers: rotation across the
+keys; a 429 honouring `Retry-After`, cooling the ACCOUNT and the same request
+landing elsewhere with no key benched; a shared account not benching its
+keys; capacity per account (and two accounts each keeping their own); the
+last eligible key retried in place; a long wait on a lone key answered as a
+429 with the real number; the sequenced discovery (two shared pairs found,
+nothing waited out, the cache holding env-var names only); discovery
+reporting **uncertain** when nothing is throttled or a probe errors, and
+keeping the conservative cap; an unmeasured grouping capping the pool; per-key
+model learning from the probe and from a 404; a 403 probed before a key is
+benched for hours; a really dead key benched; a model no key can call; no key
+value in a body/status/stats; the HTTP route; the honest 429; SSE passthrough;
+and the instance token.
+
+Suite status on this branch (2026-12-16): every slice run green except a set
+of environment-dependent failures that reproduce identically on a pristine
+worktree of `715f0bf` - `test_core` (4: sockets and redaction),
+`test_browser_forms` (needs a chrome binary; passes serially), `test_cron_gate`
+(3), `test_failure_paths` (2), `test_phone`/`test_phone_regress` (5),
+`test_shell_isolation` (5, bubblewrap unavailable), `test_worker_process` (5).
+Nothing in the gateway changes touches those paths. Two files,
+`test_fixes.py` and `test_fragment_chain.py`, are slow enough in this box that
+they did not finish inside a single call and are unverified here.
