@@ -658,6 +658,14 @@ def branch_map(gaps: list, repo=None) -> dict:
         return {}
     subjects = _subjects(repo)
     ref_words = {r: _words(r) for r in refs}
+    ref_freq: dict = {}
+    for name in refs:
+        for w in _words(name):
+            ref_freq[w] = ref_freq.get(w, 0) + 1
+    freq: dict = {}
+    for subj in subjects.values():
+        for w in _words(subj):
+            freq[w] = freq.get(w, 0) + 1
     trees: dict = {}
     out = {}
     for g in gaps:
@@ -707,6 +715,18 @@ def branch_map(gaps: list, repo=None) -> dict:
                     continue
                 for r in _refs_with(repo, sha):
                     score[r] = max(score.get(r, 0), n)
+        named = []
+        if feat:
+            for sha, subj in subjects.items():
+                if _named_by(subj, g.get("feature", ""), freq):
+                    for r in _refs_with(repo, sha)[:1]:
+                        named.append((r, subj))
+            # a branch name is more distinctive than a commit subject:
+            # origin/solus/reword-dedupe names row 15 where its commits do not
+            for r in refs:
+                if _named_by(r, g.get("feature", ""), ref_freq):
+                    head = _git(repo, "log", "-1", "--format=%s", r).strip()
+                    named.append((r, head or r))
         for r in found:
             score.pop(r, None)
         # two leads at most, the closest names first: a list where every row
@@ -716,8 +736,14 @@ def branch_map(gaps: list, repo=None) -> dict:
         if found or leads:
             branches = sorted(found)
             heads = _heads(repo)
+            seen, named_uniq = set(), []
+            for br, subj in named:
+                if br in found or br in seen:
+                    continue
+                seen.add(br)
+                named_uniq.append({"branch": br, "subject": subj[:120]})
             out[rid] = {"exact": bool(found), "branches": branches,
-                        "leads": sorted(leads),
+                        "leads": sorted(leads), "named": named_uniq[:2],
                         "stacked": {b: _stacked_on(repo, b, refs, heads)
                                     for b in branches}}
     return out
@@ -731,6 +757,53 @@ def _tree_files(repo, ref, cache: dict) -> set:
     got = _git(repo, "ls-tree", "-r", "--name-only", ref)
     cache[ref] = set(got.splitlines())
     return cache[ref]
+
+
+def _same_word(x: str, y: str) -> bool:
+    """One word, two spellings: `fitting`/`fit`, `midturn`/`turn`. A prefix or
+    a suffix, never a substring - `read` is not `breadth`, and that one
+    mistake made a commit about error lines look like row 62."""
+    if x == y:
+        return True
+    short = min(len(x), len(y))
+    if short >= 3 and (x.startswith(y) or y.startswith(x)):
+        return True                  # fit / fitting
+    if short >= 4 and (x.endswith(y) or y.endswith(x)):
+        return True                  # turn / midturn
+    return False
+
+
+def _overlap(a: set, b: set) -> int:
+    """How many words two sets share, counting a stem: `fitting` and `fit`
+    are the same word here, and `midturn` carries `turn`. The branches that
+    do this work are named by their subject ("midturn-fit: ..."), not by the
+    marker's token, so an exact match finds nothing."""
+    n = 0
+    for x in a:
+        for y in b:
+            if _same_word(x, y):
+                n += 1
+                break
+    return n
+
+
+def _named_by(subject: str, feature: str, freq: dict | None = None) -> bool:
+    """A subject names the row when it shares two words and at least one of
+    them is a real one: `tool` alone made "stop lines read as English and
+    name their tool" look like row 62, and it is not."""
+    a, b = _words(subject), _words(feature)
+    shared = []
+    for y in b:                      # one match per word of the feature, or
+        for x in a:                  # "toolset" and "toolsets" count twice
+            if _same_word(x, y):
+                shared.append(x if len(x) >= len(y) else y)
+                break
+    if freq:
+        # a word half the commit subjects carry says nothing: "recall" and
+        # "prompt cache" made row 18 and row 11 look named by commits about
+        # something else
+        shared = [w for w in shared if freq.get(w, 0) <= 5]
+    return len(shared) >= 2 and any(len(w) >= 6 for w in shared)
 
 
 def _rare(words: set, ref_words: dict, limit: int = 4) -> set:
@@ -816,9 +889,11 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
             g["done_on"] = hit.get("branches") or []
             g["stacked"] = hit.get("stacked") or {}
             g["leads"] = hit.get("leads") or []
+            g["named"] = hit.get("named") or []
     else:
         for g in out:
             g["done_on"], g["stacked"], g["leads"] = [], {}, []
+            g["named"] = []
     # the cheapest thing that moves the most weight comes first
     out.sort(key=lambda g: (-g["weight"], _SIZE_ORDER.get(g["size"], 1),
                             int(g["row"])))
@@ -827,7 +902,14 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
 
 def open_gaps(gaps: list) -> list:
     """The rows that are still work: a row a branch already does is a merge."""
-    return [g for g in gaps if not g.get("done_on")]
+    return [g for g in gaps if not g.get("done_on") and not g.get("named")]
+
+
+def named_on_a_branch(gaps: list) -> list:
+    """Done by the branch's own words, with the marker still absent."""
+    return sorted([g for g in gaps if g.get("named")
+                   and not g.get("done_on")],
+                  key=lambda g: (-g["weight"], int(g["row"])))
 
 
 def merge_queue(gaps: list) -> list:
@@ -843,6 +925,7 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
     gaps = gap_rows(rows, raw, repo=repo)
     open_ = open_gaps(gaps)
     queue = merge_queue(gaps)
+    named = named_on_a_branch(gaps)
     lines = ["# The gap list, ranked",
              "",
              "Generated from the `missing=` markers in `docs/COMPARISON.md` by "
@@ -896,6 +979,19 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
             lines.append("| %s %s | %d | `%s`%s | `%s` | `%s` |" % (
                 g["row"], _clip(g["feature"], 40), g["weight"], branch, more,
                 base, g["missing"]))
+    if named:
+        lines += ["", "## Named on a branch, marker not found", "",
+                  "A commit on these branches says it does this row, and the "
+                  "row's `missing=` token is still absent from the branch's "
+                  "tree. That is a lead with a quotation, not a merge: read "
+                  "the branch before starting from zero.", "",
+                  "| Row | W | Branch | What the commit says |",
+                  "|---|---|---|---|"]
+        for g in named:
+            n = g["named"][0]
+            lines.append("| %s %s | %d | `%s` | %s |" % (
+                g["row"], _clip(g["feature"], 36), g["weight"], n["branch"],
+                n["subject"].replace("|", "\\|")))
     small = sum(1 for g in open_ if g["size"] == "S")
     med = sum(1 for g in open_ if g["size"] == "M")
     big = sum(1 for g in open_ if g["size"] == "L")

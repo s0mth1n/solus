@@ -270,3 +270,26 @@ def test_a_file_that_names_the_row_is_flagged_before_anyone_starts(tmp_path):
     assert "52" in got and "row 52" in got["52"]
     assert A.row_mentions([{"row": "53", "missing": "solus/x.py::P"}],
                           str(tmp_path)) == {}
+
+
+def test_a_branch_name_names_the_row_without_its_marker():
+    """origin/solus/reword-dedupe is row 15's work, and the row's marker
+    token is not on that branch at all."""
+    assert A._named_by("reword dedupe: one fact, one row, however he words it",
+                       "Write-time dedupe of reworded repeats")
+    assert A._named_by("solus/reword-dedupe",
+                       "Write-time dedupe of reworded repeats")
+    assert not A._named_by("fix(worker): stop lines read as English and name "
+                           "their tool", "Tool count and breadth")
+    assert not A._same_word("read", "breadth")
+    assert A._same_word("fitting", "fit") and A._same_word("midturn", "turn")
+
+
+def test_a_named_row_leaves_the_open_list_but_is_not_a_merge():
+    gaps = [{"row": "15", "done_on": [], "named": [{"branch": "b",
+                                                    "subject": "s"}],
+             "leads": [], "weight": 3, "size": "M", "feature": "f",
+             "points": 1.0}]
+    assert A.open_gaps(gaps) == []
+    assert A.merge_queue(gaps) == []
+    assert [g["row"] for g in A.named_on_a_branch(gaps)] == ["15"]
