@@ -1769,13 +1769,37 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
         try:
             self.archive_session(session, commit=False, require_owner=False)
+            # THE INDEX IS DERIVED, SO A REWRITE HAS TO CARRY IT (live
+            # 12-16): vault_fts is the lookup for messages and add_message
+            # keeps it in step, but this path deleted the rows and wrote new
+            # ones without touching it. After a /compress the index still
+            # held messages that no longer existed and missed the ones that
+            # did, which is a search answering with something it does not
+            # have. Both halves, in the same transaction: the removed rows
+            # leave the index, the written rows enter it. Raw SQL rather
+            # than vault_fts_add/del because those commit, and committing
+            # here would end the transaction the archive and the rewrite
+            # share.
+            _gone = [str(r["id"]) for r in self.db.execute(
+                "SELECT id FROM messages WHERE session=?",
+                (session,)).fetchall()]
             self.db.execute("DELETE FROM messages WHERE session=?", (session,))
-            for m in msgs:
+            for _i in _gone:
                 self.db.execute(
+                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
+                    (_i,))
+            for m in msgs:
+                _text = str(m.get("content") or "")
+                cur = self.db.execute(
                     "INSERT INTO messages(session, role, content, ts) "
                     "VALUES (?,?,?,?)",
                     (session, str(m.get("role") or "user"),
-                     str(m.get("content") or ""), time.time()))
+                     _text, time.time()))
+                _idx = " ".join(_text.split())[:2000]
+                if _idx:
+                    self.db.execute(
+                        "INSERT INTO vault_fts(source, ref, text) "
+                        "VALUES ('message',?,?)", (str(cur.lastrowid), _idx))
             self.db.commit()
             return len(msgs)
         except Exception:

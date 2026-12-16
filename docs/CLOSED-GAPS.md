@@ -17,6 +17,7 @@ back to the gap list, it comes with the reason this entry was wrong.
 
 | Row | Lane | Declined by | Why |
 |---|---|---|---|
+| Archived messages are not searchable | C | main, 12-16 | `store.archive_session` copies a compressed chat into `history_archive`, and nothing indexes that table, so a message that leaves the live chat is deliberately not findable. The archive exists to restore a conversation, not to search it. If search ever needs to reach archived messages, that is a new feature with its own row, not a bug in the one that moved the index. |
 | 8 Slash commands - `/branch` | D | main, 12-16 | The word is not settled: a fork of the chat, a new topic that keeps the old one reachable, or a branch of the work in git. Each is a different model of how his conversations work, and picking one without him is a silent change to something he lives inside. Not to be built until he says which he means. |
 
 ## Known limits
