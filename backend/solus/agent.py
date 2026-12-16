@@ -1022,6 +1022,14 @@ class Solus:
         from . import visible as _vis
         _vis.set_data_dir(cfg.data_dir)
         self.store = store
+        # THE OWNER'S ZONE, ONCE (main 12-16): the modules that hold no cfg -
+        # vault, dream, timeline, waimport, llm, the store's own notes - build
+        # day keys too, and every one of them was building the box's.
+        try:
+            from . import dates as _dates
+            _dates.set_zone(getattr(cfg, "timezone", "") or "")
+        except Exception:       # noqa: BLE001 - never block a boot
+            pass
         # A TASK ENDING IS WHAT CLOSES ITS TURN (main 12-16): the store calls
         # this from task_finish, the one place every end passes through.
         try:
