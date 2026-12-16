@@ -200,3 +200,39 @@ def test_a_copy_taken_before_a_migration_that_will_not_open_says_so(
     line = B.line(r)
     assert "does not restore" in line, line
     assert os.path.basename(str(pre)) in line, line
+
+
+def test_checking_a_copy_does_not_change_it(tmp_path):
+    """Read where it lies, read-only: same bytes, same mtime afterwards."""
+    import hashlib
+    data = _live(tmp_path)
+    snap = str(_backup(data))
+    before = hashlib.sha256(open(snap, "rb").read()).hexdigest()
+    mtime = os.path.getmtime(snap)
+    r = B.verify(data)
+    assert r["ok"] is True
+    after = hashlib.sha256(open(snap, "rb").read()).hexdigest()
+    assert after == before
+    assert os.path.getmtime(snap) == mtime
+
+
+def test_a_copy_being_written_is_not_reported_as_damaged(tmp_path):
+    """Being written and being damaged are different facts, and only one of
+    them is worth worrying about."""
+    data = _live(tmp_path)
+    snap = str(_backup(data))
+    other = sqlite3.connect(snap)
+    try:
+        # a rollback journal plus an exclusive lock is a writer holding the
+        # copy, which is the state the reader has to tell apart from damage
+        other.execute("PRAGMA journal_mode=DELETE")
+        other.execute("BEGIN EXCLUSIVE")
+        other.execute("CREATE TABLE IF NOT EXISTS mid_write (x)")
+        r = B.verify(data)
+    finally:
+        other.rollback()
+        other.close()
+    assert r["ok"] is False
+    assert "being written" in r["error"], r["error"]
+    assert "malformed" not in r["error"].lower(), r["error"]
+    assert "does not restore" in B.line(r)
