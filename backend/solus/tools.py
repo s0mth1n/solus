@@ -256,6 +256,10 @@ FRONT_TOOLS = [
         "Set all=true to list a joined line's facts one by one.",
         {"query": {"type": "string"}, "all": {"type": "boolean"}},
         ["query"]),
+    _fn("people_audit", "Check the people table against his real chat: the "
+        "names he uses that it does not know, and the entries that are not "
+        "people. A join is headed by a person only when this table knows "
+        "the name.", {}, []),
     _fn("recall_why", "Why a memory came back in an answer: run this with "
         "the same question when he asks 'why that one'. Says which of his "
         "messages it came from, when, what put it above the others, names "
@@ -732,6 +736,8 @@ WORKER_TOOLS = [
     _fn("remember", "Save a durable fact learned during the task. Never secrets.",
         {"kind": {"type": "string", "enum": ["fact", "preference", "project", "note"]},
          "text": {"type": "string"}}, ["kind", "text"]),
+    _fn("people_audit", "Names he uses that the people table does not know, "
+        "and entries that are not people.", {}, []),
     _fn("recall", "Search memory. all=true lists a joined line's facts "
         "one by one.",
         {"query": {"type": "string"}, "all": {"type": "boolean"}},
@@ -1036,7 +1042,8 @@ TOOLSETS = {
               "pdf", "file_done", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command"},
-    "memory": {"remember", "recall", "recall_why", "memory_age",
+    "memory": {"remember", "recall", "people_audit", "recall_why",
+               "memory_age",
                "memory_refresh", "memory_export", "memory_timeline",
                "forget", "memory_update", "memory_file",
                "commitment", "constraint",
@@ -1949,6 +1956,29 @@ def _memory_age(args, ctx, app):
     """The classification of decaying facts, stated where he can read it."""
     from . import decay
     return decay.table_text()
+
+
+def _people_audit(args, ctx, app):
+    """The people table against the chat he wrote: what it does not know,
+    and what it holds that is not a person."""
+    res = ctx.store.people_audit()
+    out = [f"people table: {res['known']} name(s), checked against "
+           f"{res['messages']} of his messages."]
+    if res["unknown"]:
+        out.append("he mentions (not only as the first word of a sentence) "
+                   "and I do not know: "
+                   + ", ".join(res["unknown"][:12])
+                   + (" ..." if len(res["unknown"]) > 12 else "")
+                   + " - their facts cannot be joined until I learn them")
+    else:
+        out.append("every name he mentions is in the table.")
+    if res["suspect"]:
+        out.append("in the table and not a person: "
+                   + "; ".join(f"{x['name']} ({x['why']})"
+                               for x in res["suspect"][:12]))
+    else:
+        out.append("nothing in the table looks wrong.")
+    return "\n".join(out)
 
 
 def _recall_why(args, ctx, app):
@@ -8974,6 +9004,7 @@ _IMPLS = {
     "constraint": _constraint,
     "forget": _forget,
     "recall": _recall,
+    "people_audit": _people_audit,
     "recall_why": _recall_why,
     "memory_age": _memory_age,
     "memory_refresh": _memory_refresh,
@@ -9105,6 +9136,7 @@ _DESCS = {
         "correction, the open threads. Only names from his own message.",
     "remember": "Save a durable fact or preference, never secrets.",
     "recall": "Search memory for facts or past work.",
+    "people_audit": "Check the people table against his chat.",
     "forget": "Delete facts he says to forget.",
     "set_reminder": "Remind him: minutes, or 'when' ('in 2 hours', 'tomorrow 9am').",
     "speak": "Say words as a voice note; only when his message asks for voice.",

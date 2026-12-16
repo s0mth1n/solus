@@ -2644,6 +2644,84 @@ class Store:
             "SELECT * FROM people ORDER BY updated DESC LIMIT ?",
             (int(limit),))]
 
+    # words that are capitalised in his chat without being anyone: the
+    # sentence openers, the greetings, the products he talks about
+    _NOT_A_NAME = {"i", "okay", "ok", "yes", "no", "yeah", "bro", "dude",
+                   "just", "and", "but", "the", "why", "what", "how",
+                   "when", "where", "who", "give", "put", "add", "cant",
+                   "can", "do", "is", "it", "that", "this", "now", "please",
+                   "thanks", "hey", "hi", "hello", "so", "then", "if",
+                   "make", "sure", "also", "actually", "telegram", "whatsapp",
+                   "github", "gmail", "slack", "instinct", "solus", "iphone",
+                   "android", "chrome", "linux", "windows", "mac", "api",
+                   "pr", "app"}
+
+    # the words that sit beside a person's name in ordinary speech: "told
+    # Meera", "with Ravi", "Asha said". A capitalised word in one of these
+    # places is a name; the same word anywhere else is usually a product or
+    # the first word of a sentence.
+    _NAME_BEFORE = {"to", "with", "from", "for", "told", "about", "called",
+                    "ask", "asked", "message", "messaged", "call", "meet",
+                    "ping", "text", "texted", "msg", "hey", "hi", "dear",
+                    "thanks", "thank"}
+    # verbs a person does: a title or a product rarely "said" or "lives"
+    _NAME_AFTER = {"said", "says", "told", "called", "asked", "wants",
+                   "messaged", "texted", "replied", "pinged", "works",
+                   "lives", "sent", "gave", "needs", "knows", "thinks",
+                   "wrote", "came", "went"}
+
+    def people_audit(self, limit: int = 1000) -> dict:
+        """The people table against the chat he actually wrote.
+
+        A join is headed by a person only when this table knows the name, so
+        a name missing from it means his own words about that person are
+        never joined, and a wrong entry means a line headed by something
+        that is not a person. Returns the names he uses that the table does
+        not know, and the entries that do not look like a person."""
+        try:
+            rows = self.db.execute(
+                "SELECT content FROM messages WHERE role='user' "
+                "ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        texts = [str(r[0] or "") for r in rows]
+        known = {n.strip().lower() for n in self.people_names() if n}
+        seen, lowercase, names = {}, set(), set()
+        for text in texts:
+            words = re.findall(r"[A-Za-z']+", text)
+            for w in words:
+                if w.islower():
+                    lowercase.add(w)
+            for i, w in enumerate(words):
+                if not re.fullmatch(r"[A-Z][a-z]{2,}", w):
+                    continue
+                seen[w] = seen.get(w, 0) + 1
+                prev = words[i - 1].lower() if i else ""
+                nxt = words[i + 1].lower() if i + 1 < len(words) else ""
+                if prev in self._NAME_BEFORE or nxt in self._NAME_AFTER:
+                    names.add(w)
+        unknown = sorted(
+            w for w in names
+            if w.lower() not in known
+            and w.lower() not in self._NOT_A_NAME
+            and w.lower() not in lowercase      # a common noun, not a name
+            and not _is_date_word(w))
+        suspect = []
+        for n in sorted(known):
+            if not n:
+                continue
+            why = ""
+            if _is_date_word(n):
+                why = "a date word, not a person"
+            elif n in self._NOT_A_NAME:
+                why = "a word that is not a person"
+            elif n not in {w.lower() for w in seen}:
+                why = "never appears in his messages"
+            if why:
+                suspect.append({"name": n, "why": why})
+        return {"unknown": unknown, "suspect": suspect,
+                "known": len(known), "messages": len(texts)}
+
     def people_names(self) -> list:
         """Just the names: the vault router's cheap check."""
         return [r[0] for r in self.db.execute(
