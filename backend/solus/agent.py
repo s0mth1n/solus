@@ -8818,13 +8818,25 @@ class Solus:
                 # to join them. A file that would need more than
                 # _SPLIT_MAX_PARTS parts is not split at all: eight pieces of
                 # a download is not a delivery, so that one says so.
-                parts = await self._split_for_channel(path, name, limit)
+                parts, _why = await self._split_for_channel(path, name, limit)
                 if not parts:
+                    # THE SENTENCE MATCHES THE REASON (main 12-17). It used to
+                    # blame the part count for every failure, including a file
+                    # that needed two parts and a box that could not write
+                    # them - a claim about why, checked nowhere.
+                    _cause = {
+                        "too_many": (f"{name} would need more than "
+                                     f"{_SPLIT_MAX_PARTS} parts, and a pile of "
+                                     "pieces is not a delivery."),
+                        "no_room": (f"I couldn't make parts of {name}: there "
+                                    "is nowhere on the box to put them."),
+                        "failed": (f"I couldn't make parts of {name} just "
+                                   "now, so nothing was sent."),
+                    }.get(_why or "", f"{name} could not be sent in one "
+                                      "message.")
                     await self._say(
-                        f"{name} would need more than {_SPLIT_MAX_PARTS} "
-                        "parts, and a pile of pieces is not a delivery. It is "
-                        "in the app under Files, or ask me for a smaller "
-                        "version.", reply_to=reply_to)
+                        _cause + " It is in the app under Files, or ask me for "
+                        "a smaller version.", reply_to=reply_to)
                     continue
                 _all_sent = True
                 for part, part_name in parts:
@@ -8952,33 +8964,36 @@ class Solus:
         return got if got > 0 else _TG_FILE_LIMIT
 
     async def _split_for_channel(self, path, name: str, limit: int):
-        """[(part_path, part_name)] when the file can be sent as parts the
-        channel takes, else []. Each part is a little under the cap, so a
-        part is never itself refused."""
+        """([(part_path, part_name)], why) - the parts, or why there are none.
+
+        WHY IS RETURNED BECAUSE THE SENTENCE NAMED A CAUSE IT NEVER CHECKED
+        (main 12-17). Every failure came back as [] and the caller told him
+        "would need more than 8 parts" - including for a 51 MB file that needs
+        two, and for a box with nowhere to write them. Each part is a little
+        under the cap, so a part is never itself refused.
+        """
         try:
             size = os.path.getsize(str(path))
         except OSError:
-            return []
+            return [], "failed"
         room = max(1, limit - 1024)          # a margin for the envelope
         if size <= limit:
-            # A FILE THAT FITS IS NOT SPLIT, WHOEVER ASKS (12-16). The call
-            # site guards this today, but room is the cap minus a margin, so
-            # a file exactly at the cap would come back as two parts from
-            # here - correct only for as long as every caller remembers.
-            return []
+            return [], ""
         n = (size + room - 1) // room
-        if n < 2 or n > _SPLIT_MAX_PARTS:
-            return []
+        if n < 2:
+            return [], ""
+        if n > _SPLIT_MAX_PARTS:
+            return [], "too_many"
         cfg = getattr(self, "cfg", None)
         root = str(getattr(cfg, "data_dir", "") or "") if cfg else ""
         if not root:
-            return []                    # nowhere to put a part
+            return [], "no_room"         # nowhere to put a part
         out_dir = os.path.join(root, "out", "split")
         try:
             from . import privatefs
             privatefs.private_dir(out_dir)
         except OSError:
-            return []
+            return [], "failed"
         parts = []
         try:
             with open(str(path), "rb") as src:
@@ -8996,9 +9011,9 @@ class Solus:
                     parts.append((part, part_name))
         except OSError as e:            # noqa: BLE001
             self.trace("split_failed", name=name[:60], err=str(e)[:120])
-            return []
+            return [], "failed"
         self.trace("split_for_channel", name=name[:60], parts=len(parts))
-        return parts
+        return parts, ""
 
     def _outside_workspace(self, path) -> bool:
         """True when this path is not inside the app's own data folder.

@@ -35,7 +35,7 @@ def test_a_split_part_of_a_delivery_is_private(tmp_path):
         src = os.path.join(out, "big.bin")
         with open(src, "wb") as f:
             f.write(b"x" * 9000)
-        parts = run(app._split_for_channel(src, "big.bin", 4096))
+        parts, _why = run(app._split_for_channel(src, "big.bin", 4096))
         assert parts, "the file was not split, so there is nothing to check"
         got = [mode_of(p) for p, _n in parts]
     finally:
@@ -77,7 +77,7 @@ def test_a_folder_the_agent_makes_is_private_too(tmp_path):
         os.makedirs(os.path.dirname(src), exist_ok=True)
         with open(src, "wb") as f:
             f.write(b"x" * 9000)
-        parts = run(app._split_for_channel(src, "big.bin", 4096))
+        parts, _why = run(app._split_for_channel(src, "big.bin", 4096))
         split = os.path.dirname(parts[0][0]) if parts else ""
         got = (mode_of(inbox), mode_of(split))
     finally:

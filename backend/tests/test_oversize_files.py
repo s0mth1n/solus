@@ -161,13 +161,13 @@ def test_a_file_that_fits_is_not_split_even_when_asked_directly(tmp_path):
     split_dir = os.path.join(out, "split")
     try:
         at_cap = sparse(os.path.join(out, "at-cap.bin"), cap)
-        assert run(app._split_for_channel(at_cap, "at-cap.bin", cap)) == []
+        assert run(app._split_for_channel(at_cap, "at-cap.bin", cap))[0] == []
         assert not os.path.isdir(split_dir), os.listdir(split_dir)
         under = sparse(os.path.join(out, "under.bin"), cap - 1)
-        assert run(app._split_for_channel(under, "under.bin", cap)) == []
+        assert run(app._split_for_channel(under, "under.bin", cap))[0] == []
         assert not os.path.isdir(split_dir), os.listdir(split_dir)
         over = sparse(os.path.join(out, "over.bin"), cap + 1)
-        parts = run(app._split_for_channel(over, "over.bin", cap))
+        parts, _why = run(app._split_for_channel(over, "over.bin", cap))
     finally:
         srv.stop()
     assert len(parts) == 2, parts
