@@ -21944,6 +21944,7 @@ class Solus:
             and _is_interactive_request(user_content)
         nudged = False
         empty_retries = 0
+        page_loads = []   # (url, ok, why) for every page load this turn
         salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
@@ -22101,6 +22102,16 @@ class Solus:
                         continue
                     return ("I couldn't get that done on the page. "
                             "Say it again?")
+                if page_loads and (msg["content"] or "").strip() \
+                        and not any(ok for _u, ok, _w in page_loads):
+                    # EVERY page load this turn failed, so an answer about the
+                    # page is a claim with no receipt: say what was tried and
+                    # why it failed rather than report a title never read.
+                    # One failed load followed by a good one is not this case.
+                    self.trace("front_load_failed_gate", n=len(page_loads))
+                    return _finish_notice(
+                        _load_failure_text(page_loads[0][0],
+                                           page_loads[-1][2]))
                 return msg["content"]
             msgs.append({"role": "assistant", "content": msg["content"],
                          "tool_calls": msg["tool_calls"]})
@@ -22120,6 +22131,15 @@ class Solus:
                     out = await self._front_tool(call)
                     front_guard.page_action(
                         call["function"]["name"], not _tool_failed(out))
+                    if call["function"]["name"] in _PAGE_LOADS:
+                        try:
+                            _u = (json.loads(
+                                call["function"].get("arguments") or "{}")
+                                or {}).get("url", "")
+                        except Exception:
+                            _u = ""
+                        page_loads.append(
+                            (_u, not _tool_failed(out), str(out)))
                 msgs.append({"role": "tool", "tool_call_id": call["id"],
                              "content": out})
             if (msg["content"] or "").strip() and (_is_generic_ack(
@@ -27691,6 +27711,11 @@ def _shorten(r: str, n: int) -> str:
 
 _BROWSER_READS = ("browser_state", "browser_links", "browser_screenshot",
                   "browser_tabs", "browser_downloads")
+
+# the tools that load a page: a turn where every one of them failed cannot
+# have read the page it talks about
+_PAGE_LOADS = ("browser_open", "browser_navigate", "browser_goto",
+               "browser_back", "browser_forward", "browser_reload")
 
 _ASKS_FOR_FACTS = re.compile(
     r"\b(numbers?|prices?|costs?|how (many|much)|contact|address|ratings?|"

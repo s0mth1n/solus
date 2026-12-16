@@ -145,6 +145,77 @@ def test_real_secrets_still_refused():
 
 
 # 5. retry after a failed page load
+def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
+    """Every page load in the turn failed, so an answer about the page is a
+    claim with no receipt. The front turn now refuses it and says what it
+    tried, instead of passing on "The page title is Example Domain." after
+    "error: page load failed: timeout" (the worker path already did this at
+    agent.py:25115; the front path did not)."""
+    script = {"front": [
+        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"content": "The page title is Example Domain."}], "worker": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
+    _record(app)
+    calls = []
+
+    async def fake(name, args, out_dir="."):
+        calls.append(name)
+        return "error: page load failed: timeout"
+    app.browser_run = fake
+
+    async def go():
+        d = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "open example.com and tell me the title",
+                              "message_id": 7})
+            assert await _until(lambda: bool(app.replies))
+            await asyncio.sleep(0.3)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), 60))
+    said = " ".join(t for t, _ in app.replies)
+    assert calls == ["browser_open"], calls
+    assert "Example Domain" not in said, f"a title it never read: {said}"
+    # and it says what it tried and why, rather than only refusing
+    assert "example.com" in said and "timed out" in said, said
+    srv.stop()
+
+
+def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
+    """The gate is about every load failing, not any load failing: a turn
+    that failed once and then read the page answers normally."""
+    script = {"front": [
+        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"tool_calls": [("browser_open", {"url": "https://example.com"})]},
+        {"content": "The page title is Example Domain."}], "worker": []}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
+    _record(app)
+    calls = []
+
+    async def fake(name, args, out_dir="."):
+        calls.append(name)
+        if len(calls) == 1:
+            return "error: page load failed: timeout"
+        return "ok title: Example Domain"
+    app.browser_run = fake
+
+    async def go():
+        d = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "open example.com and tell me the title",
+                              "message_id": 7})
+            assert await _until(lambda: bool(app.replies))
+            await asyncio.sleep(0.3)
+        finally:
+            d.cancel()
+    run(asyncio.wait_for(go(), 60))
+    said = " ".join(t for t, _ in app.replies)
+    assert "Example Domain" in said, f"a good load was refused: {said}"
+    srv.stop()
+
+
 def test_a_worker_is_refused_the_browser_tool():
     """The other half of the same contract: page work belongs to the main
     run, so a worker that tries browser_open is refused by the tool gate
