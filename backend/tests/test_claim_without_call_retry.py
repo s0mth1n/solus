@@ -158,18 +158,16 @@ def test_a_cadence_the_model_offered_for_an_untimed_ask_is_refused(tmp_path):
     # this lane has always used for an untimed ask (an hour out, no cron) -
     # what must never appear is a row built from the model's invented
     # "every day at 12:30", which is what acceptance found on his store.
-    # THE ROW, NOT THE WORDING (gate 12-17). The first version of this half
-    # looked for "every day" in the reminder's text, and the row the defect
-    # writes has the cadence stripped, so the text is "check the box" and the
-    # check passed on the very row it was meant to catch. What the default
-    # leaves is a due about an hour out; a row built from the model's cadence
-    # would be due at 12:30. So the due is what is pinned.
-    import time as _t
+    # THE ROW, AND ONLY THE ROW (gate 12-17, twice). The first version looked
+    # for "every day" in the reminder's text and passed on the defect's own
+    # row, because the cadence is stripped from the text. The second pinned
+    # the due to about an hour out and passed on it too, because the default
+    # path writes exactly that row - the comment said so and then asserted it.
+    # The harm is the row existing at all: a reminder he never asked for is a
+    # promise, whenever it is due. So the table is empty, and nothing weaker.
     rows = app.store.db.execute("SELECT text, due FROM reminders").fetchall()
-    for r in rows:
-        assert abs(r["due"] - (_t.time() + 3600)) < 600, (
-            "a reminder row was written from the model's cadence: "
-            + str(dict(r)))
+    assert rows == [], ("a reminder row was written for an ask that gave no "
+                        "time: " + str([dict(r) for r in rows]))
     refused = [f for e, f in events if e == "tool_call"
                and not f.get("ok")]
     assert refused, ("a cadence that was never in his message wrote a row: "

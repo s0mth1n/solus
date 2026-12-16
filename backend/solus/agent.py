@@ -22043,18 +22043,16 @@ class Solus:
             # else gets the plain question.
             return (_anchor_ask(rel, thing)
                     + f" Tell me and I'll set the reminder {rel} it.")
-        due = time.time() + _tools._NO_TIME_DEFAULT_MIN * 60
-        try:
-            rid = self.store.reminder_add(
-                due, body, msg_id=getattr(self, "_current_msg_id", None))
-        except Exception:         # noqa: BLE001 - never lose the reply
-            return reply
-        _TURN_REMINDER.set(True)
-        self.trace("reminder_no_time_default", id=rid, text=body[:60])
-        # the time and nothing about defaults: "the 60-minute default" is our
-        # framing in his sentence and the one part a person would never say
-        return (f"Set for {_owner_hm(self.cfg, due)}. "
-                f"Say the word and I'll move it.")
+        # NO TIME, NO ROW (owner ruling 12-17). This used to write a
+        # one-shot an hour out - "force the short default, never the model's
+        # invention" - and the default is a promise he never made too: a
+        # reminder at a time nobody chose fires too early or misses, and the
+        # thing it protected against cannot happen any more, because the
+        # reminder lane now requires a request shape and refuses a cadence
+        # that is not in his words. Asking is one turn and it is true.
+        self.trace("reminder_no_time_asked", text=body[:60])
+        return ("What time should I remind you? Say it and I'll set it - "
+                "I have not set anything yet.")
 
     def _soul(self, force: bool = False) -> str:
         """K: voice rules live in SOUL.md in the data dir, re-read when
@@ -24655,6 +24653,14 @@ class Solus:
                 for _w in _det_when.split():
                     _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
                 _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
+                # "remind me at 12:30 every day TO check the box": the cue
+                # strip took "remind me", the cadence strip took the time, and
+                # the object kept the joining "to". It is stored text rather
+                # than what he reads, but a reminder that reads "to check the
+                # box" in a list later is the kind of thing that stays.
+                # a leading "to" or "again" is the join left behind, not
+                # part of the thing to be reminded of
+                _obj = re.sub(r"(?i)^(?:to|again|that)\s+", "", _obj).strip()
                 if not _obj:
                     _obj = user_content
                 _det_out = await self._front_tool({
@@ -38461,8 +38467,12 @@ def _reminder_object(text: str) -> str:
                " ", t)
     t = re.sub(r"(?i)\bat\s*\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", " ", t)
     t = re.sub(r"(?i)\bin\s+\d+\s*(?:minute|min|hour|hr|day)s?\b", " ", t)
-    for _ in range(2):
-        t = re.sub(r"(?i)^\s*(?:to|about|that|for|on|at)\b", " ", t)
+    # "remind me AGAIN at 11:15pm to call Deepa" left "again to call Deepa"
+    # as the stored line: "again" is how he framed the ask, not part of the
+    # thing to be reminded of, and the loop runs twice so a leftover "to"
+    # behind it comes out too.
+    for _ in range(3):
+        t = re.sub(r"(?i)^\s*(?:to|about|that|for|on|at|again)\b", " ", t)
     t = re.sub(r"\s+", " ", t).strip(" .,!")
     return t
 
