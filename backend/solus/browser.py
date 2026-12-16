@@ -79,36 +79,104 @@ def _mem_total_mb() -> int:
 # ---------- per-site profiles ----------
 # A Chromium profile carries the cookies of everything it has visited, so one
 # shared profile means a login made on one site is present on the next site the
-# agent opens. The jar is keyed by the registrable domain: public suffix plus
-# one label. This list is the two-label suffixes we are likely to meet, not the
-# whole public suffix list; an unlisted suffix costs one shared jar, which is
-# the old behaviour for that pair, never a credential on an unrelated site.
-_TWO_LABEL_SUFFIXES = frozenset({
-    "co.uk", "org.uk", "ac.uk", "gov.uk", "co.in", "net.in", "org.in",
-    "co.jp", "ne.jp", "or.jp", "co.nz", "net.nz", "org.nz", "gov.au",
-    "com.au", "net.au", "org.au", "com.br", "com.mx", "com.ar", "com.tr",
-    "co.za", "co.kr", "com.sg", "com.hk", "com.tw", "com.cn", "com.my",
-    "co.id", "com.ph", "com.vn", "com.pk", "com.ng", "com.eg", "com.sa",
-})
+# agent opens. The jar is keyed by the site's registrable domain, which comes
+# from the public suffix list shipped as data (solus/data/
+# vendor/public_suffix_list.dat, MPL 2.0, pulled from
+# https://publicsuffix.org/list/public_suffix_list.dat). The list is the only
+# thing that makes the keying correct rather than approximately safe: a login
+# made on google.com has to be present on accounts.google.com, and two
+# customers under co.ke must never share a jar.
+_PSL_PATH = os.path.join(os.path.dirname(__file__), "vendor",
+                         "public_suffix_list.dat")
+
+
+# A rule that is syntactically wrong is dropped rather than guessed at, and a
+# file that parses to fewer rules than this is refused whole: a truncated list
+# would quietly stop recognising suffixes, and the fallback (key the whole
+# host) splits rather than merges, which is the safe direction to fail in.
+_PSL_MIN_RULES = 1000
+_PSL_LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+
+def _psl_rule(line: str) -> str:
+    """One rule from the list, normalised, or "" when the line is not a rule
+    we will act on. Only a leading "*." wildcard and a leading "!" exception
+    are allowed: a wildcard anywhere else, an empty label, a character outside
+    the host alphabet, or a rule of more than eight labels is refused, because
+    a malformed entry is a keying rule nobody reviewed."""
+    rule = line.strip().lower()
+    exc = rule.startswith("!")
+    if exc:
+        rule = rule[1:]
+    labels = rule.split(".")
+    if not rule or len(labels) > 8:
+        return ""
+    for i, lab in enumerate(labels):
+        if lab == "*" and i == 0:
+            continue
+        if not _PSL_LABEL.match(lab):
+            return ""
+    if labels[-1] == "*" or "*" in labels[1:]:
+        return ""
+    return ("!" if exc else "") + rule
+
+
+def _load_public_suffixes(path: str = _PSL_PATH) -> tuple:
+    """(rules, exceptions) from the public suffix list, parsed once at import.
+    A rule starting with "*." is a wildcard, one starting with "!" is an
+    exception. Empty on any read failure or when the file parses to too few
+    rules, and the caller then keys the whole host, which splits rather than
+    merges: a list that fails to load must cost a split, never a shared jar."""
+    rules, exceptions = set(), set()
+    try:
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("//"):
+                    continue
+                rule = _psl_rule(line)
+                if not rule:
+                    continue
+                if rule.startswith("!"):
+                    exceptions.add(rule[1:])
+                else:
+                    rules.add(rule)
+    except OSError:
+        return frozenset(), frozenset()
+    if len(rules) < _PSL_MIN_RULES:
+        return frozenset(), frozenset()
+    return frozenset(rules), frozenset(exceptions)
+
+
+_PSL_RULES, _PSL_EXCEPTIONS = _load_public_suffixes()
+
+
+def _public_suffix(labels: list) -> str:
+    """The public suffix for a host's labels, by the list's own algorithm:
+    the longest matching rule wins, an exception rule beats every rule, and a
+    wildcard rule covers one label under it. "" when no rule matches."""
+    for i in range(len(labels)):
+        if ".".join(labels[i:]) in _PSL_EXCEPTIONS:
+            return ".".join(labels[i + 1:])
+    best = 0
+    for i in range(len(labels)):
+        cand = ".".join(labels[i:])
+        if cand in _PSL_RULES:
+            best = max(best, len(labels) - i)
+        if i and "*." + cand in _PSL_RULES:
+            best = max(best, len(labels) - i + 1)
+    return ".".join(labels[len(labels) - best:]) if best else ""
 
 
 def site_key(host: str) -> str:
-    """The site a host belongs to, and therefore which jar it gets.
+    """The site a host belongs to, and therefore which cookie jar it gets.
 
-    A two-label public suffix we know (.co.in, .co.uk) makes the site the
-    suffix plus one label: shop.example.co.in and example.co.in are one site,
-    other.co.in is another. Every other host is its own site, with only the
-    www label dropped: www.example.com is example.com, and
-    shop.example.ke is not other.example.ke.
-
-    The inversion matters. An earlier version took the last two labels for
-    any suffix it did not recognise, so two unrelated customers under an
-    unlisted suffix - shop.example.co.ke and blog.other.co.ke - both keyed to
-    co.ke and shared one cookie jar. Keying the whole host makes an unknown
-    suffix give every host its own jar: more isolation, never less. The list
-    is an optimisation for the suffixes we know, not a boundary that has to
-    stay complete to hold. Empty for a host with no site to key on (an IP
-    literal, a bare word)."""
+    A host the list covers keys on its registrable domain: accounts.google.com
+    and google.com are one site, shop.example.co.ke and blog.other.co.ke are
+    two (example.co.ke, other.co.ke). A host the list has never heard of keys
+    on the whole host, with only the www label dropped, so an unlisted suffix
+    gives every host its own jar. Empty for a host with no site to key on (an
+    IP literal, a bare word, or a host that is itself a public suffix)."""
     h = (host or "").strip().lower().rstrip(".")
     if not h or ":" in h:            # an IPv6 literal has no registrable part
         return ""
@@ -117,8 +185,12 @@ def site_key(host: str) -> str:
         return ""
     if all(c.isdigit() for c in labels[-1]):   # an IPv4 literal
         return ""
-    if ".".join(labels[-2:]) in _TWO_LABEL_SUFFIXES:
-        return ".".join(labels[-3:]) if len(labels) >= 3 else h
+    suffix = _public_suffix(labels)
+    if suffix:
+        n = len(suffix.split("."))
+        if len(labels) <= n:         # the host is itself a public suffix
+            return ""
+        return ".".join(labels[-(n + 1):])
     if labels[0] == "www" and len(labels) > 2:
         labels = labels[1:]
     return ".".join(labels)
