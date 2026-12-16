@@ -1177,6 +1177,15 @@ class Store:
             return                  # straggler from before /new
         if not isinstance(content, str):
             content = json.dumps(content)
+        # A SECRET HE TYPES IS REDACTED ON THE WAY IN, NOT ONLY ON THE WAY
+        # OUT (12-16). redact.py ran when a message went out to a model or a
+        # tool, so a card number the composer refused to store as a fact was
+        # still written to messages.content in plaintext - and the message
+        # FTS index built from it held it too. Six rows on disk for one
+        # message that was "not stored". Redacting at this boundary keeps the
+        # log and every index built from it clean, and nothing downstream has
+        # to remember to.
+        content = self.redact_text(content)
         try:
             cur = self.db.execute(
                 "INSERT INTO messages(session, role, content, ts) "

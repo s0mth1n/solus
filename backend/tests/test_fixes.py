@@ -9350,11 +9350,26 @@ def test_provider_without_a_window_is_still_trimmed(tmp_path):
 
 def test_history_recall_redacts_secrets(tmp_path):
     app, srv = make_app(tmp_path, [])
-    app.store.add_message("chat", "user",
-                          "my aws key is AKIAIOSFODNN7EXAMPLE ok")
+    # a row written before the store redacted on the way in (12-16): the
+    # read-time scrub still has to cover it, so it is inserted raw here
+    import time as _time
+    cur = app.store.db.execute(
+        "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
+        ("chat", "user", "my aws key is AKIAIOSFODNN7EXAMPLE ok",
+         _time.time()))
+    app.store.vault_fts_add("message", str(cur.lastrowid),
+                            "my aws key is AKIAIOSFODNN7EXAMPLE ok")
+    app.store.db.commit()
     hits = app.store.history_search("AKIA")
     assert hits and "[redacted]" in hits[0]
     assert "AKIAIOSFODNN7EXAMPLE" not in "\n".join(hits)
+    # and a message written now never holds it in the first place
+    app.store.add_message("chat", "user",
+                          "my aws key is AKIAIOSFODNN7EXAMPLE ok")
+    stored = app.store.db.execute(
+        "SELECT content FROM messages ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert "AKIAIOSFODNN7EXAMPLE" not in stored, stored
+    assert "[redacted]" in stored, stored
     srv.stop()
 
 
