@@ -601,6 +601,38 @@ def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
     assert b["state"] == "missing", b
 
 
+def test_prove_row_ignores_a_poisoned_disk_cache(tmp_path, monkeypatch):
+    """prove_row must not take a cached green for the mutated run.
+
+    The measurement above pins run_test_file's switch; this pins the call
+    site, which is where the switch is used. A disk cache is poisoned to say
+    every test file passed at this head - which is what a baseline run writes
+    - and then a real row is proved. If prove_row's mutated run reads the
+    cache, it sees a green for code it just broke and the row comes back
+    vacuous; with the call site right, the row is proven. Deleting the
+    `disk=False` argument is exactly the regression this catches, and the
+    source assertion alone cannot.
+    """
+    root = A.proof_root()
+    try:
+        rel = "tests/test_cooling_keeps_its_reason.py"
+        cache_file = tmp_path / "poison.json"
+        cache_file.write_text(json.dumps({
+            "head": A._git_head(),
+            "rows": {str((root, rel)): [True, ""],
+                     str(rel): [True, ""]},
+        }), encoding="utf-8")
+        monkeypatch.setattr(A, "_TEST_CACHE_FILE", str(cache_file))
+        marks = [{"test": [rel],
+                  "code": ["solus/llm.py::_learn_429"]}]
+        rec = A.prove_row(marks, {})
+        assert rec["result"] == "proven", (
+            "prove_row read the shared cache for the run against broken code: "
+            f"{rec['result']} - {rec['detail'][:120]}")
+    finally:
+        A.drop_proof_root()
+
+
 def test_a_proof_never_reads_the_shared_test_cache(tmp_path, monkeypatch):
     """The proof run against broken code must not consult --test-cache.
 
