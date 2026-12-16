@@ -157,6 +157,82 @@ def test_a_reminder_that_fires_leaves_the_index(store):
         index.status(store)["sources_behind"]
 
 
+def test_a_reminder_that_stops_firing_comes_back(store):
+    """THE OTHER DIRECTION (gate 12-18): the leaving worked, the coming back
+    did not. The insert read "id > last_id", and a returning row keeps its old
+    id, which is at or below the watermark - so the delete pass could take a
+    row out and nothing could put it back, and the documented incremental
+    rebuild could never heal the state it had just reported. The insert reads
+    the live set minus the index now, so the same sequence heals itself."""
+    _seed(store)
+    index.rebuild(store)
+    store.db.execute("UPDATE reminders SET fired=1")
+    store.db.commit()
+    index.rebuild(store)
+    assert not [h for h in index.search(store, "Suresh tooth")
+                if h["source"] == "reminders"]
+    # he un-fires it: the row is live again, with the id it always had
+    store.db.execute("UPDATE reminders SET fired=0")
+    store.db.commit()
+    index.rebuild(store)
+    assert [h for h in index.search(store, "Suresh tooth")
+            if h["source"] == "reminders"], index.search(store, "Suresh tooth")
+    rem = index.status(store)["sources"]["reminders"]
+    assert (rem["live"], rem["indexed"], rem["lag"]) == (1, 1, 0), rem
+    assert index.status(store)["sources_behind"] == []
+
+
+def test_a_restored_fact_comes_back(store):
+    """The same shape in a second table: a fact he un-supersedes is live
+    again, and an incremental rebuild has to read it again."""
+    _seed(store)
+    index.rebuild(store)
+    rid = store.db.execute(
+        "SELECT id FROM memory WHERE text LIKE 'Suresh%'").fetchone()[0]
+    store.db.execute("UPDATE memory SET superseded_by=? WHERE id=?",
+                     (rid + 1000, rid))
+    store.db.commit()
+    index.rebuild(store)
+    assert not [h for h in index.search(store, "dentist")
+                if h["source"] == "memory"]
+    store.db.execute("UPDATE memory SET superseded_by=NULL WHERE id=?", (rid,))
+    store.db.commit()
+    index.rebuild(store)
+    assert [h for h in index.search(store, "dentist")
+            if h["source"] == "memory"], index.search(store, "dentist")
+    mem = index.status(store)["sources"]["memory"]
+    assert mem["live"] == mem["indexed"] and mem["lag"] == 0, mem
+
+
+def test_the_insert_reads_the_same_live_definition_as_status(store, monkeypatch):
+    """THE DRIFT THE GATE DEMONSTRATED: _RECALL_LIVE_SQL used to be a second
+    copy of the condition, so editing it changed status and not the insert.
+    The insert joins it now, so a live map that says a fired reminder is live
+    makes the index hold it - the two cannot disagree, because there is one
+    definition."""
+    _seed(store)
+    index.rebuild(store)
+    store.db.execute("UPDATE reminders SET fired=1")
+    store.db.commit()
+    # the row has to be GONE before the map changes, or the test passes for
+    # the wrong reason: a row the first build left in the table is not
+    # evidence that the insert read the map (this is how the first version of
+    # this test failed to red)
+    index.rebuild(store)
+    assert not [h for h in index.search(store, "Suresh tooth")
+                if h["source"] == "reminders"]
+    # the map now says a fired reminder is live (its text is what matters)
+    monkeypatch.setitem(
+        index._RECALL_LIVE_SQL, "reminders",
+        "SELECT id FROM reminders WHERE TRIM(COALESCE(text,'')) <> ''")
+    index.rebuild(store)
+    rem = index.status(store)["sources"]["reminders"]
+    assert rem["live"] == 1, rem
+    assert rem["indexed"] == 1, rem
+    assert [h for h in index.search(store, "Suresh tooth")
+            if h["source"] == "reminders"], index.search(store, "Suresh tooth")
+
+
 def test_a_superseded_fact_leaves_the_index(store):
     """THE SAME SHAPE IN A SECOND TABLE: a state change that carries no new
     id. A fact he corrected is no longer live, and the index must not go on

@@ -297,72 +297,52 @@ def _recall_ready(store) -> None:
     store.db.commit()
 
 
-def _recall_rows(store, src: str, after_id: int = 0):
+# THE TEXT PROJECTION, ONE PER SOURCE, KEYED BY ID: the searchable words for
+# a row, not the row. What is not indexed is anything that would make the
+# index a second truth - statuses, flags, ids that are not the ref. Each one
+# is a plain SELECT over its table with no condition of its own: which rows are
+# LIVE is _recall_live_sql's answer, and this file has one answer to that
+# question, not two (gate 12-18).
+_RECALL_TEXT_SQL = {
+    "memory": "SELECT id, text, ts, kind AS extra FROM memory",
+    "messages": "SELECT id, content AS text, ts, role AS extra FROM messages",
+    "tasks": ("SELECT id, title || ' ' || COALESCE(brief,'') || ' ' || "
+              "COALESCE(result,'') AS text, created AS ts, 'task' AS extra "
+              "FROM tasks"),
+    "todos": "SELECT id, text, created AS ts, 'todo' AS extra FROM todos",
+    "projects": ("SELECT id, name AS text, created AS ts, 'project' AS extra "
+                 "FROM projects"),
+    "reminders": ("SELECT id, text, due AS ts, 'reminder' AS extra "
+                  "FROM reminders"),
+    "schedules": ("SELECT id, text, next_due AS ts, 'schedule' AS extra "
+                  "FROM schedules"),
+    "people": ("SELECT id, name || ' ' || COALESCE(relation,'') || ' ' || "
+               "COALESCE(notes,'') AS text, last_spoke AS ts, 'person' AS "
+               "extra FROM people"),
+}
+
+
+def _recall_rows(store, src: str, missing_only: bool = False):
     """(ref, text, ts, extra) for one source, oldest first.
 
-    The text is the searchable projection, not the row: a task is its title,
-    brief and result; a person is their name, relation and notes. What is not
-    indexed is anything that would make the index a second truth - statuses,
-    flags, ids that are not the ref."""
-    db = store.db
-    if src == "memory":
-        for r in db.execute(
-                "SELECT id, text, ts, kind FROM memory WHERE superseded_by IS "
-                "NULL AND id > ? ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["text"] or ""), float(r["ts"] or 0),
-                   str(r["kind"] or ""))
-    elif src == "messages":
-        for r in db.execute(
-                "SELECT id, content, ts, role FROM messages WHERE id > ? "
-                "ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["content"] or ""), float(r["ts"] or 0),
-                   str(r["role"] or ""))
-    elif src == "tasks":
-        for r in db.execute(
-                "SELECT id, title, brief, result, created FROM tasks "
-                "WHERE id > ? ORDER BY id ASC", (after_id,)):
-            text = " ".join(str(x or "") for x in
-                            (r["title"], r["brief"], r["result"]))
-            yield (r["id"], " ".join(text.split()), float(r["created"] or 0),
-                   "task")
-    elif src == "todos":
-        for r in db.execute(
-                "SELECT id, text, created FROM todos WHERE id > ? "
-                "ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["text"] or ""), float(r["created"] or 0),
-                   "todo")
-    elif src == "projects":
-        for r in db.execute(
-                "SELECT id, name, created FROM projects WHERE id > ? "
-                "ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["name"] or ""), float(r["created"] or 0),
-                   "project")
-    elif src == "reminders":
-        # A REMINDER AND A JOB ARE TWO TABLES WITH TWO ID SPACES (gate 12-18):
-        # they were one source here, and one source cannot honour a single id
-        # watermark over two tables - every incremental rebuild re-inserted
-        # every row, the copies inflated `indexed`, lag came out 0 and the
-        # index swore it was current while a duplicated reminder outranked a
-        # fact. One source per table, one watermark each.
-        for r in db.execute(
-                "SELECT id, text, due FROM reminders WHERE fired=0 AND id > ? "
-                "ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["text"] or ""), float(r["due"] or 0),
-                   "reminder")
-    elif src == "schedules":
-        for r in db.execute(
-                "SELECT id, text, next_due FROM schedules WHERE id > ? "
-                "ORDER BY id ASC", (after_id,)):
-            yield (r["id"], str(r["text"] or ""), float(r["next_due"] or 0),
-                   "schedule")
-    elif src == "people":
-        for r in db.execute(
-                "SELECT id, name, relation, notes, last_spoke FROM people "
-                "WHERE merged_into IS NULL ORDER BY id ASC"):
-            text = " ".join(str(x or "") for x in
-                            (r["name"], r["relation"], r["notes"]))
-            yield (r["id"], " ".join(text.split()),
-                   float(r["last_spoke"] or 0), "person")
+    THE ROWS ARE THE LIVE SET MINUS WHAT THE INDEX HOLDS (gate 12-18), not the
+    ids above a watermark. An id watermark can only ever add, so a row that
+    left the index could never come back: un-fire a reminder or restore a
+    superseded fact and its id is at or below the watermark, so no incremental
+    rebuild would read it again, and status would sit on "1 unindexed" for
+    ever. The difference is the same query status uses for lag, and with it
+    the state heals itself. A full rebuild (missing_only False) reads the whole
+    live set, which is the same query without the second condition."""
+    tbl = _recall_table(src)
+    sql = (f"SELECT p.id, p.text, p.ts, p.extra FROM "
+           f"({_RECALL_TEXT_SQL[src]}) p "
+           f"JOIN ({_recall_live_sql(src)}) l ON l.id = p.id")
+    if missing_only:
+        sql += f" WHERE CAST(p.id AS TEXT) NOT IN (SELECT ref FROM {tbl})"
+    sql += " ORDER BY p.id ASC"
+    for r in store.db.execute(sql):
+        text = " ".join(str(r["text"] or "").split())
+        yield (r["id"], text, float(r["ts"] or 0), str(r["extra"] or ""))
 
 
 def rebuild(store, sources=None, incremental: bool = True) -> dict:
@@ -382,19 +362,19 @@ def rebuild(store, sources=None, incremental: bool = True) -> dict:
         if src not in RECALL_SOURCES:
             raise ValueError(f"no such source: {src}")
         tbl = _recall_table(src)
-        after = 0
-        if incremental and src not in RECALL_FULL_REBUILD:
+        if incremental:
             row = store.db.execute(
                 "SELECT last_id FROM recall_index_state WHERE source=?",
                 (src,)).fetchone()
-            after = int(row["last_id"]) if row else 0
+            last = int(row["last_id"]) if row else 0
         else:
             store.db.execute(f"DELETE FROM {tbl}")
             store.db.execute(
                 "DELETE FROM recall_index_state WHERE source=?", (src,))
+            last = 0
         n = 0
-        last = after
-        for ref, text, ts, extra in _recall_rows(store, src, after):
+        for ref, text, ts, extra in _recall_rows(
+                store, src, missing_only=incremental):
             if not str(text).strip():
                 continue
             store.db.execute(
@@ -425,14 +405,18 @@ def rebuild(store, sources=None, incremental: bool = True) -> dict:
     return done
 
 
-# THE LIVE SET, ONE DEFINITION PER SOURCE (gate 12-18): the same condition the
-# insert reads, so the two cannot drift. The index is a projection of what is
-# live, not a log of everything that has ever been. Reminders is the source
-# that showed why: its rows query is WHERE fired=0 AND id > ?, so a reminder
-# that fires after a build produces no new id, nothing is re-read, and the row
-# could never leave - a year of fired reminders staying in the index while
-# status called it current. The text guards mirror what the insert skips, so a
-# row the projection would not store is not counted as missing either.
+# THE LIVE SET, ONE DEFINITION PER SOURCE (gate 12-18). This is the only place
+# that answers "which rows are live": the insert reads its rows THROUGH this
+# (a join, in _recall_rows), status reads it for live and lag, and the delete
+# pass reads it for what to drop. It is not a second copy of a condition kept
+# somewhere else - that was the gate's finding, and the fix is the join, not
+# the promise. The index is a projection of what is live, not a log of
+# everything that has ever been. Reminders is the source that showed why: a
+# reminder that fires after a build produces no new id, so a watermark alone
+# would keep the row for ever, and a year of fired reminders would stay in the
+# index while status called it current. The text guards mirror what the
+# projection would store, so a row the index cannot hold is not counted as
+# missing either.
 _RECALL_LIVE_SQL = {
     "memory": "SELECT id FROM memory WHERE superseded_by IS NULL AND "
               "TRIM(COALESCE(text,'')) <> ''",
@@ -466,8 +450,14 @@ def _recall_live_count(store, src: str) -> int:
 
 def _recall_drift(store, src: str) -> tuple:
     """(unindexed, orphaned): live refs the index does not hold, and indexed
-    refs that are no longer live. A set comparison, so neither a duplicate in
-    the table nor a row that quietly left can hide behind a count."""
+    refs that are no longer live. A set comparison, so a row that quietly left
+    cannot hide behind a count, and a missing ref cannot be masked by copies.
+
+    WHAT IT DOES NOT SEE: a duplicate of a live ref. That ref is in the live set
+    and in the table, so it is neither unindexed nor orphaned, and lag stays 0
+    while `indexed` counts it twice. Nothing here collapses copies - a full
+    rebuild does, because it wipes the table first - so a duplicate inflates
+    the count and nothing else."""
     tbl = _recall_table(src)
     live = _recall_live_sql(src)
     unindexed = int(store.db.execute(
@@ -507,6 +497,9 @@ def status(store) -> dict:
             "indexed": indexed, "live": live, "lag": lag,
             "unindexed": unindexed, "orphaned": orphaned,
             "mode": "whole" if src in RECALL_FULL_REBUILD else "by id",
+            # last_id is the highest ref this source has ever indexed. Nothing
+            # reads it to decide what to insert any more - the insert reads the
+            # live-minus-indexed difference - so it is a record, not a reader.
             "last_id": int(row["last_id"]) if row else 0,
             "built_at": float(row["built_at"]) if row else 0.0,
             "stale": bool(lag),
