@@ -64,12 +64,8 @@ def _norm(s) -> str:
 
 
 # A STOPWORD IS NOT A MATCH (main 12-18): "the" appearing in both the question
-# and the line does not make the line an answer. MEASURED, so the claim is not
-# bigger than the effect: re-scoring the whole set with and without this rule
-# moves no per-question near or padding count, and it changes exactly one line
-# of the report - "answered without a shared word" from 1 to 2. It does not
-# unhide the shopkeeper probe, which returns nothing at all and is silent under
-# both rules. The stopwords are recall's own.
+# and the line does not make the line an answer, and counting it as one hid a
+# semantic probe behind a shared article. The stopwords are recall's own.
 _EXTRA_STOP = frozenset("the and for but not you your his her its our their "
                         "who what when where why how did does was were are".split())
 
@@ -100,6 +96,23 @@ def build_store(spec: dict):
                        source=fact.get("source", "chat"),
                        trust=fact.get("trust", "owner"),
                        ts=now - float(fact.get("age_days", 1)) * 86400)
+    # A ROW THE WRITE PATH SUPERSEDED CAN BE PUT BACK (this row): an explicit
+    # correction ("I changed the gate code to 4418") is superseded as it is
+    # stored, so the store never holds both values - right for the product,
+    # useless for a set about what happens when it does. A fact marked
+    # "restore" is made live again, with its search row, after seeding.
+    for fact in spec["facts"]:
+        if not fact.get("restore"):
+            continue
+        row = store.db.execute("SELECT id, text FROM memory WHERE text=?",
+                               (fact["text"],)).fetchone()
+        if row is None:
+            continue
+        store.db.execute("UPDATE memory SET superseded_by=NULL WHERE id=?",
+                         (row["id"],))
+        store.db.execute("INSERT INTO vault_fts(source, ref, text) "
+                         "VALUES ('memory', ?, ?)",
+                         (str(row["id"]), row["text"]))
     for person in spec.get("people", ()):
         store.db.execute(
             "INSERT INTO people(name, relation, notes, created, updated) "

@@ -4,7 +4,8 @@
     "two facts one person",
     "correction both values",
     "near miss",
-    "old fact vs new fact"
+    "old fact vs new fact",
+    "refusal"
   ],
   "facts": [
     {
@@ -160,6 +161,35 @@
       "text": "Meera is on leave until the 20th",
       "age_days": 2,
       "shape": "two facts one person"
+    },
+    {
+      "id": "f-lock-stated",
+      "kind": "fact",
+      "text": "the bike lock combination is 2201",
+      "age_days": 40,
+      "shape": "correction both values",
+      "restore": true
+    },
+    {
+      "id": "f-lock-changed",
+      "kind": "fact",
+      "text": "I changed the bike lock combination to 2202",
+      "age_days": 2,
+      "shape": "correction both values"
+    },
+    {
+      "id": "f-room",
+      "kind": "fact",
+      "text": "my room number is 12",
+      "age_days": 30,
+      "shape": "refusal"
+    },
+    {
+      "id": "f-room-cost",
+      "kind": "fact",
+      "text": "the room costs 8000 a month",
+      "age_days": 2,
+      "shape": "refusal"
     }
   ],
   "cases": [
@@ -239,6 +269,20 @@
       "query": "when is meera back",
       "expect": "f-leave",
       "why": "both rows say Meera; the newer one answers when she is back, the older one is about invoices"
+    },
+    {
+      "id": "lock-changed",
+      "shape": "correction both values",
+      "query": "what is the bike lock combination",
+      "expect": "f-lock-changed",
+      "why": "the strongest correction there is - a change verb with the new value after to - and the old value is still live beside it"
+    },
+    {
+      "id": "room-costs",
+      "shape": "refusal",
+      "query": "what is my room number",
+      "expect": "f-room",
+      "why": "REFUSAL: 8000 is a different predicate about the same room, not a new room number. If the pairing pass over-reaches, the rent becomes the answer and this case says so"
     }
   ]
 }
