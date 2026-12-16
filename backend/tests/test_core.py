@@ -299,6 +299,36 @@ async def wait_for_text(app, wait=40.0):
     return False
 
 
+async def wait_quiet(app, quiet=1.5, cap=10.0):
+    """Wait until the channel has said something and then gone quiet.
+
+    A delegated turn says two things: an ack the moment the task starts
+    ("Working on ... I'll send you the result when it's done") and the answer
+    when it ends. A wait that breaks on the FIRST text reads the ack and
+    calls the answer missing - that is what made
+    test_a_stated_word_count_is_counted_not_estimated and
+    test_a_claim_of_change_needs_the_named_file_to_have_changed fail inside a
+    batch and pass alone (measured 12-17: 2 of 16 and 1 of 14 under load,
+    both with the ack as the only text). Quiet is the only signal that
+    nothing more is coming, and the cap keeps a silent product a failure
+    rather than a hang.
+    """
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + cap
+    last, quiet_since = -1, None
+    while loop.time() < deadline:
+        n = sum(1 for k, _b in app.tg.sent if k == "text")
+        if n and n == last:
+            if quiet_since is None:
+                quiet_since = loop.time()
+            elif loop.time() - quiet_since >= quiet:
+                return True
+        else:
+            last, quiet_since = n, None
+        await asyncio.sleep(0.05)
+    return False
+
+
 def ordered_workers(app):
     """Scripted replies are consumed in call order: make a worker wait for
     the front turn that started it, so the script order is deterministic."""
@@ -3260,10 +3290,7 @@ def test_an_edit_reads_the_file_before_it_writes_it(tmp_path):
                 if row and row["status"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            for _ in range(40):             # 2s
-                if any(k == "text" for k, _ in app.tg.sent):
-                    break
-                await asyncio.sleep(0.05)
+            await wait_quiet(app)           # the answer, not the ack
         finally:
             delivery.cancel()
 
@@ -3311,10 +3338,7 @@ def test_a_question_that_restates_a_count_we_never_said_is_corrected(tmp_path):
                 if row and row["status"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            for _ in range(40):             # 2s
-                if any(k == "text" for k, _ in app.tg.sent):
-                    break
-                await asyncio.sleep(0.05)
+            await wait_quiet(app)           # the answer, not the ack
         finally:
             delivery.cancel()
 
@@ -3374,10 +3398,7 @@ def test_a_claim_of_change_needs_the_named_file_to_have_changed(tmp_path):
                 if row and row["status"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            for _ in range(40):             # 2s
-                if any(k == "text" for k, _ in app.tg.sent):
-                    break
-                await asyncio.sleep(0.05)
+            await wait_quiet(app)           # the answer, not the ack
         finally:
             delivery.cancel()
 
@@ -3430,10 +3451,7 @@ def test_a_stated_word_count_is_counted_not_estimated(tmp_path):
                 if row and row["status"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            for _ in range(40):
-                if any(k == "text" for k, _ in app.tg.sent):
-                    break
-                await asyncio.sleep(0.05)
+            await wait_quiet(app)           # the answer, not the ack
         finally:
             delivery.cancel()
 
@@ -3477,10 +3495,7 @@ def test_bookkeeping_never_stands_in_for_the_answer(tmp_path):
                 if row and row["status"] in ("done", "failed"):
                     break
                 await asyncio.sleep(0.05)
-            for _ in range(40):
-                if any(k == "text" for k, _ in app.tg.sent):
-                    break
-                await asyncio.sleep(0.05)
+            await wait_quiet(app)           # the answer, not the ack
         finally:
             delivery.cancel()
 
