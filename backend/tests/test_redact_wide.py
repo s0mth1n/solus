@@ -76,3 +76,34 @@ def test_a_private_key_block_never_leaves_the_device():
            "-----END OPENSSH PRIVATE KEY-----")
     out, _ = scrub_messages([{"role": "user", "content": "here: " + pem}])
     assert "b3BlbnNzaC1rZXktdjE" not in out[0]["content"]
+
+
+def test_a_secret_saved_the_ordinary_way_is_masked_on_the_egress_path(tmp_path):
+    """Two filters, one store. The chat egress path masks only REGISTERED
+    literals (redact_literals, telegram.py:701 and whatsapp.py:657) and does
+    not scrub the store; the reply and summary paths call redact(), which does.
+    A normal vault save stored the value and registered nothing, so a secret
+    was masked where the scrub runs and in clear where it does not - at any
+    length, and at 8 too until something happened to register it."""
+    from solus import redact as _r
+    from solus import secrets
+
+    secrets.configure(str(tmp_path))
+    val = "zq7xk2mnp"           # above the registration floor: length is not the excuse
+    secrets.save("SYNTH_PROBE", val, ["example.invalid"])
+    assert val not in _r.redact(f"the value is {val}"), "scrub path"
+    assert val not in _r.redact_literals(f"the value is {val}"), "egress path"
+
+
+def test_a_stored_secret_is_registered_again_at_boot(tmp_path):
+    """The literal set is per process. A restart that did not re-register the
+    store would reopen the same window on the egress path until the next save."""
+    from solus import redact as _r
+    from solus import secrets
+
+    secrets.configure(str(tmp_path))
+    val = "zq7xk2mnp"
+    secrets.save("SYNTH_PROBE", val, ["example.invalid"])
+    _r._LITERALS.clear()             # a fresh process: nothing registered yet
+    secrets.configure(str(tmp_path))  # boot reads the store
+    assert val not in _r.redact_literals(f"the value is {val}")
