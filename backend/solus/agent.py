@@ -423,6 +423,39 @@ def always_ask(command: str) -> bool:
     return any(p.search(command) for p in NEVER_ALWAYS)
 
 
+def remember_reason(command: str, key: str = "", net: bool = False,
+                    protected: bool = False,
+                    data_dir: str = "./data") -> str:
+    """Why a standing rule cannot cover this command, in his words, or "".
+
+    A standing rule replaces the card for one exact command, so it may cover
+    only an action that is offline, inside his own folder, touching nothing
+    protected and not one I always ask about - and it needs an exact
+    allowlisted key (shell_action_key). Anything else is asked every time and
+    the card says why: a rule whose edges he cannot see is worse than a card
+    he reads.
+
+    In smart mode this class is empty today - every command that still cards
+    is network, protected, always-ask or consent tier - so the rule admits
+    nothing new. That is the point: the day a tier changes, the boundary is
+    already correct instead of newly open.
+    """
+    from . import protect as _prot
+    from . import risk as _risk
+    from . import shellrun as _sr
+    if net or _sr.wants_network(command):
+        return "it uses the network"
+    if protected or _prot.shell_mentions_protected(command):
+        return "it touches a protected file"
+    if always_ask(command):
+        return "I always ask about this one"
+    if not key:
+        return "there is no exact key for it"
+    if _risk.outside_the_ask(command, "", data_dir):
+        return "it works outside my own folder"
+    return ""
+
+
 class ApprovalSuperseded(Exception):
     """The owner corrected the request while its card was pending: the
     gate resolves as neither approved nor denied - the correction's own
@@ -2856,17 +2889,26 @@ class Solus:
             except Exception:
                 _card = {}
             _key = str(_card.get("action_key") or "")
+            _asked_rule = choice in ("always", "session")
             if yes and choice == "always" and _key:
                 self.store.rule_grant(_key)
             elif yes and choice == "session" and _key:
                 self._session_allow().add(_key)
             elif choice in ("always", "session") and not _key:
+                # IT COULD NOT BE REMEMBERED, AND THE ANSWER SAYS SO (12-16):
+                # applied as once, with the reason, instead of implying the
+                # rule was kept
                 choice = "once"
                 self.store.approval_answer(f"ap-{tid}", True, "once")
             self.trace("approval", task=tid, granted=yes, via="app-store",
                        choice=choice)
             self._consent_note(f"ap-{tid}", yes, choice, "app")
-            return {"choice": choice}
+            _out = {"choice": choice}
+            if yes and _asked_rule and not _key:
+                _out["remembered"] = False
+                _out["why"] = str(_card.get("remember_why")
+                                  or "there is no exact key for it")
+            return _out
         if pend.get("answered"):
             return "answered"       # first answer is final (API: 409)
         pend["answered"] = True     # before any await: no second answer
@@ -2877,6 +2919,7 @@ class Solus:
         elif choice is None:
             choice = "once"
         key = pend.get("action_key") or ""
+        _asked_rule = yes and choice in ("session", "always")
         if yes and choice in ("session", "always") and not key:
             choice = "once"
         if yes and choice == "always":
@@ -2899,7 +2942,14 @@ class Solus:
                    choice=choice)
         self._consent_note(f"ap-{tid}", yes, choice, "app")
         pend["event"].set()
-        return {"choice": choice}
+        _out = {"choice": choice}
+        if _asked_rule and not key:
+            # the app asked for a rule the card cannot hold: the answer says
+            # what was applied and why, so nothing implies it was kept
+            _out["remembered"] = False
+            _out["why"] = str(pend.get("remember_why")
+                              or "there is no exact key for it")
+        return _out
 
     def _session_allow(self) -> set:
         """Action keys the owner allowed for this session (until restart)."""
@@ -14307,8 +14357,16 @@ class Solus:
             return True
         if cmd == "/rules":
             rules = self.store.rules()
-            await self._say("Standing approvals:\n" + "\n".join(rules)
-                               if rules else "No standing approvals.")
+            # WHAT A RULE COVERS, IN ONE LINE (12-16): without it a person
+            # reading this would believe "always" works everywhere
+            _covers = ("A standing rule covers one exact command that is "
+                       "offline, inside my folder and touches nothing "
+                       "protected. Anything that uses the network, a "
+                       "protected file, or one I always ask about is asked "
+                       "every time.")
+            await self._say(("Standing approvals:\n" + "\n".join(rules)
+                             + "\n\n" + _covers) if rules
+                            else ("No standing approvals.\n\n" + _covers))
             return True
         if cmd == "/usage":
             from . import usage as _usage_mod
@@ -14653,6 +14711,14 @@ class Solus:
             self.store.rule_grant(pend["action_key"])
             await self._say("Approved, and I will not ask again for "
                                f"{pend['action_key']}.")
+        elif approve and "always" in parts[2:]:
+            # HE ASKED FOR A RULE THIS CARD CANNOT HOLD (12-16): "Approved."
+            # alone told him it was remembered when nothing was recorded and
+            # nothing was said. Say what happened, and why.
+            await self._say(
+                "Approved this once. I can't remember it: "
+                f"{pend.get('remember_why') or 'there is no exact key for it'}"
+                ", so I'll ask you again next time.")
         else:
             await self._say("Approved." if approve else "Denied.")
         self.trace("approval", task=tid, granted=approve)
@@ -15313,7 +15379,8 @@ class Solus:
                             tier: str = "",
                             wants: str = "", amount: str = "",
                             target: str = "",
-                            needs: tuple = ()) -> bool:
+                            needs: tuple = (),
+                            no_remember: str = "") -> bool:
         # the card quotes the exact command in full, one "> " prefix per
         # line: a ``` fence is spoofable by a command that contains one.
         # limit only caps the summary mirrored to the app.
@@ -15331,7 +15398,21 @@ class Solus:
         # a message to another person quotes words, not a command
         quoted_head = "exact words:" if (kind or "").lower() == "send" \
             else "exact command:"
+        if not action_key and not no_remember:
+            # EVERY CARD THAT CANNOT BE REMEMBERED SAYS SO (12-16), not only
+            # the shell ones: a card with no key has no standing option, and
+            # he should know that before he asks for one. The shell path
+            # supplies the specific reason (network, protected, always
+            # asked); this is the plain one for the rest.
+            no_remember = "there is no exact key for it"
         text = f"{head}\n{quoted_head}\n{quoted}"
+        if no_remember and not action_key:
+            # A CARD THAT CANNOT BE REMEMBERED SAYS SO (12-16): he asked for
+            # "always" on a card with no standing option and read "Approved.",
+            # so his intent was swallowed without a word. The card now says it
+            # asks every time, and why, before he answers.
+            text += ("\n\nI ask about this one every time: "
+                     f"{no_remember}.")
         if len(text) > self.APPROVAL_MAX:
             # an approval must fit one message. This is not a denial by
             # the owner (see ApprovalTooLong).
@@ -15368,6 +15449,7 @@ class Solus:
         card = {"id": f"ap-{task_id}", "summary": command[:limit],
                 "risk": (tier or "high"), "kind": kind, "label": label,
                 "choices": choices, "allow_permanent": bool(action_key),
+                "remember_why": (no_remember or ""),
                 "smart_denied": False}
         for k, v in (extra or {}).items():
             if k in ("path", "access", "host") and v:
@@ -15400,6 +15482,7 @@ class Solus:
                 getattr(self, "cfg", None), "approval_ttl_minutes", 30)
                 or 30)) * 60,
             "summary": command[:80], "label": label, "gate": gate_id,
+            "remember_why": (no_remember or ""),
             "task": owner, "card": {**card, "text": text}}
         btns = [("\u2705 Approve", f"ap:{task_id}")]
         _awaiter = asyncio.current_task()
@@ -23797,15 +23880,22 @@ class Solus:
                             "file or folder to act on, or use the working "
                             "folder, and do not propose a whole-device "
                             "action for a request that named nothing.")
+                # THE POLICY DECIDES THE KEY, NOT THE CALL SITE (12-16):
+                # one function says whether this action may be remembered
+                # and why not, so the card and the rule can never disagree.
+                _nr = remember_reason(
+                    cmd, key, net=_net, protected=prot,
+                    data_dir=str(getattr(self.cfg, "data_dir", "./data")
+                                 or "./data"))
                 try:
                     granted = await self._ask_approval(
-                        task_id, cmd,
-                        "" if (_net or prot or always_ask(cmd)) else key,
+                        task_id, cmd, "" if _nr else key,
                         tier=tier, label=self._task_label(task_id),
                         kind="command",
                         wants=(_NET_CARD if _net
                                else ((_CS_CARD + _cs + ". This answer is not "
-                                      "remembered.") if _cs else "")))
+                                      "remembered.") if _cs else "")),
+                        no_remember=_nr)
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike toward the
                     # three-denials stop
