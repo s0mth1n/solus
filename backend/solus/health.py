@@ -447,6 +447,9 @@ def _loop_lines(loops: dict) -> list:
                 "started its loops)"]
     names = sorted(set(loops.get("running") or {})
                    | set(loops.get("ended") or {}))
+    if not names:
+        # a registry that is known and empty is a fact, not a blank line
+        return ["loops:     no loops are running (the registry holds none)"]
     out = ["loops:     " + ", ".join(_loop_word(n, loops) for n in names)
            + (f" ({loops['dropped']} older ends dropped)"
               if loops.get("dropped") else "")]
