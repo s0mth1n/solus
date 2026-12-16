@@ -95,6 +95,57 @@ These are the rules worth applying by hand, in the order they paid off today.
    it. A skip around the work turns a failure into a non-event.
 5. **A count must be able to move.** Ask what would have to change for the
    number to change. If the answer is "nothing", the number is decoration.
+6. **Every mechanism a fix introduces gets one test that calls it directly.**
+   Ask of the outcome test: if the function I just changed returned its input,
+   would this still pass? If yes, it is not the test for that change. The
+   evidence for this one is below.
+
+## A mechanism can die and the green stays green
+
+Measured 12-16 with a mutation sample from the gate, not with a red.
+
+`store._fact_key` was made to `return ""` for every fact, so every fact keyed
+to the empty string. The write-side dedupe does not treat an empty key as a
+match, so the whole mechanism was dead and these five outcome tests still
+passed:
+
+- `tests/test_note_label.py::test_two_notes_with_letter_labels_stay_two_facts`
+- `tests/test_fact_dedupe.py::test_tool_and_chat_paths_make_one_row`
+- `tests/test_fact_dedupe.py::test_owner_explicit_save_of_personal_code`
+- `tests/test_fact_dedupe.py::test_auto_remember_scopes_secret_sentence`
+- `tests/test_note_label.py::test_a_real_cue_word_is_still_stripped`
+
+The same sample made `agent._strip_imperative` return its input, and the same
+five passed for a second reason: with nothing stripped both notes keep their
+labels and stay two facts. Right outcome, wrong reason. (Making the store's
+own `strip_imperative` dead does fail `test_a_real_cue_word_is_still_stripped`
+- that one mechanism is covered at the layer it lives in. The agent wrapper
+above it is not.)
+
+This is the shape the scan above cannot see. Every one of those tests asserts
+what the owner sees, one layer above the fix, which is the right thing to
+assert and not enough: an outcome can stay correct while the mechanism that
+produces it is gone. Tonight produced eleven defects that a dead mechanism
+could have hidden behind exactly this kind of green.
+
+The repair is not more outcome tests. It is one direct test per mechanism.
+Six live in `tests/test_mechanisms_direct.py`; these four are the ones that go
+red on the two mutations above:
+
+- `tests/test_mechanisms_direct.py::test_the_key_of_two_notes_that_differ_by_a_label_is_two_keys`
+- `tests/test_mechanisms_direct.py::test_the_key_of_a_real_fact_is_not_empty`
+- `tests/test_mechanisms_direct.py::test_a_real_cue_is_stripped_from_the_front`
+- `tests/test_mechanisms_direct.py::test_the_agent_path_uses_the_store_strip`
+
+Each calls the mechanism and asserts its output. They are small and they test
+an internal, which the style of this suite otherwise avoids. They are also the
+only tests in it that fail when the mechanism dies, which is the whole point:
+with `_fact_key` returning "", two of them fail; with the agent wrapper dead,
+one of them fails.
+
+That is rule 6 of the checklist above, and it is the one rule here that the
+scan cannot reach: no syntax makes an outcome test wrong, it is only aimed one
+layer too high.
 
 ## What this scan cannot see
 
