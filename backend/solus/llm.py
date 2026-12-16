@@ -58,12 +58,18 @@ def _msg_tokens(m: dict) -> int:
 
 
 def _prune_old_results(messages: list, keep_tail: int = 6,
-                       min_chars: int = 400, keep_images: int = 2) -> list:
+                       min_chars: int = 400, keep_images: int = 10,
+                       keep_image_bytes: int = 8 * 1024 * 1024) -> list:
     """Cheap first pass before dropping turns: tool results older than
     the last keep_tail messages shrink to a short placeholder (head plus
-    size), and all but the last keep_images image parts become a text
-    marker. Pairing is untouched, so no sanitize is needed. Returns a
-    new list; the input is never mutated."""
+    size), and old image parts become a text marker.
+
+    Images are capped by COUNT and by BYTES, newest first, and the images in
+    the turn being answered are never touched: a ten-photo album is one
+    message, so a counter that kept two would silently cut eight frames of
+    the thing he just sent (lifted: smixs/iva-agent ADR-0012 - the budget is
+    in bytes, the count only bounds the album). Pairing is untouched, so no
+    sanitize is needed. Returns a new list; the input is never mutated."""
     n = len(messages)
     cut = max(n - keep_tail, 0)
     out = []
@@ -76,18 +82,30 @@ def _prune_old_results(messages: list, keep_tail: int = 6,
                 m["content"] = (f"[old result pruned, {len(c)} chars] "
                                 + head)
         out.append(m)
+    # the turn being answered: its images are the ones he just sent
+    live = 0
+    for i in range(len(out) - 1, -1, -1):
+        if out[i].get("role") == "user":
+            live = i
+            break
     seen = 0
+    spent = 0
     for i in range(len(out) - 1, -1, -1):
         c = out[i].get("content")
-        if not isinstance(c, list):
+        if not isinstance(c, list) or i == live:
+            # the turn being answered is outside the budget: its images are
+            # the ones he just sent
             continue
         new, changed = [], False
         for part in reversed(c):
             if isinstance(part, dict) and part.get("type") != "text":
                 seen += 1
-                if seen > keep_images:
+                size = len(json.dumps(part))
+                if seen > keep_images or spent + size > keep_image_bytes:
                     part = {"type": "text", "text": "[old screenshot removed]"}
                     changed = True
+                else:
+                    spent += size
             new.append(part)
         if changed:
             out[i] = dict(out[i])
@@ -418,6 +436,13 @@ class LLM:
         # app-pinned provider: the chain shrinks to this one until cleared
         self._pin: str | None = None
         self.pin_fell_back = False
+        # WHETHER AN ENTRY ACTUALLY SEES PIXELS (12-16): name -> True/False,
+        # from the red-square probe. A config flag says what the owner wrote
+        # down; a gateway that drops the image from the body answers 200 from
+        # the text alone, and a model that never saw the picture describes it
+        # from imagination. Only a proven verdict lives here; no verdict
+        # means the entry is asked as before.
+        self._eyes: dict[str, bool] = {}
 
     async def close(self) -> None:
         await self._client.aclose()
@@ -931,6 +956,14 @@ class LLM:
             providers = self._available(light=light, background=background)
             if needs_vision:
                 providers = [p for p in providers if self._sees_images(p)]
+                # PROVEN EYES FIRST: an entry the probe watched name the
+                # colour of a red square goes ahead of one that merely claims
+                # image input, so a photo is not spent on a maybe. Stable, so
+                # the configured order still decides among equals.
+                _eyes = self.__dict__.get("_eyes") or {}
+                providers = sorted(providers,
+                                   key=lambda _p: 0 if _eyes.get(_p.name)
+                                   else 1)
                 if not providers and not self._vision_possible():
                     # nothing usable can see: the cooldown path below would
                     # blame a rate limit and park a turn that no wait can
@@ -1380,10 +1413,24 @@ class LLM:
         return False
 
     def _sees_images(self, p: Provider) -> bool:
-        """Vision for photo routing: the config flag wins when set;
-        otherwise the probed capability table (modelcaps, set by the
-        agent) gets a say, so a model that gained image input after the
-        config was written still serves photos."""
+        """Vision for photo routing: what the entry claims, minus an entry
+        the probe proved blind.
+
+        The claim half is _sees_images_config. The verdict half is the
+        red-square probe (agent._probe_eyes): a provider whose gateway
+        silently drops the image from the body answers 200 about nothing,
+        and its description of a picture it never saw is worse than saying
+        so. No verdict yet is not a verdict: the entry is asked as before."""
+        if not self._sees_images_config(p):
+            return False
+        verdict = (self.__dict__.get("_eyes") or {}).get(p.name)
+        return True if verdict is None else bool(verdict)
+
+    def _sees_images_config(self, p: Provider) -> bool:
+        """The config flag wins when set; otherwise the probed capability
+        table (modelcaps, set by the agent) gets a say, so a model that
+        gained image input after the config was written still serves
+        photos. This is the claim, not the proof."""
         if p.vision:
             return True
         look = self.__dict__.get("_caps_lookup")
@@ -1393,6 +1440,40 @@ class LLM:
             return look(p.model) is True
         except Exception:
             return False
+
+    async def probe_vision(self, p: Provider, timeout: float = 30.0):
+        """Can this entry actually see? True/False, or None when the answer
+        says nothing about vision.
+
+        One solid red square and a question about its colour: only a "red"
+        in the reply proves the pixels arrived (lifted: smixs/iva-agent
+        ADR-0012 - a gateway can drop the image and answer 200 from the text,
+        so "the request went through" proves nothing). A refusal of the
+        image itself (400/413/415/422) is a property of the path and is
+        remembered; a network failure, a cooldown, a bad key, a 5xx or a
+        reply that spent its cap on reasoning is not a verdict at all."""
+        from . import vision as _v
+        msgs = [{"role": "user", "content": [
+            {"type": "text", "text": _v.PROBE_PROMPT},
+            {"type": "image_url", "image_url": {
+                "url": _v.RED_SQUARE_URL}},
+        ]}]
+        try:
+            out = await asyncio.wait_for(
+                self._call(p, msgs, None, 64, light=True), timeout=timeout)
+        except _RequestError as e:
+            status = getattr(e, "status", None)
+            if status in (400, 413, 415, 422):
+                return False
+            return None
+        except Exception:
+            return None
+        text = (out.get("content") or "")
+        if re.search(_v.PROBE_RE, text, re.I):
+            return True
+        if out.get("truncated"):
+            return None          # thinking burned the cap: no answer either way
+        return False
 
     def _bg_fail(self, p: Provider) -> None:
         """Bench a provider for background work only: a dead entry a

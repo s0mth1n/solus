@@ -16,6 +16,7 @@ import re as _re
 
 import httpx
 
+from . import vision
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
@@ -370,9 +371,31 @@ class Telegram:
                 item["voice_duration"] = int(m["voice"].get("duration") or 0)
                 item["voice_mime"] = m["voice"].get("mime_type") or "audio/ogg"
             if m.get("document"):
-                item["document_file_id"] = m["document"]["file_id"]
-                item["document_name"] = m["document"].get("file_name", "file")
-                item["text"] = m.get("caption") or ""
+                doc = m["document"]
+                _name = doc.get("file_name", "file")
+                _mime = (doc.get("mime_type") or "").lower()
+                _size = int(doc.get("file_size") or 0)
+                # A SCREENSHOT SENT AS A FILE IS A PICTURE (12-16). "Send
+                # without compression" is the only way to send a crisp
+                # screenshot, and every one of those arrived as a document,
+                # went to docread, and came back "unsupported file type" -
+                # the image itself never reached the model. The mime type
+                # and the name decide the lane; the bytes decide whether it
+                # can be read (vision.read).
+                if _mime.startswith("image/") or (
+                        vision.name_kind(_name) in vision.KNOWN):
+                    item["photo_file_id"] = doc["file_id"]
+                    item["photo_name"] = _name
+                    item["text"] = (m.get("caption")
+                                    or "What is in this photo?")
+                    if _size > 20 * 1024 * 1024:
+                        # the Bot API hands bots nothing over 20 MB: say the
+                        # real reason instead of a failed download
+                        item["photo_too_big"] = _size
+                else:
+                    item["document_file_id"] = doc["file_id"]
+                    item["document_name"] = _name
+                    item["text"] = m.get("caption") or ""
             out.append(item)
         if updates and self._store:
             # persist the offset AFTER advancing it: the old code saved the

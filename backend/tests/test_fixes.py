@@ -5499,6 +5499,12 @@ def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
     # turn parks with "every free model is cooling off" and no request is
     # made at all (measured 12-11).
     app.cfg.providers[0].vision = True
+    # AND THE PROBE'S VERDICT, stated the same way (12-16): a photo turn
+    # asks each vision entry once whether it can actually see (a red square
+    # and a question about its colour), and that probe is a real call. The
+    # verdict is seeded here so no scripted reply is spent on it and the
+    # turn under test is the one that reaches the model.
+    app.llm._eyes = {pr.name: True for pr in app.cfg.providers}
     run(app.handle({"text": "what does the note in this photo say?",
                     "message_id": -11, "source": "app",
                     "app_attachments": [{"name": "whiteboard.png",
@@ -5507,7 +5513,9 @@ def test_an_image_attachment_reaches_the_vision_lane(tmp_path):
     msgs = json.dumps(srv.requests[0]["messages"])
     assert "image_url" in msgs, (
         "the image never reached the vision lane: " + msgs[:400])
-    assert "data:image" in msgs, msgs[:400]
+    # the real type, not a hardcoded jpeg on every image
+    assert "data:image/png" in msgs, msgs[:400]
+    assert "900x500 png" in msgs, msgs[:400]
     assert "unsupported file type" not in msgs, msgs[:400]
     srv.stop()
 
@@ -5782,6 +5790,7 @@ def test_a_vision_provider_that_errors_answers_plainly_not_with_silence(tmp_path
     p = _whiteboard_png(tmp_path)
     for pr in app.cfg.providers:
         pr.vision = True              # the provider CAN see, and it fails
+    app.llm._eyes = {pr.name: True for pr in app.cfg.providers}
 
     async def go():
         await app.handle({"text": "what does the note in this photo say?",
@@ -8560,12 +8569,26 @@ def test_prune_old_results_and_screenshots():
     out = _prune_old_results(msgs)
     assert "old result pruned" in out[3]["content"]
     assert len(out[-1]["content"]) == 3000          # tail kept
+    # THE COUNT IS THE ALBUM, NOT TWO (12-16): a Telegram album is up to ten
+    # photos in one message, so the count bound is ten and the real bound is
+    # bytes (test_vision.py::test_a_very_old_image_past_the_byte_budget_is
+    # _replaced). Four small screenshots all ride.
     imgs = sum(1 for m in out if isinstance(m["content"], list)
                for p in m["content"] if p.get("type") != "text")
-    assert imgs == 2
+    assert imgs == 4
+    # the turn being answered is outside the budget, so a tight count leaves
+    # two from history plus the one in the message he just sent
+    tight = _prune_old_results(msgs, keep_images=2)
+    assert sum(1 for m in tight if isinstance(m["content"], list)
+               for p in m["content"] if p.get("type") != "text") == 3
     assert msgs[3]["content"] == big                 # input untouched
+    # four screenshots are more of the window than two were, so the same
+    # 4000-token window now trims whole old turns instead of fitting them all
     fit, dropped = _fit_messages(msgs, None, 256, 4000)
-    assert dropped == 0 and len(fit) == len(msgs)
+    assert dropped >= 1 and fit[0]["role"] == "system"
+    assert fit[-1] == msgs[-1]                       # the live turn stays
+    fit_big, dropped_big = _fit_messages(msgs, None, 256, 20000)
+    assert dropped_big == 0 and len(fit_big) == len(msgs)
 
 
 def test_mirror_origin_is_per_task_not_shared(tmp_path):
