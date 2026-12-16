@@ -36,7 +36,8 @@ import threading
 import time
 import types
 
-from . import (docread, lookup, memfiles, prompts, reacts, risk,
+from . import (docread, lookup, memfiles, photo_doc, prompts, reacts,
+               risk,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
@@ -12172,6 +12173,17 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", _line)
                 await self._say(_line, reply_to=item.get("message_id"))
                 return
+            _doc_kind = photo_doc.wants_document(text)
+            if _doc_kind:
+                # "PUT THIS IN A DOC" IS A FILE, NOT A DESCRIPTION (12-16):
+                # a photo plus that ask is a page to type up, and answering
+                # it with prose gives him something he cannot edit or send
+                self.tg.typing_start()
+                try:
+                    await self._photo_document_turn(item, text, _doc_kind)
+                finally:
+                    await self.tg.typing_stop()
+                return
             self.tg.typing_start()
             try:
                 # AN ALBUM IS EVERY FRAME, NOT THE FIRST (12-16). An album of
@@ -16833,6 +16845,123 @@ class Solus:
             self.trace("photo_wait_note")
         except Exception as e:      # noqa: BLE001
             self.trace("photo_wait_note_error", error=str(e)[:80])
+
+    async def _say_photo_doc(self, line: str, text: str, reply_to) -> None:
+        """One line out, and the turn recorded: this lane answers without a
+        front turn, so its rows are written here (a turn that speaks without
+        a row leaves the next turn re-acting on his message)."""
+        try:
+            self.store.add_message(CHAT_SESSION, "user", text or "[photo]")
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+        except Exception:
+            pass
+        await self._say(line, reply_to=reply_to)
+
+    async def _photo_document_turn(self, item: dict, text: str,
+                                   kind: str) -> None:
+        """A photographed page becomes a real file he can open and edit.
+
+        The page is read into structure (headings, paragraphs, a table with
+        its own columns), written out as .docx or PDF, and delivered under
+        the document's own name. The file says it was read from a photo, an
+        unread word stays visible as [?word?], and the reply says what was
+        made and how many words were read.
+        """
+        reply_to = item.get("message_id")
+        pids = ([item["photo_file_id"]] if item.get("photo_file_id")
+                else list(item.get("photo_file_ids") or []))
+        try:
+            await self._probe_eyes()
+            images = [vision.read(await self._photo_bytes(pid))
+                      for pid in pids]
+        except vision.ImageRefused as e:
+            self.trace("photo_doc_refused", reason=e.why[:120])
+            await self._say_photo_doc(e.line(), text, reply_to)
+            return
+        except (NoVisionProvider, VisionUnavailable):
+            await self._say_photo_doc(
+                "I can't read images on this setup, so I can't type that "
+                "page up. Paste the text and I'll put it in a document.",
+                text, reply_to)
+            return
+        except Exception as e:      # noqa: BLE001 - a failed fetch is a fact
+            self.trace("photo_doc_unfetched", error=type(e).__name__)
+            await self._say_photo_doc(
+                "I couldn't pull that photo in - the download failed. Send "
+                "it again and I'll type it up.", text, reply_to)
+            return
+        try:
+            out = await self.llm.chat(
+                [{"role": "system",
+                  "content": "You read a document from a photograph and "
+                             "return JSON only."},
+                 {"role": "user",
+                  "content": vision.parts(images, photo_doc.PROMPT)}],
+                max_tokens=2000, needs_vision=True)
+        except (NoVisionProvider, VisionUnavailable):
+            await self._say_photo_doc(
+                "I couldn't read that page just now - the model that reads "
+                "images returned an error. Try again in a few minutes.",
+                text, reply_to)
+            return
+        page = photo_doc.parse((out or {}).get("content") or "")
+        if not page:
+            # a reasoning model can leave the answer in its reasoning block
+            # and a null content: the JSON is the JSON wherever it landed
+            for key in ("reasoning_content", "reasoning"):
+                page = photo_doc.parse((out or {}).get(key) or "")
+                if page:
+                    break
+        if not page:
+            # an unreadable page is said, never typed up from imagination
+            self.trace("photo_doc_unparsed")
+            await self._say_photo_doc(
+                "I couldn't read that page well enough to type it up. Send a "
+                "sharper photo (flat, straight on, the whole page in frame) "
+                "and I'll do it.", text, reply_to)
+            return
+        # a Telegram photo carries no filename; a screenshot sent as a
+        # file does, and then the file says which photo it came from
+        source = item.get("photo_name") or ""
+        title = page.get("title") or "Document"
+        name = photo_doc.slug(page["title"]
+                              or photo_doc.first_heading(page["blocks"]))
+        outbox = os.path.join(self.cfg.data_dir, "outbox")
+        if kind == "pdf":
+            path = photo_doc.build_pdf(
+                title, page["blocks"], os.path.join(outbox, f"{name}.pdf"),
+                source=source, unclear=page.get("unclear"),
+                data_dir=self.cfg.data_dir)
+            if path is None:
+                await self._say_photo_doc(
+                    "This box has no PDF renderer, so I can't make a PDF. "
+                    "Say \"put this in a doc\" and I'll make an editable "
+                    "one.", text, reply_to)
+                return
+        else:
+            path = photo_doc.build_docx(
+                title, page["blocks"], os.path.join(outbox, f"{name}.docx"),
+                source=source, unclear=page.get("unclear"))
+        await self._deliver_files([path], reply_to, title=name)
+        self._mark(item, "photo_doc")
+        tables = [b for b in page["blocks"] if b["type"] == "table"]
+        cols = max((len(b.get("columns") or []) for b in tables), default=0)
+        rows = sum(len(b.get("rows") or []) for b in tables)
+        line = (f"Made {os.path.basename(path)} from your photo - "
+                f"{photo_doc.words(page['blocks'])} words read")
+        if tables:
+            line += f", {rows} rows across {cols} column" + (
+                "" if cols == 1 else "s")
+        n_marked = photo_doc.marks(page["blocks"], page.get("unclear") or [])
+        if n_marked:
+            line += (f", {n_marked} spot" + ("" if n_marked == 1 else "s")
+                     + " I couldn't read marked " + photo_doc.UNREADABLE
+                     + "like this?]")
+        line += "."
+        self.trace("photo_doc_built", name=os.path.basename(path),
+                   words=photo_doc.words(page["blocks"]), marked=n_marked,
+                   tables=len(tables))
+        await self._say_photo_doc(line, text, reply_to)
 
     async def _typing_loop(self) -> None:
         while True:
