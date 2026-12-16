@@ -28,6 +28,13 @@
 # Run: bash /root/solus-src/docs/deploy-proof.sh
 set -u
 
+# this script deletes and recreates the checkout it was probably read from, so
+# it runs from a copy in /root and never from inside that tree
+if [ "$(readlink -f "$0")" != "/root/deploy-proof.sh" ]; then
+  cp "$0" /root/deploy-proof.sh
+  exec bash /root/deploy-proof.sh
+fi
+
 BUNDLE=${BUNDLE:-/root/solus.bundle}
 SRC=/root/solus-src
 OLD_BR=solus/proof-old          # 8518334: the first install that keeps a manifest
@@ -113,7 +120,7 @@ need "id -u solus-shell >/dev/null 2>&1" "the shell user exists"
 echo "--- modes: the workspace is shared, the keys are not"
 stat -c '%a %U %G %n' "$WORK" "$ENVF" "$CFG" "$DATADIR" 2>/dev/null
 need "test $(stat -c '%a' $WORK) = 2770" "$WORK is 2770 (owner solus, group solus-shell)"
-need "test ! -w $ENVF" "the env file is not world-writable"
+need "test $(stat -c '%a' $ENVF) -le 640" "the env file is 640 or tighter, not readable by others"
 echo "--- health, with a bot token that is not real (Telegram cannot answer)"
 H1=$(health); echo "$H1"
 grep -q "process:   up" <<<"$H1" && ok "health: the process is up" || bad "health: process not up"
@@ -128,8 +135,10 @@ echo "--- what the box says about itself"
 cat /root/proof-ctl-report.txt
 if grep -q "No module named solus" /root/proof-ctl-report.txt; then
   finding "solus-ctl report fails from /root: it runs 'python -m solus' without cd-ing to $PREFIX/backend, so every solus-ctl mode that needs the package dies outside that directory"
-elif grep -q "^shell:" /root/proof-ctl-report.txt; then
+elif grep -q "shell: runs as" /root/proof-ctl-report.txt; then
   ok "solus-ctl report answers, and its shell line is above"
+else
+  finding "solus-ctl report printed nothing readable: see /root/proof-ctl-report.txt"
 fi
 PID_BEFORE=$(systemctl show -p MainPID --value solus 2>/dev/null)
 
@@ -149,7 +158,7 @@ if runuser -u solus-shell -- sh -c "printf ok > $WORK/proof.txt" 2>/dev/null \
 else bad "solus-shell cannot write in its own folder"; fi
 rm -f "$WORK/proof.txt"
 echo "--- a real shell command, through the agent's own runner, as the service user"
-cat > /root/proof-probe.py <<'PY'
+cat > /tmp/proof-probe.py <<'PY'
 import sys, tempfile
 sys.path.insert(0, "/opt/solus/backend")
 from solus import shellrun
@@ -161,8 +170,8 @@ for cmd in ("id -un", "cat /etc/solus/solus.env"):
     f.seek(0)
     print("cmd=%r rc=%s out=%r note=%s" % (cmd, rc, f.read().strip()[:120], note))
 PY
-chmod 644 /root/proof-probe.py
-P2=$(runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /root/proof-probe.py" 2>&1)
+chmod 644 /tmp/proof-probe.py
+P2=$(runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-probe.py" 2>&1)
 echo "$P2"
 grep -q "'state': 'passed'" <<<"$P2" \
   && ok "the sandbox is in force for a shell command" \
