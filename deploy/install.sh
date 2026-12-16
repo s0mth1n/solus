@@ -584,11 +584,27 @@ if [ "$DRY" != "1" ]; then
   # would be read as a commit and then fail at the fetch with a message about
   # a missing commit. So the remote is asked once: if a head of that name
   # exists, this is a branch and the commit path is not taken.
-  if [ -n "$REF_SHA" ] && git ls-remote --heads "$REPO" "$BRANCH" 2>/dev/null \
-      | grep -q .; then
-    printf '  %s is a branch on the remote, not a commit: deploying the branch\n' \
-      "$BRANCH"
-    REF_SHA=""
+  REMOTE_SAID=""
+  if [ -n "$REF_SHA" ]; then
+    _ls_err=$(mktemp)
+    if ! _ls_out=$(git ls-remote --heads "$REPO" "$BRANCH" 2>"$_ls_err"); then
+      # THE REMOTE AND THE COMMIT ARE DIFFERENT PROBLEMS (main 12-16): a
+      # network failure here must not be reported later as "that commit is
+      # not on the remote", because the operator does something different
+      # about each one. The words are kept and used by whichever failure
+      # follows.
+      # the first line that says what went wrong, not the last line of a
+      # three-line hint ("and the repository exists" tells nobody anything)
+      REMOTE_SAID=$(grep -m1 -E 'fatal|error|denied' "$_ls_err" 2>/dev/null \
+        || head -1 "$_ls_err" 2>/dev/null)
+      printf '  the remote could not be asked about %s (%s)\n' \
+        "$BRANCH" "${REMOTE_SAID:-no answer}"
+    elif [ -n "$_ls_out" ]; then
+      printf '  %s is a branch on the remote, not a commit: deploying the branch\n' \
+        "$BRANCH"
+      REF_SHA=""
+    fi
+    rm -f "$_ls_err"
   fi
 
   if [ -d "$PREFIX/.git" ]; then
@@ -597,7 +613,12 @@ if [ "$DRY" != "1" ]; then
       git -C "$PREFIX" fetch --quiet origin
       old_rev=$(git -C "$PREFIX" rev-parse HEAD)
       new_rev=$(git -C "$PREFIX" rev-parse --verify --quiet "$REF_SHA^{commit}")
-      [ -n "$new_rev" ] || die "the commit $REF_SHA is not on this box's remote. Nothing was changed."
+      if [ -z "$new_rev" ]; then
+        if [ -n "$REMOTE_SAID" ]; then
+          die "the remote could not be reached to look for the commit $REF_SHA (${REMOTE_SAID}). Nothing was changed."
+        fi
+        die "the commit $REF_SHA is not on this box's remote. Nothing was changed."
+      fi
     else
       git -C "$PREFIX" fetch --quiet origin "$BRANCH"
       old_rev=$(git -C "$PREFIX" rev-parse HEAD)
@@ -730,6 +751,9 @@ _head_now=$(git -C "$PREFIX" rev-parse HEAD 2>/dev/null || echo "")
 if [ -n "$REF_SHA" ]; then
   _want_now=$(git -C "$PREFIX" rev-parse --verify --quiet "$REF_SHA^{commit}" 2>/dev/null || echo "")
   if [ -z "$_want_now" ]; then
+    if [ -n "${REMOTE_SAID:-}" ]; then
+      die "the remote could not be reached to check the commit $REF_SHA (${REMOTE_SAID}), so what is on this box is not known. Nothing was started."
+    fi
     die "the commit that was asked for ($REF_SHA) cannot be verified in $PREFIX, so what is on this box is not known. Nothing was started."
   fi
   if [ "$_head_now" != "$_want_now" ]; then
