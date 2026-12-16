@@ -45,7 +45,7 @@ Paths are fixed, and `deploy/solus.service` assumes them:
 | --- | --- |
 | code + venv | `/opt/solus` |
 | config + keys | `/etc/solus/config.yaml`, `/etc/solus/solus.env` |
-| data (memory, db, backups) | `/var/lib/solus` |
+| data (memory, db, backups) | `/var/lib/solus/data` |
 | unit | `/etc/systemd/system/solus.service` |
 | operator command | `/usr/local/bin/solus-ctl` |
 | logs | the journal, `/var/log/journal` |
