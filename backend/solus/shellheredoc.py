@@ -25,13 +25,23 @@ import re
 # smuggle in a command string (unlike ``env -S`` / ``su -c`` / ``sudo -s``): ``timeout 600 python3``
 # still hands the heredoc to python3. A subset of lifecycle_guard's ``_TRANSPARENT_COMMAND_PREFIXES``.
 _VALUE_ONLY_WRAPPERS = (
-    r"(?:(?:[A-Za-z0-9_./-]+/)?(?:"
+    r"(?:(?:/usr/local/bin/|/usr/bin/|/bin/)?(?:"
     r"timeout(?:\s+(?:-[sk]\s*[\w.]+|--(?:signal|kill-after)=[\w.]+|--?[a-z][-a-z]*))*"
     r"\s+\d+(?:\.\d+)?[smhd]?"
     r"|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|nohup|stdbuf(?:\s+-[ioe]\s*[0-9LKMG]+)*"
     r"|ionice(?:\s+-[cn]\s*\d+)*)\s+)*")
-_CONSUMER_PREFIX = (r"^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*(?:env\s+)?" + _VALUE_ONLY_WRAPPERS
-                    + r"(?:[A-Za-z0-9_./-]+/)?")
+# A READER IS A BARE NAME OR A SYSTEM BINARY, NEVER A PATH THE AGENT CAN
+# WRITE (main 12-17). This used to allow any path prefix, so `./cat` and
+# `/tmp/grep` were data consumers: the agent could write a file called cat
+# into its own scratch and have a heredoc body masked as data by it. The pipe
+# side already refused a path-qualified name for exactly this reason, and the
+# half that erred unsafe was this one. /bin, /usr/bin and /usr/local/bin are
+# root-owned, so a name there is the real binary; anything else is whatever
+# that file is, and the body stays visible.
+_SYSTEM_BIN = r"(?:/usr/local/bin/|/usr/bin/|/bin/)?"
+_CONSUMER_PREFIX = (r"^\s*(?:[A-Z_][A-Z0-9_]*=\S+\s+)*"
+                    + r"(?:" + _SYSTEM_BIN + r"env\s+)?" + _VALUE_ONLY_WRAPPERS
+                    + _SYSTEM_BIN)
 # ONE TABLE, AND EVERY PATTERN BELOW IS BUILT FROM IT (main 12-17).
 #
 # This was a single name where it should have been the set of readers: only

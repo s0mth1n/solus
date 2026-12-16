@@ -107,3 +107,36 @@ def test_the_shell_scanner_uses_the_one_table():
     # what the shell will see: the grep body is gone, the bash body is not
     assert BODY not in shellshape.project(_cmd("grep"))
     assert BODY in shellshape.project(_cmd("bash"))
+
+
+# ---- a reader is a bare name or a system binary, never a path ----
+
+@pytest.mark.parametrize("owner", ("./cat", "../cat", "/tmp/cat", "$HOME/cat",
+                                   "~/cat", "bin/grep", "./timeout 5 cat",
+                                   "./env cat"))
+def test_a_path_qualified_reader_is_not_a_reader(owner):
+    """The agent can write a file called cat into its own scratch. A path the
+    agent controls is whatever that file is, so the body stays visible - the
+    same rule the pipe-filter side always had. If the prefix is allowed again
+    this reds."""
+    masked = h.mask_heredoc_bodies_for_shell_scan(_cmd(owner),
+                                                  code_consumers=False)
+    assert BODY in masked, masked
+
+
+@pytest.mark.parametrize("owner", ("/bin/cat", "/usr/bin/grep",
+                                   "/usr/local/bin/head", "/bin/timeout 5 cat"))
+def test_a_system_binary_reader_is_still_a_reader(owner):
+    """The prefixes that are allowed are the root-owned binary directories, so
+    a path-qualified name there is the real binary and not a file the agent
+    wrote."""
+    masked = h.mask_heredoc_bodies_for_shell_scan(_cmd(owner),
+                                                  code_consumers=False)
+    assert BODY not in masked, masked
+
+
+def test_env_is_the_system_one_too():
+    assert BODY not in h.mask_heredoc_bodies_for_shell_scan(
+        "env cat <<'EOF'\n" + BODY + "\nEOF\n", code_consumers=False)
+    assert BODY in h.mask_heredoc_bodies_for_shell_scan(
+        "./env cat <<'EOF'\n" + BODY + "\nEOF\n", code_consumers=False)
