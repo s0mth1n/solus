@@ -295,7 +295,11 @@ front door to the same agent loop, same chat id, same store.
   where the model wrote {{secret:NAME}}, only on those hosts (subdomains
   included). GET /v1/secret returns [{"name","hosts"}] only, never a value.
   DELETE /v1/secret?name=NAME removes one. Names are 1-40 chars of
-  letters, digits, _ . -; at least one host is required. At rest the file is
+  letters, digits, _ . -; at least one host is required. A value must be at
+  least 4 characters: a shorter one matches ordinary words, so it could not
+  be scrubbed out of a reply, a tool result or a log, and the save is
+  refused with that reason. A short value stored before this rule keeps
+  working, and is neither migrated nor deleted. At rest the file is
   a Fernet envelope ({"v":2,"alg":"fernet","data":...}) opened by
   data/secrets.key (0600, generated on first use), so a copied data dir or a
   disk snapshot holds no readable credential; a legacy plaintext
