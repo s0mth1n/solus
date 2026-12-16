@@ -125,7 +125,19 @@ def step_install(tmp: str) -> dict:
     r, secs = _run(["bash", INSTALL], env=env)
     cfg = os.path.join(root, "etc", "solus", "config.yaml")
     if r.returncode != 0:
-        return _fail("install", secs, (r.stdout + r.stderr)[-600:])
+        # THE INSTALLER'S OWN WORDS REACH THE PERSON, NOT AN EMPTY STRING
+        # (main 12-16). A failure here used to print nothing at all: the
+        # detail was the last 600 characters of two empty streams, so a
+        # documented first run failed at step 7 of 9 in silence and nobody
+        # could see why. Both streams, the exit code and where the half-made
+        # root is, so the evidence survives the temp dir being removed.
+        said = ((r.stdout or "") + (r.stderr or "")).strip()
+        detail = (f"exit {r.returncode}; the installer said:\n"
+                  + (said[-1500:] if said else
+                     "(it printed nothing at all, which is itself the bug)"))
+        detail += (f"\nthe half-made root was {root} (kept for this run, "
+                   "removed with the temp dir)")
+        return _fail("install", secs, detail)
     calls = ""
     try:
         calls = " ".join(open(sclog).read().split())
