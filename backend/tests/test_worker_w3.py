@@ -138,7 +138,13 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     about 3592 tokens on every front call.
 
     The line is now stated in what it is for: four bytes to a token, and
-    12500 bytes is about 3000 tokens of tool schema per front call. Getting
+    12500 bytes is about 3000 tokens of tool schema per front call. Where the
+    number comes from, plainly: 3000 tokens is a round budget for a per-call
+    cost, chosen as a budget and not derived from the tree. It also sits 476
+    bytes above the measured 12024, and that gap is deliberate headroom for
+    ordinary edits to existing tools so the line does not red on every
+    unrelated change - it is a chosen allowance, not a remainder fitted to
+    the code. If the allowance is wrong, argue about the 3000 tokens. Getting
     there was a decision, not an adjustment: the five memory diagnostics
     (memory_refresh, memory_export, memory_age, memory_timeline, recall_why,
     2334 bytes between them) moved to FRONT_ADMIN, where use_toolsets and
