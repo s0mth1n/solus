@@ -233,7 +233,27 @@ def _display(text: str, ctx) -> str:
     a bidi control in that text can reverse the order of everything after it,
     so what he reads is not what came back. ZWJ, ZWNJ and variation selectors
     are left alone: an escaped one is no longer the literal thing that came
-    back. The card keeps the full normaliser - see the module docstring."""
+    back. The card keeps the full normaliser - see the module docstring.
+
+    WHAT THIS DELIBERATELY DOES NOT COVER, so nobody chases it as a bug:
+
+      * a reply keeps the typographic invisibles - SOFT HYPHEN, WORD JOINER,
+        LEFT-TO-RIGHT MARK, ZWNJ, ZWJ. They are legitimate in a sentence, and
+        escaping them would mangle ordinary text and RTL script.
+      * so a path quoted INSIDE a reply is shown as the model wrote it. If a
+        filename carries one of those characters it can read identically to
+        another name - the look-alike class, not the reordering class.
+      * the surfaces that DO carry the path rule - carddisplay.escape_unsafe,
+        whose class list and its exemptions are stated where it is defined: a
+        card's command and fields, the refusal sentences, tool output that
+        names a path, and the doctor once that row lands.
+      * the reordering class - the bidi embeddings, overrides and isolates -
+        is covered HERE, for every reply, so nothing that can reverse the
+        order of a sentence reaches him through this path.
+
+    Closing the look-alike gap in replies was considered and left: it is six
+    sentences in agent.py with no common shape, so it would be six edits and a
+    convention nobody follows. Named here instead."""
     return escape_bidi(text)
 
 
