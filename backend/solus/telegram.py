@@ -139,6 +139,10 @@ def bot_commands(catalog) -> list[dict]:
 
 
 class Telegram:
+    #: the longest one getUpdates may take end to end: the long poll asks for
+    #: 30s, so this leaves room for the round trip and nothing else
+    POLL_TOTAL_S = 45.0
+
     def __init__(self, token: str, allowed_users: list[int], store=None,
                  pairing=None, unknown: str = "pair"):
         self.token = token
@@ -411,13 +415,28 @@ class Telegram:
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
         try:
-            updates = await self._post(
-                "getUpdates",
-                json={"offset": self._offset, "timeout": 30,
-                      "allowed_updates": ["message", "edited_message",
-                                          "callback_query"]},
-            )
-        except (httpx.HTTPError, RuntimeError):
+            # A TOTAL DEADLINE, NOT PER-OPERATION TIMEOUTS (main 12-16): a
+            # read that never returns never raises, so a hung TLS connection
+            # to the Bot API held the poll open for minutes while the process
+            # looked healthy. The client's timeouts are per operation; this
+            # caps the whole request however it stalls.
+            # WHICH NUMBER FIRES FIRST IS NOT A COINCIDENCE (main 12-16):
+            # the client's per-operation timeout and this cap were both 45,
+            # so on a hard stall either could win. The request's own timeout
+            # is now twice the cap, so the cap is unambiguously the thing
+            # that ends a stalled poll; the client's general timeouts still
+            # govern every other request.
+            updates = await asyncio.wait_for(
+                self._post(
+                    "getUpdates",
+                    json={"offset": self._offset, "timeout": 30,
+                          "allowed_updates": ["message", "edited_message",
+                                              "callback_query"]},
+                    timeout=httpx.Timeout(self.POLL_TOTAL_S * 2,
+                                          connect=15.0),
+                ),
+                timeout=self.POLL_TOTAL_S)
+        except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError):
             self._fails += 1
             # reconnect with backoff; a dead channel must never stay dead
             await asyncio.sleep(min(5 * self._fails, 60))
