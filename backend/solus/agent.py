@@ -22966,27 +22966,22 @@ class Solus:
         """
         want = {"hour24": True, "weekday": True, "date": True,
                 "unsupported": []}
+        # THE RULES TABLE IS THE ONLY SOURCE (main 12-17). Standing rules have
+        # one home - store.constraints(), the block the prompt's "Standing rules
+        # from the owner" section is built from - and this reader went on
+        # reading memory, so a rule he set was stored, confirmed ("Noted as a
+        # rule, not a job") and then ignored by the next clock line.
+        #
+        # Reading both was the first fix and it was wrong in a way only a
+        # revocation shows: a rule that has been revoked stays in the memory
+        # table as an old row, so appending memory to constraints lets a stale
+        # row put a revoked rule back in force. One fact, one home: if it is
+        # not in constraints(), it is not a rule in force.
         try:
-            rows = self.store.db.execute(
-                "SELECT text FROM memory WHERE superseded_by IS NULL "
-                "AND kind IN ('preference','fact') ORDER BY id DESC "
-                "LIMIT 50").fetchall()
-        except Exception:
-            rows = []
-        texts = [str(r["text"] or "") for r in rows]
-        # A RULE SET TODAY LIVES IN constraints(), NOT IN memory (main 12-17).
-        # Standing rules moved to one home - the prompt's "Standing rules from
-        # the owner" block, built from store.constraints() - and this reader
-        # went on reading only memory. So he said "from now on always give me
-        # times in 12-hour format with am and pm", the app answered "Noted as a
-        # rule, not a job", and the very next clock line still said 02:49. Both
-        # sources, one predicate; a constraint is the newer statement, so it is
-        # read last and wins.
-        try:
-            for _c in self.store.constraints():
-                texts.append(str((_c or {}).get("text") or ""))
+            texts = [str((_c or {}).get("text") or "")
+                     for _c in self.store.constraints()]
         except Exception:       # noqa: BLE001 - a missing store is no rule
-            pass
+            texts = []
         for _raw in texts:
             t = _raw.lower()
             if not re.search(r"\b(?:times?|clock|am or pm|am/pm|24-hour|"
