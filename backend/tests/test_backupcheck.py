@@ -66,7 +66,11 @@ def _backup(data, *, age_days=1, name="solus-20261216-000000.db", truncate=0):
 
 def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
     data = _live(tmp_path)
-    _backup(data)
+    # a day old by its own name as well as by its mtime: the name is the
+    # app's own record of when it took the copy, so the two must agree
+    day = time.strftime("%Y%m%d-%H%M%S",
+                        time.localtime(time.time() - 86400))
+    _backup(data, age_days=1, name=f"solus-{day}.db")
     r = B.verify(data)
     assert r["ok"] is True
     assert r["rows"]["messages"] == 5
@@ -128,7 +132,9 @@ def test_a_late_backup_is_worth_a_line(tmp_path):
 
 def test_the_boot_line_is_said_once_a_day(tmp_path):
     data = _live(tmp_path)
-    _backup(data, age_days=10)
+    old = time.strftime("%Y%m%d-%H%M%S",
+                        time.localtime(time.time() - 10 * 86400))
+    _backup(data, age_days=10, name=f"solus-{old}.db")
     store = Store_()
     first = B.boot_line(store, data)
     assert first.startswith("backup: newest")
@@ -151,3 +157,46 @@ def test_memory_files_belonging_to_the_snapshot_are_counted(tmp_path):
     assert r["ok"] is True
     assert r["memory_files"] == 1
     assert "1 memory files" in B.line(r)
+
+
+def test_a_copy_taken_before_a_migration_is_a_restore_point(tmp_path):
+    """A migration's own pre-flight copy is a copy of his database, and it is
+    the one he needs when a migration is what went wrong."""
+    data = _live(tmp_path)
+    _backup(data, name="pre-migration-tasks.ack_sent-20261216-000000.db")
+    points = B.restore_points(data)
+    assert len(points) == 1, points
+    assert points[0]["kind"] == "pre-migration"
+    assert points[0]["tag"] == "tasks.ack_sent"
+    r = B.verify(data)
+    assert r["ok"] is True
+    assert r["kind"] == "pre-migration"
+    assert r["rows"]["messages"] == 5
+    line = B.line(r)
+    assert "pre-migration copy" in line, line
+    assert "tasks.ack_sent" in line, line
+    assert "restores cleanly" in line, line
+    assert "none has been taken yet" not in line, line
+
+
+def test_the_newest_copy_wins_across_both_kinds(tmp_path):
+    data = _live(tmp_path)
+    _backup(data, name="solus-20261210-000000.db")
+    _backup(data, name="pre-migration-tasks.ack_sent-20261216-000000.db")
+    assert B.newest(data).endswith("pre-migration-tasks.ack_sent-"
+                                   "20261216-000000.db")
+    _backup(data, name="solus-20261218-000000.db")
+    assert B.newest(data).endswith("solus-20261218-000000.db")
+
+
+def test_a_copy_taken_before_a_migration_that_will_not_open_says_so(
+        tmp_path):
+    data = _live(tmp_path)
+    pre = _backup(data, name="pre-migration-tasks.ack_sent-20261216-000000.db",
+                  truncate=4096)
+    r = B.verify(data)
+    assert r["ok"] is False
+    assert r["kind"] == "pre-migration"
+    line = B.line(r)
+    assert "does not restore" in line, line
+    assert os.path.basename(str(pre)) in line, line

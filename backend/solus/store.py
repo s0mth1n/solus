@@ -1225,23 +1225,22 @@ class Store:
 
     def _restore_backup(self, path: str) -> str:
         """Survey 15 recovery: after a damaged solus.db is set aside, copy
-        the newest good weekly snapshot into place, with its memory files.
-        A snapshot is trusted only after its own integrity check passes;
-        bad ones are skipped, at most 4 are tried, and then the boot is a
-        clean start with the story in the trace. Straight-line, so it can
-        never loop; internal boot code, not a worker write. Returns the
-        snapshot filename used, or None."""
+        the newest good copy of the database into place, with its memory
+        files.
+
+        A copy taken before a data migration counts as a restore point: it is
+        the one he needs when a migration is what went wrong, and it is the
+        database alone, so only a weekly snapshot brings memory files with
+        it. A copy is trusted only after its own integrity check passes; bad
+        ones are skipped, at most 4 are tried, and then the boot is a clean
+        start with the story in the trace. Straight-line, so it can never
+        loop; internal boot code, not a worker write. Returns the copy's
+        filename used, or None."""
         import shutil
+        from . import backupcheck
         bdir = os.path.join(self.data_dir, "backups")
-        try:
-            snaps = sorted(
-                (f for f in os.listdir(bdir)
-                 if f.startswith("solus-") and f.endswith(".db")),
-                reverse=True)
-        except OSError:
-            return None
-        for snap in snaps[:4]:
-            cand = os.path.join(bdir, snap)
+        for r in backupcheck.restore_points(self.data_dir)[:4]:
+            cand = r["path"]
             try:
                 probe = sqlite3.connect(cand)
                 try:
@@ -1250,17 +1249,22 @@ class Store:
                 finally:
                     probe.close()
             except sqlite3.DatabaseError:
-                continue            # a bad snapshot is skipped, not trusted
+                continue            # a bad copy is skipped, not trusted
             if not ok:
                 continue
             shutil.copy2(cand, path)
-            stamp = snap[len("solus-"):-len(".db")]
-            for f in os.listdir(bdir):
-                if f.startswith(stamp + "-"):
-                    shutil.copy2(os.path.join(bdir, f),
-                                 os.path.join(self.data_dir,
-                                              f[len(stamp) + 1:]))
-            return snap
+            if r["kind"] == "snapshot":
+                stamp = r["stamp"]
+                try:
+                    names = os.listdir(bdir)
+                except OSError:
+                    names = []
+                for f in names:
+                    if f.startswith(stamp + "-"):
+                        shutil.copy2(os.path.join(bdir, f),
+                                     os.path.join(self.data_dir,
+                                                  f[len(stamp) + 1:]))
+            return r["name"]
         return None
 
     def _log_line(self, event: str, **fields) -> None:
