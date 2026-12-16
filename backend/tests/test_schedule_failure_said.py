@@ -22,8 +22,13 @@ from tests.test_cron_manage import bare_agent  # noqa: E402
 from solus.store import Store  # noqa: E402
 
 
-def _loop(tmp_path, every, text, raises=True, iterations=1):
-    """One or more scheduler iterations over one due row whose run dies."""
+def _loop(tmp_path, every, text, raises=True, iterations=1,
+          requeue=True, errors=None):
+    """One or more scheduler iterations over one due row whose run dies.
+
+    requeue puts the row back to due between passes (a recurring job's next
+    slot); with it off, a second pass is the test of whether the job is
+    still armed at all. errors lets each pass fail differently."""
     st = Store(str(tmp_path))
     sid = st.schedule_add(every, time.time() - 5, text,
                           creator="owner", full_tools=True)
@@ -41,30 +46,45 @@ def _loop(tmp_path, every, text, raises=True, iterations=1):
             sent.append(t)
     a.tg = TG()
 
+    seen = {"n": 0}
+
     async def fresh(title, brief):
         if raises:
-            raise RuntimeError("provider down")
+            seen["n"] += 1
+            msg = (errors[min(seen["n"], len(errors)) - 1] if errors
+                   else "provider down")
+            raise RuntimeError(msg)
         return 0, False
     a._delegate_fresh = fresh
 
-    async def go():
+    async def one_pass():
+        """One loop lifetime: it fires what is due, then sleeps for the
+        nearest slot (up to 30s). A fresh task per pass keeps the test
+        honest - each pass is one scheduler iteration, not a wait for the
+        loop's own sleep to expire."""
+        before = len(st.schedule_runs(sid, 50))
         t = asyncio.create_task(a._schedule_loop())
-        for _ in range(iterations):
-            for _ in range(120):
+        try:
+            for _ in range(60):
                 await asyncio.sleep(0.05)
-                runs = st.schedule_runs(sid, 1)
-                if runs and runs[0]["status"] != "running":
+                runs = st.schedule_runs(sid, 50)
+                if len(runs) > before and runs[0]["status"] != "running":
                     break
-            if raises:              # make it due again for the next pass
+        finally:
+            t.cancel()
+            try:
+                await t
+            except asyncio.CancelledError:
+                pass
+        return len(st.schedule_runs(sid, 50))
+
+    async def go():
+        for _ in range(iterations):
+            await one_pass()
+            if raises and requeue:  # put the recurring job back in due
                 st.db.execute("UPDATE schedules SET next_due=? WHERE id=?",
                               (time.time() - 5, sid))
                 st.db.commit()
-        a._stopping = True
-        t.cancel()
-        try:
-            await t
-        except asyncio.CancelledError:
-            pass
     run(go())
     return st, sid, sent
 
@@ -115,3 +135,29 @@ def test_the_maintenance_jobs_keep_their_own_sentence(tmp_path):
     finally:
         srv.stop()
     assert said and "failed" in said[0] and "usual schedule" in said[0], said
+
+
+def test_a_failed_one_shot_is_disarmed_and_does_not_run_again(tmp_path):
+    """The sentence "It will not run again" has to be true in the store, not
+    only in the words: a one-shot that fails is deactivated when its run
+    completes, and a second pass does not run it. The gate proved this
+    unpinned by leaving a failed one-shot active and every test staying
+    green - the exact world where the sentence is a lie."""
+    st, sid, sent = _loop(tmp_path, None, "check whether the rent landed",
+                          iterations=2, requeue=False)
+    assert len(sent) == 1, sent
+    row = st.schedule_get(sid)
+    assert row is not None and row["active"] == 0, row
+    runs = st.schedule_runs(sid, 5)
+    assert len(runs) == 1 and runs[0]["status"] == "error", runs
+
+
+def test_two_different_failures_are_both_said(tmp_path):
+    """The quiet rule is for the SAME failure repeating. A job that fails a
+    new way is news, and the gate showed the dedupe could be narrowed to the
+    status alone without any test noticing."""
+    st, sid, sent = _loop(tmp_path, 3600, "check the flights", iterations=2,
+                          errors=["provider down", "auth rejected"])
+    assert len(sent) == 2, sent
+    assert "provider down" in sent[0], sent
+    assert "auth rejected" in sent[1], sent
