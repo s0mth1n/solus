@@ -37,6 +37,19 @@ def _size(path: str) -> int:
 _PATH = re.compile(r"(?:[A-Za-z]:)?(?:/[^\s/\"']+){2,}")
 
 
+def _words(e: BaseException) -> str:
+    """The sentence, not the class name.
+
+    Every string built here is read by him: /status is this module's body, and
+    /status is also what acceptance reads to judge whether the box is healthy,
+    so a class name in it misleads both readers (main 12-16). "the launcher
+    could not be run (TimeoutExpired)" says nothing a person can act on; the
+    exception's own sentence does. The class name was never in a log line from
+    these sites, so nothing is lost by dropping it.
+    """
+    return str(e)[:160] or "it did not say why"
+
+
 def _short_err(v) -> str:
     """A short, redacted error text with file paths and URLs removed."""
     t = redact(str(v or ""))
@@ -87,7 +100,7 @@ def _sandbox_state(cfg=None) -> dict:
     except Exception as e:  # noqa: BLE001
         return {"bubblewrap": False, "shell_sandboxed": False,
                 "confined": False, "checked": False,
-                "reason": f"not checked ({type(e).__name__})",
+                "reason": "not checked (" + _words(e) + ")",
                 "required": shellrun_requires(),
                 "workspace_root": _ws_root()}
     facts = rep.get("facts") or {}
@@ -127,7 +140,7 @@ def _unshare_ok(launcher: str, timeout: int = 10, _sb_ws: str = "") -> tuple:
         p = subprocess.run(argv, capture_output=True, timeout=timeout,
                            env={"PATH": os.defpath})
     except (OSError, subprocess.TimeoutExpired) as e:
-        return False, f"the launcher could not be run ({type(e).__name__})"
+        return False, "the launcher could not be run (" + _words(e) + ")"
     if p.returncode == 0:
         return True, ""
     err = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()
@@ -159,7 +172,8 @@ def _env_unreadable_inside(launcher: str, workspace: str, path: str) -> tuple:
                            env={"PATH": os.defpath, "HOME": workspace,
                                 "LANG": "C.UTF-8"})
     except Exception as e:  # noqa: BLE001
-        return "unknown", f"the env file could not be checked ({type(e).__name__})"
+        return "unknown", ("the env file could not be checked ("
+                        + _words(e) + ")")
     if p.returncode == 0:
         return "readable", f"a sandboxed command can read {path}"
     return "unreadable", ""
@@ -329,7 +343,7 @@ def _facts() -> dict:
         reason = e.reason
     except Exception as e:  # noqa: BLE001
         facts["launcher"] = False
-        reason = f"the sandbox could not be checked ({type(e).__name__})"
+        reason = "the sandbox could not be checked (" + _words(e) + ")"
         unknown = True
     if facts["launcher"]:
         ok, why = _unshare_ok(launcher)
@@ -345,7 +359,7 @@ def _facts() -> dict:
                 why = detail if why == "probe_launcher_failed" else why
         except Exception as e:  # noqa: BLE001
             confined = False
-            why = f"the probe could not run ({type(e).__name__})"
+            why = "the probe could not run (" + _words(e) + ")"
             unknown = True
         facts["probe"] = bool(confined)
         if not confined:
@@ -387,8 +401,8 @@ def _facts_as(user: str) -> tuple:
                                 os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
                                 "SOLUS_ENV_FILE": _env_file()})
     except Exception as e:  # noqa: BLE001
-        return None, f"the check could not be run as {user} " \
-                     f"({type(e).__name__})"
+        return None, (f"the check could not be run as {user} "
+                      f"({_words(e)})")
     if p.returncode != 0:
         err = (p.stderr or b"").decode("utf-8", "replace").strip().splitlines()
         return None, (f"the check could not be run as {user} "
@@ -397,8 +411,8 @@ def _facts_as(user: str) -> tuple:
         import json as _json
         return _json.loads(p.stdout.decode("utf-8")), ""
     except Exception as e:  # noqa: BLE001
-        return None, f"the check as {user} returned nothing readable " \
-                     f"({type(e).__name__})"
+        return None, (f"the check as {user} returned nothing readable "
+                      f"({_words(e)})")
 
 
 def confinement_report(cfg=None) -> dict:
@@ -581,7 +595,7 @@ def _journal_hits(secrets: list, timeout: int = 30) -> tuple:
         p = subprocess.run(["journalctl", "--no-pager", "-o", "json", "-b"],
                            capture_output=True, timeout=timeout)
     except Exception as e:  # noqa: BLE001
-        return None, f"the journal could not be read ({type(e).__name__})"
+        return None, "the journal could not be read (" + _words(e) + ")"
     if p.returncode != 0:
         return None, "the journal could not be read"
     import json as _json
@@ -899,7 +913,7 @@ def doctor(app, cfg_path: str = "") -> dict:
                 "stay out of the log.")
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("secrets_short", "warn",
-            f"the stored secrets could not be read ({type(e).__name__}).",
+            "the stored secrets could not be read (" + _words(e) + ").",
             "Check that the data folder is readable by the service user.")
 
     # the data folder and what must exist inside it: nothing else here can
@@ -970,7 +984,7 @@ def doctor(app, cfg_path: str = "") -> dict:
                 add("schema", "ok", said)
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("schema", "warn",
-            f"the schema version could not be read ({type(e).__name__}).")
+            "the schema version could not be read (" + _words(e) + ").")
 
     # the data-dir lock: held by a live agent, free, or left behind by a
     # process that died (the stale one --fix clears)
@@ -1026,8 +1040,8 @@ def doctor(app, cfg_path: str = "") -> dict:
                     "back.", "Restore the newest backup (data/backups); the "
                     "doctor does not edit a store.")
         except Exception as e:      # noqa: BLE001
-            add("store", "fail", f"The database will not open: "
-                f"{type(e).__name__}.", "Restore the newest backup "
+            add("store", "fail", "The database will not open: "
+                + _words(e) + ".", "Restore the newest backup "
                 "(data/backups); the doctor does not edit a store.")
     # the audit trail is readable and well formed (this build keeps no hash
     # chain, and the check says so instead of passing)
@@ -1055,8 +1069,8 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("audit", "skip", "No database yet, so no audit trail.",
                 "Nothing to fix.")
     except Exception as e:      # noqa: BLE001
-        add("audit", "fail", f"The audit trail will not read: "
-            f"{type(e).__name__}.", "Report it; the doctor does not edit the "
+        add("audit", "fail", "The audit trail will not read: "
+            + _words(e) + ".", "Report it; the doctor does not edit the "
             "store.")
     # the hash chain: verified when the chain columns are present (the
     # audit-chain branch), and a plain skip when this build has none - a
@@ -1099,8 +1113,8 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("tts", "skip", "No speech engine is set up, so a voice reply "
                 "falls back to text.", "Nothing to fix.")
     except Exception as e:      # noqa: BLE001
-        add("tts", "skip", f"The speech engine could not be checked "
-            f"({type(e).__name__}).", "Nothing to fix.")
+        add("tts", "skip", "The speech engine could not be checked "
+            "(" + _words(e) + ").", "Nothing to fix.")
     # the sandbox a shell command runs in: measured on this machine, not
     # read off the config. A probe that could not run is a red, not a pass.
     try:
@@ -1108,8 +1122,8 @@ def doctor(app, cfg_path: str = "") -> dict:
         add("sandbox", rep["level"], rep["line"], rep["fix"])
     except Exception as e:      # noqa: BLE001
         add("sandbox", "fail",
-            f"The shell's confinement could not be checked "
-            f"({type(e).__name__}), so it is not known to be confined.",
+            "The shell's confinement could not be checked "
+            "(" + _words(e) + "), so it is not known to be confined.",
             "Run solus doctor again; if it keeps failing, treat the shell as "
             "unconfined.")
 
@@ -1121,7 +1135,7 @@ def doctor(app, cfg_path: str = "") -> dict:
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("code", "warn",
             "The code on this box could not be read "
-            f"({type(e).__name__}), so which commit is running is not known.",
+            "(" + _words(e) + "), so which commit is running is not known.",
             "Install from a checkout so the box can say what it runs.")
 
     # a current secret in the journal, the log, the store or the backups
@@ -1133,7 +1147,7 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("secrets_exposure", rep["level"], rep["line"], rep["fix"])
     except Exception as e:      # noqa: BLE001
         add("secrets_exposure", "warn",
-            f"The secrets could not be looked for ({type(e).__name__}), so "
+            "The secrets could not be looked for (" + _words(e) + "), so "
             "they are not known to be out of the open.",
             "Run solus doctor again; until it runs this is unchecked.")
 
@@ -1374,7 +1388,7 @@ def _git_out(repo: str, *args) -> tuple:
         p = subprocess.run(["git", "-C", repo, *args], capture_output=True,
                            text=True, timeout=15)
     except (OSError, subprocess.SubprocessError) as e:
-        return 127, f"{type(e).__name__}: {e}"
+        return 127, _words(e)
     said = (p.stdout or "").strip() or (p.stderr or "").strip()
     return p.returncode, said.splitlines()[0] if said else ""
 
@@ -1583,7 +1597,7 @@ def repair(app, cfg_path: str = "") -> list[dict]:
             ok(f"perm:{os.path.relpath(path, cfg.data_dir)}",
                f"chmod {now:03o} {path} (was {was:03o})")
     except Exception as e:      # noqa: BLE001
-        bad(f"perm:data_dir: {type(e).__name__}")
+        bad("perm:data_dir: " + _words(e))
     for name in _PRIVATE_FILES + _PRIVATE_WARN:
         p = os.path.join(cfg.data_dir, name)
         try:
@@ -1714,7 +1728,7 @@ def main(cfg_path: str = "config.yaml", fix: bool = False,
     try:
         cfg = config_mod.load(cfg_path)
     except Exception as e:      # noqa: BLE001 - this is the report
-        msg = redact(f"{type(e).__name__}: {e}")[:300]
+        msg = redact(_words(e))[:300]
         if as_json:
             print(json.dumps({"ok": False, "error": msg}, indent=2))
         else:
