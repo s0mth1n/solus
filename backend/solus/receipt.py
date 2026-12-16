@@ -27,7 +27,8 @@ from decimal import Decimal, InvalidOperation
 _ASK = (
     "Read this receipt, invoice or bill and answer with JSON only, no prose. "
     "Use these keys: vendor (string), date (string as printed), currency "
-    "(ISO code if printed, else the symbol exactly as printed), total "
+    "(the ISO code the bill prints, or the code its symbol stands for - Rs. "
+    "and the rupee sign are INR; never the symbol and never a figure), total "
     "(string, exactly as printed), lines (array of objects with label "
     "(string), amount (string exactly as printed), confident (true or "
     "false)), unread (array of strings: every part of the image you could "
@@ -88,6 +89,59 @@ def _dec(text: str, style: str) -> Decimal | None:
         return None
 
 
+# WHAT A BILL CALLS ITS MONEY (12-16): an Indian bill prints "Rs.", "Rs" or
+# the rupee sign, and the reader hands that back where a currency code was
+# asked for. Live: "Rs." landed in the currency column and "Rs. 415.00" in
+# the amount column, so the row claimed a currency called "Rs." and its
+# figure could not be parsed - the total was then "not checkable" for a
+# receipt that plainly said 415.00. A token is turned into the code it
+# stands for, and the figure keeps only its digits and separators.
+_CUR_TOKENS = (
+    ("₹", "INR"),
+    (r"(?i)(?<![A-Za-z])rs\.?(?![A-Za-z])", "INR"),
+    (r"(?i)(?<![A-Za-z])inr(?![A-Za-z])", "INR"),
+    (r"(?i)(?<![A-Za-z])rupees?(?![A-Za-z])", "INR"),
+    (r"\$", "USD"),
+    (r"(?i)(?<![A-Za-z])usd(?![A-Za-z])", "USD"),
+    ("€", "EUR"),
+    (r"(?i)(?<![A-Za-z])eur(?![A-Za-z])", "EUR"),
+    ("£", "GBP"),
+    (r"(?i)(?<![A-Za-z])gbp(?![A-Za-z])", "GBP"),
+)
+
+
+def money_of(text) -> tuple:
+    """(the figure with its currency marks taken off, the code they stand
+    for or ""). "Rs. 1,800.00" -> ("1,800.00", "INR"); "500.00 Rs." ->
+    ("500.00", "INR"); "1.234,56 EUR" -> ("1.234,56", "EUR"). The figure is
+    never converted: only the money's name is taken off it."""
+    s = str(text or "")
+    code = ""
+    for pat, cur in _CUR_TOKENS:
+        if re.search(pat, s):
+            code = code or cur
+            s = re.sub(pat, " ", s)
+    s = s.replace("/-", " ")          # "500.00/-" is a whole-rupee figure
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s, code
+
+
+def currency_code(text) -> str:
+    """The code a currency field stands for, or "" when it names none.
+
+    "Rs." and the rupee sign are INR, "INR" is INR, "$" is USD. A field
+    holding a figure or a stray word is not a currency and gives "" - a
+    currency is never invented from what is left over."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    _figure, code = money_of(s)
+    if code:
+        return code
+    letters = re.sub(r"[^A-Za-z]", "", s)
+    return letters.upper() if 2 <= len(letters) <= 4 else ""
+
+
 def decimal_style(*figures: str) -> str:
     """How this receipt writes decimals: "1.234,56" is eu, "1,234.56" us.
 
@@ -120,11 +174,12 @@ def parse(reading) -> Receipt:
     if data.get("not_a_receipt"):
         return Receipt(not_a_receipt=str(data.get("why")
                                          or "it is not a receipt"))
+    total, total_code = money_of(data.get("total"))
     rec = Receipt(
         vendor=str(data.get("vendor") or "").strip(),
         date=str(data.get("date") or "").strip(),
-        total=str(data.get("total") or "").strip(),
-        currency=str(data.get("currency") or "").strip(),
+        total=total,
+        currency=(currency_code(data.get("currency")) or total_code),
         unread=[str(u) for u in (data.get("unread") or []) if str(u).strip()],
         # the note this app puts in its own prompt comes back in the reading
         # now and then; it is our words, not the receipt's
@@ -133,8 +188,11 @@ def parse(reading) -> Receipt:
     for ln in data.get("lines") or []:
         if not isinstance(ln, dict):
             continue
-        rec.lines.append(Line(str(ln.get("label") or "").strip(),
-                              str(ln.get("amount") or "").strip(),
+        amount, line_code = money_of(ln.get("amount"))
+        if not rec.currency and line_code:
+            # the money's name was printed beside a line and nowhere else
+            rec.currency = line_code
+        rec.lines.append(Line(str(ln.get("label") or "").strip(), amount,
                               bool(ln.get("confident", True))))
     return rec
 
