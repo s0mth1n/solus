@@ -3714,23 +3714,25 @@ def _provider_keys_this_file_needs(monkeypatch):
         monkeypatch.setenv(_v, "test-key")
 
 
-def test_steer_judge_empty_content_means_amend(tmp_path):
-    """Empty content must never mean NEW (main 12-15).
+def test_steer_judge_empty_content_means_new_work(tmp_path):
+    """Empty content means NEW (main 12-17), narrowing 12-15.
 
-    A reasoning model returns empty content at a tiny cap - measured on
-    gpt-oss-120b, which the config keeps as a fallback: amendments came back
-    empty at 60 tokens and AMEND at 400. With max_tokens=3 and
-    startswith("AMEND"), empty parsed as NEW, so the moment a reasoning model
-    served the call every amendment became a duplicate task. The judge now
-    asks again with room, and falls to AMEND if it is still empty: a wrong
-    AMEND costs a note in a running task, a wrong NEW costs a duplicate job.
+    12-15 fixed the real bug - a reasoning model returns empty content at a
+    tiny cap (measured on gpt-oss-120b: empty at 60 tokens, AMEND at 400) - by
+    asking again with room. It also made the last fallback AMEND, on the
+    reasoning that a wrong AMEND costs a note in a running task while a wrong
+    NEW costs a duplicate job. The note turned out to be invisible: the ask was
+    noted on another task, acknowledged with a reaction, and never became a
+    task at all, so he could not see the loss or cancel it. A duplicate is
+    visible and cancellable, so silence now falls to NEW. The retry with room
+    stays - that is the part that fixed the reasoning model.
     """
     app, srv = make_app(tmp_path, [{"content": ""}, {"content": ""}])
     tid = app.store.task_create("PDF comparing Restic and Borg", "brief")
     task = app.store.task_get(tid)
     out = run(app._is_steer("put the table before the summary", task))
     srv.stop()
-    assert out is True
+    assert out is False
     # the cap is room for a word, not 3: a reasoning model returns empty at a
     # tiny cap, and the llm layer raises on empty rather than passing it back
     assert srv.requests, "no model call was made"

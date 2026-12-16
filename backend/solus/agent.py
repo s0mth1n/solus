@@ -12453,18 +12453,30 @@ class Solus:
                     _v = ""
             if not _v:
                 self.trace("steer_judge_empty_again", task=task["id"])
-                return True          # AMEND: never the expensive failure
+                # A SILENT JUDGE MEANS NEW WORK (main 12-17), narrowing the
+                # 12-15 trade without overturning it: the retry with room above
+                # is what 12-15 added and it stays. What changed is the last
+                # fallback. 12-15 took an empty answer as AMEND because a
+                # wrong AMEND costs a note and a wrong NEW costs a duplicate
+                # job - but the note is invisible: the ask was noted on another
+                # task, acknowledged with a reaction and never became a task,
+                # so he could not see the loss, let alone cancel it. A
+                # duplicate he can see and cancel. So silence now falls to NEW
+                # and the ask gets its own line.
+                return False
             return _v.startswith("AMEND") or _v.startswith("YES")
         except Exception:
-            # A PROVIDER ERROR IS ALSO "NO ANSWER", AND NO ANSWER MEANS AMEND
-            # (main 12-15). The llm layer raises when a model returns empty
-            # content - it treats that as a failed provider and walks the
-            # ladder - so the empty-content case arrives here, not at the
-            # check above. Returning False here is what turned every
-            # amendment into a duplicate task the moment a reasoning model
-            # took the call.
+            # NO ANSWER MEANS NEW (main 12-17, narrowing 12-15). The llm layer
+            # raises when a model returns empty content - it treats that as a
+            # failed provider and walks the ladder - so the empty-content case
+            # arrives here, not at the check above, and that is why this return
+            # is the one that mattered. 12-15 made it AMEND to stop a reasoning
+            # model turning every amendment into a duplicate task; the cost of
+            # that was a vanished ask he cannot see. A duplicate is visible and
+            # cancellable, so silence falls to NEW and the ask stands on its
+            # own. The retry with room above is 12-15's real fix and stays.
             self.trace("steer_judge_error", task=task["id"])
-            return True
+            return False
 
     async def _retitle(self, task: dict, note: str) -> str:
         """A steer that changes the subject renames the task ("make it
