@@ -534,3 +534,19 @@ def test_q25_uncommitted_prior_write_does_not_break_sessions(tmp_path):
     assert out["removed"] == 2
     st.db.execute("INSERT INTO kv(k, v) VALUES ('dangling3', '1')")
     assert st.restore_session(out["id"])["restored"] == 2
+
+
+def test_the_archive_keeps_the_order_he_said_it_in(tmp_path):
+    """The archive's row order is the conversation, and it is what a restore
+    replays. archive_session's select had no ORDER BY, so the order was
+    whatever plan sqlite picked - on the live store the archive came back
+    reversed, and the restore put his history back backwards. delete_session
+    writes rows_json in archive order, so this one select decides both."""
+    st = Store(str(tmp_path))
+    _chat(st, [("user", "first thing"), ("assistant", "first answer"),
+               ("user", "second thing")])
+    st.archive_session("chat", key="chat-o")
+    got = [r[1] for r in st.db.execute(
+        "SELECT role, content FROM history_archive WHERE session='chat-o'"
+        " ORDER BY id")]
+    assert got == ["first thing", "first answer", "second thing"], got
