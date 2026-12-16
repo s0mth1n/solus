@@ -2245,7 +2245,9 @@ class Solus:
             self.store.db.execute(
                 "DELETE FROM messages WHERE session = ?", (CHAT_SESSION,))
             self.store.db.commit()
-            self.store.chat_summary_reset()
+            # the wipe takes the summary's saved versions with it: a cleared
+            # chat has none left to list or restore
+            self.store.chat_summary_reset(drop_versions=True)
         out = {"paused": self.paused}
         usage = getattr(self.llm, "last_usage", None)
         if usage:

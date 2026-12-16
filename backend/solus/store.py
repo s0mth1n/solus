@@ -6287,8 +6287,17 @@ class Store:
         log.append({"ts": time.time(), "text": text})
         self.kv_set("chat_summary_log", json.dumps(log[-80:]))
 
-    def chat_summary_reset(self, session: str = "chat") -> None:
+    def chat_summary_reset(self, session: str = "chat",
+                           drop_versions: bool = False) -> None:
+        """Forget this chat's live summary. drop_versions also drops its
+        saved versions, so a wiped chat has no summary left to list or
+        restore; a caller that keeps the thread keeps them."""
         self.kv_set(self._sum_key(session), "{}")
+        if not drop_versions:
+            return
+        self.db.execute("DELETE FROM summary_versions WHERE session=?",
+                        (session,))
+        self.db.commit()
 
     # ---- side chats: separate threads, own messages and own summary ----
 
