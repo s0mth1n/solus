@@ -2638,6 +2638,8 @@ async def _start_command(args, ctx, app):
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
         nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
+    if rec.get("refused"):
+        return str(rec["refused"])
     if hasattr(app, "trace"):
         from .redact import cut as _cut
         app.trace("bg_started", id=rec["id"], cmd=_cut(cmd, 80),
