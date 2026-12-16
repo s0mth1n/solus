@@ -250,7 +250,18 @@ def test_an_unreadable_config_is_not_a_config_that_says_no(tmp_path,
         st = shellrun.require_sandbox_state()
         if os.geteuid() != 0:
             assert st["state"] == "cannot_tell", st
-            assert "PermissionError" in st["reason"], st
+            # THE WORDS A PERSON READS, NOT THE EXCEPTION'S CLASS NAME
+            # (12-17, gate 7). The reason is built with solus/words.py's
+            # words(e), whose rule is that every string built from an
+            # exception that a person may read says what went wrong and not
+            # what kind of object raised it - the class name belongs in the
+            # trace. This test was written when the reason still carried
+            # "PermissionError", so it asserted a shape the codebase
+            # deliberately replaced everywhere (41e1cde2, later than the test
+            # at 0b11c350). The substance it is about is all still there: the
+            # errno words, and the path.
+            assert "Permission denied" in st["reason"], st
+            assert str(noperm) in st["reason"], st
     finally:
         os.chmod(noperm, 0o600)
 
