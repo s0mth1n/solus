@@ -98,3 +98,75 @@ def test_an_existing_database_gains_the_table_on_open(tmp_path):
     second = Store(path)
     assert second.todo_add("a line added after") == 1
     assert [r["id"] for r in second.tasks(5)] == [task]
+
+
+# ---------- the chat path ----------
+
+def _app(tmp_path):
+    from test_core import make_app
+    return make_app(tmp_path, {"front": [], "worker": []})
+
+
+def _said(app):
+    return [b for k, b in app.tg.sent if k == "text"][-1]
+
+
+def test_todo_lists_adds_and_checks_off_from_chat(tmp_path):
+    from test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        run(app._command("/todo book the train", {"message_id": 1}))
+        assert _said(app) == "Todo 1 added."
+        run(app._command("/todo", {"message_id": 2}))
+        assert "1. book the train" in _said(app), _said(app)
+        run(app._command("/todo done 1", {"message_id": 3}))
+        assert _said(app) == "Todo 1 checked off."
+        run(app._command("/todo", {"message_id": 4}))
+        assert _said(app) == "No todos."
+        run(app._command("/todo done 1", {"message_id": 5}))
+        assert _said(app) == "No open todo 1."
+    finally:
+        srv.stop()
+
+
+def test_doing_a_todo_starts_a_real_task_and_retires_it(tmp_path):
+    from test_core import run
+    app, srv = _app(tmp_path)
+    started = []
+
+    async def fake_delegate(title, brief, **kw):
+        started.append((title, brief))
+        return app.store.task_create(title, brief)
+    app.delegate = fake_delegate
+    try:
+        run(app._command("/todo compare the plans", {"message_id": 1}))
+        run(app._command("/todo do 1", {"message_id": 2}))
+        said = _said(app)
+        assert said.startswith("Started task 1 from todo 1."), said
+        assert started == [("compare the plans", "compare the plans")]
+        # it is work now, so it is not on the todo list any more
+        run(app._command("/todo", {"message_id": 3}))
+        assert _said(app) == "No todos."
+    finally:
+        srv.stop()
+
+
+def test_doing_a_todo_twice_does_not_start_a_second_task(tmp_path):
+    from test_core import run
+    app, srv = _app(tmp_path)
+    calls = []
+
+    async def fake_delegate(title, brief, **kw):
+        calls.append(title)
+        return app.store.task_create(title, brief)
+    app.delegate = fake_delegate
+    try:
+        run(app._command("/todo one line", {"message_id": 1}))
+        run(app._command("/todo do 1", {"message_id": 2}))
+        run(app._command("/todo do 1", {"message_id": 3}))
+        assert len(calls) == 1
+        assert _said(app) == "No open todo 1."
+        assert app.store.db.execute(
+            "SELECT COUNT(*) AS n FROM tasks").fetchone()["n"] == 1
+    finally:
+        srv.stop()

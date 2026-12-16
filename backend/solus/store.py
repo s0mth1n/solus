@@ -7408,7 +7408,8 @@ class Store:
         self.db.commit()
         return cur.rowcount > 0
 
-    def todo_promote(self, tid: int, title: str = "", brief: str = ""):
+    def todo_promote(self, tid: int, task_id=None, title: str = "",
+                     brief: str = ""):
         """Turn a todo into a task: the one place the two objects meet.
 
         One-way and explicit. Returns the new task id, or None when the todo
@@ -7418,7 +7419,9 @@ class Store:
         if row is None or row["done"] or row["task_id"]:
             return None
         text = str(row["text"] or "")
-        task_id = self.task_create(title or text[:60], brief or text)
+        if task_id is None:
+            # no caller-supplied task: this row is the work
+            task_id = self.task_create(title or text[:60], brief or text)
         cur = self.db.execute(
             "UPDATE todos SET task_id=?, done=1, done_at=?"
             " WHERE id=? AND task_id IS NULL AND done=0",
