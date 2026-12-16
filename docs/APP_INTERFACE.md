@@ -409,6 +409,21 @@ All GET, read-only, bearer token like the rest.
 ### Eval harness
 `scripts/eval.sh` (or `python3 -m evals`) runs end-to-end scenarios against a scripted fake model and a fake phone, through the real app, tools, store and HTTP app API. Options: `--only NAME`, `--json FILE`, `--timeout S`. Prints PASS/FAIL/SKIP per scenario and exits 1 on any FAIL. Scenarios: chat round trip, own-number text with approval card (yes and no), schedule with approval (yes and no), skill import as draft (plus injection and http refused, then approve), history delete and undo (one message and a whole day), budget pause. A scenario needing a module the build lacks is SKIP with the reason. Add one by writing an `async def` in `evals/scenarios.py` with `@scenario`.
 
+`scripts/docs-check.sh` (or `python3 scripts/docs_truth.py`, from `backend/`)
+checks the docs against the tree. A claim in README.md, COMPARISON.md,
+DESIGN.md or PROGRESS.md that names a behaviour carries an HTML-comment marker
+on its line tying it to the thing that makes it true:
+`<!--claim: name | code=solus/agent.py::_worker_run -->`,
+`test=tests/test_core.py::test_x`, `file=deploy/install.sh`,
+`config=browser_enabled=False`, or `unverified=<why nothing can check it>`.
+It fails, naming the doc and line, when a marked claim has lost its backing,
+when the behaviour a test marker names is gone, when a marker cannot be
+parsed, and when a COMPARISON.md row says a feature is built while its config
+key defaults to off and the row does not say so. Unbacked claims print as
+UNVERIFIED and are counted, never passed. Add a marker when you write a
+claim, and fix the claim rather than marking it verified when it does not
+hold. No network, under a second.
+
 ## Telegram onboarding
 
 All calls need the app token. A pairing lives ten minutes.
