@@ -3163,6 +3163,18 @@ class Solus:
             if sent:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
             if sent and lost:
+                # THE OFFER TO RERUN IS A PROMISE, SO IT IS WRITTEN DOWN
+                # (main 12-16): the notice says "Say the word and I'll rerun
+                # it", and a later "yes" can only keep that promise if the
+                # ids are on record. They were set in the except branch of
+                # the downtime block below - which runs only when NOTHING was
+                # lost and the boot line failed - so the promise was made to
+                # him and the record never existed. A status question does
+                # not consume it; a new request does (delegate).
+                self.store.kv_set("rerun_offer",
+                                  json.dumps([t["id"] for t in lost[:5]]))
+                self.store.kv_set("rerun_offer_ts", str(time.time()))
+                self.store.kv_set("fresh_offer", "null")   # newest wins
                 # the notice above is these tasks' reply: the silence
                 # sweep must not speak for them a second time
                 for t in lost:
@@ -3192,11 +3204,6 @@ class Solus:
                            schedules=len(_scheds))
             except Exception as e:  # noqa: BLE001 - boot never dies on a line
                 self.trace("boot_downtime_failed", err=type(e).__name__)
-                self.store.kv_set("text_offer", "null")
-                self.store.kv_set("rerun_offer",
-                                  json.dumps([t["id"] for t in lost[:5]]))
-                self.store.kv_set("rerun_offer_ts", str(time.time()))
-                self.store.kv_set("fresh_offer", "null")   # newest wins
 
     async def _telegram_restart(self) -> dict:
         """Connect the Telegram bot the app just paired without a process
