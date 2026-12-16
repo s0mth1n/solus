@@ -207,8 +207,13 @@ _UNVER_CLAIM = re.compile(r"(?i)(?<![\d.])(\d{1,4})\s+(?:of them\s+)?(?:are\s+)?
                           r"unverifiable")
 # the counts only count as score counts when the text is talking about the
 # score: "3 of 5 rows have prices" is a spreadsheet, not the matrix
-_SCOREY = re.compile(r"(?i)\b(score|scores|scored|audit|matrix|comparison|"
-                     r"unverifiable|weight)\b")
+# The word that makes a figure a score. Without one, a number that looks
+# like a score is not treated as one: "page 12 of 100" is a page number, and
+# rewriting it would be the guard damaging a text it was meant to protect.
+# The counts are only touched when a score figure is in the same text: they
+# are the counts that travel with a score, not every count in the message.
+_SCORE_WORDS = re.compile(r"(?i)\b(score|scores|scored|scoring|audit|audited|"
+                          r"matrix|comparison|unverifiable)\b")
 
 _FRESH: dict = {}
 
@@ -236,11 +241,9 @@ def fresh_run(store):
 
 
 def _has_claim(text: str) -> bool:
-    if _FIGURE.search(text):
-        return True
-    return bool(_SCOREY.search(text)
-                and (_ROWS_CLAIM.search(text) or _WEIGHT_CLAIM.search(text)
-                     or _UNVER_CLAIM.search(text)))
+    """A score figure with the word that makes it one. The counts ride along
+    with a figure; on their own they are somebody else's count."""
+    return bool(_SCORE_WORDS.search(text) and _FIGURE.search(text))
 
 
 def guard(text: str, fresh=None, old=None) -> str:
@@ -266,8 +269,12 @@ def guard(text: str, fresh=None, old=None) -> str:
 
     out = _FIGURE.sub(_fig, text)
 
-    if _SCOREY.search(text):
+    if True:                     # the counts: the text is score text already
         def _rows(m):
+            # the matrix has over a hundred rows; "3 of 5 rows" is a
+            # spreadsheet, and a count that small is never this one
+            if int(m.group(2)) < 20:
+                return m.group(0)
             if fresh_ok:
                 new = f"{fresh_ok['scored']} of {fresh_ok['rows']} rows"
             elif dated.get("scored") is not None:

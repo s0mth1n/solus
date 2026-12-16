@@ -278,3 +278,93 @@ def test_a_worker_reporting_a_stale_score_is_delivered_corrected(tmp_path):
         assert "2026-12-16" in last and "not fresh" in last, last
     finally:
         srv.stop()
+
+
+# ---------- the exit: cards, progress lines, captions ----------
+
+import ast
+import os as _os
+
+_STALE_CARD = ("Project score: 52 out of 100, 120 of 130 rows scored, "
+               "weight 240, 12 unverifiable. Approve to record it.")
+
+
+def _app(tmp_path):
+    return make_app(tmp_path, {"front": [], "worker": []})
+
+
+def test_a_card_carrying_a_stale_score_is_corrected(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        run(app._say(_STALE_CARD, buttons=[("Approve", "ap:1")]))
+    finally:
+        srv.stop()
+    text = [b for k, b in app.tg.sent if k == "text"][-1]
+    assert "52" not in text and "240" not in text, text
+    assert "43.0 out of 100" in text and "108 rows scored" in text, text
+    assert "2026-12-16" in text and "not fresh" in text, text
+
+
+def test_a_progress_line_carrying_a_stale_score_is_corrected(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        run(app._say("Step 4 of 6: the project scores 52 out of 100 so far."))
+    finally:
+        srv.stop()
+    text = [b for k, b in app.tg.sent if k == "text"][-1]
+    assert "52 out of 100" not in text, text
+    assert "43.0 out of 100" in text and "not fresh" in text, text
+
+
+def test_a_document_caption_is_checked_too(tmp_path):
+    app, srv = _app(tmp_path)
+    f = tmp_path / "report.txt"
+    f.write_text("x")
+    try:
+        run(app._say_document(str(f), caption="The score is 52 out of 100."))
+    finally:
+        srv.stop()
+    assert "52 out of 100" not in app.tg.captions[-1], app.tg.captions[-1]
+    assert "43.0 out of 100" in app.tg.captions[-1]
+
+
+def test_a_text_with_prices_and_dates_comes_out_byte_for_byte(tmp_path):
+    text = ("Fare Rs 4,800 on 2026-12-18, page 12 of 100 of the PDF, 3 of 5 "
+            "rows checked, weight 72 kg noted, 41 items in the cart.")
+    app, srv = _app(tmp_path)
+    try:
+        run(app._say(text))
+    finally:
+        srv.stop()
+    assert [b for k, b in app.tg.sent if k == "text"][-1] == text
+
+
+def test_every_text_send_goes_through_the_funnel():
+    """A path added later cannot skip the check: any send that carries text
+    has to be inside `_say` or one of the caption funnels."""
+    src = open(_os.path.join(_os.path.dirname(scoreline.__file__),
+                             "agent.py"), encoding="utf-8").read()
+    funnels = {"_say", "_say_document", "_say_photo", "_say_voice"}
+    offenders = []
+    for fn in ast.walk(ast.parse(src)):
+        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            f = node.func
+            if not isinstance(f, ast.Attribute) or f.attr not in (
+                    "send", "send_document", "send_photo", "send_album",
+                    "send_voice"):
+                continue
+            if not (isinstance(f.value, ast.Attribute)
+                    and f.value.attr == "tg"):
+                continue
+            if fn.name in funnels:
+                continue
+            # a file with no caption carries no text
+            if f.attr in ("send_photo", "send_album") and not node.keywords \
+                    and len(node.args) <= 1:
+                continue
+            offenders.append((fn.name, node.lineno, f.attr))
+    assert offenders == [], offenders

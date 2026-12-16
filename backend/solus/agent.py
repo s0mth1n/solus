@@ -1894,7 +1894,7 @@ class Solus:
         self.trace("usage_notice", kind=kind)
         self._emit_app("usage", kind=kind, text=text)
         try:
-            self._spawn(self.tg.send(text))
+            self._spawn(self._say(text))
         except RuntimeError:
             pass
 
@@ -2404,7 +2404,7 @@ class Solus:
                 "was sent")
         mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
                           // 60))
-        await self.tg.send(
+        await self._say(
             f"One-time link to save {name} for {', '.join(g['hosts'])}:"
             f"\n{link}\nIt works once, and expires in {mins} min. Type it "
             "there rather than here and I will never see the value.")
@@ -2414,8 +2414,8 @@ class Solus:
     async def app_secret_saved(self, name: str) -> None:
         """The owner filled a secret link: say so, without the value."""
         try:
-            await self.tg.send(f"Saved {name}. I can use it where you allowed, "
-                               "and I never see the value.")
+            await self._say(f"Saved {name}. I can use it where you allowed, "
+                            "and I never see the value.")
         except Exception:              # noqa: BLE001
             pass
 
@@ -2631,7 +2631,7 @@ class Solus:
                 tg = getattr(self, "tg", None)
                 if tg is not None:
                     try:
-                        await tg.send(
+                        await self._say(
                             "The weekly backup failed its integrity check, "
                             "so I deleted it. Your data is fine; the next "
                             "snapshot runs on schedule.")
@@ -2663,7 +2663,7 @@ class Solus:
                 tg = getattr(self, "tg", None)
                 if tg is not None:
                     try:
-                        await tg.send_document(
+                        await self._say_document(
                             dst, caption=f"Backup {stamp}: "
                             f"{size // 1024} KB, {kept} snapshots kept.")
                     except Exception as e:
@@ -4130,8 +4130,8 @@ class Solus:
         try:
             clock = _tz_dt(parsed[1], self.cfg.timezone).strftime("%-I:%M %p")
             day = _tz_dt(parsed[1], self.cfg.timezone).strftime("%a %d %b")
-            await self.tg.send(f"Reminder set for {day}, {clock}: {obj[:80]}",
-                               reply_to=mid)
+            await self._say(f"Reminder set for {day}, {clock}: {obj[:80]}",
+                            reply_to=mid)
             self._reminder_acked = True
         except Exception:
             pass
@@ -4958,14 +4958,6 @@ class Solus:
             if _routed != res["text"]:
                 self.trace("grant_route_named", id=tid)
                 res = dict(res, text=_routed)
-            # a report is where a stale score would otherwise be repeated:
-            # a delegated task cannot see this session's run, so a figure it
-            # states is the dated one or nothing
-            from . import scoreline as _scoreline
-            _scored = _scoreline.guard_report(res["text"], self.store)
-            if _scored != res["text"]:
-                self.trace("score_guard_report", id=tid)
-                res = dict(res, text=_scored)
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
@@ -11319,7 +11311,7 @@ class Solus:
                 return False
             audio, ext = got
             first = reply.strip().split("\n", 1)[0]
-            ok = await self.tg.send_voice(
+            ok = await self._say_voice(
                 audio, ext, caption=first if how == "voice+text" else
                 reply.strip(), reply_to=reply_to)
             if not ok:
@@ -13314,16 +13306,6 @@ class Solus:
                 if styled != reply:
                     self.trace("style_cleaned", before=len(reply))
                     reply = styled
-            if reply and not delegated:
-                # a score is quoted back at him a week later, so a reply may
-                # only state one a run produced: this turn's, or the dated
-                # audit the matrix records. Anything else is corrected here,
-                # not trusted to the model
-                from . import scoreline as _scoreline
-                scored = _scoreline.guard_reply(reply, self.store)
-                if scored != reply:
-                    self.trace("score_guard", before=reply[:60])
-                    reply = scored
             if reply and not delegated and _THIRD_PERSON.search(reply):
                 fixed = await self._second_person(reply)
                 if fixed != reply:
@@ -14790,7 +14772,42 @@ class Solus:
             text = self._claim_guard(text, reply_to)
         except Exception as e:
             self.trace("claim_guard_failed", err=str(e)[:200])
+        try:
+            # a score is the number he quotes back a week later, so the check
+            # sits where the text leaves rather than where it was written: a
+            # card, a progress line and a reply are the same claim in a
+            # different envelope, and a path added later comes through here
+            from . import scoreline as _scoreline
+            text = _scoreline.guard_reply(text, self.store)
+        except Exception as e:         # noqa: BLE001 - never lose a reply
+            self.trace("score_guard_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
+
+    async def _say_document(self, path, caption="", **kw):
+        """A file leaves with a guarded caption: the words on a document are
+        text for him like any other, and they go out through the same check."""
+        from . import scoreline as _scoreline
+        try:
+            caption = _scoreline.guard_reply(caption, self.store)
+        except Exception as e:         # noqa: BLE001 - never lose a file
+            self.trace("score_guard_failed", err=str(e)[:200])
+        return await self.tg.send_document(path, caption=caption, **kw)
+
+    async def _say_photo(self, path, caption="", **kw):
+        from . import scoreline as _scoreline
+        try:
+            caption = _scoreline.guard_reply(caption, self.store)
+        except Exception as e:         # noqa: BLE001
+            self.trace("score_guard_failed", err=str(e)[:200])
+        return await self.tg.send_photo(path, caption=caption, **kw)
+
+    async def _say_voice(self, audio, ext, caption="", **kw):
+        from . import scoreline as _scoreline
+        try:
+            caption = _scoreline.guard_reply(caption, self.store)
+        except Exception as e:         # noqa: BLE001
+            self.trace("score_guard_failed", err=str(e)[:200])
+        return await self.tg.send_voice(audio, ext, caption=caption, **kw)
 
     @staticmethod
     def _date_conflict_line(dc: dict) -> str:
@@ -17013,13 +17030,13 @@ class Solus:
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
-                await self.tg.send_document(
+                await self._say_document(
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
                     name=evt.get("name") or None)
             elif kind == "photo":
-                await self.tg.send_photo(evt.get("path") or "",
-                                         caption=evt.get("caption") or "")
+                await self._say_photo(evt.get("path") or "",
+                                      caption=evt.get("caption") or "")
             elif kind == "react":
                 await self.tg.react(evt.get("message_id"),
                                     evt.get("emoji") or "\U0001f440")
