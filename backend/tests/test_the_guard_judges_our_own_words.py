@@ -73,7 +73,7 @@ def test_our_own_unbacked_claim_is_still_replaced(tmp_path):
     app, srv = _app(tmp_path)
     try:
         out = app._back_reminder_claim(CLAIM)
-        assert "did not go through" in out, out
+        assert "did not change your reminders" in out, out
         assert "moved your reminder" not in out, out
     finally:
         srv.stop()
@@ -84,7 +84,7 @@ def test_the_quoted_text_survives_our_claim_being_replaced(tmp_path):
     try:
         reply = (CLAIM + "\n\nThe email says:\n\n" + CLAIM)
         out = app._back_reminder_claim(reply)
-        assert "did not go through" in out
+        assert "did not change your reminders" in out
         assert "The email says" in out, (
             "the quoted material he gave us must survive the guard: " + out)
         # our own sentence is gone; the quotation of the same words is his and
@@ -116,7 +116,7 @@ def test_a_list_and_a_table_survive_the_guard(tmp_path):
         reply = (CLAIM + "\n\n- milk\n- bread\n- eggs\n\n"
                  "| day | cost |\n| --- | --- |\n| mon | 40 |\n| tue | 55 |")
         out = app._back_reminder_claim(reply)
-        assert "did not go through" in out
+        assert "did not change your reminders" in out
         for kept in ("- milk", "- bread", "- eggs", "| mon | 40 |",
                      "| tue | 55 |"):
             assert kept in out, kept + " was destroyed: " + out
@@ -134,7 +134,7 @@ def test_a_claim_beside_a_transcription_is_still_caught(tmp_path):
                  "solus: Checking that now. I'll send you the result when "
                  "it's done.")
         out = app._back_reminder_claim(reply)
-        assert "did not go through" in out, out
+        assert "did not change your reminders" in out, out
         assert "you: remind me to call the plumber" in out, out
     finally:
         srv.stop()
@@ -146,7 +146,7 @@ def test_a_claim_said_twice_is_removed_twice(tmp_path):
         reply = CLAIM + " " + CLAIM
         out = app._back_reminder_claim(reply)
         assert "moved your reminder" not in out, out
-        assert out.count("did not go through") == 1, out
+        assert out.count("did not change your reminders") == 1, out
     finally:
         srv.stop()
 
@@ -192,7 +192,7 @@ def test_a_quotation_after_a_full_stop_keeps_its_lead_in(tmp_path):
         lead = "My landlord wrote to me and said the following."
         out = app._back_reminder_claim(lead + "\n\n" + CLAIM)
         assert lead in out, "his lead-in was cut: " + out
-        assert "did not go through" in out, out
+        assert "did not change your reminders" in out, out
     finally:
         srv.stop()
 
@@ -204,8 +204,8 @@ def test_a_claim_inside_a_sentence_replaces_only_that_clause(tmp_path):
     app, srv = _app(tmp_path)
     try:
         out = app._back_reminder_claim("The rate is 5% and " + CLAIM)
-        assert out == ("The rate is 5% and That reminder change did not go "
-                       "through - your reminders are unchanged."), out
+        assert out == ("The rate is 5% and I did not change your reminders: "
+                       "nothing was written, so nothing changed."), out
     finally:
         srv.stop()
 
@@ -221,7 +221,7 @@ def test_every_line_that_is_not_a_claim_comes_back_unchanged(tmp_path):
         for kept in ("Intro line.", "- milk", "| a | b |", "| 1 | 2 |",
                      "Closing line."):
             assert kept in out, kept + " was lost: " + out
-        assert "- That reminder change" in out, out
+        assert "- I did not change your reminders" in out, out
     finally:
         srv.stop()
 
