@@ -21,6 +21,14 @@ def _texts(app):
     return [b for k, b in app.tg.sent if k == "text"]
 
 
+def _trace(app, event):
+    try:
+        with open(app._log_path, "r", encoding="utf-8") as f:
+            return [ln for ln in f if '"' + event + '"' in ln]
+    except OSError:
+        return []
+
+
 def _turn(tmp_path, calls, answer):
     """A front turn with every toolset on.
 
@@ -159,27 +167,36 @@ def test_a_mixed_reply_does_not_silence_the_guard(tmp_path):
     assert any("The message to Priya was not sent." in t for t in texts), texts
 
 
-def test_a_failure_record_does_not_outlive_its_turn(tmp_path):
-    """A turn whose only outgoing words were a card or a caption never takes
-    the record, because the guard runs on text envelopes. Left standing, the
-    sentence lands on the next text that leaves, which can be a later turn or
-    another task's notice. The record is cleared at the start and the end of a
-    turn, so it cannot (main 12-16)."""
+def test_a_record_from_an_earlier_turn_is_said_not_appended(tmp_path):
+    """The gate's two cases, in one test.
+
+    A failure recorded while no front turn was running - a delegated send
+    finishing after its turn, which is the worker send this row pins - must
+    survive the next turn's start and be said. It must not be APPENDED to that
+    turn's reply: the reply is about something else, and a true sentence in the
+    wrong place is worse than the silence it replaces. And it must leave a
+    trace, because a record dropped in silence is the defect this row exists to
+    end (main 12-16)."""
     app, srv = make_app(tmp_path, {"front": [{"content": "Fine."}],
                                    "memory": [], "supersede": []})
     app.cfg.burst_debounce = 0.0
 
     async def go():
-        # a record standing from a turn that never spoke
-        app._note_tool_failure("send_person", "the channel is down", who="Priya")
+        # recorded between turns: no front turn is running here
+        app._note_tool_failure("send_person", "the channel is down",
+                               who="Priya")
         await app._front_turn("hello", None, 1)
+        await asyncio.sleep(0.1)
 
     try:
         run(asyncio.wait_for(go(), timeout=25))
     finally:
         srv.stop()
     texts = _texts(app)
-    assert not any("was not sent" in t for t in texts), texts
+    assert "Fine." in texts, texts
+    assert not any(t.startswith("Fine. The message") for t in texts), texts
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+    assert _trace(app, "tool_failure_stale_said"), "the record was not traced"
 
 
 def test_a_workers_send_refusal_is_recorded_and_said(tmp_path):
