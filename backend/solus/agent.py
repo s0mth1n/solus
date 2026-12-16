@@ -15905,8 +15905,9 @@ class Solus:
         """A keep said as a command: pin the subject and answer honestly,
         including when there was nothing to pin."""
         mid = item.get("message_id")
+        _keep_head, _keep_rest = _keep_halves(text)
         try:
-            changed = await self._pin_from_text(text)
+            changed = await self._pin_from_text(_keep_head or text)
         except Exception as e:  # noqa: BLE001
             self.trace("pin_from_text_failed", err=str(e)[:120])
             changed = False
@@ -15920,6 +15921,29 @@ class Solus:
             self.trace("keep_compound", rest=_tail[:40],
                        n=int(lp.get("count") or 0))
             return False
+        if not _tail:
+            # THE KEEP CLAUSE SWALLOWED THE SECOND HALF (main 12-17). "keep the
+            # deposit forever and make it one page" is a pin AND an amendment;
+            # the amendment used to be answered with "there was nothing stored
+            # about that to keep" and lost, whether or not the pin itself had
+            # anything to update. So the remainder goes to the running task
+            # when the judge says it amends it, and the keep half still answers
+            # below exactly as it did - pin or no pin.
+            _rest = _keep_rest
+            if _rest:
+                try:
+                    _running = list(self.store.running_tasks())
+                except Exception:      # noqa: BLE001 - never lose the pin
+                    _running = []
+                if _running:
+                    _target = (_running[0] if len(_running) == 1
+                               else self._match_task(_rest, _running))
+                    if _target is not None \
+                            and await self._is_steer(_rest, _target):
+                        await self._steer(_target, _rest)
+                        self._react_pick(mid, reacts.STEERING)
+                        self.trace("keep_compound_steered", id=_target["id"],
+                                   text=_rest[:60])
         if not changed and not _KEEP_MEMORY_WORD.search(text):
             # A STEER IN THE CLOTHES OF A KEEP (main 12-17). "keep it to one
             # page" amends the PDF being made; the leading "keep" claimed it
@@ -15934,7 +15958,14 @@ class Solus:
             except Exception:          # noqa: BLE001 - never lose the message
                 _running = False
             if _running:
-                self.trace("keep_falls_to_steer", text=text[:40])
+                # ONE TRACE PER MESSAGE (gate 7, 12-17): the plain-command
+                # path runs twice for one message, so this fired twice while
+                # the effect happened once - a reader counting traces read two
+                # messages.
+                _key = (mid, text[:40])
+                if getattr(self, "_keep_steer_last", None) != _key:
+                    self._keep_steer_last = _key
+                    self.trace("keep_falls_to_steer", text=text[:40])
                 return False
         if changed:
             out = (getattr(self, "_keep_line", "") or
@@ -39119,6 +39150,39 @@ _PIN_TAIL = re.compile(
     r"(?i)\s*(?:,\s*and\s+|,\s*|\s+and\s+)\s*"
     r"(?=(?:what|how|when|where|who|why|which|can|could|would|will|should|"
     r"do|does|did|is|are|also|then|tell|give|show|find|check)\b)")
+
+
+# THE SECOND HALF OF A COMPOUND KEEP (main 12-17): "keep the deposit forever
+# and make it one page" is a pin AND an amendment to the running task. The
+# split below only recognised a question or a fresh ask after the keep cue, so
+# an amendment tail stayed inside the keep clause and was answered with "there
+# was nothing stored about that to keep".
+_KEEP_REMAINDER = re.compile(
+    r"(?i)\s*(?:,\s*)?\band\s+(?=(?:make|use|change|add|remove|drop|"
+    r"shorten|trim|set|put|move|replace|redo|rewrite|include|exclude|focus|"
+    r"limit|expand|switch|swap|turn|update|fix|correct|reword|adjust|"
+    r"tighten|loosen)\b)")
+
+
+def _keep_halves(text: str) -> tuple:
+    """(the keep clause, the amendment after it). The second is "" when there
+    is none.
+
+    The topic the pin works on comes from the FIRST half only: the whole
+    sentence parsed as "the flat deposit and make it one page", which matched
+    nothing and answered "there was nothing stored about that to keep" about a
+    deposit that was right there (main 12-17)."""
+    q = (text or "").strip()
+    last = None
+    for last in _KEEP_REMAINDER.finditer(q):
+        pass
+    if last is None:
+        return q, ""
+    head = q[:last.start()].strip(" ,")
+    rest = q[last.end():].strip(" ,?")
+    if len(rest.split()) < 2:
+        return q, ""
+    return (head or q), rest
 
 
 def _pin_split(text: str) -> tuple:
