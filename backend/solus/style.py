@@ -27,6 +27,13 @@ def clean_reply(reply: str, user_text: str = "") -> str:
         out = out[0].upper() + out[1:]
     if not _EMOJI.search(user_text or ""):
         out = _EMOJI.sub("", out)
-    out = _HEADER.sub("", out)
-    out = _BOLD.sub(r"\1", out)
+    # the markers come off prose, never off code: a `#` at column zero is
+    # a comment and `**kwargs` is a call, and this pass runs on every reply
+    # before it is stored (12-16)
+    from .msgshape import map_outside_fences
+
+    def markup_off(t: str) -> str:
+        return _BOLD.sub(r"\1", _HEADER.sub("", t))
+
+    out = map_outside_fences(out, markup_off)
     return re.sub(r"[ \t]+\n", "\n", out).strip() or (reply or "")

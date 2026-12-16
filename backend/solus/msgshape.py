@@ -33,6 +33,23 @@ def is_fence(line: str) -> bool:
     return bool(FENCE_RE.match(line))
 
 
+def map_outside_fences(text: str, fn, code_fn=None) -> str:
+    """Apply `fn` to the parts of a text that are not code.
+
+    A fence is code, not markup: `**kwargs`, `__init__`, a `#` comment at
+    column zero and a `**` glob are all things a person wrote on purpose,
+    and a rewrite that runs over them hands him code that will not run
+    (12-16: `def __init__(self, **kwargs)` reached storage as
+    `def __init__(self, kwargs)` and `2**8` as `28`).
+
+    One implementation for the whole tree: `telegram._outside_code` owns the
+    rule, including a span in backticks, and this is the name msgshape's
+    callers use. Imported at call time so the two modules never import each
+    other at module level."""
+    from .telegram import _outside_code
+    return _outside_code(text, fn, code_fn=code_fn)
+
+
 def _units(lines: list[str]) -> list[dict]:
     """Group lines into units that must not be split by the packer: a whole
     fenced block, one list item with its continuation lines, a blank-line
@@ -88,6 +105,14 @@ def _split_words(text: str, limit: int) -> list[str]:
     because there is nowhere else to cut it."""
     out, cur = [], ""
     for word in text.split(" "):
+        if URL_RE.fullmatch(word) and len(word) > limit:
+            # a link is atomic even past the limit: cutting it leaves two
+            # dead strings and no way to reach the page (12-16)
+            if cur:
+                out.append(cur)
+                cur = ""
+            out.append(word)
+            continue
         if cur and len(cur) + 1 + len(word) > limit:
             out.append(cur)
             cur = word
@@ -178,37 +203,70 @@ def split(text: str, limit: int = 4000) -> list[str]:
     # the one rule nothing may break: every character of the answer is in
     # exactly one part. If any path above lost a line, the plain split is
     # used instead - it drops nothing, whatever the shape of the text.
-    if _flat("".join(out)) != _flat(text):
+    if _flat("\n".join(out)) != _flat(text):
         return _split_long(text, limit)
     return out
 
 
 def _flat(text: str) -> str:
-    """The content of a text with its whitespace and its fence lines
-    removed: a part that reopens a fence adds markers the source does not
-    have, and that is not lost content."""
-    body = re.sub(r"(?m)^\s*```.*$", "", str(text or ""))
-    return re.sub(r"\s+", "", body)
+    """The content of a text, for the "nothing was lost" check.
+
+    Prose is compared with its whitespace dropped, so a part that reflows
+    words - the same words on different lines - is not counted as a change,
+    and a part that reopens a fence adds markers the source does not have.
+    A fence is compared line by line: code joined onto one line has lost
+    its shape with every character still there, and the old whitespace-blind
+    comparison could not see it (12-16)."""
+    lines = str(text or "").split("\n")
+    toks: list[str] = []
+    prose: list[str] = []
+    i, n = 0, len(lines)
+
+    def flush() -> None:
+        if prose:
+            toks.append("".join(prose))
+            prose.clear()
+
+    while i < n:
+        if not is_fence(lines[i]):
+            prose.append(re.sub(r"\s+", "", lines[i]))
+            i += 1
+            continue
+        close = next((j for j in range(i + 1, n) if is_fence(lines[j])), n)
+        flush()
+        toks.append("\n".join(lines[i + 1:close]).rstrip())
+        i = close + 1
+    flush()
+    return "\n".join(t for t in toks if t)
 
 
 def for_whatsapp(text: str) -> str:
     """WhatsApp's own small markup, and nothing raw: **bold** becomes *bold*,
-    __italic__ becomes _italic_, a heading loses its hashes, a markdown link
-    becomes its label and URL, and a fenced block becomes ```mono```."""
-    t = str(text or "")
-    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1: \2", t)
-    t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t, flags=re.S)
-    t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"_\1_", t, flags=re.S)
-    t = re.sub(r"(?m)^#{1,6}\s+", "", t)
-    return t
+    __italic__ becomes _italic_, a heading loses its hashes, and a markdown
+    link becomes its label and URL. A fenced block is left exactly as
+    written: WhatsApp shows ```mono``` already, and its *bold* / _italic_
+    rules would eat the underscores in `__init__` and the asterisks in
+    `**kwargs` (12-16)."""
+
+    def inline(t: str) -> str:
+        t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1: \2", t)
+        t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t, flags=re.S)
+        t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"_\1_", t, flags=re.S)
+        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+
+    return map_outside_fences(str(text or ""), inline)
 
 
 def for_plain(text: str) -> str:
-    """A channel with no formatting at all: the words, without the markers."""
-    t = str(text or "")
-    t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
-    t = re.sub(r"\*\*(.+?)\*\*", r"\1", t, flags=re.S)
-    t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"\1", t, flags=re.S)
-    t = re.sub(r"`([^`\n]+)`", r"\1", t)
-    t = re.sub(r"(?m)^#{1,6}\s+", "", t)
-    return t
+    """A channel with no formatting at all: the words, without the markers.
+    A fenced block keeps its markers and its characters: `__init__` is a
+    name and a `#` is a comment, not emphasis to be stripped."""
+
+    def inline(t: str) -> str:
+        t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
+        t = re.sub(r"\*\*(.+?)\*\*", r"\1", t, flags=re.S)
+        t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"\1", t, flags=re.S)
+        t = re.sub(r"`([^`\n]+)`", r"\1", t)
+        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+
+    return map_outside_fences(str(text or ""), inline)
