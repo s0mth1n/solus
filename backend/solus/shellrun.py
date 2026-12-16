@@ -69,13 +69,39 @@ def sandbox_state() -> dict:
     argv confined a canary outside the sandbox (solus/sandbox.py). Anything
     else is not called a sandbox anywhere downstream.
     """
+    # the folder a command gets, made before it is measured: a probe that
+    # silently measures a temp fallback because his folder is not there yet
+    # is one more check that does not run the real path
+    try:
+        ensure_workspace()
+    except Exception:      # noqa: BLE001 - a probe, not a startup path
+        pass
     key = (workspace_root(), os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""))
     if key not in _STATE:
+        # THE PROBE RUNS THE ARGV A REAL COMMAND GETS (main 12-16), prefix
+        # included: bwrap refuses to start when the process that execs it
+        # holds ambient capabilities, so a probe without the drop would
+        # measure a process bwrap never sees.
         _STATE[key] = _sandbox.state(
             workspace_root(),
             custom=os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
-            writable_roots=(workspace_root(),))
+            writable_roots=(workspace_root(),),
+            prefix=_exec_prefix(shell_identity()))
     return _STATE[key]
+
+
+def _exec_prefix(ident: dict) -> list[str]:
+    """The setpriv prefix a sandboxed command is launched through.
+
+    The caps the unit carries exist so the shell can change to the shell
+    user. bwrap will not start while they are held, so they are used for the
+    uid change and cleared before bwrap execs (main 12-16). With no shell
+    user to drop to, the caps are still cleared, which is what makes bwrap
+    start on a box where it otherwise refuses.
+    """
+    if ident.get("can_drop"):
+        return _sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))
+    return _sandbox.exec_prefix()
 
 
 def bwrap_available() -> bool:
@@ -971,8 +997,13 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
                      "a network path, such as web_fetch.)")
     must = require_sandbox() if require is None else bool(require)
     if sandbox and st.get("state") == "passed":
-        argv = bwrap_argv(cmd, cwd, shell, allow_net)
+        # DROP FIRST, THEN CLEAR, THEN EXEC (main 12-16): the command runs as
+        # the shell user, and bwrap itself runs with no capabilities at all.
+        ident = shell_identity()
+        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net)
         note = "" if allow_net else " (no network)"
+        if ident.get("can_drop"):
+            note += f" (runs as {ident['user']})"
         kw = {}
     elif sandbox and must:
         # the box promised confinement and cannot prove it: refuse, do not
@@ -990,9 +1021,9 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         # nothing of the app's identity is left to inherit.
         ident = shell_identity()
         if ident["can_drop"]:
-            argv = ["setpriv", f"--reuid={ident['uid']}",
-                    f"--regid={ident['gid']}", "--clear-groups",
-                    "--"] + argv
+            # the caps were for the uid change only: a command that kept
+            # CAP_SETUID could become root, which is not a shell user
+            argv = _exec_prefix(ident) + argv
             note += f" (runs as {ident['user']})"
         elif ident["set"]:
             note += " (NOT " + str(ident["why"]) + ")"

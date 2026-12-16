@@ -143,3 +143,39 @@ def test_the_unit_carries_the_two_capabilities():
     assert "AmbientCapabilities=CAP_SETUID CAP_SETGID" in text
     assert "CapabilityBoundingSet=CAP_SETUID CAP_SETGID" in text
     assert "User=" in text and "User=root" not in text
+
+
+def test_a_sandboxed_command_drops_first_then_clears_caps():
+    """bwrap 0.9 refuses to start when the process that execs it holds
+    ambient capabilities ("Unexpected capabilities but not setuid"), so the
+    caps have to be used for the uid change and cleared before bwrap execs.
+    Caps on the unit with bwrap refusing was a dead sandbox on every box."""
+    prefix = shellrun._exec_prefix({"can_drop": True, "uid": 997, "gid": 997})
+    assert prefix[0] == "setpriv"
+    assert "--reuid=997" in prefix and "--regid=997" in prefix
+    assert prefix.index("--ambient-caps=-all") > prefix.index("--reuid=997")
+    assert "--inh-caps=-all" in prefix
+    assert prefix[-1] == "--"
+    # a box that cannot drop still clears them, which is what makes bwrap
+    # start there at all
+    assert shellrun._exec_prefix({"can_drop": False}) == [
+        "setpriv", "--ambient-caps=-all", "--inh-caps=-all", "--"]
+
+
+def test_the_probe_runs_the_same_argv_a_command_gets(monkeypatch, tmp_path):
+    """A probe without the prefix measured a process bwrap never sees, which
+    is how a box with the caps and a dead sandbox read as PASS."""
+    from solus import sandbox
+    seen = {}
+
+    def fake(argv, cwd, canary, inside, timeout):
+        seen.setdefault("argv", argv)
+        return 1, "fake: no", False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    prefix = ["setpriv", "--reuid=997", "--regid=997", "--clear-groups",
+              "--ambient-caps=-all", "--inh-caps=-all", "--"]
+    ok, why, _detail = sandbox.probe(str(tmp_path), "/bin/bwrap",
+                                     use_cache=False, prefix=prefix)
+    assert ok is False
+    assert seen["argv"][:len(prefix)] == prefix, seen["argv"][:len(prefix)]

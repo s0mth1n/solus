@@ -230,7 +230,15 @@ if command -v systemd-run >/dev/null 2>&1; then
         --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
         --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
         /bin/sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /tmp/proof-probe.py" 2>&1)
-  echo "$P3" | grep -E "identity:|cmd=" || true
+  echo "$P3" | grep -E "sandbox:|identity:|cmd=" || true
+  # THE PROBE ITSELF, NOT THE UNIT FILE (main 12-16): a box with the caps on
+  # disk and a dead sandbox read as PASS when the check only read the unit.
+  # These are the unit's own capabilities, so bwrap sees what it sees at boot.
+  if grep -q "'state': 'passed'" <<<"$P3"; then
+    ok "with the unit's capabilities the probe still passes: bwrap starts and confines"
+  else
+    bad "with the unit's capabilities the sandbox is not proven: $(grep -m1 'sandbox:' <<<"$P3")"
+  fi
   if grep -q "cmd='id -un' rc=0 out='solus-shell'" <<<"$P3"; then
     ok "with the unit's capabilities the drop happens: a command runs as solus-shell"
   else

@@ -146,6 +146,27 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
     return argv
 
 
+def exec_prefix(uid=None, gid=None) -> list[str]:
+    """setpriv prefix: drop first, then clear, then exec (main 12-16).
+
+    bubblewrap 0.9 refuses to start when the process that execs it carries
+    ambient capabilities and the binary is not setuid ("Unexpected
+    capabilities but not setuid, old file caps config?"). The unit carries
+    CAP_SETUID and CAP_SETGID so the shell can change to the shell user, and
+    those caps travelled into bwrap and killed the sandbox. So the caps are
+    used for the uid change and then cleared before bwrap execs: bwrap runs
+    with none, and the command inside runs as the shell user.
+
+    With no uid it still clears the ambient and inheritable sets, which is
+    what a box that cannot drop needs in order for bwrap to start at all.
+    """
+    argv = ["setpriv"]
+    if uid is not None:
+        argv += [f"--reuid={uid}", f"--regid={gid}", "--clear-groups"]
+    argv += ["--ambient-caps=-all", "--inh-caps=-all", "--"]
+    return argv
+
+
 def _probe_script(canary: str, secret: str = "") -> str:
     """Inside: a write that must work, a read that must fail, and a write to
     the canary that must not reach the host."""
@@ -219,7 +240,7 @@ def _probe_canary_dir(ws: str, root: str) -> str:
 
 
 def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
-          use_cache: bool = True) -> tuple[bool, str, str]:
+          use_cache: bool = True, prefix=()) -> tuple[bool, str, str]:
     """(confined, reason, detail). Runs the real argv against a canary
     outside it.
 
@@ -230,7 +251,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     confinement did not hold - because one sentence for all three sends
     someone looking for a package that is already installed.
     """
-    key = (os.path.realpath(workspace or "."), launcher)
+    key = (os.path.realpath(workspace or "."), launcher, tuple(prefix))
     if use_cache and key in _PROBE:
         return _PROBE[key]
     result = (False, "probe_failed", "")
@@ -267,10 +288,13 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             secret = (os.environ.get("SOLUS_ENV_FILE") or "").strip()
             if secret and not os.path.exists(secret):
                 secret = ""
-            argv = build_argv(_probe_script(canary, secret), ws, ws,
-                              launcher=launcher,
-                              shell=shutil.which("bash", path=os.defpath)
-                              or "/bin/sh")
+            # THE SAME ARGV A REAL COMMAND GETS, DROP AND ALL (main 12-16):
+            # a probe that skips the setpriv prefix measures a process bwrap
+            # never sees, which is how a box with the caps and a dead sandbox
+            # read as PASS.
+            argv = list(prefix) + build_argv(
+                _probe_script(canary, secret), ws, ws, launcher=launcher,
+                shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
             inside = os.path.join(ws, "inside")
             rc, said, wrote_inside, canary_text = _probe_run(
                 argv, ws, canary, inside, timeout)
@@ -293,10 +317,10 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     os.chmod(scratch, 0o777)
                 except OSError:
                     pass
-                argv2 = build_argv(_probe_script(canary, secret), scratch,
-                                   scratch, launcher=launcher,
-                                   shell=shutil.which("bash", path=os.defpath)
-                                   or "/bin/sh")
+                argv2 = list(prefix) + build_argv(
+                    _probe_script(canary, secret), scratch, scratch,
+                    launcher=launcher,
+                    shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
                 rc2, said2, wrote2, canary2 = _probe_run(
                     argv2, scratch, canary, os.path.join(scratch, "inside"),
                     timeout)
@@ -320,7 +344,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
 
 
 def state(workspace: str, custom: str = "", writable_roots=(),
-          use_cache: bool = True) -> dict:
+          use_cache: bool = True, prefix=()) -> dict:
     """{'state': passed|unavailable|unsupported, 'reason': str, 'launcher': str}"""
     backend = supported_backend()
     if backend is None:
@@ -332,7 +356,8 @@ def state(workspace: str, custom: str = "", writable_roots=(),
     except SandboxError as e:
         return {"state": "unavailable", "reason": e.reason, "detail": "",
                 "launcher": ""}
-    ok, why, detail = probe(workspace, launcher, use_cache=use_cache)
+    ok, why, detail = probe(workspace, launcher, use_cache=use_cache,
+                            prefix=prefix)
     return {"state": "passed" if ok else "unavailable",
             "reason": "" if ok else why, "detail": "" if ok else detail,
             "launcher": launcher}

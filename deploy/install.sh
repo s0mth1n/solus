@@ -710,9 +710,19 @@ PY
   # THE REASON, NOT A SENTENCE (main 12-16): "could not be proven" alone sent
   # the next person hunting for a missing package that is installed. The probe
   # now says which of the three it was and quotes its own error.
-  sandbox_why=$(runuser -u "$USER_NAME" -- env SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
-       SOLUS_SHELL_USER="$SHELL_USER" \
-       "$PREFIX/venv/bin/python" -c 'from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>&1) || true
+  # THE PROBE RUNS THE WAY THE SERVICE RUNS (main 12-16): the same
+  # interpreter, the same cwd and the same PYTHONPATH as ExecStart. Without
+  # the cd it died on "No module named solus" and reported that as the
+  # sandbox's fault. And with the same ambient capabilities the unit has, so
+  # bwrap sees what it will see at boot instead of a friendlier process.
+  sb_prefix=""
+  if command -v setpriv >/dev/null 2>&1; then
+    sb_prefix="setpriv --inh-caps +setuid,+setgid --ambient-caps +setuid,+setgid --"
+  fi
+  sandbox_why=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
+       set -a; [ -f $envfile ] && . $envfile; set +a; \
+       SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
+       PYTHONPATH=$PREFIX/backend exec $sb_prefix $PREFIX/venv/bin/python -c 'from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)'" 2>&1) || true
   if [ "$sandbox_why" = "proven" ]; then
     printf '  the sandbox is proven as %s sees it, and it is required\n' "$USER_NAME"
   else
