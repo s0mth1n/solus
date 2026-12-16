@@ -1065,6 +1065,30 @@ _TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
 _SPEAKER_LABEL = re.compile(r"^\s*[\w][\w .'-]{0,24}:\s")
 
 
+def _fetch_failed_line(exc: BaseException, what: str, next_step: str) -> str:
+    """A failed fetch, naming the cause we actually have.
+
+    The sentence used to be "the download failed" for every exception that
+    could land there - a vision refusal, an oversized image, a decode failure,
+    a full disk - so it named the one cause the code never checked (main
+    12-17). What we do have is the exception's own words, so those are carried;
+    when they say nothing, the line says the cause is unknown rather than
+    picking the commonest one. A timeout is the one case where the class
+    establishes the cause with an empty message, so it is named.
+    """
+    if isinstance(exc, (TimeoutError, __import__("asyncio").TimeoutError)):
+        return f"I couldn't pull {what} in (it timed out). {next_step}"
+    why = ""
+    if isinstance(exc, OSError):
+        why = str(getattr(exc, "strerror", "") or exc or "")[:100]
+    if not why:
+        why = " ".join(str(exc or "").split())[:100]
+    if not why:
+        return (f"I couldn't pull {what} in, and I could not tell why. "
+                f"{next_step}")
+    return f"I couldn't pull {what} in ({why}). {next_step}"
+
+
 def _material_lines(text: str) -> list:
     """Which lines of a reply are MATERIAL - text he gave us, not our words.
 
@@ -8282,10 +8306,16 @@ class Solus:
             with open(target, "wb") as fh:
                 fh.write(data)
             after = open(target, "rb").read()
-        except OSError:
-            self.trace("replacement_failed", id=tid, name=base)
+        except OSError as e:
+            # THE ERROR'S OWN WORDS, NOT JUST ITS CLASS (main 12-17): disk full,
+            # a read-only mount and a permissions fault all read as "I couldn't
+            # save the change", and the trace carried only the handler name.
+            self.trace("replacement_failed", id=tid, name=base,
+                       err=str(getattr(e, "strerror", "") or e)[:120])
             return dict(res, ok=False, files=[],
                         text=("I couldn't save the change to " + base
+                              + " (" + str(getattr(e, "strerror", "")
+                                           or type(e).__name__) + ")"
                               + ", so " + base + " was not changed."))
         if after != data:
             # VERIFIED BY THE READ-BACK, not by the write's return (main
@@ -20127,8 +20157,9 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - a failed fetch is a fact
             self.trace("photo_pdf_unfetched", error=type(e).__name__)
             await self._answer_without_front_turn(
-                "I couldn't pull those photos in - the download failed. Send "
-                "them again and I'll make the PDF.", text, reply_to)
+                _fetch_failed_line(e, "those photos",
+                                   "Send them again and I'll make the PDF."),
+                text, reply_to)
             return
         kept, _left = vision.fit(images)
         try:
@@ -20281,8 +20312,9 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - a failed fetch is a fact
             self.trace("photo_doc_unfetched", error=type(e).__name__)
             await self._say_photo_doc(
-                "I couldn't pull that photo in - the download failed. Send "
-                "it again and I'll type it up.", text, reply_to)
+                _fetch_failed_line(e, "that photo",
+                                   "Send it again and I'll type it up."),
+                text, reply_to)
             return
         # does the page run past the edge of the photo? (ported from pagescan,
         # see photo_doc.paper_edges): a page that reaches the frame was only
@@ -20777,8 +20809,8 @@ class Solus:
                     # failed download): the same honesty, never a guess
                     print(f"[photo] {e}", flush=True)
                     self.trace("turn_image_unfetched", error=type(e).__name__)
-                    _bad = ("I couldn't pull that image in - the download "
-                            "failed. Send it again and I'll look.")
+                    _bad = _fetch_failed_line(
+                        e, "that image", "Send it again and I'll look.")
                     self.store.add_message(CHAT_SESSION, "assistant", _bad)
                     await self._say(_bad, reply_to=reply_to)
                     return

@@ -98,14 +98,24 @@ def _parse_hours(value):
 
 
 def _yaml_text(cfg):
+    """(path, text, why). why is "" only when the file was really read.
+
+    THE CALLER CANNOT TELL TWO STATES FROM ONE None (main 12-17): a config file
+    that is not there and a config file that would not open both came back as
+    text None, so the sentence he read named one cause for both. why carries
+    which it was, in the error's own words where there are any.
+    """
     path = _cfg_path(cfg)
-    if not path or not os.path.exists(path):
-        return path, None
+    if not path:
+        return path, None, "this instance has no config file path"
+    if not os.path.exists(path):
+        return path, None, ("there is no config file at " + str(path))
     try:
         with open(path, "r", encoding="utf-8") as f:
-            return path, f.read()
-    except OSError:
-        return path, None
+            return path, f.read(), ""
+    except OSError as e:
+        return path, None, ("the config file is there but would not open ("
+                            + str(getattr(e, "strerror", "") or e) + ")")
 
 
 def _write(path: str, text: str) -> None:
@@ -294,11 +304,12 @@ def apply(cfg, store, key: str, value) -> dict:
         return {"ok": True, "old": before, "new": new, "restart": False,
                 "line": f"{spec['what']} is already {_show(key, new)}."}
     if spec["home"] == "yaml":
-        path, text = _yaml_text(cfg)
+        path, text, why = _yaml_text(cfg)
         if text is None:
+            # what the read established, not the commonest cause
             return {"ok": False,
-                    "error": "this instance has no config file to write, so "
-                             "I will not keep it in memory only"}
+                    "error": (why or "I could not read the config file")
+                             + ", so I did not change anything"}
         if key == "quiet_hours":
             text = doctor._set_scalar(text, None, "quiet_start", new[0])
             text = (doctor._set_scalar(text, None, "quiet_end", new[1])
@@ -307,8 +318,9 @@ def apply(cfg, store, key: str, value) -> dict:
             text = _set_list(text, "telegram", "allowed_users", new)
         if text is None:
             return {"ok": False,
-                    "error": "I could not find that key in the config file, "
-                             "so I did not change anything"}
+                    "error": "I read the config file and could not find the "
+                             "line for that setting in it, so I did not change "
+                             "anything"}
         _write(path, text)
     elif spec["home"] == "services":
         path = _services_path(cfg)
