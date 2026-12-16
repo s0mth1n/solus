@@ -82,3 +82,74 @@ def test_shared_jar_is_what_we_replaced():
 
 async def _done():
     return None
+
+class _AppStub:
+    """Stands in for the phone WebView backend: not reachable, so AutoBrowser
+    picks CDP, which is what production does on a box with no app socket."""
+
+    async def _call(self, name, args):
+        raise B.BrowserError("no app socket")
+
+
+def test_the_tool_path_applies_the_switch_through_autobrowser():
+    # the regression this guards: use_site existed on Browser only, while every
+    # production call arrives as run(name, args, app.browser, ...) and
+    # app.browser is an AutoBrowser. Driving Browser directly hid that.
+    async def go():
+        cdp = B.Browser(endpoint="http://127.0.0.1:9", autolaunch=False,
+                        profile_dir="/data/browser_profile",
+                        profile_root=ROOT)
+        opened = []
+
+        async def fake_goto(url, wait=20):
+            opened.append(url)
+            return {"url": url, "title": "t"}
+        cdp.goto = fake_goto
+        auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
+
+        await B.run("browser_open", {"url": "https://shop.example.com/cart"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == os.path.join(ROOT, "example.com")
+        await B.run("browser_open", {"url": "https://bank.example.org/"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == os.path.join(ROOT, "example.org")
+        assert opened == ["https://shop.example.com/cart",
+                          "https://bank.example.org/"]
+    asyncio.run(go())
+
+
+def test_a_keyless_open_keeps_the_default_profile():
+    # an IP literal or about:blank has no site to key on: it must still run in
+    # a profile under data_dir, never Chromium's default directory
+    async def go():
+        cdp = B.Browser(endpoint="http://127.0.0.1:9", autolaunch=False,
+                        profile_dir="/data/browser_profile",
+                        profile_root=ROOT)
+
+        async def fake_goto(url, wait=20):
+            return {"url": url, "title": "t"}
+        cdp.goto = fake_goto
+        auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
+        await B.run("browser_open", {"url": "about:blank"}, auto, "/tmp")
+        assert cdp.profile_dir == "/data/browser_profile"
+        await B.run("browser_open", {"url": "http://127.0.0.1:8080/x"},
+                    auto, "/tmp")
+        assert cdp.profile_dir == "/data/browser_profile"
+    asyncio.run(go())
+
+
+def test_register_wires_both_a_root_and_a_default_dir(tmp_path):
+    class Cfg:
+        data_dir = str(tmp_path)
+        browser_backend = "cdp"
+        browser_bridge = ""
+        browser_contexts_max = 0
+
+    class App:
+        cfg = Cfg()
+
+    app = App()
+    B.register(app)
+    cdp = app.browser.cdp
+    assert cdp._profile_root == os.path.join(str(tmp_path), "browser_profiles")
+    assert cdp.profile_dir == os.path.join(str(tmp_path), "browser_profile")

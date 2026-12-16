@@ -997,6 +997,16 @@ class AutoBrowser:
                     self._pick = self.cdp
         return self._pick
 
+    async def use_site(self, url):
+        """Forward the site switch to the picked backend. Without this the
+        switch is dead in the path that ships: every tool call goes through
+        run(name, args, app.browser, ...) and app.browser is an AutoBrowser,
+        so a use_site that only exists on the CDP Browser is never reached."""
+        b = await self._backend()
+        use = getattr(b, "use_site", None)
+        if use is not None:
+            await use(url)
+
     async def goto(self, url, wait=20):
         return await (await self._backend()).goto(url, wait)
 
@@ -1534,7 +1544,8 @@ def register(app) -> None:
                                 os.path.join(data_dir, "arc_token"))
     app.browser = AutoBrowser(
         AppBrowser(host=host, port=port, token_file=token_file),
-        Browser(profile_root=os.path.join(data_dir, "browser_profiles"),
+        Browser(profile_dir=os.path.join(data_dir, "browser_profile"),
+                profile_root=os.path.join(data_dir, "browser_profiles"),
                 download_dir=os.path.join(data_dir, "downloads"),
                 upload_roots=[os.path.join(data_dir, "files"),
                               os.path.join(data_dir, "downloads")]),
