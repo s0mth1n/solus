@@ -171,11 +171,11 @@ CREATE TABLE IF NOT EXISTS messages (
   -- the inbound message this row was written for, when there is one: a
   -- retried turn re-enters the same code path, and the id is what tells the
   -- second entry that the row is already there (main 12-16). Old stores get
-  -- the column from add_missing_columns on open, which is idempotent.
+  -- the column from add_missing_columns on open, which is idempotent - and
+  -- the index on it is built after that step, in _migrate, not here.
   msg_id INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session, id);
-CREATE INDEX IF NOT EXISTS idx_messages_msg ON messages(session, role, msg_id);
 
 CREATE TABLE IF NOT EXISTS history_archive (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1530,6 +1530,18 @@ class Store:
             # crash-looping on every boot
             if "locked" in str(e).lower():
                 raise
+            # ONLY CORRUPTION MAY TAKE THIS BRANCH (main 12-16). A missing
+            # column is a DatabaseError too, and taking this branch on one
+            # renamed a healthy store aside and came up on an empty one that
+            # looked healthy: an index on an unadopted column did exactly that
+            # on every older store. Renaming his data is the worst available
+            # answer to a schema problem, so the question asked here is the
+            # file's own integrity check and nothing else - a schema error
+            # goes on to the migration path, which can name the column.
+            _why = self._corrupt_file(path)
+            if str(_why).strip().lower() in ("", "ok"):
+                self._log_line("store_open_not_corruption", err=str(e)[:160])
+                raise
             stamp = time.strftime("%Y%m%d-%H%M%S")
             try:
                 self.db.close()
@@ -1743,6 +1755,25 @@ class Store:
         except OSError:
             pass
 
+    @staticmethod
+    def _corrupt_file(path: str) -> str:
+        """What sqlite itself says about the file: "ok", or the complaint.
+
+        Used to decide whether the corrupt-store branch may run at all. A
+        DatabaseError is not evidence of a damaged file - a schema error is
+        one too - so the branch asks the file directly instead of inferring
+        corruption from whatever raised."""
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute("PRAGMA integrity_check").fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            return str(e) or "it will not open"
+        return str((row[0] if row else "") or "")
+
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
         raw.row_factory = sqlite3.Row
@@ -1755,6 +1786,22 @@ class Store:
         except sqlite3.Error:
             pass
         self.db = _GuardedDB(raw, self)
+        # THE VERSION IS CHECKED BEFORE ANY DDL RUNS (main 12-16). A store
+        # written by a newer build has to be refused with a plain line, and
+        # that refusal has to come before the schema executes: a CREATE on a
+        # table a newer build changed raises a DatabaseError first, the open
+        # path takes a DatabaseError for corruption, and his store is set
+        # aside and replaced by an empty one that looks healthy. The order at
+        # open is fixed, and stated here for the next schema change, which
+        # will be tempted to do it the other way for the same reason:
+        #   1. the version, and the TooNew refusal
+        #   2. the numbered migrations
+        #   3. the columns SCHEMA declares that the stored tables lack
+        #   4. anything that depends on those columns - an index included
+        from . import migrations as _mig
+        _found = _mig.version(self.db)
+        if _found > _mig.CURRENT:
+            raise _mig.TooNew(_found)
         self.db.executescript(SCHEMA)
 
     def _migrate(self) -> None:
@@ -1807,6 +1854,21 @@ class Store:
                 self.migration["columns_added"] = added
         except sqlite3.Error as e:
             self._log_line("schema_columns_failed", err=str(e)[:160])
+        # AN INDEX ON AN ADOPTED COLUMN IS BUILT AFTER THE COLUMN ARRIVES
+        # (main 12-16). idx_messages_msg sat in SCHEMA, which runs at open
+        # before the columns are adopted, so on a store whose messages table
+        # predated msg_id the CREATE INDEX raised "no such column: msg_id".
+        # That is a DatabaseError, which the open path took for corruption: it
+        # renamed his store aside and came up on a clean one. Anything that
+        # needs a column the adopt step adds belongs here, after it has run.
+        try:
+            self.db.execute(
+                "CREATE INDEX IF NOT EXISTS idx_messages_msg"
+                " ON messages(session, role, msg_id)")
+            self.db.commit()
+        except sqlite3.Error as e:
+            self._log_line("schema_index_failed", index="idx_messages_msg",
+                           err=str(e)[:160])
         # and the store is then asked whether it can be read at all: a
         # column that is still missing is a store this build cannot run, and
         # it says so here, once, with the column named.
