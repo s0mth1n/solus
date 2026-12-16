@@ -10806,7 +10806,11 @@ def _watch_stop(args, ctx, app):
              if w not in ("stop", "watching", "watch", "the", "drop",
                           "tracking", "for", "that", "and")]
     if not words:
-        return "error: give a watch_id or words from the watch"
+        # a bare "stop it" has nothing to match on, so the answer has to say
+        # where the handle is: the no-match branch below already names
+        # /watches, and this one used to refuse without saying anything
+        return ("error: give a watch_id or words from the watch - /watches "
+                "lists them with their ids")
     # the topic counts too: "stop the solus topic watch" has to find a watch
     # whose url is empty
     hit = [w for w in ctx.store.watch_list()
