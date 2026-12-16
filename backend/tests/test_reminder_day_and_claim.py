@@ -59,3 +59,4 @@ def test_a_reminder_that_exists_is_not_reported_as_failed(tmp_path):
         assert not any(FAILED_LINE in t for t in said), said
     finally:
         srv.stop()
+

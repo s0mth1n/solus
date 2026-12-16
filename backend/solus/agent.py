@@ -21400,7 +21400,15 @@ class Solus:
                     or any(i in old and i not in new for i in old))
 
         if _CLAIM_CHANGE.search(claim):
-            backed = _changed(snap, now) or _changed(snaps, nows)
+            # A ROW HE DID NOT HAVE BEFORE IS A CHANGE (live 12-17,
+            # 20:13:32 UTC, ids 106-107): the model called the new reminder
+            # "changed it to 8:15 PM tomorrow", this guard counted only a
+            # move or a cancel as backing a change, and a reminder that had
+            # just landed was reported as not having gone through - the true
+            # ack and a false failure in the same second, one request.
+            backed = (_changed(snap, now) or _changed(snaps, nows)
+                      or any(i > wm for i in now)
+                      or any(i > wms for i in nows))
         else:                        # a set/created claim needs a new row
             backed = (any(i > wm for i in now)
                       or any(i > wms for i in nows))
