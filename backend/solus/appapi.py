@@ -852,15 +852,26 @@ class AppAPI:
         path = url.path
         if path == "/v1/health" and method == "GET":
             extra = {}
+            _status_err = ""
             if self.on_control is not None:
                 try:
                     r = self.on_control("status")
                     extra = (await r if asyncio.iscoroutine(r) else r) or {}
-                except Exception:
+                except Exception as e:      # noqa: BLE001 - said, not hidden
+                    # A STATUS THAT CANNOT FAIL IS NOT A CHECK (main 12-16).
+                    # Acceptance reads this to decide whether the box is
+                    # healthy; swallowing the control call's failure returned
+                    # ok: True with the daemon's contribution simply missing,
+                    # which reads as "nothing more to report" rather than "I
+                    # could not ask". The payload now says which it is.
                     extra = {}
-            return await self._json(
-                writer, 200, {"ok": True, "version": VERSION,
-                         "build": buildinfo.sha(), **extra})
+                    _status_err = f"{type(e).__name__}: {e}"[:200]
+            body = {"ok": True, "version": VERSION,
+                    "build": buildinfo.sha(), **extra}
+            if _status_err:
+                body["partial"] = True
+                body["status_error"] = _status_err
+            return await self._json(writer, 200, body)
         if path == "/v1/usage" and method == "GET":
             from . import usage
             try:
@@ -2352,6 +2363,13 @@ class AppAPI:
         ever listed or served (the same rule the delivery path keeps).
         """
         root = os.path.realpath(str(self.data_dir))
+        # AN INVENTORY HAS TO SAY WHEN IT COULD NOT LOOK (main 12-16). Three
+        # directory scans below used to swallow their errors and _entry dropped
+        # a file whose stat failed, so "count": N read as "these are all your
+        # files" when a folder was unreadable. The page is an inventory of his
+        # own data, so it carries which places could not be read and whether
+        # the list is complete.
+        unreadable: list = []
 
         def _inside(p: str) -> bool:
             real = os.path.realpath(p)
@@ -2360,7 +2378,10 @@ class AppAPI:
         def _entry(path: str, kind: str) -> dict | None:
             try:
                 st = os.stat(path)
-            except OSError:
+            except OSError as e:
+                unreadable.append({"where": kind,
+                                   "path": os.path.basename(path),
+                                   "error": f"{type(e).__name__}: {e}"[:120]})
                 return None
             if not _inside(path):
                 return None
@@ -2379,8 +2400,11 @@ class AppAPI:
                 e = _entry(p, "delivered")
                 if e:
                     files.append(e)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            pass          # not there is not the same as unreadable
+        except OSError as e:
+            unreadable.append({"where": "delivered", "path": "out",
+                               "error": f"{type(e).__name__}: {e}"[:120]})
         inbox = os.path.join(root, "inbox")
         try:
             for name in sorted(os.listdir(inbox)):
@@ -2390,8 +2414,11 @@ class AppAPI:
                 e = _entry(p, "inbox")
                 if e:
                     files.append(e)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            pass          # not there is not the same as unreadable
+        except OSError as e:
+            unreadable.append({"where": "inbox", "path": "inbox",
+                               "error": f"{type(e).__name__}: {e}"[:120]})
         parts_dir = os.path.join(self.out_dir, "split")
         try:
             for name in sorted(os.listdir(parts_dir)):
@@ -2403,8 +2430,11 @@ class AppAPI:
                     continue
                 set_name = name.split(".part", 1)[0]
                 split.setdefault(set_name, []).append(e)
-        except OSError:
-            pass
+        except FileNotFoundError:
+            pass          # not there is not the same as unreadable
+        except OSError as e:
+            unreadable.append({"where": "part", "path": "split",
+                               "error": f"{type(e).__name__}: {e}"[:120]})
         sets = []
         for set_name, parts in sorted(split.items()):
             parts.sort(key=lambda x: x["name"])
@@ -2418,7 +2448,10 @@ class AppAPI:
                 "url": parts[0]["url"] if parts else ""})
         files.sort(key=lambda x: x["when"], reverse=True)
         return {"count": len(files) + len(sets), "files": files,
-                "split_sets": sets}
+                "split_sets": sets,
+                # "complete" is the claim the page needs: count is only of the
+                # ones I could see, and unreadable says where I could not look
+                "complete": not unreadable, "unreadable": unreadable}
 
     def _delivered_file(self, name: str) -> str | None:
         """A delivered file the URL names by basename: workers write to
