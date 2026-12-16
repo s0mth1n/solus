@@ -1844,6 +1844,16 @@ class Solus:
         """Stop loops and park running tasks so the next boot announces
         them instead of losing them (idea: OpenFuse's SQL leases)."""
         self._stopping = True
+        # THE CLEAN-STOP MARKER GOES DOWN FIRST (main 12-17): a file, because
+        # the store is exactly what a SIGBUS takes with it, and a boot that
+        # cannot read its own database still has to be able to tell a deploy
+        # from a kill. The store's own flag is written after it, for the same
+        # reason the flag existed before this file did.
+        try:
+            from . import crashnote as _crashnote
+            _crashnote.write_clean(self.cfg.data_dir)
+        except Exception:       # noqa: BLE001 - a marker never blocks a stop
+            pass
         try:
             _rollup.flush(self.store)
             self.store.kv_set("clean_exit", "1")
@@ -2016,20 +2026,13 @@ class Solus:
         # EVERY LOOP COMES FROM THE REGISTRY (main 12-16): one list, one
         # supervisor, one place that knows what each loop does and how long
         # it may be quiet. A loop nobody registered fails the build.
-        _fns = {"alive": self._alive_loop,
-                "delivery": self._delivery_loop,
-                "schedule": self._schedule_loop,
-                "watch": self._watch_loop,
-                "jobs": self._jobs_loop,
-                "loop_heartbeat": self._loop_heartbeat_loop,
-                "turn_reaper": self._turn_reaper_loop,
-                "silence": self._silence_loop,
-                "approval": self._approval_loop,
-                "heartbeat": self._heartbeat_loop,
-                "selfmon": self._selfmon_loop,
-                "downloads": self._downloads_loop,
-                "processes": self._processes_loop,
-                "budget": self._budget_loop}
+        # THE TABLE IS CHECKED AGAINST THE REGISTRY BEFORE ANY LOOP STARTS
+        # (main 12-17): the loop list below is built from loops.LOOPS, so a
+        # name in the registry with no function here was silently never
+        # started - registered, watched, reported as a loop that exists, and
+        # running nothing. Removing one entry from this dict used to red no
+        # test at all.
+        _fns = self._loop_table_or_raise(self._loop_functions())
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
                  if spec.get("wrapped") and name in _fns
@@ -2294,6 +2297,41 @@ class Solus:
                 self.trace("alive_write_failed", err=type(e).__name__)
             self._loop_waiting("alive", "the next pulse, 20s out", seconds=20)
             await asyncio.sleep(20)
+
+    async def _wal_loop(self) -> None:
+        """The write-ahead log is checkpointed on a clock, and the result is
+        traced whether it finished or not.
+
+        Left alone, SQLite checkpoints its WAL at wal_autocheckpoint pages
+        (1000 by default, 4.1 MB at 4 KB pages) and a WAL sitting at exactly
+        that size is what a checkpoint that keeps failing looks like. On the
+        deployed box a 4.1 MB WAL that had not moved since 22:03 sat behind a
+        SIGBUS at 22:04:27, and nothing in the log said whether a checkpoint
+        had ever finished - the trace only ever showed the app starting again
+        (main 12-17). So one runs here, at boot and every five minutes: a
+        TRUNCATE checkpoint, whose own result the store writes down - pages
+        copied, pages left, WAL size, free space on the data dir, /dev/shm -
+        so the next crash has the answer before it happens.
+
+        A checkpoint that cannot finish is not an exception to raise: it is a
+        result, and the store's line carries the numbers that explain it."""
+        from .store import WAL_CHECKPOINT_PERIOD_S as _period
+        while not self._stopping:
+            self._beat("wal")
+            try:
+                res = await asyncio.to_thread(self.store.wal_checkpoint)
+                if not res.get("ok"):
+                    # the store wrote the failure with its numbers; this says
+                    # the loop saw it, so a stuck WAL is visible from the
+                    # loop's side too
+                    self.trace("wal_checkpoint_stuck",
+                               why=str(res.get("why") or "")[:200])
+            except Exception as e:      # noqa: BLE001 - the loop keeps going
+                self.trace("wal_checkpoint_loop_error",
+                           err=type(e).__name__)
+            self._loop_waiting("wal", "the next WAL checkpoint, 5 min out",
+                               seconds=_period)
+            await asyncio.sleep(_period)
 
     #: consecutive failed writes before he is told the store is not saving
     STORE_FAIL_LINE_AT = 3
@@ -4382,11 +4420,20 @@ class Solus:
         A quick restart used to say nothing at all: the downtime line needs
         a five-minute gap, and systemd comes back in five seconds, so a
         crash loop churned in total silence. A clean stop is a deploy and
-        says nothing; anything else names the reason when the process left
-        one behind, and counts a streak (main 12-16)."""
+        says nothing; anything else names the reason the record holds, and
+        counts a streak (main 12-16).
+
+        THE RECORD, NOT THE ABSENCE OF A NOTE (main 12-17). A SIGBUS kills the
+        process outright, so no note is ever written - and the absence of a
+        note used to be read as "the host took me down", a cause nobody had
+        established. On his box it said that while systemd had recorded a core
+        dump and this process logged crashed: false. A note is still the best
+        evidence when there is one; otherwise the service manager's record of
+        the last exit says what happened, and when that cannot be read the line
+        says so and names no cause."""
         if prev_exit != "killed":
             return
-        from . import crashnote
+        from . import crashnote, unitrecord
         now = time.time()
         note = crashnote.read(self.cfg.data_dir)
         crashnote.clear(self.cfg.data_dir)
@@ -4420,20 +4467,24 @@ class Solus:
             return
         if note and float(note.get("ts") or 0) >= float(last or 0) - 1:
             text = crashnote.line(note, len(hour))
+            cause = "note"
         else:
-            text = ("I restarted because I was stopped without warning - "
-                    "the host took me down, not anything you asked for.")
-            if len(hour) >= 3:
-                text += (f" That is {len(hour)} restarts in the last hour, "
-                         f"so something is wrong with me rather than with "
-                         f"the box.")
+            # WHAT THE SERVICE MANAGER RECORDED (main 12-17): Result,
+            # ExecMainCode and ExecMainStatus describe the last main process
+            # to exit and keep that value until the next one does, which is
+            # what a boot needs. Unreadable is an answer too: no cause is
+            # claimed, and the line says it could not find out.
+            rec = unitrecord.read()
+            cause = unitrecord.cause(rec)["kind"]
+            text = unitrecord.line(rec, len(hour))
+        self._restart_cause = cause
         try:
             if await self._say(text, proactive=True):
                 self.store.add_message(CHAT_SESSION, "assistant", text)
                 self.store.kv_set("restart_said_ts", str(now))
                 self._restart_explained = True
                 self.trace("restart_explained", in_hour=len(hour),
-                           crashed=bool(note))
+                           cause=cause)
         except Exception as e:  # noqa: BLE001 - boot never dies on a line
             self.trace("restart_line_failed", err=type(e).__name__)
 
@@ -4571,14 +4622,25 @@ class Solus:
             self.store.task_plans_prune(live)
         except Exception:
             pass
-        # why did the last process end: clean (shutdown ran) or killed
-        # (the host or the OS took it without warning)?
+        # WHY THE LAST PROCESS ENDED: clean (its shutdown ran) or killed
+        # (something outside it ended it). Two records, because the one in
+        # the store is the one a broken store cannot write: the marker file
+        # is written by the same shutdown, read once here, and removed, so a
+        # stop two boots ago can never pass for this one (main 12-17).
         try:
             last = float(self.store.kv_get("alive_ts") or 0)
             clean = self.store.kv_get("clean_exit") == "1"
             self.store.kv_set("clean_exit", "0")
         except Exception:
             last, clean = 0.0, False
+        try:
+            from . import crashnote as _crashnote
+            _mark = _crashnote.read_clean(self.cfg.data_dir)
+            _crashnote.clear_clean(self.cfg.data_dir)
+            if _mark and float(_mark.get("ts") or 0) >= float(last or 0) - 1:
+                clean = True
+        except Exception:       # noqa: BLE001 - the store flag still stands
+            pass
         if getattr(self.store, "recovered_from", None):
             self.trace("db_recovered", aside=os.path.basename(
                 self.store.recovered_from))
@@ -4705,9 +4767,16 @@ class Solus:
                      "Send it again if you still want it.")
             if prev_exit == "killed" and not getattr(
                     self, "_restart_explained", False):
-                # survey 16: say whose fault the restart was
-                text += ("\nI was killed and restarted by the host, not "
-                         "you; anything cut off is listed above.")
+                # WHOSE FAULT IT WAS, FROM THE RECORD (main 12-17): this used
+                # to say "the host" on the strength of a missing note, which
+                # is not evidence of anything. The cause is whatever the
+                # record established, and "I could not read why" is a
+                # complete answer when it established nothing.
+                from . import unitrecord as _ur
+                _kind = getattr(self, "_restart_cause", "") or \
+                    _ur.cause(_ur.read())["kind"]
+                text += ("\n" + _ur.short_line(_kind) +
+                         " anything cut off is listed above.")
             if last and (time.time() - last) >= 300:
                 # HOW LONG IT WAS AWAY, in the same line that says what was
                 # cut off: one message about coming back, not two. A long
@@ -5077,6 +5146,66 @@ class Solus:
             asyncio.get_running_loop().create_task(self._poll_say(line))
         except RuntimeError:            # no loop running: nothing to say to
             self.trace("loop_notice_no_loop")
+
+    def _loop_functions(self) -> dict:
+        """The function behind every loop the registry lists as wrapped.
+
+        One table, in one place, checked against loops.LOOPS at boot: the
+        loop list is built FROM the registry, so the registry alone can never
+        be the proof that a loop runs."""
+        return {"alive": self._alive_loop,
+                "delivery": self._delivery_loop,
+                "schedule": self._schedule_loop,
+                "watch": self._watch_loop,
+                "jobs": self._jobs_loop,
+                "loop_heartbeat": self._loop_heartbeat_loop,
+                "turn_reaper": self._turn_reaper_loop,
+                "silence": self._silence_loop,
+                "approval": self._approval_loop,
+                "heartbeat": self._heartbeat_loop,
+                "selfmon": self._selfmon_loop,
+                "downloads": self._downloads_loop,
+                "processes": self._processes_loop,
+                "budget": self._budget_loop,
+                "wal": self._wal_loop}
+
+    @staticmethod
+    def _loop_table_problems(fns: dict) -> dict:
+        """Where the registry and the function table disagree.
+
+        no_function: a wrapped loop the registry promises and nothing runs.
+        no_entry: a function here that no wrapped registry entry starts, so
+        it is dead code that looks like a loop (the poller is the one loop
+        with its own supervisor, and it is not wrapped).
+        """
+        wrapped = [name for name, spec in loopsmod.LOOPS.items()
+                   if spec.get("wrapped")]
+        return {"no_function": [name for name in wrapped if name not in fns],
+                "no_entry": [name for name in fns
+                             if not loopsmod.LOOPS.get(name, {}).get(
+                                 "wrapped")]}
+
+    def _loop_table_or_raise(self, fns: dict) -> dict:
+        """A registry entry with no function is a boot failure, not a note.
+
+        A loop that is listed, watched and reported while running nothing is
+        the failure this whole row is about, one layer up from the WAL
+        checkpoint: something that looks alive and is not. It cannot happen
+        by accident in a running box, so it fails loudly at boot and the
+        trace says which names disagree (main 12-17)."""
+        bad = self._loop_table_problems(fns)
+        if bad["no_function"] or bad["no_entry"]:
+            try:
+                self.trace("loop_table_broken",
+                           no_function=",".join(bad["no_function"]),
+                           no_entry=",".join(bad["no_entry"]))
+            except Exception:       # noqa: BLE001 - the raise is the point
+                pass
+            raise RuntimeError(
+                "loop registry and loop functions disagree: registered with "
+                f"no function: {bad['no_function'] or 'none'}; function with "
+                f"no wrapped entry: {bad['no_entry'] or 'none'}")
+        return fns
 
     async def _loop_supervisor(self, name: str, fn) -> None:
         """One background loop, restarted when it dies, with the same plain

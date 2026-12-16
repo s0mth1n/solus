@@ -47,6 +47,16 @@ LOOPS = {
         "label": "the silence sweep",
         "does": "speaks for an ask that ended with nothing said",
         "stale_s": 180, "period_s": 20, "wrapped": True},
+    # the WAL checkpoint (solus/store.py, 12-17): a WAL stuck at its
+    # autocheckpoint threshold is what a checkpoint that keeps failing looks
+    # like, and the SIGBUS that killed the deployed box at 22:04:27 had one
+    # sitting behind it. Registered so a checkpoint loop that dies is a
+    # stall somebody hears about, not a silent growth.
+    "wal": {
+        "label": "the WAL checkpoint",
+        "does": "truncates the write-ahead log and records what the "
+                "checkpoint did",
+        "stale_s": 600, "period_s": 300, "wrapped": True},
     # a download that finishes while he is not in a turn (solus/downloads.py,
     # 12-16): the file lands in his folder without a turn having to run
     "downloads": {
