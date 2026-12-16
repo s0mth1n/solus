@@ -42,8 +42,8 @@ from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                rows as rowsmod, summ, tools, vision)
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
-                  VisionUnavailable, _ContextTooLong, finite_wait,
-                  is_void_text, vision_budget)
+                  VisionUnavailable, _ContextTooLong, _finite_secs,
+                  finite_wait, is_void_text, vision_budget)
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
@@ -648,12 +648,9 @@ def _retry_after(resp) -> float | None:
         return None
     if not raw:
         return None
-    try:
-        secs = float(str(raw).strip())
-    except (TypeError, ValueError):
-        return None                               # an HTTP-date: ignore it
-    if secs != secs or secs in (float("inf"), float("-inf")):
-        return None          # a header that is not a wait: nan, inf (12-16)
+    secs = _finite_secs(str(raw).strip())
+    if secs is None:
+        return None          # an HTTP-date, or nan/inf: not a wait (12-16)
     return max(0.0, secs)
 
 
