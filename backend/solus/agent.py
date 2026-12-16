@@ -7347,8 +7347,13 @@ class Solus:
         except (TypeError, ValueError):
             takes_name = False
         if takes_name:
-            return await fn(path, caption=caption, name=caption)
-        return await fn(path, caption=caption)
+            sent = await fn(path, caption=caption, name=caption)
+        else:
+            sent = await fn(path, caption=caption)
+        if sent is False:
+            await self._say("That file didn't go through yet. It goes as "
+                            "soon as the channel answers.")
+        return sent
 
     async def _final_size(self, path: str):
         """Size of a finished file, or None while it is still being
@@ -19147,11 +19152,17 @@ class Solus:
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
-                await self._say_document(
+                sent = await self._say_document(
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
                     name=evt.get("name") or None,
                     guard_key=_asked)
+                if sent is False:
+                    # a file that did not go through is said and queued,
+                    # never waited for in silence (12-16)
+                    await self._say("That file didn't go through yet. It "
+                                    "goes as soon as the channel answers.",
+                                    reply_to=evt.get("reply_to"))
             elif kind == "photo":
                 await self._say_photo(evt.get("path") or "",
                                       caption=evt.get("caption") or "",

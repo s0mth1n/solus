@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import time
 
 from collections import deque
@@ -785,11 +786,17 @@ class Telegram:
         if not self._store:
             return []
         try:
-            raw = self._store.kv_get(OUTBOX_KEY) or "[]"
-            items = json.loads(raw)
-            return [str(x) for x in items if str(x).strip()][-OUTBOX_CAP:]
+            items = json.loads(self._store.kv_get(OUTBOX_KEY) or "[]")
         except Exception:          # noqa: BLE001 - a bad blob is not a crash
             return []
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                if it.strip():
+                    out.append({"kind": "text", "text": it})
+            elif isinstance(it, dict) and it.get("kind"):
+                out.append(it)
+        return out[-OUTBOX_CAP:]
 
     def _save_outbox(self) -> None:
         if not self._store:
@@ -799,16 +806,30 @@ class Telegram:
         except Exception:          # noqa: BLE001 - never lose a reply to this
             pass
 
-    def _queue(self, text: str) -> None:
-        """Keep one message for a later retry, bounded so a wedged send
-        cannot grow the queue without end."""
-        self._outbox.append(text)
+    def _queue(self, item) -> None:
+        """Keep one message or file for a later retry, bounded so a wedged
+        send cannot grow the queue without end."""
+        if isinstance(item, str):
+            item = {"kind": "text", "text": item}
+        self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
             self._outbox = self._outbox[dropped:]
-            print(f"[send] outbox full: dropped {dropped} oldest message(s)",
+            print(f"[send] outbox full: dropped {dropped} oldest item(s)",
                   flush=True)
         self._save_outbox()
+
+    @staticmethod
+    def _forget_temp(path: str) -> None:
+        """A queued file is deleted once it has gone through, and only
+        then: while it is queued it is the only copy (12-16)."""
+        try:
+            root = os.path.realpath(tempfile.gettempdir())
+            real = os.path.realpath(str(path))
+            if real.startswith(root + os.sep) and os.path.isfile(real):
+                os.unlink(real)
+        except OSError:
+            pass
 
     async def _flush_outbox(self) -> None:
         """Send what a failed attempt kept, with one line that says so."""
@@ -826,7 +847,19 @@ class Telegram:
                     return
                 self._outbox_note = False
             while self._outbox:
-                pairs, overflow = _rendered_split(self._outbox[0])
+                item = self._outbox[0]
+                if item.get("kind") == "doc":
+                    ok = await self._send_document_once(
+                        item.get("path", ""), item.get("caption", ""),
+                        item.get("name") or os.path.basename(
+                            str(item.get("path", ""))))
+                    if not ok:
+                        return          # still down: the file stays queued
+                    self._outbox.pop(0)
+                    self._save_outbox()
+                    self._forget_temp(item.get("path", ""))
+                    continue
+                pairs, overflow = _rendered_split(item.get("text", ""))
                 sent = False
                 for chunk, plain_text in pairs:
                     res = await self._post_quiet(
@@ -844,8 +877,8 @@ class Telegram:
                 self._outbox.pop(0)
                 self._save_outbox()
                 if overflow:
-                    self._outbox[0:0] = overflow
-                    self._save_outbox()
+                    for part in overflow:
+                        self._queue({"kind": "text", "text": part})
                 if not sent:
                     return
         finally:
@@ -861,14 +894,32 @@ class Telegram:
             return False
         filename = (str(name or "").strip()
                     or os.path.basename(path))[:120]
-        with open(path, "rb") as f:
-            await self._post(
-                "sendDocument",  # via quiet retry
-                data=self._threaded(
-                    {"chat_id": str(self.chat_id),
-                     "caption": caption[:1000]}),
-                files={"document": (filename, f)},
-            )
+        if await self._send_document_once(path, caption, filename):
+            return True
+        # a file he asked for is worth more than a sentence: it rides the
+        # same outbox as a failed message and goes out behind the same line
+        # (12-16)
+        self._queue({"kind": "doc", "path": str(path),
+                     "name": filename, "caption": caption})
+        return False
+
+    async def _send_document_once(self, path: str, caption: str,
+                                  filename: str) -> bool:
+        try:
+            with open(path, "rb") as f:
+                res = await self._post_quiet(
+                    "sendDocument",
+                    data=self._threaded(
+                        {"chat_id": str(self.chat_id),
+                         "caption": (caption or "")[:1000]}),
+                    files={"document": (filename, f)},
+                )
+        except OSError as e:
+            print(f"[send] cannot read {filename}: {e.strerror}", flush=True)
+            return False
+        if res is None:
+            print(f"[send] sendDocument failed: {filename}", flush=True)
+            return False
         return True
 
     async def send_voice(self, audio: bytes, ext: str = "ogg",

@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import json
 import os
+import tempfile
 import re
 import time
 
@@ -646,9 +647,16 @@ class WhatsApp:
             return []
         try:
             items = json.loads(self.store.kv_get(OUTBOX_KEY) or "[]")
-            return [str(x) for x in items if str(x).strip()][-OUTBOX_CAP:]
         except Exception:          # noqa: BLE001 - a bad blob is not a crash
             return []
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                if it.strip():
+                    out.append({"kind": "text", "text": it})
+            elif isinstance(it, dict) and it.get("kind"):
+                out.append(it)
+        return out[-OUTBOX_CAP:]
 
     def _save_outbox(self) -> None:
         if not self.store:
@@ -658,16 +666,30 @@ class WhatsApp:
         except Exception:          # noqa: BLE001 - never lose a reply to this
             pass
 
-    def _queue(self, text: str) -> None:
-        """Keep one message for a later retry, bounded so a wedged send
-        cannot grow the queue without end."""
-        self._outbox.append(text)
+    def _queue(self, item) -> None:
+        """Keep one message or file for a later retry, bounded so a wedged
+        send cannot grow the queue without end."""
+        if isinstance(item, str):
+            item = {"kind": "text", "text": item}
+        self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
             self._outbox = self._outbox[dropped:]
             print(f"[whatsapp] outbox full: dropped {dropped} oldest",
                   flush=True)
         self._save_outbox()
+
+    @staticmethod
+    def _forget_temp(path: str) -> None:
+        """A queued file is deleted once it has gone through, and only
+        then: while it is queued it is the only copy (12-16)."""
+        try:
+            root = os.path.realpath(tempfile.gettempdir())
+            real = os.path.realpath(str(path))
+            if real.startswith(root + os.sep) and os.path.isfile(real):
+                os.unlink(real)
+        except OSError:
+            pass
 
     async def _flush_outbox(self) -> None:
         """Send what a failed attempt kept, with one line that says so."""
@@ -682,8 +704,20 @@ class WhatsApp:
             if mid is None:
                 return
             while self._outbox:
+                item = self._outbox[0]
+                if item.get("kind") == "doc":
+                    ok = await self._send_document_once(
+                        item.get("path", ""), item.get("caption", ""),
+                        item.get("name") or os.path.basename(
+                            str(item.get("path", ""))))
+                    if not ok:
+                        return          # still down: the file stays queued
+                    self._outbox.pop(0)
+                    self._save_outbox()
+                    self._forget_temp(item.get("path", ""))
+                    continue
                 mid = await self._send_text(for_whatsapp(
-                    redact_literals(outgoing_text(self._outbox[0]))))
+                    redact_literals(outgoing_text(item.get("text", "")))))
                 if mid is None:
                     return          # still down: it stays queued
                 self._outbox.pop(0)
@@ -782,19 +816,33 @@ class WhatsApp:
         got = await self._retry("send", lambda: self._post(body))
         return self._remember(caption or name) if got is not None else None
 
-    async def send_document(self, path: str, caption: str = "") -> None:
+    async def send_document(self, path: str, caption: str = "",
+                            name: str | None = None) -> bool:
+        """One document, under the name he reads. False means it did not
+        land, and the file is queued so it goes when a send works."""
+        shown = (str(name or "").strip()
+                 or os.path.basename(str(path)))[:120]
+        if await self._send_document_once(path, caption, shown):
+            return True
+        self._queue({"kind": "doc", "path": str(path),
+                     "name": shown, "caption": caption})
+        return False
+
+    async def _send_document_once(self, path: str, caption: str,
+                                  shown: str) -> bool:
         try:
             with open(path, "rb") as f:
                 data = f.read()
         except OSError as e:
-            print(f"[whatsapp] cannot read {os.path.basename(str(path))}: "
-                  f"{e.strerror}", flush=True)
-            return None
-        name = os.path.basename(str(path))
-        mid = await self._upload(data, _mime(name), name)
+            print(f"[whatsapp] cannot read {shown}: {e.strerror}",
+                  flush=True)
+            return False
+        mid = await self._upload(data, _mime(shown), shown)
         if not mid:
-            return None
-        return await self._send_media("document", {"id": mid}, caption, name)
+            print(f"[whatsapp] upload failed: {shown}", flush=True)
+            return False
+        got = await self._send_media("document", {"id": mid}, caption, shown)
+        return bool(got)
 
     async def send_photo(self, path: str, caption: str = "", *a, **k) -> None:
         try:
@@ -923,10 +971,10 @@ class ChannelTG:
                                        buttons=buttons)
         return await self._real.send(text, reply_to=reply_to, buttons=buttons)
 
-    async def send_document(self, path, caption=""):
+    async def send_document(self, path, caption="", name=None):
         if self._wa_turn():
-            return await self._wa.send_document(path, caption)
-        return await self._real.send_document(path, caption)
+            return await self._wa.send_document(path, caption, name=name)
+        return await self._real.send_document(path, caption, name=name)
 
     async def send_photo(self, path, caption="", *a, **k):
         if self._wa_turn():

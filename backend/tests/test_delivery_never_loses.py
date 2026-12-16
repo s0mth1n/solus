@@ -172,3 +172,88 @@ def test_a_kept_whatsapp_message_survives_a_restart(tmp_path, monkeypatch):
         assert second.undelivered() == 0
     finally:
         srv.stop()
+
+
+PDF = b"%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+
+
+def test_a_document_that_fails_is_kept_with_its_name(tmp_path, monkeypatch):
+    """A PDF he asked for is worth more than a sentence: it waits in the
+    same outbox, keeps the name he will read, and the temp file is only
+    deleted once it has actually gone through (12-16)."""
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {})
+    try:
+        pdf = tmp_path / "tmp7a2f.pdf"
+        pdf.write_bytes(PDF)
+        tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+
+        async def down(method, **kw):
+            raise RuntimeError("network down")
+
+        monkeypatch.setattr(tg, "_post", down)
+        assert asyncio.run(tg.send_document(
+            str(pdf), caption="Your quote",
+            name="quote-2026-12-16.pdf")) is False
+        assert tg.undelivered() == 1, "the file was dropped"
+        assert pdf.exists(), "the only copy was deleted before it was sent"
+
+        calls = []
+        second = T.Telegram(token="t", allowed_users=[1], store=app.store)
+        assert second.undelivered() == 1
+
+        async def up(method, **kw):
+            calls.append((method, kw.get("data"),
+                          {k: v[0] for k, v in (kw.get("files") or {}).items()}))
+            return {"message_id": 1}
+
+        monkeypatch.setattr(second, "_post", up)
+        assert asyncio.run(second.send("after the restart")) is not None
+        docs = [f for m, _d, f in calls if m == "sendDocument"]
+        assert docs and docs[0]["document"] == "quote-2026-12-16.pdf", calls
+        assert second.undelivered() == 0
+        assert not pdf.exists(), "the temp copy outlived its delivery"
+    finally:
+        srv.stop()
+
+
+def test_a_whatsapp_document_keeps_its_name_across_the_retry(tmp_path,
+                                                             monkeypatch):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {})
+    try:
+        pdf = tmp_path / "tmp7a2f.pdf"
+        pdf.write_bytes(PDF)
+        ch = W.WhatsApp(creds(), store=app.store)
+        ch.to = "REDACTED"
+
+        async def down(payload):
+            raise RuntimeError("graph 500")
+
+        monkeypatch.setattr(ch, "_post", down)
+        assert asyncio.run(ch.send_document(
+            str(pdf), caption="Your quote",
+            name="quote-2026-12-16.pdf")) is False
+        assert ch.undelivered() == 1
+
+        bodies = []
+        second = W.WhatsApp(creds(), store=app.store)
+        second.to = "REDACTED"
+
+        async def up(payload):
+            bodies.append(payload)
+            if payload.get("type") == "document":
+                return {"messages": [{"id": "1"}]}
+            return {"messages": [{"id": "2"}]}
+
+        async def upload(data, mime, name):
+            return "media-1"
+
+        monkeypatch.setattr(second, "_post", up)
+        monkeypatch.setattr(second, "_upload", upload)
+        assert asyncio.run(second.send("after the restart")) is not None
+        docs = [b for b in bodies if b.get("type") == "document"]
+        assert docs and docs[0]["document"]["filename"] == "quote-2026-12-16.pdf"
+        assert second.undelivered() == 0
+    finally:
+        srv.stop()
