@@ -685,8 +685,13 @@ def tools() -> list[dict]:
             {"package": {"type": "string"}, "app": {"type": "string"}}),
         _fn("phone_stop", "Force-stop an app by package name.",
             {"package": {"type": "string"}}, ["package"]),
-        _fn("phone_awake", "Keep the screen awake (on=true/false).",
-            {"on": {"type": "boolean"}}),
+        _fn("phone_awake", "Keep the screen awake for a bounded lease while "
+            "I work (on=true), or release it now (on=false). The lease "
+            "renews on every phone call and releases itself when it runs "
+            "out, so the screen is never left on.",
+            {"on": {"type": "boolean"},
+             "minutes": {"type": "number", "description":
+                         "lease length; capped at 60 minutes"}}),
         _fn("phone_ping", "Check the phone bridge is alive.", {}),
         _fn("phone_mcp", "Call a raw ARC MCP tool by name (list=true lists "
             "them). Not risk-gated beyond a deny list; prefer the others.",
@@ -719,6 +724,74 @@ def _bad_result(res) -> str | None:
     return None
 
 
+# ------------------------------------------- screens that are his, not mine
+
+# The agent drives the phone only where a person could be replaced by one.
+# A password, a captcha, a one-time code, a fingerprint prompt, or an app
+# that exists to hold secrets or money is the owner's part: Mika and
+# PalmClaw both stop there, and so does this. The reason goes back in the
+# reply so the model can say what he has to do instead of retrying.
+_PW_FIELD = re.compile(r"(?i)(password|passwd|passcode|passphrase|\bpwd\b)")
+_CAPTCHA = re.compile(r"(?i)(captcha|not a robot|verify you are human|"
+                      r"recaptcha|human verification)")
+_OTP = re.compile(r"(?i)(verification code|one[- ]time (code|password)|"
+                  r"enter the (code|otp)|6[- ]digit code|authenticator code)")
+_BIOMETRIC = re.compile(r"(?i)(fingerprint|face unlock|use your face|"
+                        r"iris scan)")
+_SECRET_APPS = (
+    "com.onepassword.android", "com.agilebits.onepassword",
+    "com.x8bit.bitwarden", "com.lastpass.lpandroid", "com.dashlane",
+    "com.keepersecurity.passwordmanager", "com.samsung.android.samsungpass",
+    "com.google.android.apps.authenticator2", "com.azure.authenticator",
+    "com.microsoft.authenticator", "com.authy.authy",
+)
+_MONEY_APPS = (
+    "com.snapwork.hdfc", "com.sbi.SBIFreedomPlus",
+    "com.csam.icici.bank.imobile", "com.axis.mobile", "com.msf.kbank.mobile",
+    "com.phonepe.app", "net.one97.paytm",
+    "com.google.android.apps.nbu.paisa.user",
+    "com.google.android.apps.walletnfcrel", "com.dreamplug.androidapp",
+)
+
+
+def owner_app(package: str) -> str:
+    """What kind of app this is, when the agent must not drive it."""
+    p = (package or "").strip().lower()
+    if not p:
+        return ""
+    for a in _SECRET_APPS:
+        if p == a or p.startswith(a + "."):
+            return "an app that holds his passwords"
+    for a in _MONEY_APPS:
+        if p == a or p.startswith(a + "."):
+            return "a banking or payments app"
+    return ""
+
+
+def secret_field(e: "Element") -> bool:
+    """An editable field on screen that takes a password."""
+    if not getattr(e, "editable", False):
+        return False
+    return bool(_PW_FIELD.search(" ".join((e.role or "", e.rid or "",
+                                           e.name or ""))))
+
+
+def needs_owner(elements) -> str:
+    """The reason this screen is the owner's to finish, else ""."""
+    els = list(elements or [])
+    if any(secret_field(e) for e in els):
+        return "a password field"
+    text = " ".join((e.name or "") for e in els)
+    if _BIOMETRIC.search(text):
+        return "a fingerprint or face prompt"
+    if _CAPTCHA.search(text) and (any(e.editable or e.clickable for e in els)
+                                  or re.search(r"(?i)robot", text)):
+        return "a captcha"
+    if _OTP.search(text) and any(e.editable for e in els):
+        return "a one-time code"
+    return ""
+
+
 @dataclass
 class PhoneTools:
     token_file: str = ""
@@ -726,12 +799,18 @@ class PhoneTools:
     host: str = SOCK_HOST
     port: int = SOCK_PORT
     approve: object = None           # async (summary, risk_level) -> bool
+    awake_lease_s: float = 900.0     # how long a wake-lock lease lasts
     refs: RefTable = field(default_factory=RefTable)
 
     def __post_init__(self):
         self.mcp = McpClient(self.mcp_url, self.token_file)
         self.sock = AppSocket(self.host, self.port,
                               token_file=self.token_file)
+        self._last_step = None           # (verb, target) of the last action
+        self._same_steps = 0             # how many in a row were the same
+        self._awake_until = 0.0          # monotonic deadline of the lease
+        self._awake_held = False
+        self._owner_pkg = ""             # package whose screen needs him
 
     async def _confirm(self, summary: str, risk: Risk) -> bool:
         if self.approve is None:
@@ -743,10 +822,40 @@ class PhoneTools:
 
     async def call(self, name: str, args: dict | None = None) -> str:
         args = args or {}
+        note = ""
+        if name != "phone_awake":
+            try:
+                note = await self._awake_tick()
+            except PhoneError:
+                note = ""
         try:
-            return (await self._dispatch(name, args))[:MAX_REPLY]
+            out = (await self._dispatch(name, args))[:MAX_REPLY]
         except PhoneError as e:
-            return f"error: {e}"
+            out = f"error: {e}"
+        return out + ("\n" + note if note else "")
+
+    async def _awake_release(self) -> None:
+        self._awake_held = False
+        self._awake_until = 0.0
+        try:
+            await self.sock.call("awake", {"on": False, "enabled": False})
+        except PhoneError:
+            pass                # nothing to release if the app is gone
+
+    async def _awake_tick(self) -> str:
+        """Keep the screen awake while the phone is in use and let the
+        lease run out on its own, so a turn that dies mid-way cannot leave
+        the screen on all night."""
+        if not self._awake_held:
+            return ""
+        now = time.monotonic()
+        if now >= self._awake_until:
+            await self._awake_release()
+            return ("note: the screen-awake lease ran out after %d minutes "
+                    "and was released, so the screen may sleep again"
+                    % max(1, int(self.awake_lease_s // 60)))
+        self._awake_until = now + self.awake_lease_s
+        return ""
 
     async def ensure_unlocked(self) -> str:
         """Phone tasks must work with the screen locked. Ask the app for
@@ -785,6 +894,13 @@ class PhoneTools:
             why = await self.ensure_unlocked()
             if why:
                 return "error: " + why
+        if name in ("phone_tap", "phone_swipe", "phone_text",
+                    "phone_global", "phone_launch", "phone_stop",
+                    "phone_read_list"):
+            pkg = str(getattr(self, "_pkg", "") or "")
+            kind = owner_app(pkg)
+            if kind:
+                return self._hand_over(f"{pkg} is {kind}")
         if name == "phone_ping":
             res = await s.call("ping")
             return "ok" if res is not None else \
@@ -804,8 +920,15 @@ class PhoneTools:
                         "Do not read answers from it. phone_launch the "
                         "target app first (the Files app for storage), then "
                         "phone_tree again.\n")
-            return note + wrap_untrusted(
-                f"snapshot {snap.snapshot_id}\n" + "\n".join(lines))
+            body = wrap_untrusted(f"snapshot {snap.snapshot_id}\n"
+                                  + "\n".join(lines))
+            why = needs_owner(snap.elements)
+            if why:
+                return (note + body + f"\nNOTE: this screen needs him: {why}. "
+                        "Do not type into it and do not solve it; ask him to "
+                        "do this part on the phone, then read the screen "
+                        "again.")
+            return note + body
         if name == "phone_read_list":
             return await self._read_list(a)
         if name == "phone_tap":
@@ -852,10 +975,24 @@ class PhoneTools:
             return f"{verb} {pkg}"
         if name == "phone_awake":
             on = bool(a.get("on", True))
-            bad = _bad_result(await s.call("awake", {"on": on, "enabled": on}))
+            if not on:
+                await self._awake_release()
+                return "awake lease released; the screen may sleep again"
+            try:
+                mins = float(a.get("minutes") or 0)
+            except (TypeError, ValueError):
+                mins = 0.0
+            lease = mins * 60 if mins > 0 else self.awake_lease_s
+            lease = max(60.0, min(lease, 3600.0))
+            bad = _bad_result(await s.call("awake", {"on": True,
+                                                      "enabled": True}))
             if bad:
                 return f"error: awake failed: {bad}"
-            return "awake " + ("on" if on else "off")
+            self._awake_held = True
+            self._awake_until = time.monotonic() + lease
+            return ("awake lease held for %d minutes; it renews while I use "
+                    "the phone and releases itself after that"
+                    % max(1, int(lease // 60)))
         if name == "phone_mcp":
             if a.get("list"):
                 return json.dumps([t.get("name") for t in
@@ -1039,6 +1176,11 @@ class PhoneTools:
         else:
             return "error: phone_tap needs ref or x and y"
         screen = self.refs.last.elements if self.refs.last else None
+        if el is not None and secret_field(el):
+            return self._hand_over("that field takes a password",
+                                   "The field was not tapped.")
+        if needs_owner(screen) in ("a captcha", "a fingerprint or face prompt"):
+            return self._hand_over(needs_owner(screen), "The tap was not sent.")
         risk = assess("tap", el, screen)
         if risk.needs_approval:
             what = el.name if el else f"({x},{y})"
@@ -1057,10 +1199,18 @@ class PhoneTools:
                 return back
             if back is not None:
                 el, (x, y) = back, back.center()
-        await self.sock.call("tap", {"x": x, "y": y})
+        tgt = el.ref if el else (x, y)
+        bad = _bad_result(await self.sock.call("tap", {"x": x, "y": y}))
         if risk.needs_approval:
             self._last_out = time.monotonic()
-        return f"tapped {el.ref if el else (x, y)}"
+        if bad:
+            # The app reports whether the gesture landed. Saying "tapped"
+            # when it did not is what makes a stuck turn look like progress,
+            # so this is an error that carries the reason.
+            return (f"error: the phone did not perform the tap on {tgt} "
+                    f"({bad}), so the screen did not change. Read the screen "
+                    "again before trying another element.")
+        return f"tapped {tgt}" + self._repeat_note(("tap", tgt))
 
     async def _launch(self, a: dict) -> str:
         """Open an app by name or package. A name is matched against the
@@ -1072,6 +1222,11 @@ class PhoneTools:
         self._ambiguous = []
         self._apps_seen = False
         cands = await self._app_candidates(want)
+        for pkg in cands:
+            kind = owner_app(pkg)
+            if kind:
+                return self._hand_over(f"{pkg} is {kind}",
+                                       "It was not opened.")
         if len(self._ambiguous) > 1:
             return (f"error: several apps are called \"{want[:40]}\": "
                     + ", ".join(self._ambiguous)
@@ -1188,6 +1343,29 @@ class PhoneTools:
                 "is not on screen; nothing was tapped. Read the screen "
                 "again.")
 
+    def _hand_over(self, reason: str, did: str = "") -> str:
+        """Stop and put the screen back in his hands, with the reason."""
+        return ("blocked: this screen needs him (" + reason + "). "
+                + (did + " " if did else "")
+                + "Nothing else was done. Ask him to finish this part on the "
+                "phone and tell me when it is done; do not type a password "
+                "or a code into it.")
+
+    def _repeat_note(self, step: tuple) -> str:
+        """A hint once the same action is taken twice in a row on the same
+        element. Repeating it is how a phone turn gets stuck, and the model
+        is told rather than left to loop."""
+        if step == self._last_step:
+            self._same_steps += 1
+        else:
+            self._last_step, self._same_steps = step, 1
+        if self._same_steps < 2:
+            return ""
+        return (f" (hint: that is {self._same_steps} identical actions on "
+                "the same element in a row. If the screen did not change, "
+                "read it again and pick a different element, or ask him to "
+                "do this part.)")
+
     async def _pace(self):
         """Outward actions (send, submit, pay) never fire back to back: wait
         out a short random gap since the previous one."""
@@ -1205,17 +1383,25 @@ class PhoneTools:
         text = str(a.get("text", ""))
         if not text:
             return "error: phone_text needs non-empty text"
+        tgt = ""
         if a.get("ref"):
             el, cause = self.refs.resolve(str(a["ref"]),
                                           str(a.get("snapshot_id") or ""))
             if el is None:
                 return f"error: stale ref ({cause}); call phone_tree again"
-            await self.sock.call("tap", {"x": el.center()[0],
-                                         "y": el.center()[1]})
+            if secret_field(el):
+                return self._hand_over("that field takes a password",
+                                       "Nothing was typed.")
+            tgt = el.ref
+            bad = _bad_result(await self.sock.call("tap", {
+                "x": el.center()[0], "y": el.center()[1]}))
+            if bad:
+                return (f"error: the phone did not focus that field ({bad}), "
+                        "so nothing was typed")
         bad = _bad_result(await self.sock.call("text", {"text": text}))
         if bad:
             return f"error: typing failed: {bad}"
-        return f"typed {len(text)} chars"
+        return f"typed {len(text)} chars" + self._repeat_note(("text", tgt))
 
     def _at(self, x: int, y: int):
         if not self.refs.last:

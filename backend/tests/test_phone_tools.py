@@ -262,7 +262,8 @@ def test_other_methods_and_validation():
         assert await pt.call("phone_stop", {"package": "com.x.y"}) == "stop com.x.y"
         assert await pt.call("phone_swipe", {"x1": 1, "y1": 2, "x2": 3, "y2": 4}) == "swiped"
         assert app.calls[-1][1]["duration_ms"] == 300
-        assert await pt.call("phone_awake", {"on": False}) == "awake off"
+        assert (await pt.call("phone_awake", {"on": False})
+                ).startswith("awake lease released")
         assert "/sdcard/s.png" in await pt.call("phone_screenshot")
         assert await pt.call("phone_text", {"text": "hi"}) == "typed 2 chars"
         assert (await pt.call("phone_nope")).startswith("error: unknown")
@@ -629,7 +630,8 @@ def test_launch_resolves_names_and_tries_candidates():
 
 def test_awake_sends_both_key_spellings():
     async def go(pt, app):
-        assert await pt.call("phone_awake", {"on": True}) == "awake on"
+        assert (await pt.call("phone_awake", {"on": True})
+                ).startswith("awake lease held")
         assert app.calls[-1] == ("awake", {"on": True, "enabled": True})
     with_app(go)
 
