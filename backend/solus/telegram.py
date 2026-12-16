@@ -313,6 +313,17 @@ class Telegram:
             pass
         try:
             me = await self._post("getMe")
+            # A BODY THAT IS NOT A BOT OBJECT MUST NOT BE AN ATTRIBUTEERROR
+            # (12-17). A stand-in API answered {"ok": true, "result": true}
+            # and the boot path died on me.get("username") with nothing said
+            # about what came back. A proxy, a captive portal or an API change
+            # produce the same shape, so say what arrived and carry on booting:
+            # setup() already treats a failed getMe as "no username yet".
+            if not isinstance(me, dict) or not isinstance(me.get("username"), str):
+                raise RuntimeError(
+                    "getMe answered "
+                    f"{type(me).__name__} {str(me)[:80]!r}, not a bot object "
+                    "(check the token and SOLUS_TG_API)")
             self.bot_username = me.get("username", "")
             from .agent import Solus     # lazy: agent imports this module
             await self._post("setMyCommands",
