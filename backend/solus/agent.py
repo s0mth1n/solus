@@ -3518,6 +3518,10 @@ class Solus:
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
 
+    #: how long a loop that has already been reported stays quiet: a notice
+    #: that arrives five times a day is not information any more
+    LOOP_NOTICE_WINDOW_S = 6 * 3600
+
     #: how often a live delivery loop pulses, in seconds. Below the loop's
     #: stale limit in loops.LOOPS (120 s), so an idle loop is visibly alive
     #: and a dead one still shows up as stale.
@@ -3571,6 +3575,12 @@ class Solus:
         spec = loopsmod.LOOPS.get(name, {})
         label = spec.get("label", name)
         fails = 0
+        # A LOOP THAT HAS NOT TICKED YET IS STARTING, NOT STUCK (main 12-16):
+        # the heartbeat, the health watch and the store budget sleep a whole
+        # interval before their first beat, so their only age was the uptime
+        # and a bot up for fourteen minutes said the heartbeat had done
+        # nothing for fourteen minutes about a loop that was simply waiting.
+        self._beat(name)
         while not self._stopping:
             started = time.time()
             try:
@@ -3647,8 +3657,42 @@ class Solus:
             key = f"loop_stuck:{row['name']}"
             if self.store.kv_get(key):
                 continue
+            # A NOTICE ABOUT A CONDITION THAT HAS ALREADY ENDED IS NOT SENT
+            # (main 12-16): on his box the heartbeat line arrived after the
+            # loop had recovered by itself, and told him to restart a bot
+            # that was answering fine. Ask the question again, at the moment
+            # of speaking, and drop it if the answer changed.
+            still = [r for r in loopsmod.stuck(self)
+                     if r["name"] == row["name"]]
+            if not still:
+                self.trace("loop_stall_dropped", loop=row["name"],
+                           age=row["age_s"], why="it beat again")
+                continue
+            row = still[0]
+            # ONE PAGE PER LOOP PER WINDOW (main 12-16): his box sent seven
+            # watchdog notices in a day, five of them about the delivery
+            # loop. A notice that arrives that often stops being
+            # information, and it trains him to ignore the sixth, which is
+            # the one that matters. The window is per loop, so one sick loop
+            # cannot mask another, and a repeat is recorded rather than sent.
+            try:
+                _last = float(self.store.kv_get(
+                    f"loop_stuck_said:{row['name']}", "0") or 0)
+            except (TypeError, ValueError):
+                _last = 0.0
+            if _last and time.time() - _last < self.LOOP_NOTICE_WINDOW_S:
+                self.trace("loop_stall_repeat", loop=row["name"],
+                           age=row["age_s"],
+                           since_last=int(time.time() - _last))
+                continue
             self.store.kv_set(key, "1")
+            self.store.kv_set(f"loop_stuck_said:{row['name']}",
+                              str(time.time()))
             self.trace("loop_stuck", loop=row["name"], age=row["age_s"])
+            # AND NEVER "RESTART ME": if a restart is needed the app can do
+            # it, and if it cannot, asking him to is asking for the one thing
+            # this exists to save him from. The line says what is true and
+            # what it is doing about it.
             await self._poll_say(
                 (row["label"][0].upper() + row["label"][1:]) +
                 " is still running but has done nothing for " +
@@ -3656,8 +3700,8 @@ class Solus:
                 row["does"] +
                 (", and the last thing it was waiting on was "
                  + row["doing"] if row.get("doing") else "") +
-                "). Everything else keeps running; "
-                "if it stays quiet, restart me.")
+                "). Everything else keeps running, and I am watching it - "
+                "there is nothing for you to do.")
 
     async def _loop_stall_watch(self) -> None:
         """The clock: one pass every 30 seconds."""
