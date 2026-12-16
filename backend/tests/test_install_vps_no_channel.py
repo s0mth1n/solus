@@ -11,6 +11,17 @@ test_the_preflight_runs_where_the_unit_runs is here for the same reason: it
 runs the whole of step 9 for real, and with a scaled clock it reports the
 service as gone and fails.
 
+TWO CAUSES, ONE SENTENCE (main 12-16): "the service is up and did not stay
+healthy" comes from a scaled clock AND from a fake service that leaves no pid,
+and the second one was this file's own defect for a while - the fake systemctl
+only logged, so the install's soak read an empty pid file and reported the
+service gone when nothing had ever started it. It is fixed by starting a real
+stand-in and writing its pid where the app would. If you speed these up by
+scaling sleep again, you will see that same sentence and it will not be that
+defect coming back - it will be the second health read landing before the
+stand-in settles. Neither is a reason to shrink the soak to nothing: at ten
+seconds the check still runs, at zero it does not.
+
 Cost: over 95 s each on a 1 vCPU / 2 GB Linux sandbox (both were still running
 when a 95 s cap killed them), so they are deliberately not in the fast file.
 Run them on their own:
