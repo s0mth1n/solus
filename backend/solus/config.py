@@ -212,6 +212,8 @@ class Config:
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
     selfmon_minutes: int = 10  # 0 = off; watches the box's own health and
     # speaks only when the answer changes (no model call, no network)
+    disk_warn_percent: int = 85  # the disk warning he sets: percent of the
+    # filesystem in use before the box says anything (diskguard.py)
     budget_minutes: int = 360  # 0 = off; how often the stores are held to
     # their bounds (budget.py); counting is cheap, deleting only happens
     # when a store is over
@@ -347,6 +349,8 @@ class Config:
             problems.append("selfmon_minutes must be >= 0")
         if self.budget_minutes < 0:
             problems.append("budget_minutes must be >= 0")
+        if not (50 <= self.disk_warn_percent <= 99):
+            problems.append("disk_warn_percent must be 50-99")
         if self.telegram_unknown_senders not in ("silent", "pair"):
             problems.append("telegram.unknown_senders is silent or pair")
         if not self.allowed_users and not self.app_api \
@@ -566,6 +570,7 @@ def load(path: str) -> Config:
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),
         selfmon_minutes=int(raw.get("selfmon_minutes", 10)),
         budget_minutes=int(raw.get("budget_minutes", 360)),
+        disk_warn_percent=int(raw.get("disk_warn_percent", 85)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),

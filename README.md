@@ -159,6 +159,8 @@ them.
 | [docs/MIGRATIONS.md](docs/MIGRATIONS.md) | the schema versions, the backup, the one way back |
 | [docs/RELEASES.md](docs/RELEASES.md) | the version, the changelog, the release command |
 | [docs/QUICKSTART.md](docs/QUICKSTART.md) | the timed end-to-end run, and the failures a fresh box hits |
+| [docs/UPGRADE.md](docs/UPGRADE.md) | upgrading a running box, and rolling back |
+| [docs/DISK.md](docs/DISK.md) | the disk guard: what is growing, what can be reclaimed |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

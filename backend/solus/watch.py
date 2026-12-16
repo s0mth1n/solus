@@ -185,9 +185,17 @@ class Watcher:
             return {"ok": False, "detail": "no channel is enabled"}
 
         def _disk_sig():
-            free = shutil.disk_usage(data).free
-            return {"ok": free >= DISK_FAIL_MB * 1024 * 1024,
-                    "detail": f"{_mb(free)} MB free"}
+            # the threshold is his (disk_warn_percent), the breakdown and the
+            # advice come from diskguard, and a check that cannot measure is
+            # not healthy
+            from . import diskguard
+            m = diskguard.measure(data)
+            if not m["ok"]:
+                return {"ok": False,
+                        "detail": diskguard.line(m).removeprefix("disk: ")}
+            pct = int(getattr(self.cfg, "disk_warn_percent", 85))
+            return {"ok": not diskguard.over(m, pct),
+                    "detail": diskguard.line(m, pct).removeprefix("disk: ")}
 
         def _chain_sig():
             state, detail = chain_state(os.path.join(data, "solus.db"))

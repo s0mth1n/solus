@@ -923,6 +923,7 @@ class Solus:
         from . import modelcaps
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
+        self._spawn(self._say_boot_disk())
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
@@ -1176,6 +1177,17 @@ class Solus:
         cfg = self.cfg
         dream.register(self)
         heartbeat.register(self)
+        # a box that is already nearly full says so once at boot, before it
+        # has to find out the hard way
+        try:
+            from . import diskguard
+            line = diskguard.boot_line(self.store, cfg.data_dir,
+                                       getattr(cfg, "disk_warn_percent", 85))
+            if line:
+                self._boot_disk_line = line
+                self.trace("disk_boot", line=line[:200])
+        except Exception as e:      # noqa: BLE001
+            self.trace("disk_boot_error", err=str(e)[:100])
         watch.register(self)
         goals.register(self)
         self.mcp = None
@@ -3880,6 +3892,18 @@ class Solus:
             except Exception as e:      # noqa: BLE001
                 self.trace("selfmon_error", err=str(e)[:100])
             await asyncio.sleep(self.cfg.selfmon_minutes * 60)
+
+    async def _say_boot_disk(self) -> None:
+        """The one boot line about a disk that is already nearly full. Said
+        once, and not again on the next restart while it is still over."""
+        line = getattr(self, "_boot_disk_line", "")
+        if not line:
+            return
+        self._boot_disk_line = ""
+        try:
+            await self.tg.send(line)
+        except Exception:       # noqa: BLE001
+            pass
 
     async def _budget_loop(self) -> None:
         """Hold every store that grows to its bound (12-16). Counting is
