@@ -5555,12 +5555,20 @@ class Store:
         """His message, written down before any work starts on it. One
         insert and one commit: the same cost as the chat row the turn writes
         anyway, so an ordinary turn does not wait on it."""
+        # HIS WORDS, REDACTED AT THE BOUNDARY LIKE EVERY OTHER ROW (main
+        # 12-16): add_message redacts on the way in, and this table was added
+        # without it, so a card number the composer refused to store as a fact
+        # sat on disk in turns.text - and in the retry list the boot notice
+        # keeps. What a turn loses is the digits in the two places the ledger
+        # is READ: the "I restarted while I was working on ..." line and the
+        # replay match both see "[card number]" instead. That is the trade, and
+        # it is the right way round: the notice names the ask, not the secret.
         since = self.db.execute(
             "SELECT COALESCE(MAX(id),0) FROM messages").fetchone()[0]
         cur = self.db.execute(
             "INSERT INTO turns(msg_id, chat, text, ts, stage, since_msg)"
             " VALUES (?,?,?,?,'running',?)",
-            (msg_id, chat, text or "", time.time(), since))
+            (msg_id, chat, self.redact_text(text or ""), time.time(), since))
         self.db.commit()
         return cur.lastrowid
 
