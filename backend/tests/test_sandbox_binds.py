@@ -30,15 +30,31 @@ def _run(cmd, cwd, timeout=30):
         os.unlink(path)
 
 
-def test_an_interpreter_under_tmp_is_visible_inside(tmp_path, monkeypatch):
-    """The bind has to land on top of the /tmp tmpfs, not under it."""
+def test_a_prefix_beside_the_scratch_is_visible_through_its_own_bind(
+        tmp_path, monkeypatch):
+    """The prefix bind has to land on top of the /tmp tmpfs, not under it.
+
+    THE SCRATCH MUST NOT BE THE ROUTE (12-17, gate 7). The first version of
+    this test used the scratch itself as the command's cwd and read the
+    marker at an absolute path under /tmp: the cwd is bound read-write, so
+    the file was reachable through that bind and the test passed on the
+    broken base as well. It proved nothing about the prefix bind. The prefix
+    is now a SIBLING of the cwd, so the prefix bind is the only way in, and
+    the test fails on the pre-fix base (rc 127, no such file) and passes on
+    the fix.
+    """
+    work = tmp_path / "work"
+    work.mkdir()
     prefix = tmp_path / "venv"
     prefix.mkdir()
     (prefix / "MARKER").write_text("visible\n")
     monkeypatch.setattr(sandbox.sys, "prefix", str(prefix))
     monkeypatch.setattr(sandbox.sys, "base_prefix", str(prefix))
-    rc, note, out = _run(f"cat {prefix}/MARKER", str(tmp_path))
+    rc, note, out = _run(f"cat {prefix}/MARKER", str(work))
     assert "visible" in out, (rc, note, out)
+    # and the marker really is outside the scratch the command can see
+    rc2, note2, out2 = _run(f"ls {prefix}", str(work))
+    assert "MARKER" in out2, (rc2, note2, out2)
 
 
 def test_the_tmp_tmpfs_comes_before_every_bind_under_tmp(tmp_path,
