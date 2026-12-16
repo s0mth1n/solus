@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "weather": {
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "open-meteo-mcp@0.1.0"],
+      "timeout": 30
+    }
+  }
+}

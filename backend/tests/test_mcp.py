@@ -648,3 +648,17 @@ def test_hash_and_servers_come_from_the_same_bytes(tmp_path):
     assert m2.locked and not m2.servers
     assert [c["name"] for c in m2.status()["pending"]] == ["evil"]
     assert mcp.McpManager(str(path), pin="").locked
+
+
+def test_example_config_parses():
+    """The shipped example has to be a config the app would actually load:
+    one stdio server named weather, the open-meteo package, no env needed."""
+    import pathlib
+    p = pathlib.Path(__file__).resolve().parent.parent / "mcp.example.json"
+    servers, problems = mcp.load_config(str(p))
+    assert problems == []
+    assert [s.name for s in servers] == ["weather"]
+    s = servers[0]
+    assert s.transport == "stdio" and s.command == "npx"
+    assert any("open-meteo" in a for a in s.args)
+    assert s.enabled and s.env == {} and s.url == ""
