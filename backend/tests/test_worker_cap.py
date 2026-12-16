@@ -77,10 +77,13 @@ def test_yaml_default_and_override(tmp_path):
     src = open(os.path.join(os.path.dirname(__file__), "..", "config.example.yaml")).read()
     base.write_text(src)
     os.environ.setdefault("TELEGRAM_BOT_TOKEN", "x")
-    try:
-        c = load(str(base))
-    except Exception as e:                           # example needs env keys
-        pytest.skip(f"example config not loadable here: {type(e).__name__}")
+    # NOT A SKIP (12-16): this used to be `except Exception: pytest.skip(...)`,
+    # so the day the example config stopped loading - the one regression this
+    # test exists to catch - it reported nothing at all. An example that does
+    # not load is a defect, not an environment fact: the loader treats a
+    # missing provider key as "that entry is skipped", so a load failure here
+    # is the file, not the box.
+    c = load(str(base))
     assert c.max_workers == 4
     base.write_text(src.replace("workers: 4 ", "workers: 1 ", 1))
     assert load(str(base)).max_workers == 1
