@@ -61,6 +61,11 @@ def test_the_matrix_figure_is_read_with_the_date_it_was_produced():
 
 # ---------- fresh ----------
 
+# the audit runs the test each row names and, since the claims lane's fix, also
+# breaks the row's own code literal to prove the test notices: that took it
+# from about 35s to about 100s on this box, so this test needs its own budget
+# rather than the file-wide default (12-16)
+@pytest.mark.timeout(240)
 def test_a_real_run_answers_with_the_rows_and_the_unverifiable_count():
     a = scoreline.answer()
     # the number moves as rows are fixed, so the test checks that the answer
