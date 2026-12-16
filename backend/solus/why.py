@@ -134,3 +134,40 @@ def explain(store, data_dir: str, mid=None, last: bool = False) -> str:
         if sent["error"]:
             parts.append(f"The transport said: {_clip(sent['error'], 120)}.")
     return "\n".join(parts)
+
+
+def answer(store, data_dir: str, log_path: str = "", mid=None,
+           last: bool = False, before=None) -> str:
+    """One door for both why-questions.
+
+    "Why did you say that" is about a statement and the record behind the line
+    answers it. "Why did you do that" is about an action and the receipts
+    answer it. He will not keep the two apart in his own words, so the entry
+    point decides from what the turn actually did: a turn that changed the
+    store gets the receipts, a turn that only produced words gets the line's
+    record, and a turn that did both gets both, receipts first.
+    """
+    from . import receipts as _rc
+    row = store.said_by_mid(mid) if mid not in (None, "") else None
+    if row is None and (last or mid in (None, "")):
+        row = store.said_last()
+    msg_id = 0
+    if row is not None and row["turn_id"]:
+        turn = store.turn_get(row["turn_id"])
+        if turn is not None and turn["msg_id"]:
+            msg_id = int(turn["msg_id"])
+    if not msg_id and before:
+        msg_id = _rc.previous_message(store, before)
+    rec = (_rc.for_message(store, log_path, msg_id) if msg_id
+           else {"lines": [], "found": False})
+    changes = [x for x in rec["lines"] if x["source"] in _rc._CHANGE_SOURCES]
+    statement = explain(store, data_dir, mid=mid, last=last)
+    has_statement = not statement.startswith("I have no record of that message")
+    parts = []
+    if changes:
+        parts.append(_rc.say(store, log_path, msg_id))
+    if has_statement:
+        parts.append(statement)
+    if not parts:
+        return statement
+    return "\n\n".join(parts)

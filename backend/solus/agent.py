@@ -12864,14 +12864,26 @@ class Solus:
         # model reading the transcript back. Local, so it works with every
         # provider down, and it cannot invent a reason: solus/why.py says
         # plainly when the record has none.
-        if t and not item.get("callback_id") and item.get("reply_to_mid") \
-                and item.get("reply_to_from_bot"):
+        # ONE DOOR (main 12-17): "why did you say that" and "why did you do
+        # that" are one question to him, and he will not keep the two apart.
+        # The entry point answers from what the turn did - receipts when the
+        # store changed, the line's record when it only produced words, both
+        # when it did both - so there is one path and the verb he chose does
+        # not decide the answer.
+        if t and not item.get("callback_id") \
+                and (not item.get("reply_to_mid")
+                     or item.get("reply_to_from_bot")):
             try:
                 from . import why as _why_mod
                 if _why_mod.looks_like_why(t):
-                    line = _why_mod.explain(self.store, self.cfg.data_dir,
-                                            mid=item.get("reply_to_mid"))
-                    self.trace("why_asked", mid=item.get("reply_to_mid"))
+                    _is_reply = bool(item.get("reply_to_mid"))
+                    line = _why_mod.answer(
+                        self.store, self.cfg.data_dir,
+                        getattr(self, "_log_path", ""),
+                        mid=item.get("reply_to_mid"), last=not _is_reply,
+                        before=item.get("message_id"))
+                    self.trace("why_asked", mid=item.get("reply_to_mid"),
+                               reply=_is_reply)
                     await self._say(line, reply_to=item.get("message_id"))
                     return
             except Exception as e:      # noqa: BLE001 - never block the turn
