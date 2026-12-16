@@ -10340,8 +10340,14 @@ class Solus:
             try:
                 from . import offline as _offline
                 if _offline.every_provider_down(self):
-                    await self._offline_turn(t, item.get("message_id"))
-                    return
+                    # AN OFFER IS LOCAL (12-16): starting the task he was
+                    # just offered needs no model, so a yes is honoured with
+                    # every provider down. A message that needs the model
+                    # still falls to the offline line.
+                    if not (_AFFIRMATIVE.match(t)
+                            and self._yes_has_an_answer()):
+                        await self._offline_turn(t, item.get("message_id"))
+                        return
                 note = _offline.returned_line(self.store)
                 if note:
                     await self._say(note)
@@ -10705,7 +10711,15 @@ class Solus:
             if not item.get("document_file_id") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
-            if _ACK_ONLY.match(text) and not self.pending_approvals:
+            if _ACK_ONLY.match(text) and not self.pending_approvals \
+                    and not (_AFFIRMATIVE.match(text)
+                             and self._yes_has_an_answer()):
+                # "ok" IS A YES WHEN SOMETHING IS OFFERED (12-16): with the
+                # restart notice on the last line, "ok" got a thumbs-up and
+                # no task, because this guard knew about cards and nothing
+                # else. The other words this pattern matches - "k", "cool",
+                # "got it", "noted" - are acknowledgements and stay reactions
+                # whether or not an offer is waiting.
                 # a bare ack is a reaction, never a turn (dogfood 12-09:
                 # "ok" waited minutes behind a long job for a full front
                 # call)
@@ -13191,6 +13205,46 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - never cost him the turn
             self.trace("people_record_failed",
                        err=f"{type(e).__name__}: {e}"[:120])
+
+    def _pending_offer(self) -> str:
+        """Which offer is waiting for a word: "rerun", "fresh", "text",
+        "card", or "" for none.
+
+        One place that knows what an offer looks like (main 12-16). Three
+        guards grew up separately - the bare-ack guard, the typed-answer
+        guard and the offline branch - and each could lose a yes the others
+        honoured."""
+        try:
+            if json.loads(self.store.kv_get("rerun_offer", "[]")):
+                return "rerun"
+            if json.loads(self.store.kv_get("fresh_offer", "null")):
+                return "fresh"
+            if json.loads(self.store.kv_get("text_offer", "null")):
+                return "text"
+        except (TypeError, ValueError):
+            pass
+        for p in self.pending_approvals.values():
+            if not p.get("answered") and not p.get("granted") \
+                    and not self._approval_expired(p):
+                return "card"
+        return ""
+
+    def _yes_has_an_answer(self) -> bool:
+        """Whether a bare yes has something to answer right now.
+
+        An offer on the record, a card, or a last line that offers something
+        ("Want a fresh one?", "Say the word and I'll start it"). Every
+        early-return guard that could swallow the word calls this instead of
+        carrying its own list: a word he said once and was ignored is the
+        failure this class is made of (12-16)."""
+        if self._pending_offer():
+            return True
+        last = (self.store.last_assistant(CHAT_SESSION) or "").strip()
+        if not last:
+            return False
+        if _OFFER_LINE.search(last) or _PROPOSAL.search(last):
+            return True
+        return not last.rstrip().endswith("?")
 
     async def _typed_approval(self, text: str, item: dict) -> bool:
         """Answer a card by typing, not only by tapping.
