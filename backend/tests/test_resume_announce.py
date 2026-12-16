@@ -71,3 +71,32 @@ def test_a_resume_when_nothing_was_stopped_says_nothing(tmp_path):
         assert not [l for l in _lines(app) if "back on" in l.lower()]
     finally:
         srv.stop()
+
+
+def test_a_chat_that_could_not_be_told_is_in_the_trace(tmp_path):
+    """A notice that reached one chat of two is a fact about the box, not
+    something to infer from a message that did not arrive."""
+    app, srv = _app(tmp_path)
+    try:
+        app.tg.chat_id = 11
+        app.tg.known_chats = lambda: [11, 22]
+        real_send = app.tg.send
+
+        async def send(text, reply_to=None, buttons=None, chat_id=None):
+            if chat_id == 22:
+                raise RuntimeError("no route")
+            return await real_send(text, reply_to=reply_to,
+                                   buttons=buttons, chat_id=chat_id)
+        app.tg.send = send
+        app.pause("a reason")
+
+        async def go():
+            app.resume()
+            await asyncio.sleep(0.05)
+        run(go())
+        with open(app._log_path, encoding="utf-8") as f:
+            log = f.read()
+        assert "resume_notice_failed" in log, log[-500:]
+        assert "RuntimeError" in log, log[-500:]
+    finally:
+        srv.stop()

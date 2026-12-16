@@ -1665,7 +1665,11 @@ class Solus:
                 continue          # the command's own reply already said it
             try:
                 await self.tg.send(line, chat_id=cid)
-            except Exception:      # noqa: BLE001
+            except Exception as e:  # noqa: BLE001 - one chat never blocks
+                # a notice that reached one chat of two must be visible in the
+                # trace, not inferred from the absence of a message
+                self.trace("resume_notice_failed", chat=cid,
+                           err=type(e).__name__)
                 continue
 
     async def _resume_schedule(self, sid: int) -> None:
