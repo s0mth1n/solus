@@ -1006,6 +1006,11 @@ TOOLSETS = {
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
                  "manage_schedule", "watch", "watch_stop"},
     "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin"},
+    # his people and his groups (solus/people.py, groups.py): the record, the
+    # words to one person, and what a group said. A group of their own, so a
+    # pinned toolset does not carry them on the front block by default.
+    "people": {"person", "send_person", "group_digest", "group_memory",
+               "group_state"},
     "settings": {"agent_settings", "messaging_admin", "service_set"},
     # his mail and calendar (solus/gmail.py, solus/gcal.py): reads are free,
     # a send or an event write is shown to him on a card first
@@ -1015,13 +1020,6 @@ TOOLSETS = {
     "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
     "sheets": {"sheet_create", "sheet_read", "sheet_update"},
     "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
-    # his people and his groups: a few times a day, not every turn, so
-    # they sit behind a group instead of on the front block (12-16: the
-    # five names cost ~6500 bytes and five of the 21 front tools on every
-    # turn). One use_toolsets call when he needs them, and the front
-    # prompt's Capabilities line says so.
-    "people": {"person", "send_person", "group_digest", "group_memory",
-               "group_state"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},

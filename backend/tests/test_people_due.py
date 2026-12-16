@@ -273,3 +273,19 @@ def test_the_front_door_stores_the_follow_up(tmp_path):
     want = datetime.datetime.combine(day, datetime.time(9, 0)).timestamp()
     assert abs(float(rows[0]["due"]) - want) < 60
     srv.stop()
+
+
+def test_the_people_tools_live_in_a_group_not_on_the_front_block(tmp_path):
+    """The record, the words to one person and the group tools are a toolset
+    of their own: a pinned run that does not name them does not carry them."""
+    from solus import tools as T
+    assert T.TOOLSETS["people"] == {"person", "send_person", "group_digest",
+                                    "group_memory", "group_state"}
+    for name in ("person", "send_person", "group_digest", "group_memory",
+                 "group_state"):
+        assert name not in T.UNGROUPED_OK, name
+    ctx = tools.ToolContext(None, None)
+    ctx.enabled_toolsets = {"files", "web"}
+    assert not T.tool_allowed("person", ctx)
+    ctx.enabled_toolsets = {"files", "people"}
+    assert T.tool_allowed("person", ctx)
