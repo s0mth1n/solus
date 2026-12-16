@@ -9465,6 +9465,23 @@ class Solus:
                  + "\n</untrusted>\n\n" + t)
             item["text"] = t
         if t and not item.get("callback_id"):
+            # a Google consent code is a credential for that moment: it is
+            # registered for redaction, traded here, and never stored - the
+            # chat row, history and the model lane see "[code]" instead
+            from . import gauth as _gauth
+            _gcode = _gauth.find_code(t)
+            if _gcode:
+                from . import redact as _redc
+                _redc.register_secret(_gcode)
+                item["text"] = _gauth.strip_code(t)
+                try:
+                    _said = await _gauth.exchange_code(_gcode)
+                    self.trace("consent_code_exchanged", ok=True)
+                except Exception as _e:  # the code is spent either way
+                    _said = str(_e) or "Google refused that code."
+                    self.trace("consent_code_exchanged", ok=False)
+                await self._say(_said, reply_to=item.get("message_id"))
+                return
             # a pasted key never reaches storage: the chat row, history,
             # the model lane and memory all see the marker (S8 canary)
             from . import redact as _red

@@ -25,8 +25,8 @@ library, which this repo already ships.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
-
 import urllib.parse
 
 import httpx
@@ -51,7 +51,9 @@ SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
 # and edit a Doc; drive.file is the narrow Drive scope - only files Solus
 # creates, or files he opens with it. Nothing wider, ever: a tool that writes
 # must not be able to read his whole Drive.
-WRITE_SCOPES = ("https://www.googleapis.com/auth/documents "
+# a tuple, not one long string: " ".join over a string would space out every
+# character and the link would ask Google for nonsense scopes
+WRITE_SCOPES = ("https://www.googleapis.com/auth/documents",
                 "https://www.googleapis.com/auth/drive.file")
 
 AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
@@ -204,11 +206,78 @@ def write_refusal(what: str = "writing to a Doc") -> str:
     link = consent_url()
     if not link:
         return setup_hint()
-    return (f"{what} needs one more permission from him, and I do not have "
-            f"it: the Google token in hand is read-only for Docs and Drive. "
-            f"Open this link, approve the two scopes, then send me the code "
-            f"from the address bar of the page it lands on (the page itself "
-            f"will not load - that is expected):\n{link}")
+    return (f"{what} needs one more permission. Open this link, approve it, "
+            f"then send me the code from the address bar:\n{link}\n"
+            f"(The page it lands on will not load. That is expected: the "
+            f"code is in the address bar.)")
+
+
+# A Google consent code: `4/0A...` in the address bar, bare or after
+# `code=`, and URL-encoded as `4%2F0A...` when it is copied whole.
+_CODE_RE = re.compile(r"(?:[?&#]code=|\bcode\s*[:=]\s*)?"
+                      r"(4(?:/|%2F)0[A-Za-z0-9._%\-]{20,})")
+
+
+def find_code(text: str) -> str:
+    """The consent code inside what he pasted, or "". Never logged."""
+    m = _CODE_RE.search(str(text or ""))
+    if not m:
+        return ""
+    return urllib.parse.unquote(m.group(1))
+
+
+def strip_code(text: str) -> str:
+    """The same message with the code taken out, for storage."""
+    return _CODE_RE.sub("[code]", str(text or "")).strip()
+
+
+async def _token_post(body: dict) -> tuple:
+    """One POST to the token endpoint. The seam a test patches."""
+    async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+        r = await client.post(TOKEN_URL, data=body)
+    try:
+        return r.status_code, r.json()
+    except ValueError:
+        return r.status_code, {}
+
+
+async def exchange_code(code: str, redirect: str = "http://localhost") -> str:
+    """Trade the one-time consent code for a refresh token and store it.
+
+    The code is a credential for that moment: it is registered for redaction
+    before anything else runs, it is never traced, and it is never echoed back
+    - not in the success line, not in an error, not in a log.
+    """
+    from . import redact as _redact
+    code = str(code or "").strip()
+    if not code:
+        raise GoogleError("no code in that message: paste the `code=` value "
+                          "from the address bar of the page the link opened.")
+    _redact.register_secret(code)
+    body = {"client_id": _value(CLIENT_ID),
+            "client_secret": _value(CLIENT_SECRET),
+            "code": code, "grant_type": "authorization_code",
+            "redirect_uri": redirect}
+    status, data = await _token_post(body)
+    if status != 200:
+        # the code itself never appears in the refusal
+        reason = str(data.get("error") or "")[:60] or f"HTTP {status}"
+        raise GoogleError("Google refused that code (" + reason + "). Open "
+                          "the link again and paste the new one.")
+    token = str(data.get("refresh_token") or "")
+    if not token:
+        raise GoogleError("Google returned no refresh token. The link has to "
+                          "be opened with the consent prompt, and the account "
+                          "must not have already granted these scopes.")
+    from . import secrets as _secrets
+    _secrets.save(REFRESH_TOKEN, token, [TOKEN_URL])
+    _redact.register_secret(token)
+    reset()
+    granted_now = " ".join(sorted(granted()))
+    return ("Connected. Google granted: " + (granted_now or "the scopes asked")
+            + (". I can create a Doc now." if can_write() else
+               ". It did not include the Doc write scope, so creating one "
+               "will still refuse."))
 
 
 async def _post_token(client: httpx.AsyncClient) -> dict:
@@ -431,3 +500,7 @@ def _refusal(r: httpx.Response) -> str:
         return ("Google is rate limiting this account right now (429). "
                 "Try again in a minute.")
     return f"Google refused it ({code}{' ' + reason if reason else ''}): {tail}"
+
+async def connect(args, ctx=None, app=None) -> str:
+    """The tool the front calls with the pasted code."""
+    return await exchange_code(str((args or {}).get("code") or ""))

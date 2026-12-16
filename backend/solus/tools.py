@@ -588,6 +588,14 @@ DOCS_TOOLS = [
         "failing at Google.",
         {"title": {"type": "string"}, "body": {"type": "string"}},
         []),
+    _fn("google_connect",
+        "Finish a Google permission grant: he pastes the code from the "
+        "address bar of the page the consent link opened, and this trades it "
+        "for the write permission. The code is single-use and is a "
+        "credential for that moment: pass it straight here, never quote it "
+        "back to him or write it anywhere.",
+        {"code": {"type": "string"}},
+        ["code"]),
     _fn("docs_read",
         "Read a Google Doc as text, by its id (or its link) from "
         "drive_search: the words in reading order, with each link's "
@@ -618,6 +626,7 @@ _GOOGLE_TIMEOUT_KIND = {
     "calendar_list": "read", "calendar_manage": "write",
     "drive_search": "read", "drive_read": "read", "drive_list": "read",
     "docs_read": "read", "docs_structure": "read", "docs_create": "write",
+    "google_connect": "connect",
 }
 
 _GOOGLE_TIMEOUT_WORDS = {
@@ -628,6 +637,9 @@ _GOOGLE_TIMEOUT_WORDS = {
              "again."),
     "draft": ("Google did not answer within {n:g} seconds, so the draft was "
               "not saved. Try again in a minute."),
+    "connect": ("Google did not answer within {n:g} seconds, so the code "
+                "was not traded. Codes are single use: open the link again "
+                "for a fresh one."),
     "write": ("Google did not answer within {n:g} seconds, so the calendar "
               "change may not have been applied. Check the event before "
               "trying again."),
@@ -669,7 +681,7 @@ TOOLSETS = {
     "calendar": {"calendar_list", "calendar_manage"},
     # his Google Drive and Docs, reads only (solus/gdrive.py, gdocs.py)
     "drive": {"drive_search", "drive_read", "drive_list"},
-    "docs": {"docs_read", "docs_structure", "docs_create"},
+    "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
@@ -7286,8 +7298,9 @@ for _cal_name in ("calendar_list", "calendar_manage"):
     _IMPLS[_cal_name] = _google_impl("gcal", _cal_name)
 for _drive_name in ("drive_search", "drive_read", "drive_list"):
     _IMPLS[_drive_name] = _google_impl("gdrive", _drive_name)
-for _docs_name in ("docs_read", "docs_structure"):
+for _docs_name in ("docs_read", "docs_structure", "docs_create"):
     _IMPLS[_docs_name] = _google_impl("gdocs", _docs_name)
+_IMPLS["google_connect"] = _google_impl("gauth", "connect")
 
 
 # descriptions (survey #17/#19/#24): parameters had none, and the front

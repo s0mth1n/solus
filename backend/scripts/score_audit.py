@@ -533,11 +533,14 @@ def _clip(text: str, n: int) -> str:
 # so instead of carrying work nobody can start: row 62's read side is done and
 # its write side (Docs, Drive, Sheets) needs a Google consent he has not given.
 BLOCKED_INFO = {
- "62": ("the write half (a Doc, a Drive file, a Sheet) needs a Google "
-        "consent he has not given: the token is documents.readonly and "
-        "drive.readonly, so a write tool would 403 on its first call. The "
-        "read half is done, and origin/solus/tool-breadth adds weather, "
-        "directions and fx. Do not start it until he says yes."),
+ "62": ("the write half (a Doc, a Drive file, a Sheet) needs one Google "
+        "grant: the token is documents.readonly and drive.readonly. The "
+        "consent path and docs_create are built on solus/gap-branches "
+        "(41d3ea1), so the remaining step is his click, not code: the tool "
+        "refuses with the consent link instead of 403ing, and the pasted "
+        "code is traded for a refresh token at ingest. A Sheet and a Drive "
+        "write are still unbuilt. The read half is done, and "
+        "origin/solus/tool-breadth adds weather, directions and fx."),
 }
 
 
