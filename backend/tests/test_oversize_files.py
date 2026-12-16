@@ -258,5 +258,25 @@ def test_a_small_cap_still_splits_instead_of_refusing(tmp_path):
     assert all(s <= 1000 for s in sizes), sizes
     assert sum(sizes) == 1500, sizes
     assert not any("more than 8 parts" in t for t in lines), lines
-    # and the refusal line it would have printed reads in KB, not "0MB"
-    assert any("KB" in t for t in lines), lines
+    # AND BOTH NUMBERS ARE IN THE SAME UNIT (gate, 12-16): the line used to
+    # read "is 1KB and this channel takes up to 1000B", which asks him to do
+    # the conversion. The bigger of the two picks the unit.
+    assert any("is 1.5KB and this channel takes up to 1.0KB" in t
+               for t in lines), lines
+
+
+def test_the_unit_is_chosen_by_the_bigger_of_the_two_numbers(tmp_path):
+    """One byte over a 1000-byte cap: both numbers are under a kilobyte, so
+    both print in bytes rather than one in KB and one in B."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(str(app.cfg.data_dir), "out")
+    os.makedirs(out, exist_ok=True)
+    path = sparse(os.path.join(out, "tiny.bin"), 1001)
+    app.tg.file_limit = 1000
+    try:
+        deliver(app, path)
+        lines = said(app)
+    finally:
+        srv.stop()
+    assert lines, "he was told nothing"
+    assert "is 1001B and this channel takes up to 1000B" in lines[0], lines[0]
