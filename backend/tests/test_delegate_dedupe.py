@@ -801,8 +801,7 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     # reply reports it instead of asking him what he wants. The line is
     # the app's ack for the task it started (main 12-16: one short line
     # in our words, never his sentence handed back to him)
-    assert out == ("Working on that now. I'll send you the result "
-                   "when it's done.")
+    assert out.startswith("Working on ") and "gist" in out.lower()
     assert "?" not in out
     rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
     assert any("gist" in (r["title"] or "").lower() for r in rows)

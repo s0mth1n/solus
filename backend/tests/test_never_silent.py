@@ -252,3 +252,83 @@ def test_the_ack_names_the_work_and_never_echoes_his_sentence():
         # nothing in it is his sentence, and it is never a bare "on it"
         assert ask.lower() not in line.lower()
         assert line.strip().lower() != "on it"
+
+# ---------- 7. the sweep itself, on a row nobody delivered ----------
+
+def test_the_sweep_delivers_an_aged_undelivered_row(tmp_path):
+    """The safety net has to work on the rows it reads: a done task whose
+    result never went out is delivered by the sweep, not skipped because a
+    column it reads is missing from the row."""
+    import time as _t
+
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        tid = app.store.task_create("Best llm apis", ASK, origin_msg=7)
+        app.store.task_mark_acked(tid)
+        app.store.task_finish(tid, "done", "Anthropic leads on long "
+                                           "context.", [])
+        # age the row past the grace the loop gets first
+        app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                             (_t.time() - 600, tid))
+        app.store.db.commit()
+        await app._delivery_sweep()
+        return tid
+
+    try:
+        tid = run(go())
+        assert _texts(app) == ["Anthropic leads on long context."], app.tg.sent
+        assert app.store.task_get(tid)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_a_cancelled_worker_still_ends_in_a_line(tmp_path):
+    """A worker torn down mid-run used to leave the ack as the last word."""
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def hang(*a, **k):
+        await asyncio.sleep(30)
+    app._worker_run = hang
+
+    async def go():
+        await app.handle({"text": ASK, "message_id": 1})
+        for _ in range(100):
+            if app.workers:
+                break
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.3)      # the worker is inside its run
+        for w in list(app.workers.values()):
+            w.cancel()
+        await asyncio.sleep(0.6)
+        # the sweep gives a fresh row 30s before it speaks for it
+        app.store.db.execute("UPDATE tasks SET created=created-600")
+        app.store.db.commit()
+        await app._delivery_sweep()
+
+    try:
+        run(asyncio.wait_for(go(), timeout=60))
+        texts = _texts(app)
+        assert texts[0] == ACK
+        assert texts[-1] == (
+            '"Best llm apis and compare them" stopped before it could '
+            "answer: it was stopped before it answered. Say retry and "
+            "I'll run it again."), app.tg.sent
+    finally:
+        srv.stop()
+
+
+def test_the_ack_names_the_work_from_the_title_when_his_ask_does_not():
+    from solus.agent import _ack_line
+
+    # a follow-up names no action: the task's own title says what it is
+    assert _ack_line("u know what to do", "Gist of the video") == (
+        "Working on gist of the video now. I'll send you the result when "
+        "it's done.")
+    # a verb in his ask still wins
+    assert _ack_line(ASK, "Best llm apis") == ACK
+    # the generic line is the last resort, when there is no name at all
+    assert _ack_line("", "") == (
+        "Working on that now. I'll send you the result when it's done.")

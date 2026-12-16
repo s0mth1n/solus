@@ -4816,7 +4816,8 @@ class Store:
         """Finished, never delivered, recent: a crash between done and
         the send must not lose the result (boot sweep re-delivers)."""
         return self.db.execute(
-            "SELECT id, origin_msg, title, result, files, status FROM tasks"
+            "SELECT id, origin_msg, title, result, files, status, finished"
+            " FROM tasks"
             " WHERE status IN ('done', 'blocked') AND delivered=0"
             " AND finished > ?", (now - 86400,)).fetchall()
 

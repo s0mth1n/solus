@@ -498,20 +498,33 @@ _ACK_ACTION = (
 )
 
 
-def _ack_line(ask: str) -> str:
+def _ack_line(ask: str, title: str = "") -> str:
     """The one line he gets when a task starts: what is being done, in
     our own words.
 
     Never his sentence handed back to him, and never a bare "on it"
     (main 12-16: the first thing he saw for an ask he had just typed
     was "compare obsidian and notion, pdf please, writing the PDF").
-    The verb is read off his ask, so the line names the work instead
-    of repeating it."""
+    The verb is read off his ask; when his ask names no action (it can
+    be a follow-up, "u know what to do") the task's own title names the
+    work, and only a task with no name at all falls back to the generic
+    line."""
     t = _ask_text(str(ask or ""))
-    for rx, verb in _ACK_ACTION:
-        if rx.search(t):
-            return (f"{verb} that now. I'll send you the result when "
-                    "it's done.")
+    for source in (t, str(title or "")):
+        for rx, verb in _ACK_ACTION:
+            if rx.search(source):
+                return (f"{verb} that now. I'll send you the result "
+                        "when it's done.")
+    name = _milestone_phrase(str(title or ""))
+    # a one-word stub is not a name for the work ("t"): a title has to say
+    # something before the line puts it in a sentence
+    if len(name.split()) < 2 and len(name) < 12:
+        name = ""
+    if name:
+        name = name[0].lower() + name[1:] if not name[1:2].isupper() \
+            else name
+        return (f"Working on {name} now. I'll send you the result "
+                "when it's done.")
     return "Working on that now. I'll send you the result when it's done."
 
 
@@ -1020,10 +1033,15 @@ class Solus:
         now = time.time()
         try:
             rows = self.store.tasks_undelivered(now)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            self.trace("delivery_sweep_rows_failed", err=type(e).__name__)
             rows = []
         for row in rows:
-            if not row["finished"] or now - float(row["finished"]) < 60:
+            try:
+                _fin = row["finished"]
+            except (IndexError, KeyError):
+                _fin = None
+            if not _fin or now - float(_fin) < 60:
                 continue        # the loop gets first crack at it
             try:
                 files = json.loads(row["files"] or "[]")
@@ -1043,9 +1061,38 @@ class Solus:
             except Exception as e:  # noqa: BLE001
                 self.trace("delivery_sweep_error", id=row["id"],
                            err=type(e).__name__)
+        # A ROW STILL RUNNING WITH NO WORKER LEFT IS SILENCE (verifier
+        # 12-16: cancelling a worker left the ack as the last word). The
+        # sweep owns it rather than the worker's own cancel handler: a
+        # cancel is also how a loop tears down at the end of a test run, and
+        # speaking there would answer asks nobody killed.
+        try:
+            stuck = self.store.db.execute(
+                "SELECT id, title FROM tasks WHERE status='running'"
+                " AND delivered=0 AND created < ? ORDER BY id",
+                (now - 30,)).fetchall()
+        except Exception as e:  # noqa: BLE001
+            self.trace("stuck_sweep_rows_failed", err=type(e).__name__)
+            stuck = []
+        for row in stuck:
+            _w = self.workers.get(row["id"])
+            if _w is not None and not _w.done():
+                continue        # still running: nothing to say yet
+            try:
+                if await self._speak_for_stopped_worker(
+                        row["id"], row["title"] or "",
+                        "it was stopped before it answered"):
+                    spoke += 1
+            except Exception as e:  # noqa: BLE001
+                self.trace("stuck_sweep_error", id=row["id"],
+                           err=type(e).__name__)
+        # THE ACK HALF HAS ITS OWN TRY: one failing half must never be
+        # able to silence the other (verifier, 12-16: an IndexError in
+        # the delivery half took the ack half down with it)
         try:
             unacked = self.store.tasks_unacked(now)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
+            self.trace("ack_sweep_rows_failed", err=type(e).__name__)
             unacked = []
         for row in unacked:
             if now - float(row["created"] or 0) < 30:
@@ -16312,6 +16359,10 @@ class Solus:
             # loop tearing down: never a reason to write a row here. A
             # worker that really stops is caught by the silence sweep,
             # which only speaks while the app is alive to send.
+            # BUT A ROW LEFT RUNNING WITH NOTHING SAID IS SILENCE (verifier
+            # 12-16): a worker torn down while the app is alive gets its
+            # closing line. _speak_for_stopped_worker refuses a task the
+            # owner stopped, one already answered, and a shutting-down app.
             raise
         except Exception as e:
             # an exception in the worker loop used to end the task with no
@@ -17913,7 +17964,13 @@ class Solus:
                 return False
         except Exception:  # noqa: BLE001 - an ack is best-effort
             return False
-        line = _ack_line(ask or self._owner_ask_text(task_id, "", ""))
+        try:
+            _row = self.store.task_get(task_id)
+        except Exception:  # noqa: BLE001
+            _row = None
+        _name = (_row["title"] if _row is not None else "") or ""
+        line = _ack_line(ask or self._owner_ask_text(task_id, "", ""),
+                         _name)
         try:
             mid = await self._say(line, reply_to=origin)
         except Exception as e:  # noqa: BLE001 - the work still runs
