@@ -152,7 +152,12 @@ def check(cfg_path: str) -> int:
         problems.append(f"data dir not writable: {cfg.data_dir} ({e.strerror})")
     try:
         from . import shellrun
-        if not shellrun.bwrap_available():
+        # THE GUARD IS THE CONFIG, NOT THE BINARY (main 12-16). This whole
+        # block sat under `if not bwrap_available()`, so on a box WITH
+        # bubblewrap and a probe that said the confinement did not hold,
+        # --check printed "ok" and exited 0 with nothing about the sandbox:
+        # the silent start, which is worse than a refusal.
+        if True:
             # WHICH OF THE THREE IT WAS (main 12-16): bubblewrap missing, the
             # probe could not run, or the probe ran and the confinement did
             # not hold. One sentence for all three sends someone hunting for
@@ -161,7 +166,46 @@ def check(cfg_path: str) -> int:
             _kind = shellrun.sandbox_kind()
             _why = shellrun.sandbox_reason()
             if bool(getattr(cfg, "shell_sandbox_required", False)):
-                if _kind == "could_not_run":
+                # NO VERDICT MAY STOP THE UNIT (main 12-16). On the box a probe
+                # that printed p:inside=ok beside a no_write verdict exited 1
+                # here, systemd restarted it, NRestarts climbed and the daemon
+                # never ran. A bot that will not start is strictly worse than a
+                # bot whose shell is refused, because one of them he can still
+                # talk to. Every verdict except confined is a note now: the
+                # service starts, and a shell command is refused with the
+                # reason.
+                # THE STATE DECIDES, NOT THE KIND STRING (main 12-16):
+                # sandbox_kind() returns "" for a box that PASSED, and the
+                # old test here read "" as a measured leak - so a healthy box
+                # printed "the agent's shell cannot be sandboxed" at every
+                # start, and a real leak (kind "ran") was described as
+                # unmeasured. Branch on the state the probe reports.
+                _st_now = shellrun.sandbox_state()
+                _state = str(_st_now.get("state") or "")
+                _reason = str(_st_now.get("reason") or "")
+                if _state == "passed":
+                    pass
+                elif _reason in ("probe_no_write", "probe_workspace_unwritable"):
+                    # THE WORKSPACE IS NOT A LEAK (main 12-16). These two are
+                    # in sandbox_kind's "ran" bucket, but they say the write
+                    # inside the sandbox did not land - the folder or the user
+                    # the shell runs as is the thing to look at, not the
+                    # boundary. Saying "the confinement did not hold" here
+                    # reports a leak that was never measured, on the box this
+                    # preflight exists for.
+                    print("note: the sandbox could not be shown to work here ("
+                          + _why + "), so the folder or the user the shell "
+                          "runs as is the thing to look at. The service "
+                          "starts, and a shell command is refused")
+                elif _reason == "probe_leaked":
+                    # A MEASURED LEAK, SAID PLAINLY AND STILL NOT FATAL
+                    # (main 12-16): the probe ran and the confinement did not
+                    # hold. The sentence names it; the service still starts
+                    # and every shell command is refused.
+                    print(_shell_unusable("ran", _why)
+                          + " Starting anyway: a shell that is refused is "
+                            "better than a service that will not run.")
+                else:
                     # UNKNOWN IS NOT A LEAK (main 12-16). On his box the
                     # probe's own preconditions do not hold - the canary path
                     # does not exist inside, a write to / hits a read-only
@@ -175,13 +219,17 @@ def check(cfg_path: str) -> int:
                           _why + "), so it is required and unproven: the "
                           "service starts, and a shell command is refused "
                           "until a probe can measure it")
-                else:
-                    problems.append(_shell_unusable(_kind, _why))
             else:
                 print("note: no sandbox in force (" + _why + "), so a shell "
                       "command runs unconfined")
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:      # noqa: BLE001 - never break a boot
+        # A CRASHED CHECK IS NOT A PASS (main 12-16): this swallowed the
+        # error, problems stayed empty, and check() printed "ok" and exited 0
+        # - the same output as a healthy sandbox. Say what happened instead.
+        print(f"note: the sandbox check could not be completed "
+              f"({type(e).__name__}: {str(e)[:120]}), so nothing is known "
+              "about the shell here; the service starts and a shell command "
+              "is refused")
     for p in problems:
         print(p)
     if not problems:
