@@ -61,8 +61,17 @@ def board(store, now: float | None = None, hours: int = DEFAULT_HOURS,
     cols["queued"].sort(key=lambda r: r.get("created") or 0)
     for key in ("done", "stopped"):
         cols[key].sort(key=lambda r: r.get("finished") or 0, reverse=True)
+    # open todos are not work and do not share a column with it, but a board
+    # that hid them would make the list invisible at the moment he looks at
+    # what he has on (12-16). A promoted todo is not open, so it is a task on
+    # this board and not a todo on it as well.
+    try:
+        todos = [dict(r) for r in store.todo_list()]
+    except Exception:          # noqa: BLE001 - an old store has no table
+        todos = []
     return {
         "now": now,
+        "todos": todos,
         "hours": hours,
         "columns": cols,
         "counts": {k: len(v) for k, v in cols.items()},
@@ -88,9 +97,11 @@ def render(view: dict, clock=None) -> str:
     fmt = clock or (lambda ts: time.strftime("%H:%M", time.localtime(ts)))
     hours = view.get("hours") or DEFAULT_HOURS
     counts = view.get("counts") or {}
+    todos = view.get("todos") or []
     head = "Board: " + ", ".join(
-        f"{counts.get(key, 0)} {name.lower()}"
-        for key, name in COLUMNS if counts.get(key))
+        [f"{counts.get(key, 0)} {name.lower()}"
+         for key, name in COLUMNS if counts.get(key)]
+        + ([f"{len(todos)} to do"] if todos else []))
     head = head if any(counts.values()) else "Board: nothing in it"
     lines = [head + f" (finished work: last {hours}h)"]
     for key, name in COLUMNS:
@@ -109,4 +120,11 @@ def render(view: dict, clock=None) -> str:
             else:
                 when = f"{_age(now - float(r.get('created') or now))} ago"
             lines.append(f"  {title} - {when}")
+    lines.append("")
+    lines.append(f"To do ({len(todos)})")
+    if not todos:
+        lines.append("  none")
+    for t in todos:
+        age = _age(now - float(t.get("created") or now))
+        lines.append(f"  {str(t.get('text') or '')[:44]} - {age} ago")
     return "\n".join(lines)

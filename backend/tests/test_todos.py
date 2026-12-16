@@ -170,3 +170,37 @@ def test_doing_a_todo_twice_does_not_start_a_second_task(tmp_path):
             "SELECT COUNT(*) AS n FROM tasks").fetchone()["n"] == 1
     finally:
         srv.stop()
+
+
+# ---------- the board reads them too ----------
+
+def test_the_board_shows_open_todos_and_not_promoted_ones(tmp_path):
+    from solus import kanban
+    st = Store(str(tmp_path))
+    st.todo_add("book the train")
+    promoted = st.todo_add("compare the plans")
+    st.todo_promote(promoted)
+    view = kanban.board(st)
+    texts = [t["text"] for t in view["todos"]]
+    assert texts == ["book the train"], texts
+    text = kanban.render(view)
+    assert "To do (1)" in text and "book the train" in text, text
+    # the promoted one is on the board as a task, never as a todo as well
+    assert "compare the plans" not in text.split("To do (")[1], text
+
+
+def test_a_board_with_no_todos_still_says_none(tmp_path):
+    from solus import kanban
+    st = Store(str(tmp_path))
+    text = kanban.render(kanban.board(st))
+    assert "To do (0)" in text and "none" in text, text
+
+
+def test_the_board_does_not_write_a_todo_either(tmp_path):
+    from solus import kanban
+    st = Store(str(tmp_path))
+    st.todo_add("leave me alone")
+    before = [dict(r) for r in st.db.execute("SELECT * FROM todos").fetchall()]
+    kanban.board(st)
+    after = [dict(r) for r in st.db.execute("SELECT * FROM todos").fetchall()]
+    assert before == after
