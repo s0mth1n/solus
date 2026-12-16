@@ -151,3 +151,28 @@ def test_a_host_that_refuses_proc_and_a_drop_still_gets_measured(monkeypatch):
     assert "--proc" not in calls[1] and "--reuid=997" in calls[1], calls
     assert "--proc" not in calls[2] and "--reuid=997" not in calls[2], calls
     assert "drop_failed" in detail, detail
+
+
+def test_a_host_that_refuses_proc_even_without_the_flag_keeps_its_label(
+        monkeypatch):
+    """The label the rewrite lost, and the case that justifies keeping it.
+
+    A host that refuses /proc for a private PID namespace is worked around by
+    leaving /proc out. A host that refuses it even then is a different problem
+    with a different fix, and the doctor has words for it. Deleting the words
+    would have hidden that case behind "the probe could not run".
+    """
+    def fake_build(cmd, ws, out, launcher=None, shell=None, proc=True, **k):
+        return ["/bin/true", "--proc" if proc else "--noproc"]
+
+    monkeypatch.setattr(sandbox, "build_argv", fake_build)
+
+    def fake(argv, cwd, canary, inside, timeout):
+        return 1, ("bwrap: Can't mount proc on /newroot/proc: "
+                   "Operation not permitted"), False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-noproc", "/bin/bwrap",
+                                       use_cache=False)
+    assert ok is False
+    assert why == "probe_no_proc_failed", (why, detail)
