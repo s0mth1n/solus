@@ -8141,10 +8141,19 @@ def _send_download(args, ctx, app):
     """
     import shutil
     from . import shellrun as _sr
-    name = os.path.basename(str(args.get("name") or "").strip())
-    if not name:
+    raw = str(args.get("name") or "").strip()
+    if not raw:
         return ("error: name the file browser_downloads listed, and I'll "
                 "hand it to you")
+    # A NAME WITH A PATH IN IT IS REFUSED, NOT QUIETLY CUT DOWN (main 12-16).
+    # This used to take the basename first, so "../../etc/passwd" became
+    # "passwd" and a real passwd in the downloads folder was delivered with a
+    # success message - the wrong file, and he is the one who has to notice.
+    # Nothing escaped the folder either way; the lie was the reply.
+    if "/" in raw or os.sep in raw or ".." in raw:
+        return ("error: that is a path, not a download name. Name it exactly "
+                "as browser_downloads listed it.")
+    name = raw
     src = os.path.join(os.path.abspath(ctx.cfg.data_dir), "downloads", name)
     if name.lower().endswith((".crdownload", ".tmp")):
         return (f"error: {name} is still coming in, so I won't hand over "

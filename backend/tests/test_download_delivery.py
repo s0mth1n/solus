@@ -70,8 +70,17 @@ def test_a_partial_download_is_not_handed_over(tmp_path, monkeypatch):
 def test_a_name_that_is_not_a_download_is_refused(tmp_path, monkeypatch):
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "ws"))
     ctx = _ctx(tmp_path)
-    _downloads(ctx)
-    for name in ("../../etc/passwd", "nothing.zip", ""):
+    d = _downloads(ctx)
+    # A REAL FILE WITH THE TRAVERSAL'S BASENAME. Without it this test passed
+    # for the empty-folder reason: the name was reduced to "passwd", nothing
+    # matched, and the refusal looked like a path check that was not there.
+    with open(os.path.join(d, "passwd"), "wb") as f:
+        f.write(b"not the shadow file")
+    for name in ("../../etc/passwd", "sub/passwd", "..", "", "nothing.zip"):
         out = _tool("send_download", {"name": name}, ctx)
         assert "error" in out.lower(), (name, out)
-    assert not ctx.files
+    assert not ctx.files, ctx.files
+    # and the honest name still works, so the refusal is the path and not the
+    # file
+    ok = _tool("send_download", {"name": "passwd"}, ctx)
+    assert "passwd" in ok and len(ctx.files) == 1, ok
