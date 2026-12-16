@@ -162,6 +162,10 @@ def test_server_crash_is_an_error_not_a_hang(tmp_path):
 def test_bad_server_does_not_stop_the_good_one(tmp_path):
     cfg = _write_cfg(tmp_path, {
         "good": _stdio(tmp_path),
+        # reaches the spawn and dies there: the isolation case
+        "dies": {"transport": "stdio", "command": sys.executable,
+                 "args": ["-c", "raise SystemExit(1)"]},
+        # refused before the spawn now, with the reason
         "bad": {"transport": "stdio", "command": "/no/such/binary-xyz"},
         "off": dict(_stdio(tmp_path), enabled=False)})
 
@@ -169,9 +173,15 @@ def test_bad_server_does_not_stop_the_good_one(tmp_path):
         m = mcp.McpManager(cfg)
         await m.start()
         states = {s["name"]: s["state"] for s in m.status()["servers"]}
-        # a command that cannot be run is refused at load, with the reason,
-        # instead of being spawned and reported as the server's own error
-        assert states == {"good": "ready", "off": "disabled"}, states
+        # A SERVER IN ERROR BESIDE A WORKING ONE IS THE POINT OF THIS TEST
+        # (it is what the name says), and a server that dies at the spawn is
+        # what puts one there. The refused command is asserted beside it,
+        # because it no longer reaches the spawn to fail.
+        assert states == {"good": "ready", "dies": "error",
+                          "off": "disabled"}, states
+        assert any(n.startswith("mcp__good__") for n in m.map), m.map
+        assert not any(n.startswith("mcp__dies__") for n in m.map)
+        assert not any(n.startswith("mcp__off__") for n in m.map)
         problems = m.status()["problems"]
         assert any("bad" in p and "/no/such/binary-xyz" in p
                    for p in problems), problems

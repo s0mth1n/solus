@@ -13,6 +13,7 @@ simply wrong about the cause. The shapes are told apart at load now, with
 the reason, and a program whose own file name contains a space is not one
 of the bad shapes.
 """
+import asyncio
 import os
 import stat
 import sys
@@ -20,6 +21,7 @@ import sys
 import pytest
 
 from solus import mcp
+from test_mcp import SERVER
 
 
 def _cfg(tmp_path, **servers):
@@ -83,6 +85,28 @@ def test_a_program_whose_name_has_a_space_is_still_legal(tmp_path):
     names, problems = _problems(tmp_path, str(spaced))
     assert names == ["s"], (names, problems)
     assert problems == [], problems
+
+
+def test_a_program_whose_name_has_a_space_runs_and_answers(tmp_path):
+    # the load check taking a file at its word is not the same as the file
+    # running: this starts the real thing and asks it for its tools, because
+    # a path with a space in it is exactly the shape that used to break
+    spaced = tmp_path / "my server"
+    spaced.write_text("#!/usr/bin/env python3\n" + SERVER)
+    os.chmod(spaced, 0o755)
+    cfg = _cfg(tmp_path, s={"transport": "stdio", "command": str(spaced)})
+
+    async def go():
+        m = mcp.McpManager(cfg)
+        await m.start()
+        st = m.status()["servers"][0]
+        names = [t["function"]["name"] for t in m.tools()]
+        await m.close()
+        return st, names
+
+    st, names = asyncio.run(go())
+    assert st["state"] == "ready", st
+    assert any(n.endswith("__echo") for n in names), names
 
 
 def test_an_ordinary_program_with_args_is_still_legal(tmp_path):
