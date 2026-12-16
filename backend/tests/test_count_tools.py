@@ -57,3 +57,26 @@ def test_the_real_tree_has_nothing_unhandled():
     assert ct.unhandled_names(distinct, set(tools._IMPLS), phone_names) == []
     # and the three world tools are among them
     assert {"weather", "convert", "date_math"} <= set(distinct)
+
+
+def test_a_front_tool_exempted_as_turn_loop_still_needs_an_impl():
+    """THE HOLE THIS ROW FOUND (12-17). need_access was offered in
+    FRONT_TOOLS, exempted from the unhandled check as a _TURN_LOOP name, and
+    had no impl in _IMPLS - so a worker's call was handed back to the front
+    and the front ran "unknown tool need_access": a blocked worker could not
+    say what it needed, and the count script said the tree was clean.
+
+    The exemption is about the worker's dispatch. A name the FRONT is also
+    offered has to be runnable from the front's path, and that path is
+    run_tool."""
+    from solus import tools
+    # the precise shape: WORKER_ONLY says the tool is the worker's, and being
+    # in FRONT_TOOLS as well means the front can be handed it. The front's
+    # path is run_tool, so it needs an impl; the turn-loop exemption is about
+    # the worker's dispatch and says nothing about this one.
+    front = {t["function"]["name"] for t in tools.FRONT_TOOLS}
+    missing = sorted(n for n in front & set(tools.WORKER_ONLY)
+                     if n not in tools._IMPLS)
+    assert not missing, (
+        "worker-only, offered to the front, and nothing for run_tool to "
+        "call: " + ", ".join(missing))

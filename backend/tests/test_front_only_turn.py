@@ -31,10 +31,15 @@ NOW = datetime(2026, 12, 17, 9, 5, tzinfo=IST)
 #: not an accident: a tool only the front can run is a turn that must not
 #: hand its ask to a worker. Update this list when you add one, and say in
 #: the commit which turn shape needs it.
+#:
+#: need_access came OFF this list on 12-17: it is declared WORKER_ONLY, so a
+#: worker must be able to call it and it must not be handed back to the
+#: front. It is still in FRONT_TOOLS so the front can record the same
+#: declaration, and it now has an impl for that path.
 FRONT_ONLY_TODAY = {
     "group_state", "group_memory", "group_digest", "send_person", "person",
     "delegate_task", "delegate_group", "task_status", "list_tasks",
-    "stop_task", "need_access", "note_task", "commitment", "constraint",
+    "stop_task", "note_task", "commitment", "constraint",
     "memory_file", "recall_why", "memory_age", "memory_refresh",
     "memory_export", "memory_timeline", "forget", "set_reminder", "speak",
     "history_search", "schedule_task", "recipe_save", "recipe_run",
