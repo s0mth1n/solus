@@ -21,7 +21,7 @@ class P:
         self.name = name
         self.base_url = base_url
         self.model = model
-        self.api_key_env = "TEST_KEY"
+        self.api_key_env = "NO_KEY_ENV"   # no env var is read: the key is stated here
         self._key = key
 
     def api_key(self):
