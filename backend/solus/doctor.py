@@ -410,6 +410,7 @@ def confinement_report(cfg=None) -> dict:
     user, why = _target_user(cfg)
     measured = _facts()
     as_user = ""
+    could_not_drop = ""
     if user:
         try:
             target_uid = pwd.getpwnam(user).pw_uid
@@ -426,9 +427,17 @@ def confinement_report(cfg=None) -> dict:
                 got, err = None, (f"this check runs as "
                                   f"{pwd.getpwuid(os.geteuid()).pw_name}, not "
                                   f"as {user} ({why})")
+                # A CHECK THAT CANNOT RUN IS NOT A FAILURE (main 12-16). At
+                # boot the unit runs as solus and the shell runs as
+                # solus-shell, so doctor cannot drop and cannot measure; that
+                # reported a red self-check and woke him over a shell that
+                # was confined. Nothing here is known either way, so the
+                # honest answer is a skip, which the boot notice does not
+                # count.
+                could_not_drop = err
             if got is None:
                 measured = {"facts": {"launcher": False}, "reason": err,
-                            "unknown": True, "launcher": ""}
+                            "unknown": not could_not_drop, "launcher": ""}
             else:
                 measured = got
                 as_user = user
@@ -456,7 +465,15 @@ def confinement_report(cfg=None) -> dict:
                      else " - the user that holds the keys - so the separate "
                           "shell user is the only barrier left, and it is "
                           "not in force."))
-    if (facts.get("launcher") and facts.get("namespace")
+    if could_not_drop:
+        level, confined = "skip", False
+        line = ("The shell's confinement could not be checked from here: "
+                f"{could_not_drop}. A check that cannot be taken says "
+                "nothing about the shell, so this is neither a pass nor a "
+                "failure. Run `solus doctor` as root, or as the shell user, "
+                "to measure it.")
+        fix = ""
+    elif (facts.get("launcher") and facts.get("namespace")
             and facts.get("probe")
             and facts.get("env_file") in ("unreadable", "absent")):
         level, confined = "ok", True
