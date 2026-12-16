@@ -7074,6 +7074,30 @@ def test_the_extraction_prompt_forbids_the_cue_and_the_merge(tmp_path):
     srv.stop()
 
 
+def _freeze_clock_before_the_correction(app, when=(2026, 12, 8)):
+    """Freeze the app's clock at a fixed date (a Tuesday) for the two tests
+    that write a bare "15 dec" and then assert the year it lands in.
+
+    A day and month with no year resolves to the next occurrence of that date
+    (solus/dates.py `_md`), so from 16 Dec 2026 on, "15 dec" is 2027 and the
+    row reads "Tuesday 15 Dec 2027": the assertion was green only while the
+    calendar was before 15 December and red every day after. That is date rot,
+    not a defect. Injecting the date keeps the literal expectation and the
+    rule it checks, that the correction retires the row it replaces and
+    carries the day the owner named. Same shape as
+    tests/test_delegate_dedupe.py `_freeze_today` (REG-707)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    try:
+        tz = ZoneInfo(app.cfg.timezone)
+    except Exception:
+        tz = None
+    fixed = datetime(when[0], when[1], when[2], 10, 0, tzinfo=tz)
+    real = app._local_now
+    app._local_now = lambda ts=None: (real(ts) if ts is not None else fixed)
+    return fixed.date()
+
+
 def test_a_correction_retires_the_row_it_replaces(tmp_path):
     """REG-625 final half: the correction composed a dated row and inserted
     it without retiring the row it corrected, so two contradictory facts for
@@ -7083,6 +7107,7 @@ def test_a_correction_retires_the_row_it_replaces(tmp_path):
     Monday."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     app.cfg.auto_memory = True
+    _freeze_clock_before_the_correction(app)
 
     async def extract(text, one_thought=False):
         return {"content": "NOTHING"}
@@ -7147,6 +7172,7 @@ def test_a_correction_retires_the_row_on_live_message_ids(tmp_path):
     the harness's positive ids the bug is invisible."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     app.cfg.auto_memory = True
+    _freeze_clock_before_the_correction(app)
 
     async def extract(text, one_thought=False):
         return {"content": "NOTHING"}
