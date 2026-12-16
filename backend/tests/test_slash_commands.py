@@ -1,0 +1,126 @@
+"""Row 8: a chat can be compressed on demand, and it says what it did.
+
+Only a worker loop compacted itself, so the front conversation grew until a
+provider refused it, and the only cure was /new, which threw away what could
+have been summarised (12-16).
+"""
+
+import asyncio
+
+import pytest
+
+from solus import compact
+from solus.agent import CHAT_SESSION
+from test_core import make_app, run
+
+SUMMARY = (
+    "## Goal\nplan the pune weekend trip\n"
+    "## Done\nshortlisted three places to stay\n"
+    "## Facts\nPune, two friends, Saturday to Sunday\n"
+    "## Pending\npick one and book it\n"
+    "## Unverified\nNone.\n")
+
+
+def _fill(app, n=30, words=200):
+    for i in range(n):
+        app.store.add_message(CHAT_SESSION, "user" if i % 2 == 0 else
+                              "assistant", f"line {i} " + "word " * words)
+
+
+def _replies(app):
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def test_a_short_chat_is_left_alone_and_says_so(tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        monkeypatch.setattr(type(app), "_context_window", lambda self: 4000)
+        app.store.add_message(CHAT_SESSION, "user", "hi")
+        app.store.add_message(CHAT_SESSION, "assistant", "hello")
+        run(app.handle({"text": "/compress", "message_id": 1}))
+        said = _replies(app)
+        assert any("Nothing worth compressing yet" in t for t in said), said
+        # and nothing was touched
+        assert len(app.store.history(CHAT_SESSION, 100)) == 2
+    finally:
+        srv.stop()
+
+
+def test_a_long_chat_is_compressed_and_the_numbers_are_said(tmp_path,
+                                                            monkeypatch):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        _fill(app)
+        monkeypatch.setattr(type(app), "_context_window", lambda self: 4000)
+
+        async def _summary(self, prompt):
+            return SUMMARY
+
+        monkeypatch.setattr(type(app), "_summarize_light", _summary)
+        before_rows = app.store.history(CHAT_SESSION, 400)
+        before = len(before_rows)
+        assert before == 30
+        before_tokens = compact.est_tokens(
+            [{"role": r["role"], "content": r["content"]}
+             for r in before_rows])
+        run(app.handle({"text": "/compress", "message_id": 1}))
+        said = _replies(app)
+        line = [t for t in said if t.startswith("Compressed:")]
+        assert line, said
+        assert f"{before} messages down to" in line[0], line[0]
+        after = app.store.history(CHAT_SESSION, 400)
+        assert len(after) < before, (before, len(after))
+        # the summary is in the chat, with the facts it must keep
+        joined = " ".join(r["content"] for r in after)
+        assert "## Facts" in joined and "Pune" in joined
+        after_tokens = compact.est_tokens(
+            [{"role": r["role"], "content": r["content"]} for r in after])
+        assert after_tokens < before_tokens, (before_tokens, after_tokens)
+        # and no message he wrote was lost: the originals are archived
+        arch = app.store.db.execute(
+            "SELECT COUNT(*) FROM history_archive").fetchone()[0]
+        assert arch >= before, arch
+    finally:
+        srv.stop()
+
+
+def test_a_summary_that_does_not_come_back_leaves_the_chat_alone(tmp_path,
+                                                                 monkeypatch):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        _fill(app)
+        monkeypatch.setattr(type(app), "_context_window", lambda self: 4000)
+
+        async def _bad(self, prompt):
+            return "too short"
+
+        monkeypatch.setattr(type(app), "_summarize_light", _bad)
+        run(app.handle({"text": "/compress", "message_id": 1}))
+        said = _replies(app)
+        assert any("could not compress it" in t for t in said), said
+        assert len(app.store.history(CHAT_SESSION, 400)) == 30
+    finally:
+        srv.stop()
+
+
+def test_an_unknown_context_window_is_not_guessed_at(tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        _fill(app)
+        monkeypatch.setattr(type(app), "_context_window", lambda self: 0)
+        run(app.handle({"text": "/compress", "message_id": 1}))
+        said = _replies(app)
+        assert any("don't know how big the context is" in t for t in said), said
+        assert len(app.store.history(CHAT_SESSION, 400)) == 30
+    finally:
+        srv.stop()
+
+
+def test_help_lists_the_command(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        run(app.handle({"text": "/help", "message_id": 1}))
+        said = " ".join(_replies(app))
+        assert "/compress" in said, said
+    finally:
+        srv.stop()

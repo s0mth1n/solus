@@ -69,6 +69,19 @@ LOOPS = {
         "label": "the reminder loop",
         "does": "kept for tests; the live one is the schedule runner",
         "stale_s": 0, "wrapped": False, "started": False},
+    # the two loops the budget/health lineage brought in (12-16): registered
+    # here rather than left unregistered, because a loop nobody registered
+    # fails the build and dropping them would lose the health watch and the
+    # store budget outright
+    "selfmon": {
+        "label": "the health watch",
+        "does": "watches the box itself and speaks only when the answer "
+                "changes",
+        "stale_s": 1800, "wrapped": True, "optional": True},
+    "budget": {
+        "label": "the store budget",
+        "does": "holds every store that grows to its bound",
+        "stale_s": 3600, "wrapped": True, "optional": True},
 }
 
 #: loop-shaped functions that are not background loops

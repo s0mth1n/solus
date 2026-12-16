@@ -12,7 +12,7 @@ import time
 
 from tests.test_cron_manage import bare_agent, ctx_for
 from tests.test_fixes import run
-from solus import tools
+from solus import backonline, tools
 from solus.store import Store
 
 
@@ -188,6 +188,12 @@ def test_a_slot_missed_inside_the_catchup_window_runs_late_and_says_so(
     from solus import backonline
     assert 7200 < backonline.CATCHUP_WINDOW_S
     a, st, sid = _agent(tmp_path, every=3600, due=time.time() - 7200)
+def test_a_slot_missed_while_down_is_recorded_as_missed(tmp_path):
+    # due past the catch-up window on an hourly job: main 12-16 made a slot
+    # inside backonline.CATCHUP_WINDOW_S run late instead of being given up,
+    # so "missed" now means later than that window, not later than the grace
+    a, st, sid = _agent(tmp_path, every=3600,
+                        due=time.time() - (backonline.CATCHUP_WINDOW_S + 3600))
     _spin(a, st, sid, want=lambda runs: bool(runs), ticks=60)
     r = st.schedule_runs(sid, 1)[0]
     assert r["status"].startswith("late (missed ")

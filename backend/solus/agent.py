@@ -988,13 +988,12 @@ class Solus:
                 "heartbeat": self._heartbeat_loop,
                 "selfmon": self._selfmon_loop,
                 "budget": self._budget_loop}
-        _gate = {"heartbeat": self.cfg.heartbeat_minutes,
-                 "selfmon": getattr(self.cfg, "selfmon_minutes", 0),
-                 "budget": getattr(self.cfg, "budget_minutes", 0)}
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
                  if spec.get("wrapped") and name in _fns
-                 and (not spec.get("optional") or _gate.get(name, 0) > 0)]
+                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)
+                 and (name != "selfmon" or self.cfg.selfmon_minutes > 0)
+                 and (name != "budget" or self.cfg.budget_minutes > 0)]
         loops.append(self._poll_supervisor())
         loops.append(self._loop_stall_watch())
         if self.appapi is not None:
@@ -1521,6 +1520,9 @@ class Solus:
          False),
         ("/usage", "/usage", "Today's calls and tokens against the cap", False),
         ("/memory", "/memory", "What the agent remembers", False),
+        ("/compress", "/compress", "Compress this chat's history now", True),
+        ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
+         True),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
@@ -12384,6 +12386,90 @@ class Solus:
             await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
             return True
+        if cmd == "/goal":
+            # The goals subsystem already runs - it has its own passes, a
+            # heartbeat revisit and an app API - and there was no way to reach
+            # it from chat, so a goal could only be set from the app (12-16).
+            # This is the front door, not a second mechanism.
+            rest = text[len("/goal"):].strip()
+            try:
+                if not rest or rest.lower() in ("list", "ls", "all"):
+                    rows = (self.goals.list().get("goals") or [])[:10]
+                    if not rows:
+                        await self._say("No goals set. Say /goal and what "
+                                        "you want kept in mind.")
+                    else:
+                        lines = [f"{g['id']} {g['status']}: "
+                                 f"{_clip(g['text'], 60)}" for g in rows]
+                        await self._say("Goals:\n" + "\n".join(lines))
+                    return True
+                if rest.lower().startswith("stop"):
+                    parts = rest.split()
+                    if len(parts) < 2 or not parts[1].isdigit():
+                        await self._say("Which one? /goal stop <id>, and "
+                                        "/goal on its own lists them with "
+                                        "their numbers.")
+                        return True
+                    got = self.goals.stop(int(parts[1]))
+                    if got is None:
+                        await self._say(f"There is no goal {parts[1]}.")
+                    else:
+                        await self._say(f"Stopped goal {got['id']}: "
+                                        f"{_clip(got['text'], 60)}.")
+                    return True
+                goal = self.goals.add(rest)
+                line = (f"Goal {goal['id']} noted: "
+                        f"{_clip(goal['text'], 70)}. I'll come back to it, "
+                        f"and /goal stop {goal['id']} ends it.")
+                if goal.get("warning"):
+                    line += f" {goal['warning']}."
+                await self._say(line)
+            except ValueError as e:
+                await self._say(f"I can't set that as a goal: {e}.")
+            return True
+        if cmd == "/compress":
+            # Row 8 (slash commands): a long chat had no way to be compressed
+            # on demand. Only a worker loop compacted itself, so the front
+            # conversation grew until a provider refused it and the only cure
+            # was /new, which threw away what it could have summarised. The
+            # same summariser the worker uses, over the stored chat, and the
+            # reply says what it did in numbers (12-16).
+            rows = self.store.history(CHAT_SESSION, 400)
+            msgs = [{"role": str(r["role"]),
+                     "content": str(r["content"] or "")} for r in rows]
+            win = self._context_window()
+            before_n = len(msgs)
+            before_tokens = _compact.est_tokens(msgs)
+            if win <= 0:
+                await self._say("I don't know how big the context is right "
+                                "now, so compressing could cut something that "
+                                "would have fit. Nothing changed.")
+                return True
+            if before_n < 8 or before_tokens < win * _compact.TRIGGER_FRAC:
+                await self._say(
+                    f"Nothing worth compressing yet: {before_n} messages, "
+                    f"about {before_tokens} tokens, and the window is {win}.")
+                return True
+            new_msgs, did = await _compact.compact(msgs, win,
+                                                   self._summarize_light)
+            if not did:
+                await self._say(
+                    f"I could not compress it: the summary did not come back "
+                    f"usable, so nothing changed. {before_n} messages, about "
+                    f"{before_tokens} tokens.")
+                return True
+            self.store.replace_history(CHAT_SESSION, new_msgs)
+            after_tokens = _compact.est_tokens(new_msgs)
+            self.trace("chat_compressed", before=before_n,
+                       after=len(new_msgs), tokens=before_tokens,
+                       after_tokens=after_tokens)
+            await self._say(
+                f"Compressed: {before_n} messages down to {len(new_msgs)}, "
+                f"about {before_tokens} tokens to {after_tokens}. The older "
+                f"part is one summary now, and the facts in it were copied "
+                f"rather than reworded. The messages themselves are in the "
+                f"archive.")
+            return True
         if cmd == "/memory-log":
             from . import vault
             lines = vault.memory_log(self.store.data_dir, 20)
@@ -12627,7 +12713,8 @@ class Solus:
             return True
         if cmd == "/help":
             await self._say("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
-                               "/watches /rules /memory /audit /style "
+                               "/watches /rules /memory /goal /compress "
+                               "/audit /style "
                                "/approve <id> [always] /deny <id>")
             return True
         return False

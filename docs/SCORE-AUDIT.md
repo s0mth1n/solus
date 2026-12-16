@@ -12,6 +12,8 @@ Reproduce it with:
 
 That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **44.7** over 108 rows carrying weight 227.
 
+When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
+
 ## The arithmetic
 
 - 108 scored rows, total weight 227, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
@@ -29,7 +31,7 @@ No row moved on this run.
 | Row | W | Gap, as a checkable token |
 |---|---|---|
 | 2 | 3 | `solus/agent.py::compact_midturn` - In-turn context fitting (long tool loops) |
-| 8 | 1 | `solus/agent.py::"/compress"` - Slash commands |
+| 8 | 1 | `solus/agent.py::"/retry"` - Slash commands |
 | 11 | 1 | `solus/llm.py::cache_control` - Provider prompt-cache control |
 | 15 | 3 | `solus/store.py::reworded` - Write-time dedupe of reworded repeats |
 | 17 | 3 | `solus/agent.py::extract_facts` - Auto-remember extraction from owner turns, question guard |

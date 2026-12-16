@@ -83,11 +83,13 @@ def test_every_tool_has_a_schema_a_group_and_an_impl():
                      "calendar_list", "calendar_manage",
                      "drive_search", "drive_read", "drive_list",
                      "docs_read", "docs_structure", "docs_create",
-                     "google_connect"}
+                     "google_connect",
+                     "sheet_create", "sheet_read", "sheet_update",
+                     "drive_upload"}
     for name in names:
         assert name in tools._IMPLS, name
         assert tools._toolset_of(name) in ("mail", "calendar", "drive",
-                                           "docs"), name
+                                           "docs", "sheets"), name
         assert name in tools._REQUIRED
 
 
