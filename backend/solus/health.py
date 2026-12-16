@@ -135,8 +135,22 @@ def _store(data_dir: str) -> dict:
     """Can the database be opened and read? A file that exists but will not
     open is the one failure a running process hides until a restart."""
     path = os.path.join(data_dir, "solus.db")
+    # THE STATE IS NOT THE CAUSE (main 12-17). "no database yet (never
+    # started)" was one sentence for four different situations - a data folder
+    # that is not there, a folder with no database in it, a database this user
+    # cannot read, and a genuine first boot - and it named a cause the code
+    # never checked. Each state now says only what it establishes.
+    if not os.path.isdir(data_dir):
+        return {"ok": False,
+                "error": "the data folder is not there: " + data_dir}
     if not os.path.exists(path):
-        return {"ok": False, "error": "no database yet (never started)"}
+        return {"ok": False,
+                "error": "the data folder is there and holds no database "
+                         "file yet"}
+    if not os.access(path, os.R_OK):
+        return {"ok": False,
+                "error": "the database file is there but this user cannot "
+                         "read it: " + path}
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
         try:
