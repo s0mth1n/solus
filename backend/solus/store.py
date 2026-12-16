@@ -3534,22 +3534,26 @@ class Store:
         matters: a row with no index entry (invisible to search while it
         exists) and an index entry with no row (a hit that leads nowhere).
         Both are asked with a LIMIT 1, so this is cheap enough for boot."""
-        pairs = (("memory", "memory", "superseded_by IS NULL"),
-                 ("message", "messages", "1=1"))
-        for source, table, extra in pairs:
+        # ONE SCAN PER SOURCE, compared as a count. A per-row NOT EXISTS over
+        # 8,000 messages took 7.95 s at boot (3.1 s at 5,000 - quadratic),
+        # because proving that nothing is missing means visiting everything
+        # and CAST(f.ref AS INTEGER) = t.id defeats the index on ref. Counting
+        # is O(n) and answers the same question: a row without an entry and an
+        # entry without a row both move the count. It cannot tell a swap of
+        # two (one missing and one orphan at once) from a clean index, which
+        # is the trade for being able to run this at boot at all.
+        pairs = (("memory", "SELECT count(*) c FROM memory "
+                  "WHERE superseded_by IS NULL"),
+                 ("message", "SELECT count(*) c FROM messages"))
+        for source, expected_sql in pairs:
             try:
-                missing = self.db.execute(
-                    f"SELECT 1 FROM {table} t WHERE {extra} AND NOT EXISTS ("
-                    f"SELECT 1 FROM vault_fts f WHERE f.source = ? AND "
-                    f"CAST(f.ref AS INTEGER) = t.id) LIMIT 1",
-                    (source,)).fetchone()
-                orphan = self.db.execute(
-                    f"SELECT 1 FROM vault_fts f WHERE f.source = ? AND NOT "
-                    f"EXISTS (SELECT 1 FROM {table} t WHERE t.id = "
-                    f"CAST(f.ref AS INTEGER)) LIMIT 1", (source,)).fetchone()
+                indexed = self.db.execute(
+                    "SELECT count(*) c FROM vault_fts WHERE source = ?",
+                    (source,)).fetchone()["c"]
+                expected = self.db.execute(expected_sql).fetchone()["c"]
             except sqlite3.Error:
                 return False
-            if missing or orphan:
+            if int(indexed) != int(expected):
                 return False
         return True
 
@@ -3613,12 +3617,14 @@ class Store:
             n += 1
         for r in self.db.execute(
                 "SELECT id, content FROM messages").fetchall():
+            # every row, including one whose text is empty: the index and the
+            # table are then countable against each other, and a row that is
+            # skipped here is a store whose index can never be shown intact
             t = " ".join(str(r["content"]).split())[:2000]
-            if t:
-                self.db.execute(
-                    "INSERT INTO vault_fts(source, ref, text) "
-                    "VALUES ('message', ?, ?)", (str(r["id"]), t))
-                n += 1
+            self.db.execute(
+                "INSERT INTO vault_fts(source, ref, text) "
+                "VALUES ('message', ?, ?)", (str(r["id"]), t))
+            n += 1
         try:
             from . import vault
             for kind, slug in vault.list_pages(self.data_dir):

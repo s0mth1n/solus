@@ -445,3 +445,47 @@ def test_an_index_entry_with_no_row_is_drift_as_well(tmp_path):
     finally:
         srv.stop()
     assert got is False
+
+
+def test_the_vault_check_is_cheap_on_a_real_history(tmp_path):
+    """The check runs on every boot, so it is a count per source rather than a
+    per-row NOT EXISTS: on 8,000 messages the old form took 7.95 s and the
+    count form takes milliseconds."""
+    import time
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.db.executemany(
+            "INSERT INTO messages (session, role, content, ts) "
+            "VALUES ('main', 'user', ?, 0)",
+            [(f"message {i} about the freight total",) for i in range(8000)])
+        app.store.db.commit()
+        app.store.rebuild_vault_fts()
+        t0 = time.time()
+        got = app.store.vault_fts_intact()
+        took = time.time() - t0
+    finally:
+        srv.stop()
+    assert got is True
+    assert took < 0.5, f"the check took {took:.2f}s on 8,000 messages"
+
+
+def test_a_message_with_no_text_does_not_make_the_index_unfixable(tmp_path):
+    """A rebuild that skips empty messages makes a check that counts them
+    unsatisfiable: every boot would rebuild and still be told it is broken."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.add_message("main", "user", "a real message")
+        app.store.add_message("main", "user", "")
+        app.store.rebuild_vault_fts()
+        intact = app.store.vault_fts_intact()
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        again = st.vault_fts_intact()
+    finally:
+        st.close()
+    assert intact is True, "an empty message made the index permanently broken"
+    assert again is True
