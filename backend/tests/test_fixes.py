@@ -5405,14 +5405,22 @@ def test_force_push_asks_even_with_standing_rule(tmp_path):
         assert not ran, "the command ran with no tap"
     finally:
         shellrun.run = real_run
-    # the ask names the action in one line, quotes the command, and carries
-    # no internal id. The sentence itself is not pinned: the card head is
-    # generated per kind now, and a test that pins the words goes red the
-    # day someone improves them, which is exactly how this one went red.
+    # the ask asks, quotes the command, and carries no internal id. The
+    # question mark sits inside the head rather than at the end of it: the
+    # head is "Okay to run this?" and the card appends why it is asking -
+    # "It needs the network: ..." - on the same line. endswith("?") was
+    # pinning the absence of that reason, and went red the day the reason
+    # was added, with the guard working the whole time.
     ask = [b for k, b in app.tg.sent if k == "text" and "exact command:" in b]
     assert ask and ask[0].splitlines()[0].strip(), ask[:1]
-    assert ask[0].splitlines()[0].endswith("?"), ask[:1]
+    head = ask[0].splitlines()[0].strip()
+    assert "?" in head, ask[:1]
+    assert "> git push --force origin x" in ask[0], ask[:1]
     assert "#" not in ask[0]
+    # and it tells him no rule of his answers this tap: a force push has no
+    # exact key, so it is asked every time and the card says so before he
+    # answers. That is the guarantee the never-always list exists for.
+    assert "every time" in ask[0].lower(), ask[:1]
     srv.stop()
 
 
