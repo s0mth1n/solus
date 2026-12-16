@@ -19163,8 +19163,11 @@ class Solus:
             ok = not out.startswith(("error", "denied", "no such", "no task"))
         except Exception as e:
             out, ok = f"error: {type(e).__name__}: {e}", False
+        # a person can type a secret into a command line, and an audit row
+        # lives on disk and goes out in every backup: the arguments are
+        # redacted here for the same reason _trace_tool redacts them
         self.store.audit_add("front", fn.get("name", "?"),
-                             str(fn.get("arguments", ""))[:120], ok)
+                             redact(str(fn.get("arguments", "")))[:120], ok)
         self._trace_tool(fn, out, ok, "front",
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
@@ -22757,7 +22760,7 @@ class Solus:
         self.store.audit_add(
             f"worker#{task_id}", fn.get("name", "?"),
             "(mcp args hidden)" if str(fn.get("name", "")).startswith("mcp__")
-            else str(fn.get("arguments", ""))[:120], ok)
+            else redact(str(fn.get("arguments", "")))[:120], ok)
         self._trace_tool(fn, out, ok, task_id,
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
