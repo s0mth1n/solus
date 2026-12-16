@@ -10,6 +10,27 @@ Solus is a single-owner, chat-first agent: one chat, free models only, no hostin
 
 **Rows whose comparison cannot be read.** Rows 33, 116, 118, 120 and 125 are judged against Iva, Bryti, Rook, humux or Mika, which are not repositories this document's checks can open. Their verdicts rest on the reading recorded in the cell, not on a read of the peer's current code, and are marked here so they are not mistaken for the checked ones.
 
+## What to read in the peers
+
+The peers are reference implementations, not only a scoring target. For every row where another agent does the same thing more completely, this is the mechanism to read before writing our own: our row, their implementation, where it lives, and whether it is worth taking. Paths are from shallow clones read on 2026-12-16; Hermes is NousResearch/hermes-agent, OpenClaw is openclaw/openclaw.
+
+| Our row | Their mechanism | Where it lives | Worth taking |
+|---|---|---|---|
+| 48 Shell risk classification | Mask the regions the tokeniser cannot see - heredocs, ANSI-C `$'...'`, quoted newlines - before scoring, instead of adding patterns | `approval/detection/`: `shell_heredoc.py::_parse_heredoc_operator`, `ansi_c.py::_ansi_c_span_end`, `quoted_newlines.py::_mask_quoted_newlines`, `pipe_launchers.py`, `fetch_exec.py::DownloadThenRunMatcher`, `env_split.py`, `wrappers.py` (24 modules) | Yes. It is the masking order, not the pattern list, that we lack |
+| 2 In-turn context fitting | Protected head, token-budget tail, verbatim user messages rebuilt by code | `agent/context_compressor.py` (5,098 lines), `_build_verbatim_user_section`, `pin_summary_route` | Yes for the head/tail budget split |
+| 76 File checkpoints | Per-project checkpoint base, commit-hash validation, path validation, undo hint | `agent/checkpoints/manager.py` (`_resolve_checkpoint_base`, `_validate_commit_hash`, `undo_hint.py`); `tools/checkpoint_manager.py` is only a generated shim to it | Yes, this is the missing feature |
+| 95 Durable outbound delivery | Classify the failure before deciding retry: flood wait, reconnect-only, dead target | `gateway/delivery_ledger.py` (`_raw_flood_wait`, `is_flood_error`, `is_reconnect_only`), `persistence/sqlite/gateway/_delivery_ledger.py` | Yes. We retry six times and then mark dead; they decide per error kind |
+| 46 Inbound webhooks | Delivery-id dedupe from the signed body, coalescing, MCP event bridge | `gateway/platforms/webhook.py` (`_delivery_id`, `_signed_content_id`), `webhook_coalesce.py`, `webhook_mcp_events.py` | Yes for the dedupe, which our single WhatsApp route does not have |
+| 72 Image generation | A provider catalog plus a managed gateway, so the tool does not hard-code one vendor | `tools/image_generation_tool.py`, `image_generation_managed.py`, `image_generation_catalog.py` | Partly: the catalog shape is reusable, the vendor choice is a product call |
+| 77 Kanban / projects | Tool schemas split from the handlers, toolset context per profile | `tools/kanban_tools.py` (1,356 lines), `kanban_tools_schemas.py`, `kanban_toolset_context.py` | Partly: the schema/handler split is worth copying if we add the feature |
+| 105 Onboarding | A setup wizard per platform, the WhatsApp one driven from its own module | `hermes_cli/gateway_setup_wizard.py`, `plugins/platforms/whatsapp_cloud/setup_wizard.py` | Yes: it is what would give WhatsApp an onboarding path instead of a doc |
+| 108 Internationalisation | Locale files plus a `t()` indirection, languages discovered from a locales dir | `agent/i18n.py` (`_locales_dir`, `supported_languages`, `t`) | Yes if the product is ever translated; the indirection is cheap to add now |
+| 8 Slash commands | One mixin per command cluster, 59 handlers | `gateway/slash_commands{,_model,_session,_status,_goals,_login,_branch_thread}.py` | No: their breadth is not our goal, and a tuple of 32 is easier to read |
+| 93 Other channels | One adapter contract per channel, ~30 of them | OpenClaw `src/channels/` | No today; take the contract only if a second channel is wanted |
+| 109 Multi-user, profiles | Profile isolation per user | `hermes_cli/plugin_host_profiles.py` and the profiles machinery | No: single owner by design |
+
+Rows whose peers I have not read, so no path is offered: 56 (ZeroClaw `estop.rs`, `otp.rs`, `webauthn.rs`), 60 (NanoClaw credential gateway), 70 (Mika), 78 (AstrBot `core/knowledge_base`), 129 (Iva). Those names come from the row's own cell, not from a read, and are marked so nobody plans against them.
+
 ## Overall pick
 
 - **108.0 points of a possible 225, across 106 scored rows** (score 48.0 out of 100; audited 2026-12-16 against `main`). The points total is the figure: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none, and the percentage is derived from it, so it moves when the rows being counted move even if no point does.
