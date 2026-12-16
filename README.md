@@ -36,9 +36,18 @@ everything configurable in config.yaml.
 
 ## Install
 
+Put the three values in a root-owned file, for example `/root/solus-secrets`,
+instead of on the command line: systemd records the command line of every
+session scope in the journal, so a token passed there outlives the install.
+
 ```sh
-sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<bot token> SOLUS_TG_USER_ID=<your id> bash deploy/install.sh
+install -m 600 /dev/null "<secrets-file>"
+printf 'SOLUS_GIT_TOKEN=%s\nSOLUS_TG_TOKEN=%s\nSOLUS_TG_USER_ID=%s\n' "<pat>" "<bot token>" "<your id>" >> "<secrets-file>"
+sudo bash deploy/install.sh --secrets "<secrets-file>"
 ```
+
+A model provider key, if you have one, goes in the same file on its own line
+as `OPENROUTER_API_KEY=...` or `NVIDIA_API_KEY=...`.
 
 Run it from a checkout of this repo. That one command installs the host
 packages, makes the `solus` system user, puts the code in `/opt/solus`,
