@@ -14430,6 +14430,10 @@ class Solus:
             if rid:
                 out = ("Noted as a rule, not a job: \"" + _clip(
                     text.strip(), 160) + "\".")
+                _replaced = int(len((row or {}).get("replaced") or []))
+                if _replaced:
+                    out += (" It replaces the earlier rule about that, so the "
+                            "old width is not in force.")
             else:
                 out = ("I could not store that as a rule just now, so it is "
                        "not in effect. Say it again and I will try once "

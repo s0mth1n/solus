@@ -7815,6 +7815,39 @@ class Store:
     MAX_CONSTRAINT_TEXT = 300
     MAX_CONSTRAINTS = 50
 
+    # A RULE THAT NARROWS AN OLDER ONE REPLACES IT (main 12-17). Two rules
+    # about the same subject both live meant the old width still applied:
+    # "always answer prices in rupees" stayed in force after "only answer
+    # prices in rupees for flights, dollars otherwise". Two content words in
+    # common is the same rule restated or narrowed; one is a coincidence
+    # ("prices" is in a rule about fuel and in one about rent).
+    _RULE_STOP = frozenset({
+        "the", "and", "for", "with", "without", "always", "never", "only",
+        "ever", "from", "now", "on", "about", "that", "this", "his", "her",
+        "you", "your", "me", "my", "i", "a", "an", "to", "of", "in", "is",
+        "it", "be", "do", "does", "not", "but", "otherwise", "use", "using"})
+
+    def _rule_words(self, text: str) -> set:
+        return {w for w in re.findall(r"[a-z0-9']+", str(text or "").lower())
+                if len(w) > 2 and w not in self._RULE_STOP}
+
+    def _retire_narrowed(self, text: str) -> list:
+        """Deactivate the active rules this one restates or narrows."""
+        want = self._rule_words(text)
+        if len(want) < 2:
+            return []
+        gone = []
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            if len(want & self._rule_words(row["text"])) >= 2:
+                self.db.execute(
+                    "UPDATE constraints SET active=0 WHERE id=?",
+                    (row["id"],))
+                gone.append(int(row["id"]))
+        if gone:
+            self.db.commit()
+        return gone
+
     def constraint_add(self, text: str, origin: str = "owner",
                        max_rows: int | None = None) -> dict:
         text = " ".join(str(text or "").split())
@@ -7831,12 +7864,15 @@ class Store:
             "SELECT count(*) FROM constraints WHERE active=1").fetchone()[0]
         if n >= cap:
             raise ValueError("too many constraints; remove one first")
+        replaced = self._retire_narrowed(text)
         cur = self.db.execute(
             "INSERT INTO constraints(text, origin, created_at) "
             "VALUES (?,?,?)", (text, origin, time.time()))
         self.db.commit()
         self.action_log("constraint", cur.lastrowid)
-        return self.constraint_get(cur.lastrowid)
+        out = self.constraint_get(cur.lastrowid) or {}
+        out["replaced"] = replaced
+        return out
 
     def constraint_get(self, cid: int) -> dict | None:
         r = self.db.execute("SELECT * FROM constraints WHERE id=?",
