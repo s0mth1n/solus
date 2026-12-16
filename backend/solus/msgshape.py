@@ -204,7 +204,121 @@ def split(text: str, limit: int = 4000) -> list[str]:
     # exactly one part. If any path above lost a line, the plain split is
     # used instead - it drops nothing, whatever the shape of the text.
     if _flat("\n".join(out)) != _flat(text):
-        return _split_long(text, limit)
+        return carry_marks(_split_long(text, limit))
+    # the carry runs last, after the check above: closing and reopening a
+    # marker is the one change that is meant to alter the parts
+    return carry_marks(out)
+
+
+#: the delimiters our renderer knows, widest first
+MARK_UNITS = ("**", "__", "*", "_")
+
+
+def _prose_spans(text: str) -> list[tuple[int, int]]:
+    """(start, end) of the stretches that are not code: fenced blocks and
+    inline spans in backticks are code, and a marker inside them is text."""
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    lines = text.split("\n")
+    offset = 0
+    fence = None
+    for line in lines:
+        start, offset = offset, offset + len(line) + 1
+        if fence is None and is_fence(line):
+            fence = line.strip()
+            continue
+        if fence is not None:
+            if is_fence(line):
+                fence = None
+            continue
+        # inline spans on this line: a run of backticks closed by the same
+        # width later on the same line
+        i = 0
+        piece = 0
+        while i < len(line):
+            if line[i] != "`":
+                i += 1
+                continue
+            run = i
+            while run < len(line) and line[run] == "`":
+                run += 1
+            width = run - i
+            close = line.find("`" * width, run)
+            while close >= 0 and line[close:close + width + 1] == "`" * (width + 1):
+                close = line.find("`" * width, close + width + 1)
+            if close < 0:
+                i = run
+                continue
+            spans.append((start + piece, start + i))
+            piece = close + width
+            i = close + width
+        spans.append((start + piece, start + len(line)))
+    _ = pos
+    return [(a, b) for a, b in spans if b > a]
+
+
+def open_marks(text: str) -> list[str]:
+    """The markdown delimiters still open at the end of *text*, outermost first.
+
+    Ported from Hermes' telegram_chunking (open_mdv2_entities / _raw_emphasis_
+    tokens), narrowed to the delimiters our renderer knows. A marker closes
+    the innermost entity of its kind, else opens one; an opener must be
+    followed by a non-space and a closer preceded by one, so a " * " bullet or
+    "5 * 3" is arithmetic and never an entity; "_" additionally needs a
+    non-word neighbour, so snake_case is a name. Escaped markers are text."""
+    stack: list[str] = []
+    for start, end in _prose_spans(text):
+        prose = text[start:end]
+        i = 0
+        while i < len(prose):
+            if prose[i] == "\\":
+                i += 2
+                continue
+            unit = next((m for m in MARK_UNITS if prose.startswith(m, i)),
+                        None)
+            if unit is None:
+                i += 1
+                continue
+            before = prose[i - 1] if i else ""
+            after = prose[i + len(unit):i + len(unit) + 1]
+            if unit[0] == "_":
+                can_open = bool(after) and not after.isspace() and (
+                    not before or not (before.isalnum() or before == "_"))
+                can_close = bool(before) and not before.isspace() and (
+                    not after or not (after.isalnum() or after == "_"))
+            else:
+                can_open = bool(after) and not after.isspace()
+                can_close = bool(before) and not before.isspace()
+            if stack and stack[-1] == unit and can_close:
+                stack.pop()
+            elif can_open:
+                stack.append(unit)
+            i += len(unit)
+    return stack
+
+
+def carry_marks(parts: list[str]) -> list[str]:
+    """Close each part's open delimiters and reopen them in the next part.
+
+    A split runs on the source markdown, so a cut inside **bold** leaves one
+    unbalanced marker in each half and the renderer escapes both: he reads
+    literal asterisks on either side of the boundary. Hermes carries the
+    entities across its MarkdownV2 chunks the same way (telegram_chunking._carry);
+    that version is MarkdownV2-specific, so only the carry is ported. The
+    closers go where the prose ends, never inside a fence."""
+    out: list[str] = []
+    reopen = ""
+    for index, part in enumerate(parts):
+        body = reopen + part
+        reopen = ""
+        if index < len(parts) - 1:
+            marks = open_marks(body)
+            if marks:
+                spans = _prose_spans(body)
+                at = spans[-1][1] if spans else len(body)
+                body = body[:at] + "".join(reversed(marks)) + body[at:]
+                reopen = "".join(marks)
+        out.append(body)
     return out
 
 
