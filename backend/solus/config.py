@@ -8,6 +8,10 @@ from dataclasses import dataclass, field
 
 
 
+# set while a config load has pointed the embedding lane at a model dir
+_EMBED_OVERRIDE = [False]
+
+
 @dataclass
 class Provider:
     name: str
@@ -145,6 +149,9 @@ class Config:
     constraints_max: int = 50
     memfile_versions: int = 30
     recall_limit: int = 8
+    embed_model_path: str = ""     # the semantic recall lane's ONNX dir;
+                                   # empty = discovery (SOLUS_EMBED_MODEL,
+                                   # the data dir, ~/.local/share)
     nightly_hour: int = 3          # local hour the nightly prune + dream run; -1 = never
     nightly_catch_up: bool = True  # also run later in the day if that hour was missed (app was off)
     nightly_dream: bool = True     # the memory dream pass inside the nightly run
@@ -568,6 +575,7 @@ def load(path: str) -> Config:
         constraints_max=int(memsec.get("constraints_max", 50)),
         memfile_versions=int(memsec.get("memfile_versions", 30)),
         recall_limit=int(memsec.get("recall_limit", 8)),
+        embed_model_path=str(memsec.get("embed_model_path", "") or ""),
         nightly_hour=int(memsec.get("nightly_hour", 3)),
         nightly_catch_up=bool(memsec.get("nightly_catch_up", True)),
         web_search_chain=websec.get("chain"),
@@ -713,6 +721,15 @@ def load(path: str) -> Config:
     _req = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
     if _req:
         cfg.shell_sandbox_required = _req in ("1", "true", "yes", "on")
+    # the lane's model dir: the yaml key is an override, and the environment
+    # wins over the file, as it does for the sandbox switch. The override is
+    # process-global, so a load with no key clears one an earlier load set.
+    _embed = ("" if os.environ.get("SOLUS_EMBED_MODEL")
+              else (cfg.embed_model_path or ""))
+    if _embed or _EMBED_OVERRIDE[0]:
+        from . import embedding
+        embedding.set_model_dir(_embed or None)
+        _EMBED_OVERRIDE[0] = bool(_embed)
     cfg.validate()
     cfg._loaded_from = os.path.abspath(path)   # worker subprocesses reload it
     return cfg
