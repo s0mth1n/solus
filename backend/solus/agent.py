@@ -554,6 +554,30 @@ def _sem(n: int) -> asyncio.Semaphore:
     return asyncio.Semaphore(n if n and n > 0 else UNCAPPED)
 
 
+# How deep a task tree may go (row 37, 12-16). The owner's front turn is
+# depth 0; a task it starts is depth 1; a task that task starts is depth 2,
+# which is the ceiling. The limit lands before any worker can start a task,
+# because nothing bounded a tree before this: delegate() had no depth, and
+# max_workers <= 0 (the default) means no cap at all.
+MAX_TASK_DEPTH = 2
+
+
+def _depth_refusal(depth: int) -> str:
+    """The sentence a worker gets when it tries to start another task. It
+    names the real reason, never "unknown tool" (row 37, 12-16): at the
+    ceiling the limit is the reason, below it the reason is that starting a
+    task is the front's move and this run does its own piece."""
+    if depth >= MAX_TASK_DEPTH:
+        return ("error: a task cannot start another task from here. This run "
+                f"is depth {depth} of {MAX_TASK_DEPTH}, which is the ceiling, "
+                "so no child was started. Do the piece with your own tools "
+                "and report it in one result.")
+    return ("error: starting a task is the front's move, not a worker's. "
+            f"This run is depth {depth} of {MAX_TASK_DEPTH}, so no child was "
+            "started. Do the piece with your own tools and report it in one "
+            "result.")
+
+
 def effective_workers(cfg) -> int:
     """Worker count; 0 means no fixed cap (the default). With a cap set in
     config (limits.workers >= 1) it is that cap; once the NIM multi-key
@@ -21020,13 +21044,20 @@ class Solus:
                        timeout: float | None = None,
                        toolsets=None,
                        model: str | None = None,
-                       seed=None) -> int:
+                       seed=None,
+                       depth: int = 1) -> int:
         """origin is the owner's message this task answers; schedule and
         watch tasks have none, so they never quote a stale message.
         One message makes one task: a second delegate call for the same
         message (a model double-call) returns the first task. A toolsets
         pin only lands on a task this call creates; a deduped existing
         task keeps its own groups."""
+        if depth > MAX_TASK_DEPTH:
+            # the backstop behind _depth_refusal: nothing may create a row
+            # past the ceiling even if a caller forgets to ask first
+            self.trace("task_depth_refused", depth=depth,
+                       cap=MAX_TASK_DEPTH, title=(title or "")[:60])
+            return -1
         self.trace("turn_path", path="delegate", lane="worker",
                    text=(brief or title or "")[:200])
         _turn = (getattr(self, "_live_turn_text", "") or "").strip()
@@ -21078,7 +21109,7 @@ class Solus:
                 self.trace("task_deduped", id=t["id"], title=title)
                 return t["id"]
         task_id = self.store.task_create(
-            title, brief, origin_msg=origin)
+            title, brief, origin_msg=origin, depth=depth)
         if toolsets is not None:
             self._toolsets_set(task_id, toolsets)
         if model is not None:
@@ -22362,11 +22393,32 @@ class Solus:
             except Exception:
                 pass
             ctx = tools.ToolContext(self.cfg, self.store)
+            # how deep this run sits in its tree: read from the row, which is
+            # the durable record, so a resumed task keeps the depth it was
+            # created with (row 37)
+            try:
+                _drow = self.store.task_get(task_id)
+                ctx.depth = int((_drow["depth"] if _drow is not None
+                                 else 0) or 0)
+            except Exception:
+                ctx.depth = 0
             # the brief alone: on title+brief the doubled ask puts a name
             # like "BRAVO-TWO" right before the brief's "a file" and reads
             # as a multi-file ask (live twojobs 12-09 run 7)
             ctx.multi = bool(_MULTI_FILES.search(brief or title))
             ctx.brief_text = f"{title} {brief}"
+            # the catalog this run is offered, so the permission check can
+            # answer from it instead of from a group table that says "every
+            # group on" (row 37, 12-16). Built once: a worker has no tool
+            # that widens its own groups, so the set cannot grow mid-run
+            try:
+                ctx.offered = {t["function"]["name"] for t in
+                               tools.filter_tools(tools.worker_catalog(
+                                   ctx, self._extra_tools
+                                   + (self.mcp.tools() if getattr(
+                                       self, "mcp", None) else [])), ctx)}
+            except Exception:
+                ctx.offered = None
             ctx.media_asked = bool(tools.MEDIA_ASK.search(
                 f"{title} {brief}"))
             ctx.rec_asked = bool(tools.REC_ASK.search(f"{title} {brief}"))
@@ -24354,7 +24406,20 @@ class Solus:
             args = json.loads(call["function"].get("arguments") or "{}")
         except json.JSONDecodeError:
             return "error: bad arguments"
+        if name in ("delegate_task", "delegate_group"):
+            # checked before the group gate, which answers "use use_toolsets"
+            # - advice that cannot work here, because no group holds these
+            # for a worker (row 37, 12-16)
+            return _depth_refusal(int(getattr(ctx, "depth", 0) or 0))
         if not tools.tool_allowed(name, ctx):
+            if getattr(ctx, "offered", None) is not None \
+                    and name not in ctx.offered:
+                # "use use_toolsets" was advice a worker cannot take: it has
+                # no use_toolsets tool and no group holds the name, so the
+                # message pointed at a door that is not there (row 37, 12-16)
+                return (f"error: {name} is not a tool a worker can use: "
+                        "nothing ran. Do this piece with the tools you have "
+                        "and report it.")
             group = tools._toolset_of(name) or "unlisted"
             return (f"error: {name} is off for this task (toolset "
                     f"'{group}'). Use use_toolsets to switch groups.")
