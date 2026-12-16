@@ -20,7 +20,6 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 
 from solus import agent as agentmod  # noqa: E402
-from solus.agent import _TURN_IMAGE  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
 # the sentence the guard fires on: a claim about a change to a reminder. (The
@@ -51,12 +50,10 @@ def _app(tmp_path):
 def test_a_transcription_of_his_own_chat_is_not_judged(tmp_path):
     app, srv = _app(tmp_path)
     try:
-        _TURN_IMAGE.set(True)
         out = app._back_reminder_claim(OCR)
         assert out == OCR, "a transcription is content he gave us, not a claim"
         assert len(out) == len(OCR)
     finally:
-        _TURN_IMAGE.set(False)
         srv.stop()
 
 
@@ -94,5 +91,85 @@ def test_the_quoted_text_survives_our_claim_being_replaced(tmp_path):
         # stays exactly once
         assert out.count(CLAIM) == 1, out
         assert not out.startswith(CLAIM), out
+    finally:
+        srv.stop()
+
+
+# ---- the gate's four holes (12-17) ----
+
+def test_an_introduction_nobody_listed_is_still_his_text(tmp_path):
+    """A whitelist of cues is the same mistake as a whitelist of phrasings: one
+    introduction nobody listed and the guard cuts his landlord's sentence."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = ("The forwarded note from my landlord is below:\n\n"
+                 + CLAIM + "\n\nNothing there needs you to do anything.")
+        out = app._back_reminder_claim(reply)
+        assert out == reply, "his landlord's sentence was cut: " + out
+    finally:
+        srv.stop()
+
+
+def test_a_list_and_a_table_survive_the_guard(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        reply = (CLAIM + "\n\n- milk\n- bread\n- eggs\n\n"
+                 "| day | cost |\n| --- | --- |\n| mon | 40 |\n| tue | 55 |")
+        out = app._back_reminder_claim(reply)
+        assert "did not go through" in out
+        for kept in ("- milk", "- bread", "- eggs", "| mon | 40 |",
+                     "| tue | 55 |"):
+            assert kept in out, kept + " was destroyed: " + out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_beside_a_transcription_is_still_caught(tmp_path):
+    """The image case excludes the transcription, not the whole turn: the guard
+    going quiet is worse than the guard firing wrongly."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = (CLAIM + "\n\nHere is the text in your screenshot:\n\n"
+                 "you: remind me to call the plumber\n\n"
+                 "solus: Checking that now. I'll send you the result when "
+                 "it's done.")
+        out = app._back_reminder_claim(reply)
+        assert "did not go through" in out, out
+        assert "you: remind me to call the plumber" in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_said_twice_is_removed_twice(tmp_path):
+    app, srv = _app(tmp_path)
+    try:
+        reply = CLAIM + " " + CLAIM
+        out = app._back_reminder_claim(reply)
+        assert "moved your reminder" not in out, out
+        assert out.count("did not go through") == 1, out
+    finally:
+        srv.stop()
+
+
+def test_the_guard_is_reached_by_the_real_reply_path(tmp_path):
+    """Every case the gate drove called the guard directly. This drives the
+    path a reply really takes and looks for the guard's own trace, because a
+    guard nobody reaches is a guard that does nothing."""
+    app, srv = make_app(tmp_path, {"front": [{"content": CLAIM}]})
+    try:
+        app._turn_reminder_snap = {}
+        app._turn_sched_snap = {}
+        app._turn_reminder_wm = 0
+        app._turn_sched_wm = 0
+        seen = []
+        real = app.trace
+
+        def spy(ev, *a, **k):
+            seen.append(ev)
+            return real(ev, *a, **k)
+        app.trace = spy
+        run(app.handle({"text": "hello there", "message_id": 1}))
+        assert "reminder_claim_unbacked" in seen, (
+            "the guard never ran on a real reply: " + repr(seen[-12:]))
     finally:
         srv.stop()

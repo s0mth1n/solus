@@ -80,13 +80,6 @@ _TURN_MSG: contextvars.ContextVar = contextvars.ContextVar(
 # default never doubles up with the model's own set_reminder call
 _TURN_REMINDER: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_reminder", default=False)
-#: did this turn's ask carry an image? A transcription is content he gave us,
-#: so a guard that judges "what the assistant asserted" must not judge it
-#: (live 12-17: a screenshot of this chat was transcribed, the OCR held the
-#: sentence "That reminder change did not go through", and the reminder guard
-#: matched it and replaced 505 characters of correct answer with 143).
-_TURN_IMAGE: contextvars.ContextVar = contextvars.ContextVar(
-    "solus_turn_image", default=False)
 from .llm import FRONT_REASONING as _FRONT_REASONING
 from .store import TURN_GEN as _TURN_GEN
 REASONING_BATCH_SECONDS = 0.3
@@ -1010,51 +1003,88 @@ class PollStalled(RuntimeError):
     POLL_MAX_FAILS rather than an infinite silent retry."""
 
 
-#: a line that introduces material he gave us rather than words we wrote
-_QUOTE_CUE = re.compile(
-    r"(?i)^\s*(?:here(?:'s| is) (?:the )?(?:text|transcript|message|email"
-    r"|page|content)|the (?:text|transcript|message|email|page|document"
-    r"|content)|transcript|ocr)\b[^.\n]{0,60}\b(?:reads?|says?|said|"
-    r"contains?|follows?)\s*:\s*$")
+#: a table row, a speaker label in a transcription
+_TABLE_ROW = re.compile(r"^\s*\|.*\|\s*$")
+_SPEAKER_LABEL = re.compile(r"^\s*[\w][\w .'-]{0,24}:\s")
 
 
-def _own_prose_lines(text: str) -> list:
-    """The lines of a reply that are OUR OWN words, not quoted material.
+def _material_lines(text: str) -> list:
+    """Which lines of a reply are MATERIAL - text he gave us, not our words.
 
-    A guard that asks "did the assistant assert this?" has to know which words
-    the assistant wrote. A reply can carry text that came from somewhere else -
-    a transcription of an image he sent, an email he forwarded, a page the model
-    read, a file it summarised - and judging that text as an assertion is how a
-    505-character transcription of his own chat was replaced by the reminder
-    guard's 143-character line (live 12-17).
+    The inverse of a whitelist. Listing the ways his content can arrive ("the
+    email says:", "here is the transcript:") is the same mistake as listing the
+    phrasings of a claim: one introduction nobody listed and the guard cuts his
+    landlord's sentence. So this asks the structural question instead - is this
+    line shaped like something quoted? - and a line it cannot classify stays
+    ours, which is the safe side for the judgement and still leaves the reply
+    itself untouched.
 
-    Quoted material is dropped here: fenced blocks, "> " quotations, and the
-    block after a cue line ("the text reads:"). What is left is the model's own
-    prose, and only that is judged."""
-    out, fence, quoted, seen = [], False, False, False
-    for ln in str(text or "").splitlines():
-        s = ln.strip()
-        if s.startswith("```"):
+    Material: fenced blocks, "> " quotations, indented blocks, table rows, the
+    block after ANY line ending in a colon (an introduction, whatever its
+    words), and dialogue blocks - two or more lines opening with a speaker
+    label, which is what a transcription of a chat looks like.
+    """
+    lines = str(text or "").splitlines()
+    out, fence, after_intro, consumed = [], False, False, False
+    for ln in lines:
+        st = ln.strip()
+        if st.startswith("```"):
             fence = not fence
+            out.append(True)
             continue
         if fence:
+            out.append(True)
             continue
-        if _QUOTE_CUE.match(ln):
-            quoted, seen = True, False
-            continue
-        if s.startswith(">"):
-            continue
-        if quoted:
-            if not s:
-                # a blank line ends the quotation, but only after it started:
-                # the cue line is usually followed by a blank separator
-                if seen:
-                    quoted = False
-                continue
-            seen = True
-            continue
-        out.append(ln)
+        material = False
+        if st.startswith(">") or _TABLE_ROW.match(ln) \
+                or ln.startswith("    ") or ln.startswith("\t"):
+            material = True
+        elif after_intro:
+            material = bool(st)
+        if material and st:
+            consumed = True
+        elif not st and consumed:
+            # the blank line AFTER the quoted block ends it; the blank line
+            # between the introduction and the block does not
+            after_intro, consumed = False, False
+        if st and not material:
+            after_intro = ln.rstrip().endswith(":")
+            consumed = False
+        out.append(material)
+    # a transcription of a chat: speaker-labelled lines and what they carry
+    speakers = [i for i, ln in enumerate(lines) if _SPEAKER_LABEL.match(ln)]
+    if len(speakers) >= 2:
+        for i in speakers:
+            j = i
+            while j < len(lines) and lines[j].strip():
+                out[j] = True
+                j += 1
     return out
+
+
+def _own_text(text: str) -> str:
+    """The reply's own lines, and nothing he gave us."""
+    lines = str(text or "").splitlines()
+    mask = _material_lines(text)
+    return "\n".join(ln for ln, m in zip(lines, mask) if not m)
+
+
+def _without_our_claims(text: str, claims) -> str:
+    """The reply with OUR claiming sentences removed, and nothing else touched.
+
+    Line by line, so a bullet keeps its bullet and a table keeps its rows: the
+    sentence is cut out of its own line and the rest of the reply is untouched.
+    Material lines are never edited - a quotation of the same words is his."""
+    lines = str(text or "").splitlines()
+    mask = _material_lines(text)
+    out = []
+    for ln, m in zip(lines, mask):
+        if not m:
+            for c in claims:
+                if c and c in ln:
+                    ln = ln.replace(c, "", 1).rstrip()
+        out.append(ln)
+    return "\n".join(out).strip()
 
 
 class Solus:
@@ -18585,7 +18615,6 @@ class Solus:
                 self._owner_text_prev = getattr(self, "_owner_text_now", "")
                 self._owner_text_now = text
             _TURN_TEXT.set(text if isinstance(text, str) else "")
-            _TURN_IMAGE.set(bool(photo_id))
             _lt = text if isinstance(text, str) else ""
             # the burst label is internal routing, never owner-facing
             # (SB-4b: "[2 messages, handle each]" leaked into the stall
@@ -19558,7 +19587,6 @@ class Solus:
                 # run that message as this turn
                 text = model_text = revived
                 _TURN_TEXT.set(revived)
-                _TURN_IMAGE.set(False)     # a revived turn has no image left
             elif isinstance(text, str) and self._is_yes(text):
                 last = self.store.last_assistant(CHAT_SESSION)
                 if last and (_OFFER_LINE.search(last) or not (
@@ -21637,15 +21665,11 @@ class Solus:
         # of this chat and asked for its text; the OCR held the sentence "That
         # reminder change did not go through - your reminders are unchanged",
         # this guard matched it and replaced 505 characters of correct answer
-        # with its own 143. Vision is the one path where the model's reply IS
-        # content he gave us, so the guard does not judge it at all.
-        if _TURN_IMAGE.get():
-            self.trace("reminder_claim_skipped_photo", chars=len(reply))
-            return reply
-        # ...and on every other path it judges only the sentences WE wrote, not
-        # the quoted material a reply can carry (an email he forwarded, a page
-        # the model read, a file it summarised).
-        own = "\n".join(_own_prose_lines(reply))
+        # with its own 143. So the guard reads only OUR lines - the ones that
+        # are not shaped like quoted material - which excludes a transcription
+        # without turning the guard off for the whole turn: a claim we really
+        # make beside a photo is still caught.
+        own = _own_text(reply)
         if not own.strip():
             self.trace("reminder_claim_skipped_quote", chars=len(reply))
             return reply
@@ -21708,10 +21732,11 @@ class Solus:
                     return True
             return False
 
-        claim = next((s for s in sents if _is_claim(s)), "")
-        if not claim:
+        claims = [s for s in sents if _is_claim(s)]
+        if not claims:
             return reply     # every match described a reminder, none claimed
                              # a change to one
+        claim = claims[0]
 
         def _changed(old, new) -> bool:
             # a move or a cancel changes or removes something that
@@ -21765,19 +21790,10 @@ class Solus:
                            err=type(e).__name__)
         self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
                    now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
-        # the reply loses the claiming sentence and nothing else: the quoted
-        # material he gave us stays exactly as it was, so only the FIRST
-        # sentence equal to the claim goes (a quotation of the same words
-        # further down is his, not ours)
-        kept, dropped = [], False
-        for _s in re.split(r"(?<=[.!?])\s+", reply.strip()):
-            if not _s:
-                continue
-            if not dropped and _s == claim:
-                dropped = True
-                continue
-            kept.append(_s)
-        out = " ".join(kept).strip()
+        # the reply loses EVERY claim we made and nothing else: a reply that
+        # says it twice cannot come back with the false claim on screen
+        # followed by a denial of it, and his quoted material is never edited
+        out = _without_our_claims(reply, claims)
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
         if _anchor:
