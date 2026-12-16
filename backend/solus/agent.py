@@ -23134,10 +23134,15 @@ class Solus:
         # tool on this turn also takes the light model off it - so a
         # phrasing nobody thought of cannot defeat it. It runs after the
         # tool selection, which is why it can.
-        if light and (_added_only or _sched_turn):
+        # the ask-side arm: an ask that names a tool's work is tool work,
+        # even when the tool is a base front tool and nothing was added to
+        # the list ("save that", "forget what I said about the car"). This
+        # is the side that cannot be defeated by phrasing.
+        _tool_words = _names_tool_work(user_content)
+        if light and (_added_only or _sched_turn or _tool_words):
             light = False
             self.trace("light_turn_needs_tools", added=sorted(_added_only)[:6],
-                       sched=_sched_turn)
+                       sched=_sched_turn, words=_tool_words)
         light_retried = False
         for _ in range(steps):
             try:
@@ -28873,6 +28878,20 @@ def _any_action_claim(text: str) -> bool:
     return any(p.search(text or "") for p in _ACTION_PATTERNS)
 
 
+#: TWO ARMS THAT LIVE ONLY IN THE BACKSTOP (main 12-17). The reminder
+#: guard's patterns decide what gets STRIPPED from a reply he is reading, so
+#: widening them changes every turn; this test only decides whether a light
+#: turn is re-run, where a false positive costs one extra call. The gate
+#: drove "I've scheduled it" and "Saved." and both went out as his only
+#: answer, so they are caught here and nowhere else.
+_LIGHT_SCHEDULED = re.compile(
+    r"(?i)\b(?:i(?:'ve| have)|i just|i)\s+(?:just\s+)?scheduled\b"
+    r"|\bscheduled\s+(?:it|that|them)\b")
+_LIGHT_SAVED = re.compile(
+    r"(?i)^\s*(?:saved|stored|noted|logged|remembered)\s*[.!]*\s*$"
+    r"|\b(?:saved|stored|noted|logged)\s+(?:it|that|them)\b")
+
+
 def _light_claim(text: str) -> bool:
     """Whether a LIGHT turn's answer claims it did something.
 
@@ -28886,7 +28905,8 @@ def _light_claim(text: str) -> bool:
     """
     t = text or ""
     return bool(_claims_action_done(t) or _any_action_claim(t)
-                or _REMINDER_CLAIM.search(t) or _SCHED_CLAIM.search(t))
+                or _REMINDER_CLAIM.search(t) or _SCHED_CLAIM.search(t)
+                or _LIGHT_SCHEDULED.search(t) or _LIGHT_SAVED.search(t))
 
 
 def _claim_class(sentence: str) -> str:
@@ -32752,6 +32772,31 @@ _REASON_WORDS = re.compile(
     r"debug|trade-?offs?|pros and cons|step by step|research|"
     r"recommend|should i|decide|evaluate|prove|derive|optimi[sz]e)\b",
     re.I)
+
+
+_TOOL_WORK_WORDS = None
+
+
+def _names_tool_work(text: str) -> bool:
+    """Whether an ask names a tool's own work (12-17).
+
+    The answer-side claim test is a net, and a net with holes is fine only if
+    the predicate catches the asks - the side that cannot be defeated by
+    phrasing. The vocabulary is not a list anybody wrote: it is the words in
+    the tool registry's own names, so a tool added tomorrow is in it the
+    moment it is defined. Four letters and up, split on punctuation, is what
+    keeps "the", "you" and "is" out of it.
+    """
+    global _TOOL_WORK_WORDS
+    if _TOOL_WORK_WORDS is None:
+        from . import tools as _tools
+        names = ([t["function"]["name"] for t in _tools.FRONT_TOOLS]
+                 + [t["function"]["name"] for t in _tools.WORKER_TOOLS])
+        _TOOL_WORK_WORDS = frozenset(
+            w for n in names for w in re.split(r"[^a-z]+", n.lower())
+            if len(w) >= 4)
+    words = set(re.split(r"[^a-z]+", (text or "").lower()))
+    return bool(words & _TOOL_WORK_WORDS)
 
 
 def _effort_tier(content) -> str:

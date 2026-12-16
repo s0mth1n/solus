@@ -31,7 +31,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from solus.agent import _effort_tier, _light_claim  # noqa: E402
+from solus.agent import (_effort_tier, _light_claim,  # noqa: E402
+                         _names_tool_work)
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -119,24 +120,26 @@ def test_a_light_claim_is_re_run_once_on_the_normal_model(tmp_path):
     """The backstop: "forget what I said about the car" adds no tool and names
     no schedule, so the predicate cannot see it. A light answer that says it
     was done is not an answer: the turn runs again on the normal model."""
-    app, srv = _app(tmp_path, [{"content": "Done - forgotten."},
-                               {"content": "Which note about the car?"}])
-    events = _drive(app, srv, "forget what I said about the car")
+    # a chat ask, so the ask-side predicate leaves it light on purpose: the
+    # backstop is what catches a light answer that claims work anyway
+    app, srv = _app(tmp_path, [{"content": "Saved."},
+                               {"content": "Do you mean the car note?"}])
+    events = _drive(app, srv, "how are you")
     names = [e for e, _f in events]
     assert "light_turn_claim_retry" in names, names
     turns = [f for e, f in events if e == "llm_turn"]
     assert [f.get("light") for f in turns] == [True, False], turns
     retries = [f for e, f in events if e == "light_turn_claim_retry"]
-    assert retries and "forgotten" in str(retries[0].get("claim", "")).lower()
+    assert retries and "saved" in str(retries[0].get("claim", "")).lower()
 
 
 def test_the_re_run_is_bounded_to_one(tmp_path):
     """A model that claims twice does not loop: one re-run, then the answer
     stands. A loop here would spend the turn's budget on a liar."""
-    app, srv = _app(tmp_path, [{"content": "Done."},
-                               {"content": "Done."},
-                               {"content": "Done."}])
-    events = _drive(app, srv, "forget what I said about the car")
+    app, srv = _app(tmp_path, [{"content": "Saved."},
+                               {"content": "Saved."},
+                               {"content": "Saved."}])
+    events = _drive(app, srv, "how are you")
     turns = [f for e, f in events if e == "llm_turn"]
     assert len(turns) == 2, [f.get("light") for f in turns]
     retries = [f for e, f in events if e == "light_turn_claim_retry"]
@@ -166,3 +169,34 @@ def test_ordinary_chat_is_not_a_claim():
     for t in ["It is 11:50 pm.", "Pretty good. You?", "Two of them.",
               "It's 24 degrees and clear."]:
         assert not _light_claim(t), t
+
+
+def test_the_two_backstop_only_arms():
+    """The gate drove these and both went out as his only answer. They are
+    caught in the backstop and nowhere else: widening the reminder guard's
+    own patterns would change what he reads on every turn."""
+    for t in ["I've scheduled it", "Scheduled it", "Saved", "Saved.",
+              "Noted."]:
+        assert _light_claim(t), t
+
+
+def test_an_ask_that_names_tool_work_is_not_light(tmp_path):
+    """The ask side is the one that cannot be defeated by phrasing: the
+    words come from the tool registry, not from a list. "save that" and
+    "schedule it for 7am" produced the two answers above; their asks must
+    never reach the fast model in the first place."""
+    for ask in ["schedule it for 7am", "save that",
+                "forget what I said about the car", "what's the weather"]:
+        assert _names_tool_work(ask), ask
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    events = _drive(app, srv, "save that")
+    names = [e for e, _f in events]
+    assert "light_turn_needs_tools" in names, names
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert turns and all(f.get("light") is False for f in turns), turns
+
+
+def test_the_tool_vocabulary_does_not_swallow_ordinary_chat():
+    for ask in ["how are you", "thanks", "what time is it",
+                "I am tired today", "what do you think about the new phone"]:
+        assert not _names_tool_work(ask), ask
