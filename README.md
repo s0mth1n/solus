@@ -165,6 +165,7 @@ them.
 | [docs/MEMORY.md](docs/MEMORY.md) | the memory guard: the box's own limit, pause and resume |
 | [docs/BACKUP.md](docs/BACKUP.md) | whether the newest backup actually restores |
 | [docs/STATUS.md](docs/STATUS.md) | the whole box on one screen |
+| [docs/DISK-FULL.md](docs/DISK-FULL.md) | what happens when a write cannot complete |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

@@ -1067,11 +1067,23 @@ class Store:
             return                  # straggler from before /new
         if not isinstance(content, str):
             content = json.dumps(content)
-        cur = self.db.execute(
-            "INSERT INTO messages(session, role, content, ts) VALUES (?,?,?,?)",
-            (session, role, content, time.time()),
-        )
-        self.db.commit()
+        try:
+            cur = self.db.execute(
+                "INSERT INTO messages(session, role, content, ts) "
+                "VALUES (?,?,?,?)",
+                (session, role, content, time.time()),
+            )
+            self.db.commit()
+        except sqlite3.OperationalError as e:
+            # the disk is full: the transaction rolled back, so nothing is
+            # half-written, and the message is held rather than lost
+            from . import diskfull
+            if not diskfull.is_full(e):
+                raise
+            diskfull.spill(self, "message",
+                           {"session": session, "role": role,
+                            "content": content, "ts": time.time()})
+            return
         self.vault_fts_add("message", str(cur.lastrowid), content)
         if role == "user":
             self.clear_snooze(session)      # an inbound message wakes it

@@ -193,6 +193,12 @@ class Watcher:
             if not m["ok"]:
                 return {"ok": False,
                         "detail": diskguard.line(m).removeprefix("disk: ")}
+            from . import diskfull
+            if diskfull.active(self.store):
+                # writes are failing right now: that outranks the percentage
+                return {"ok": False,
+                        "detail": diskfull.line(self.store).removeprefix(
+                            "disk: ")}
             pct = int(getattr(self.cfg, "disk_warn_percent", 85))
             return {"ok": not diskguard.over(m, pct),
                     "detail": diskguard.line(m, pct).removeprefix("disk: ")}
