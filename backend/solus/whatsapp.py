@@ -123,13 +123,49 @@ def _mime(name: str) -> str:
 
 
 def _graph_err(r) -> str:
-    """Meta's own error text, never the request: the token rides a header."""
+    """Meta's own error text and its code, never the request: the token
+    rides a header. The code is the part that says whether the failure is
+    permanent - 131026 is a number that cannot receive, 130429 is a rate
+    limit - so dropping it left every failure looking like every other
+    one (12-17)."""
     try:
         obj = r.json()
         err = (obj or {}).get("error") or {}
-        return str(err.get("message") or obj)[:160]
+        msg = str(err.get("message") or obj)
+        code = err.get("code")
+        return (f"[{code}] {msg}" if code not in (None, "") else msg)[:160]
     except Exception:              # noqa: BLE001
         return str(r.text or "")[:160]
+
+
+# Permanent: the address itself will never take a message. Meta's code
+# first, then the words it carries. Deliberately short - a 131047
+# (re-engagement window closed) or a 131051 (unsupported type) is about
+# the message or the window, not about a number that has gone away.
+DEAD_SIGNS = ("131026", "undeliverable", "not a whatsapp user",
+              "no whatsapp account", "not a valid whatsapp number",
+              "invalid whatsapp number")
+# Transient: the platform is busy, the pair is throttled, or the answer
+# never came. None of these says anything about the address.
+TRANSIENT_SIGNS = ("130429", "131048", "131056", "rate limit", "too many",
+                   "429", "500", "502", "503", "504", "service unavailable",
+                   "temporarily", "try again", "timeout", "timed out",
+                   "connection", "without an ack")
+
+
+def classify_send_error(error: str) -> str:
+    """'dead', 'transient' or 'unknown' - and only 'dead' marks a target.
+
+    A rate limit is not a dead number and a dead number is not a rate
+    limit: the first is the platform asking for time, the second is an
+    address that will never take a message. Guessing between them from a
+    string that does not say is worse than saying unknown (12-17)."""
+    low = str(error or "").lower()
+    if any(sign in low for sign in DEAD_SIGNS):
+        return "dead"
+    if any(sign in low for sign in TRANSIENT_SIGNS):
+        return "transient"
+    return "unknown"
 
 
 @dataclass
@@ -296,6 +332,9 @@ class WhatsApp:
         self._seq = 0
         self._seen: dict = {}
         self._last_bad = 0.0
+        # the last send error, kept so the outbox can classify the failure
+        # instead of guessing from "send failed" (12-17)
+        self._last_send_error = ""
         self.to = ""                  # the number that last wrote
         self.chat_id = None           # the agent reads it; WA has no chat id
         self.thread_id = None
@@ -701,14 +740,19 @@ class WhatsApp:
 
     async def _retry(self, what: str, fn):
         """A send that fails is retried with backoff, never dropped: the
-        words were already produced and he is waiting for them."""
+        words were already produced and he is waiting for them.
+
+        A target already known dead gets one attempt, not the budget: the
+        mark is only worth having if the send asks (12-17)."""
+        tries = 1 if (what == "send" and self.target_dead()) else SEND_TRIES
         delay = SEND_BACKOFF
-        for attempt in range(1, SEND_TRIES + 1):
+        for attempt in range(1, tries + 1):
             try:
                 return await fn()
             except Exception as e:     # noqa: BLE001
-                if attempt == SEND_TRIES:
-                    print(f"[whatsapp] {what} failed after {SEND_TRIES} "
+                self._last_send_error = f"{type(e).__name__}: {e}"
+                if attempt == tries:
+                    print(f"[whatsapp] {what} failed after {tries} "
                           f"tries: {type(e).__name__}: {str(e)[:160]}",
                           flush=True)
                     if "timeout" in type(e).__name__.lower() \
@@ -788,6 +832,19 @@ class WhatsApp:
             unconfirmed = True
             mid = None
         if mid is None and not unconfirmed:
+            if classify_send_error(self._last_send_error) == "dead":
+                # a number that cannot receive: queueing it would be a
+                # message that can never arrive, counted as pending. Say it
+                # once and record it dead with the reason (12-17)
+                self._note_dead_target()
+                item = {"kind": "text", "text": str(text),
+                        "queued_at": time.time()}
+                self._queue(item)
+                self._outbox.remove(item)
+                self._save_outbox()
+                await self._mark_dead(
+                    item, why=f"dead target: {self._last_send_error}"[:200])
+                return None
             if str(text or "").strip():
                 self._queue(str(text))
             print(f"[whatsapp] kept for a later retry: {len(text)} chars",
@@ -930,6 +987,19 @@ class WhatsApp:
         forever (12-16)."""
         if self._flushing:
             return
+        if self.target_dead():
+            # an automatic flush never retries a marked target; what is
+            # queued is recorded as dead with the reason, because it will
+            # never go out and a pending row would be a lie (12-17)
+            for item in list(self._outbox):
+                if item.get("notice"):
+                    continue
+                self._outbox.remove(item)
+                await self._mark_dead(
+                    item, why="dead target: the number will not accept a "
+                              "message")
+            self._save_outbox()
+            return
         # said once when the channel is back, even with an empty outbox: a
         # gap is exactly when there is nothing left to send (12-16)
         if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
@@ -961,7 +1031,8 @@ class WhatsApp:
                 mid = await self._send_text(
                     "One message didn't get through earlier. Here it is:")
                 if mid is None:
-                    await self._after_failure(due[0], "lead-in failed")
+                    await self._after_failure(
+                        due[0], self._last_send_error or "lead-in failed")
                     return
             for item in list(due):
                 if item not in self._outbox:
@@ -976,7 +1047,8 @@ class WhatsApp:
                     self._save_outbox()
                     self._settle_sent(item)
                     continue
-                await self._after_failure(item, "send failed")
+                await self._after_failure(
+                    item, self._last_send_error or "send failed")
                 return                  # one failure stops the pass
         finally:
             self._flushing = False
@@ -1052,7 +1124,18 @@ class WhatsApp:
                               "of date.")
 
     async def _after_failure(self, item: dict, error: str) -> None:
+        kind = classify_send_error(error)
         item["attempts"] = int(item.get("attempts") or 0) + 1
+        if kind == "dead" and not item.get("notice"):
+            # the number will never take it: say so once, stop trying, and
+            # mark the target so the next message does not spend six
+            # attempts learning the same thing (12-17)
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            self._note_dead_target()
+            await self._mark_dead(item, why=f"dead target: {error}"[:200])
+            return
         delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
                     OUTBOX_RETRY_MAX)
         item["next_at"] = time.time() + delay
@@ -1085,12 +1168,45 @@ class WhatsApp:
         # old to be worth sending (12-16)
 
     def _settle_sent(self, item: dict) -> None:
+        self._clear_dead_target()
         did = item.get("id")
         if self.store and did:
             try:
                 self.store.delivery_sent(did)
             except Exception:      # noqa: BLE001
                 pass
+
+    def _note_dead_target(self) -> None:
+        """The number will never take a message; a record so the next send
+        does not spend a retry budget on it, cleared by the next send that
+        works (12-17)."""
+        to = self._recipient()
+        if not self.store or not to:
+            return
+        try:
+            self.store.kv_set("wa_dead_target", json.dumps(
+                {"to": str(to), "ts": time.time()}))
+        except Exception:          # noqa: BLE001
+            pass
+
+    def target_dead(self) -> bool:
+        to = self._recipient()
+        if not self.store or not to:
+            return False
+        try:
+            rec = json.loads(self.store.kv_get("wa_dead_target", "{}") or "{}")
+        except Exception:          # noqa: BLE001
+            return False
+        return str(rec.get("to") or "") == str(to)
+
+    def _clear_dead_target(self) -> None:
+        if not self.store:
+            return
+        try:
+            if self.target_dead():
+                self.store.kv_set("wa_dead_target", "{}")
+        except Exception:          # noqa: BLE001
+            pass
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
                          age: float = 0.0,
@@ -1108,6 +1224,9 @@ class WhatsApp:
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
+            return
+        if self.target_dead():
+            # nothing can be said to a number that does not accept messages
             return
         if recoverable:
             # no per-message line: the notice would be another send on the
@@ -1186,6 +1305,8 @@ class WhatsApp:
         # did not go", and neither may be reported as sent (12-16).
         if not _wamid(last):
             raise Unconfirmed("the server answered without an ack")
+        # a send that works is the proof a number is not dead any more
+        self._clear_dead_target()
         return self._remember(text)
 
     async def _send_buttons(self, text: str, buttons) -> int | None:
