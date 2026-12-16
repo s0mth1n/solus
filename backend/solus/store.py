@@ -1114,6 +1114,33 @@ class Store:
             self.db.rollback()
             raise
 
+    def replace_history(self, session: str, msgs: list) -> int:
+        """Replace a session's messages with this list, archived first.
+
+        /compress rewrites the chat's own history: the older messages become
+        one summary. The originals go to the archive in the same transaction,
+        so a compression never loses a message he wrote - the rule /new
+        already follows (12-16)."""
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+        except Exception:
+            self.db.commit()
+            self.db.execute("BEGIN IMMEDIATE")
+        try:
+            self.archive_session(session, commit=False, require_owner=False)
+            self.db.execute("DELETE FROM messages WHERE session=?", (session,))
+            for m in msgs:
+                self.db.execute(
+                    "INSERT INTO messages(session, role, content, ts) "
+                    "VALUES (?,?,?,?)",
+                    (session, str(m.get("role") or "user"),
+                     str(m.get("content") or ""), time.time()))
+            self.db.commit()
+            return len(msgs)
+        except Exception:
+            self.db.rollback()
+            raise
+
     def archive_session(self, session: str, key: str | None = None,
                         title: str | None = None,
                         commit: bool = True,

@@ -1471,6 +1471,7 @@ class Solus:
         ("/runs", "/runs <id>", "Recent runs of a scheduled job", False),
         ("/rules", "/rules", "Standing approvals", False),
         ("/memory", "/memory", "What the agent remembers", False),
+        ("/compress", "/compress", "Compress this chat's history now", True),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
@@ -12030,6 +12031,49 @@ class Solus:
             await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
             return True
+        if cmd == "/compress":
+            # Row 8 (slash commands): a long chat had no way to be compressed
+            # on demand. Only a worker loop compacted itself, so the front
+            # conversation grew until a provider refused it and the only cure
+            # was /new, which threw away what it could have summarised. The
+            # same summariser the worker uses, over the stored chat, and the
+            # reply says what it did in numbers (12-16).
+            rows = self.store.history(CHAT_SESSION, 400)
+            msgs = [{"role": str(r["role"]),
+                     "content": str(r["content"] or "")} for r in rows]
+            win = self._context_window()
+            before_n = len(msgs)
+            before_tokens = _compact.est_tokens(msgs)
+            if win <= 0:
+                await self._say("I don't know how big the context is right "
+                                "now, so compressing could cut something that "
+                                "would have fit. Nothing changed.")
+                return True
+            if before_n < 8 or before_tokens < win * _compact.TRIGGER_FRAC:
+                await self._say(
+                    f"Nothing worth compressing yet: {before_n} messages, "
+                    f"about {before_tokens} tokens, and the window is {win}.")
+                return True
+            new_msgs, did = await _compact.compact(msgs, win,
+                                                   self._summarize_light)
+            if not did:
+                await self._say(
+                    f"I could not compress it: the summary did not come back "
+                    f"usable, so nothing changed. {before_n} messages, about "
+                    f"{before_tokens} tokens.")
+                return True
+            self.store.replace_history(CHAT_SESSION, new_msgs)
+            after_tokens = _compact.est_tokens(new_msgs)
+            self.trace("chat_compressed", before=before_n,
+                       after=len(new_msgs), tokens=before_tokens,
+                       after_tokens=after_tokens)
+            await self._say(
+                f"Compressed: {before_n} messages down to {len(new_msgs)}, "
+                f"about {before_tokens} tokens to {after_tokens}. The older "
+                f"part is one summary now, and the facts in it were copied "
+                f"rather than reworded. The messages themselves are in the "
+                f"archive.")
+            return True
         if cmd == "/memory-log":
             from . import vault
             lines = vault.memory_log(self.store.data_dir, 20)
@@ -12246,7 +12290,7 @@ class Solus:
             return True
         if cmd == "/help":
             await self._say("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
-                               "/watches /rules /memory /audit /style "
+                               "/watches /rules /memory /compress /audit /style "
                                "/approve <id> [always] /deny <id>")
             return True
         return False
