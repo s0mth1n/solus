@@ -247,6 +247,10 @@ echo "--- what it says changed"
 as_solus -m solus --whats-new $CFG || true
 echo "--- can this box update itself"
 /usr/local/bin/solus-ctl update > /root/proof-update.txt 2>&1; cat /root/proof-update.txt
+if grep -q "No module named solus" /root/proof-update.txt; then
+  finding "solus-ctl update fails from /root for the same reason as report: no cd into $PREFIX/backend. The same command, run where the package is:"
+  as_solus -m solus --update | tee -a /root/proof-update.txt
+fi
 grep -q "An update runs exactly this" /root/proof-update.txt \
   && ok "the box says it can update itself" \
   || bad "the box says it cannot update itself (see above)"
