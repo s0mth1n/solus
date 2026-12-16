@@ -590,6 +590,12 @@ _TRACE_ARGS_CAP = {"pdf": 8000, "write_file": 4000}
 _TRACE_RESULT_CAP = {"pdf": 1200, "web_fetch": 800, "web_search": 800}
 
 
+def _redact_cut(text, n: int) -> str:
+    """Scrub before the cut, never after: see redact.cut()."""
+    from . import redact as _r
+    return _r.cut(text, n)
+
+
 def _trace_cap(text, n: int) -> str:
     """A cap is the length of the field, not the length of the body before
     the marker: the marker goes inside it.  The two used to disagree - the
@@ -23751,10 +23757,11 @@ class Solus:
             # says "error"
             _vok = not _tool_failed(_out) and not re.search(
                 r"(?i)\bexit [1-9]\d*", str(_out or ""))
-            self.store.task_event_add(task_id, "verify", _vcmd[:60], _vok,
+            self.store.task_event_add(task_id, "verify",
+                                   _redact_cut(_vcmd, 60), _vok,
                                       str(_out)[:300])
             self.trace("worker_verify", id=task_id, ok=_vok,
-                       cmd=_vcmd[:60])
+                       cmd=_redact_cut(_vcmd, 60))
             if _vok:
                 return f"verified: the check passed.\n{_out}"
             return ("the check FAILED. Report STATUS: PARTIAL and say what "
@@ -23830,7 +23837,8 @@ class Solus:
                     pass
                 return _ref
             if _INSTALL_CMD.search(cmd):
-                self.trace("install_blocked", task=task_id, cmd=cmd[:80])
+                self.trace("install_blocked", task=task_id,
+                           cmd=_redact_cut(cmd, 80))
                 return ("denied: workers never install packages. Retry the "
                         "tool once, use another tool, or report what you "
                         "could not get.")
@@ -23849,7 +23857,7 @@ class Solus:
                        mode=self.cfg.approval_mode)
             if _cs:
                 self.trace("risk_cannot_see", task=task_id, why=_cs,
-                           cmd=cmd[:120])
+                           cmd=_redact_cut(cmd, 120))
             if tier == risk.BLOCK:
                 # the record keeps what was refused, marked not run, so
                 # "what have you run" is a complete answer (main 12-16)
@@ -23868,7 +23876,7 @@ class Solus:
             from . import shellrun as _sr5
             if not prot and _sr5.read_only_inside(cmd, _cwd):
                 self.trace("read_only_no_card", task=task_id,
-                           cmd=cmd[:80])
+                           cmd=_redact_cut(cmd, 80))
                 _skip_card = True
             else:
                 _skip_card = False
@@ -23901,7 +23909,7 @@ class Solus:
                     cmd, _ask, getattr(self.cfg, "data_dir", "./data"))
                 if _why:
                     self.trace("approval_not_offered", task=task_id,
-                               why=_why, cmd=cmd[:120])
+                               why=_why, cmd=_redact_cut(cmd, 120))
                     _why = _why[:1].upper() + _why[1:] if _why else _why
                     _note_not_run(self, ctx, cmd, "refused: " + _why[:120])
                     return ("denied: this command is not offered for "

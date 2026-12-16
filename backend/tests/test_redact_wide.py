@@ -107,3 +107,32 @@ def test_a_stored_secret_is_registered_again_at_boot(tmp_path):
     _r._LITERALS.clear()             # a fresh process: nothing registered yet
     secrets.configure(str(tmp_path))  # boot reads the store
     assert val not in _r.redact_literals(f"the value is {val}")
+
+
+def test_a_value_straddling_a_trace_cut_does_not_leak_a_fragment(tmp_path):
+    """Traces cut first and redacted second: `cmd[:120]` was stored and
+    redact() ran on the stored fragment, so a value straddling the cut was
+    written to disk in two pieces, neither of which matches anything. Measured
+    before the fix: the whole value is masked, the head fragment "zq7xk" and
+    the tail fragment "2mnpq" are not.
+
+    redact.cut() is the one place that decides the order - scrub, then cut -
+    and every trace site goes through it. Hermes' redaction/exact_stream.py
+    names the same shape; its stream half is not ported because we have no
+    streaming cut site."""
+    from solus import redact as _r
+    from solus import secrets
+
+    secrets.configure(str(tmp_path))
+    val = "zq7xk2mnpq"
+    secrets.save("PROBE", val, ["example.invalid"])
+    whole = f"curl -H 'X-Key: {val}' https://x.example"
+    assert val not in _r.redact(whole)
+    # the defect, stated: a fragment alone matches nothing
+    assert "zq7xk" in _r.redact("curl -H 'X-Key: zq7xk")
+    # the fix: cut at any length, and no fragment of the value survives
+    for n in (8, 12, 16, 20, 24):
+        out = _r.cut(whole, n)
+        assert val not in out, (n, out)
+        for frag in ("zq7xk", "2mnpq", "zq7xk2mnpq"):
+            assert frag not in out, (n, frag, out)
