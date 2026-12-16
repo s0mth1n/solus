@@ -7408,20 +7408,24 @@ class Store:
         self.db.commit()
         return cur.rowcount > 0
 
-    def todo_promote(self, tid: int, task_id=None, title: str = "",
-                     brief: str = ""):
-        """Turn a todo into a task: the one place the two objects meet.
+    def todo_promote(self, tid: int, task_id: int):
+        """Link a todo to the task that now carries it: the one place the two
+        objects meet.
 
-        One-way and explicit. Returns the new task id, or None when the todo
-        is missing, already done, or already promoted - promoting twice would
-        put two workers on one line."""
+        The caller starts the work and passes its task id. This method never
+        creates a task row itself: a row with no worker behind it shows on the
+        board as running forever, which is the lie the todo/task split exists
+        to avoid, and a fallback nothing calls is a trap for the next caller
+        (12-16).
+
+        One-way and explicit. Returns the task id, or None when the todo is
+        missing, already done, or already promoted - promoting twice would put
+        two workers on one line."""
+        if not task_id:
+            raise ValueError("todo_promote needs the task the caller started")
         row = self.todo_get(tid)
         if row is None or row["done"] or row["task_id"]:
             return None
-        text = str(row["text"] or "")
-        if task_id is None:
-            # no caller-supplied task: this row is the work
-            task_id = self.task_create(title or text[:60], brief or text)
         cur = self.db.execute(
             "UPDATE todos SET task_id=?, done=1, done_at=?"
             " WHERE id=? AND task_id IS NULL AND done=0",

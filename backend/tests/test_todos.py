@@ -52,8 +52,10 @@ def test_checking_one_off_removes_it_from_the_open_list(tmp_path):
 def test_promotion_makes_one_task_and_retires_the_todo(tmp_path):
     st = Store(str(tmp_path))
     tid = st.todo_add("compare the plans and send me a PDF")
-    task_id = st.todo_promote(tid)
-    assert task_id
+    # the caller starts the work; the store only links it
+    task_id = st.task_create("compare the plans and send me a PDF",
+                             "compare the plans and send me a PDF")
+    assert st.todo_promote(tid, task_id) == task_id
     row = st.todo_get(tid)
     assert row["task_id"] == task_id and row["done"] == 1
     # it is a task now, and it is not still a todo
@@ -67,9 +69,10 @@ def test_promotion_makes_one_task_and_retires_the_todo(tmp_path):
 def test_promoting_twice_does_not_put_two_workers_on_one_line(tmp_path):
     st = Store(str(tmp_path))
     tid = st.todo_add("one line")
-    first = st.todo_promote(tid)
-    assert first
-    assert st.todo_promote(tid) is None
+    task = st.task_create("one line", "one line")
+    assert st.todo_promote(tid, task) == task
+    # a second promotion of the same todo links nothing, even with a task
+    assert st.todo_promote(tid, task) is None
     assert st.db.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"] == 1
 
 
@@ -77,13 +80,30 @@ def test_a_done_todo_cannot_be_promoted(tmp_path):
     st = Store(str(tmp_path))
     tid = st.todo_add("already finished")
     st.todo_done(tid)
-    assert st.todo_promote(tid) is None
-    assert st.db.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"] == 0
+    task = st.task_create("x", "x")
+    assert st.todo_promote(tid, task) is None
+    # the todo keeps its own state; the task it was offered is not linked
+    assert st.todo_get(tid)["task_id"] is None
 
 
 def test_promoting_a_missing_todo_is_none_not_an_error(tmp_path):
     st = Store(str(tmp_path))
-    assert st.todo_promote(999) is None
+    assert st.todo_promote(999, st.task_create("x", "x")) is None
+
+
+def test_promotion_never_creates_a_task_on_its_own(tmp_path):
+    """A fallback nothing calls is a trap for the next caller: the store
+    refuses rather than inventing a task row with no worker behind it."""
+    st = Store(str(tmp_path))
+    tid = st.todo_add("one line")
+    for bad in (None, 0):
+        try:
+            st.todo_promote(tid, bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad!r} was accepted")
+    assert st.db.execute("SELECT COUNT(*) AS n FROM tasks").fetchone()["n"] == 0
+    assert [r["id"] for r in st.todo_list()] == [tid]
 
 
 def test_an_existing_database_gains_the_table_on_open(tmp_path):
@@ -179,7 +199,7 @@ def test_the_board_shows_open_todos_and_not_promoted_ones(tmp_path):
     st = Store(str(tmp_path))
     st.todo_add("book the train")
     promoted = st.todo_add("compare the plans")
-    st.todo_promote(promoted)
+    st.todo_promote(promoted, st.task_create("compare", "compare"))
     view = kanban.board(st)
     texts = [t["text"] for t in view["todos"]]
     assert texts == ["book the train"], texts
