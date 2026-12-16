@@ -73,10 +73,20 @@ def info(data_dir: str, which: str) -> dict:
         mtime, exists = st.st_mtime, True
     except OSError:
         mtime, exists = 0.0, False
-    text = read(data_dir, key)
+    # read() swallows a read error and answers "", so a file that exists and
+    # cannot be read looked exactly like an empty one (main 12-16). The page
+    # draws an empty memory file; it has to be able to say which it is.
+    text, unreadable = "", ""
+    if exists:
+        try:
+            with open(p, "rb") as f:
+                raw = f.read(MAX_CHARS[key] * 8)
+            text = clean(raw.decode("utf-8", "replace"))[:MAX_CHARS[key] * 2]
+        except OSError as e:
+            unreadable = f"{type(e).__name__}: {e}"[:120]
     return {"name": FILES[key], "key": key, "title": TITLES[key],
             "text": text, "chars": len(text), "max_chars": MAX_CHARS[key],
-            "mtime": mtime, "exists": exists}
+            "mtime": mtime, "exists": exists, "unreadable": unreadable}
 
 
 KEEP_VERSIONS = 30
