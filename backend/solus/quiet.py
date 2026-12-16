@@ -33,7 +33,11 @@ _URGENT = re.compile(
 URGENT_KINDS = frozenset({"failure", "money", "safety"})
 
 # kinds that are never held, because he asked for the exact time
-NEVER_HELD = frozenset({"reminder"})
+# AN ANSWER IS NOT AN AUTONOMOUS LINE. Quiet hours exist so nothing arrives
+# at 3am that he did not ask for; a result he asked for is the reply to his
+# own message, and holding it until morning means he asked at midnight and
+# heard nothing. "reminder" is here for the same reason - he set the time.
+NEVER_HELD = frozenset({"reminder", "answer"})
 
 
 def window(cfg) -> tuple[int, int] | None:

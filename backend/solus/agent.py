@@ -8025,6 +8025,7 @@ class Solus:
             _failed = bool(res.get("failed") or res.get("error")
                            or str(res.get("status") or "") in
                            ("failed", "error"))
+            _line_held = False
             if not await self._speak_reply(line, origin, files=files):
                 # the mid comes back from the send: the fold of a later
                 # worker's result edits THIS message, and losing the id here
@@ -8032,9 +8033,16 @@ class Solus:
                 # one already delivered (12-16: the merge dropped it and
                 # test_a_second_worker_finding_a_new_figure_is_added_not_lost
                 # caught it)
+                # A RESULT HE ASKED FOR IS AN ANSWER, NOT A NOTICE: with an
+                # origin it answers his own message, so the quiet window does
+                # not hold it (see quiet.NEVER_HELD). Without one nothing was
+                # asked for, the window may hold it, and then it takes its
+                # files with it rather than sending them unannounced.
                 _mid = await self._autonomous_say(
                     line, reply_to=origin,
-                    kind="failure" if _failed else "task")
+                    kind=("answer" if origin is not None
+                          else "failure" if _failed else "task"))
+                _line_held = _mid is None and origin is None
             else:
                 # a voice note carried it: there is no text row to fold into
                 _mid = None
@@ -8050,6 +8058,18 @@ class Solus:
                 pass
             self.trace("deliver_step", id=tid, step="sent",
                        len=len(line or ""))
+        if files and _line_held:
+            # A HELD LINE TAKES ITS ATTACHMENT WITH IT: a document is not a
+            # sentence, and a file at midnight with a caption that is only its
+            # filename is a notification he cannot read. The pair waits for
+            # the morning together.
+            try:
+                self.store.kv_set(f"files_held:{tid}",
+                                  json.dumps([str(f) for f in files]))
+            except Exception:                          # noqa: BLE001
+                pass
+            self.trace("files_held_with_line", id=tid, n=len(files))
+            files = []
         for _p in files:
             self._ground_deliverable(_p, tid)
         sent_files = await self._deliver_files(
