@@ -148,8 +148,10 @@ def _new_notes(store, cursor: int, limit: int = 60) -> list:
 
 
 def _recent_notes(store, days: int = 3, limit: int = 40) -> list:
-    days_ = [time.strftime("%Y-%m-%d", time.localtime(time.time() - i * 86400))
-             for i in range(days)]
+    from .dates import owner_day
+    # HIS DAYS (main 12-16): the notes the dream reads were written against
+    # his days, so the window has to be his too
+    days_ = [owner_day(time.time() - i * 86400) for i in range(days)]
     q = ",".join("?" * len(days_))
     return store.db.execute(
         f"SELECT day, text FROM daily_notes WHERE day IN ({q}) "
@@ -234,7 +236,8 @@ async def dream(store, chat, today: str | None = None) -> dict:
     call). The cursor moves only after a good pass, so a failed call is
     retried and a repeat never double-applies. Returns a result dict with
     `ran` False and a `why` when skipped."""
-    today = today or time.strftime("%Y-%m-%d")
+    from .dates import owner_day
+    today = today or owner_day()
     if store.kv_get(KV_DAY, "") == today:
         return {"ran": False, "why": "already_ran"}
     try:
