@@ -30,8 +30,9 @@ class LineTG:
         self._emit("send", text=str(text), reply_to=reply_to)
         return 0
 
-    async def send_document(self, path, caption=""):
-        self._emit("doc", path=str(path), caption=str(caption or ""))
+    async def send_document(self, path, caption="", name=None):
+        self._emit("doc", path=str(path), caption=str(caption or ""),
+                   name=str(name or ""))
 
     async def send_photo(self, path, caption="", reply_to=None):
         self._emit("photo", path=str(path), caption=str(caption or ""))
