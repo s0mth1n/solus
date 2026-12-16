@@ -94,7 +94,11 @@ def test_card_fields_with_and_without_an_action_key(tmp_path):
     c1, c2 = run(go())
     assert c1["choices"] == ["once", "session", "always", "deny"]
     assert c1["allow_permanent"] is True and c1["smart_denied"] is False
-    assert c1["kind"] == "command" and c1["label"] == "Task"
+    # the label is what the action does in his words, not the risk table's
+    # name: the card used to say "Task"/"high", which tells him nothing about
+    # whether to say yes (agent.py, risk.plain, main 12-16)
+    assert c1["kind"] == "command" and c1["label"] != "Task"
+    assert "push" in c1["label"].lower()
     assert c2["choices"] == ["once", "deny"] and c2["allow_permanent"] is False
     assert c2["kind"] == "mcp" and c2["host"] == "api.example"
     assert c2["path"] == "/x" and c2["access"] == "write"
