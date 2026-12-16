@@ -186,6 +186,18 @@ class _Ctx:
 
 
 class _App:
+    """The stub carries what the real app guarantees.
+
+    tools._fix_batch reads app.cfg.data_dir to decide where a version of the
+    file is kept before a fix overwrites it, and every real app has a cfg, so
+    a stub standing in for one carries a cfg too. The data dir here is the
+    test's own, not the repo: copies kept inside the repo would make the tree
+    dirty and the next _clean(root) check would refuse the batch.
+    """
+
+    def __init__(self, data_dir):
+        self.cfg = type("C", (), {"data_dir": data_dir})()
+
     def trace(self, *a, **k):
         pass
 
@@ -206,10 +218,15 @@ def test_the_tool_builds_the_branch(tmp_path):
     root = _three(tmp_path)
     out = _run(tools._fix_batch({"branch": "fixes", "limit": 5,
                                  "test": "python3 -c 'pass'"}, _Ctx(root),
-                                _App()))
+                                _App(str(tmp_path))))
     assert "Branch fixes:" in out
     assert "tests passed at this commit" in out
     assert len(_git(root, "log", "--oneline", "master..fixes").splitlines()) == 2
+    # and the version each fix overwrote was kept, which is what the cfg is
+    # read for: the store is under the app's data dir, not inside the repo
+    from solus import checkpoints
+    assert checkpoints.versions(str(tmp_path), "a.py"), "nothing was kept"
+    assert not os.path.exists(os.path.join(root, "checkpoints"))
 
 
 def test_the_tool_is_registered():
