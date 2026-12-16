@@ -36,7 +36,8 @@ _VERBS = {
             "sftp", "rsync", "ftp", "telnet", "http", "httpie", "yt-dlp",
             "ping", "dig", "nslookup", "nmap", "traceroute"},
     "install": {"pip", "pip3", "npm", "yarn", "pnpm", "apt", "apt-get",
-                "brew", "cargo", "gem", "go", "pacman", "dnf", "yum"},
+                "brew", "cargo", "gem", "go", "pacman", "dnf", "yum",
+                "uv"},
     "device": {"adb", "fastboot", "ideviceinstaller"},
     "kill": {"kill", "killall", "pkill"},
     "interp": {"sh", "bash", "zsh", "dash", "ksh", "fish", "python",
@@ -261,9 +262,12 @@ def _segment_effect(words: list, sep: str, data_dir: str,
         return "downloads from %s" % host
     if verb in _VERBS["install"]:
         t = _targets(args)
-        pkg = [a for a in t if a not in _INSTALL_SUB and not a.startswith("-")]
-        if verb in ("pip", "pip3", "npm", "yarn", "pnpm", "cargo", "gem") \
-                and pkg:
+        # a subcommand is not the package: `uv pip install requests` names uv,
+        # then pip, then the thing being installed (main 12-17)
+        pkg = [a for a in t if a not in _INSTALL_SUB
+               and a not in _VERBS["install"] and not a.startswith("-")]
+        if verb in ("pip", "pip3", "npm", "yarn", "pnpm", "cargo", "gem",
+                    "uv") and pkg:
             return "installs the %s package" % pkg[0]
         return "installs software"
     if verb in _VERBS["device"]:

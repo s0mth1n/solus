@@ -20,6 +20,29 @@ def test_tiers():
     assert tier("rm -rf /home/u/other") == risk.HIGH
 
 
+def test_every_package_manager_install_is_high():
+    """A missing tier is invisible while the network card catches it.
+
+    The install pattern listed pkg, apt, apt-get, pip and pip3, so an npm,
+    yarn, pnpm, cargo, uv, go, gem or brew install came back MEDIUM - and
+    still got a card, because every one of them is a network verb too. The
+    tier was wrong and nothing showed it.
+    """
+    for c in ("pip install requests", "pip3 install requests",
+              "pkg install curl", "apt install curl",
+              "apt-get install curl", "npm install -g x",
+              "npm install express", "yarn add react", "yarn install",
+              "pnpm add react", "pnpm install", "cargo install ripgrep",
+              "uv pip install requests", "uv add requests",
+              "go install example.com/cmd@latest", "gem install rails",
+              "brew install jq"):
+        assert tier(c) == risk.HIGH, c
+    # the verb alone is not an install: building is not installing
+    for c in ("npm run build", "yarn start", "cargo build",
+              "go build ./..."):
+        assert tier(c) != risk.HIGH, c
+
+
 def test_block_tier_is_never_asked():
     for c in ("rm -rf /", "rm -rf ~", "rm -rf $HOME", "rm -rf /*",
               "dd if=/dev/zero of=/dev/sda", "mkfs.ext4 /dev/sda1"):
@@ -640,27 +663,55 @@ def test_the_front_turn_runs_a_plain_read_without_a_card(tmp_path):
     assert asks == [], asks
 
 
-def test_a_package_install_is_answered_by_the_network_card_first(tmp_path):
-    """Why the old example proved nothing, pinned as a fact.
+def test_a_package_install_is_one_card_that_says_both_things(tmp_path):
+    """An install wants the network AND is high, and he answers once.
 
-    `pip install requests` is HIGH and is also a network verb, so the network
-    card refuses it first and the tier card is never consulted. That is the
-    order, not a hole: the network ask decides whether the command may leave
-    at all.
+    The old example proved nothing because the network card refused it
+    first; it now also shows why folding matters: one command, one card,
+    with the network grant and what the command does on the same line.
     """
     out, seen, asks = _front_shell(tmp_path, "pip install requests",
                                    grant=False)
     assert seen == [], seen
+    assert len(asks) == 1, asks
+    assert asks[0]["tier"] == risk.HIGH, asks
+    assert "network" in asks[0]["wants"], asks
+    assert "installs the requests package" in asks[0]["wants"], asks
     assert out.startswith("denied"), out[:200]
-    assert "the network" in out, out[:200]
-    assert [bool(a["wants"]) for a in asks] == [True], asks
 
 
-def test_the_network_card_is_offered_before_the_tier_card(tmp_path):
-    """A HIGH network command asks twice on this path: the network for this
-    call, then the high tier. The order is the contract."""
+def test_the_front_turn_asks_once_for_a_high_network_command(tmp_path):
+    """One command, one tap (main 12-17).
+
+    `git push origin main` is HIGH and wants the network. The network card
+    was offered first and the tier card after it: two answers for one
+    decision, which is the thing he has said most often he does not want.
+    Both questions are about the same command, so they are asked together.
+    """
+    out, seen, asks = _front_shell(tmp_path, "git push origin main",
+                                   grant=False)
+    assert seen == [], seen
+    assert len(asks) == 1, asks
+    assert asks[0]["tier"] == risk.HIGH, asks
+    assert "network" in asks[0]["wants"], asks
+    assert "pushes your code to GitHub" in asks[0]["wants"], asks
+    assert out.startswith("denied"), out[:200]
+
+
+def test_the_front_turn_runs_a_high_network_command_on_one_yes(tmp_path):
     out, seen, asks = _front_shell(tmp_path, "git push origin main",
                                    grant=True)
+    assert len(asks) == 1, asks
     assert seen == ["git push origin main"], seen
-    assert asks and asks[0]["wants"], asks
-    assert any(a["tier"] == risk.HIGH for a in asks), asks
+    assert not out.startswith("denied"), out[:200]
+
+
+def test_a_plain_network_read_still_gets_its_one_card(tmp_path):
+    # folding the tier in must not lose the card a medium network command
+    # has always had: the network is asked about per call, whatever the tier
+    out, seen, asks = _front_shell(
+        tmp_path, "curl -s https://api.github.com/zen", grant=False)
+    assert seen == [], seen
+    assert len(asks) == 1, asks
+    assert asks[0]["tier"] == risk.MEDIUM, asks
+    assert "network" in asks[0]["wants"], asks
