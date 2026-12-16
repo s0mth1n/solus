@@ -74,6 +74,7 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
         dead = [r for r in tg.deliveries() if r["state"] == "dead"]
         assert len(dead) == 1, tg.deliveries()
         assert "too old" in str(dead[0]), dead
+        assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
         # what is left is the one line, not the message
         assert all("not sending it" in r["summary"]
                    for r in tg.deliveries("pending")), tg.deliveries()
@@ -172,6 +173,7 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         dead = [r for r in ch.deliveries() if r["state"] == "dead"]
         assert len(dead) == 1, ch.deliveries()
         assert "too old" in str(dead[0]), dead
+        assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
         assert all("not sending it" in r["summary"]
                    for r in ch.deliveries("pending")), ch.deliveries()
         asyncio.run(ch._flush_outbox(force=True))
@@ -205,6 +207,9 @@ def _said_once(state, needle="not sending it"):
 def _age_out(client, module):
     """A queued message is killed by its age, not by a count of attempts:
     push it past OUTBOX_STALE and flush once (12-16)."""
+    # one failed try first: the ledger must record the tries it made, and
+    # a message only reaches the queue after a send that failed
+    asyncio.run(client._flush_outbox(force=True))
     client._outbox[0]["queued_at"] = module.time.time() - module.OUTBOX_STALE - 60
     asyncio.run(client._flush_outbox(force=True))
 
