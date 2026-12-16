@@ -115,6 +115,28 @@ def extra_roots(cfg=None) -> list[str]:
     return out
 
 
+def secret_files(cfg=None) -> list:
+    """The app's own key files, wherever the deploy put them.
+
+    Inside the data dir the names in _PRIVATE_FILES are refused already. The
+    deploy also keeps key material outside it: the env file with every provider
+    key, and the git token /update fetches with. Those are named by the
+    environment the unit loads, so nothing has to guess at a path.
+    """
+    out = []
+    for name in ("SOLUS_GIT_TOKEN_FILE", "SOLUS_ENV_FILE"):
+        v = (os.environ.get(name) or "").strip()
+        if v:
+            out.append(v)
+    for attr in ("config_path", "path", "cfg_path"):
+        v = getattr(cfg, attr, None)
+        if v:
+            out.append(str(v))          # the config the app was started with
+            out.append(os.path.join(os.path.dirname(str(v)), "solus.env"))
+            break
+    return out
+
+
 def _data_dir(cfg) -> str:
     d = getattr(cfg, "data_dir", None)
     return _real(d) if d else ""
@@ -133,6 +155,9 @@ def refuse(path, cfg=None) -> str | None:
     if not raw:
         return None
     real = _real(raw)
+    for secret in secret_files(cfg):
+        if _real(secret) == real:
+            return _sentence(raw, "holds the app's keys, not a task's data")
     name = os.path.basename(real).lower()
     data = _data_dir(cfg)
     if data:

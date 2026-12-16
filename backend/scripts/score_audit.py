@@ -1115,51 +1115,205 @@ def main() -> int:
             print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
                   f"{m['audited']} - {m['why']}")
     if a.write:
-        write_markdown(a.write, out, rows)
+        problems = write_markdown(a.write, out, rows, lines_by_row)
+        if problems:
+            print("refused to write " + a.write + ": its arithmetic does not "
+                  "close")
+            for pr in problems:
+                print("  - " + pr)
+            return 2
+        print("wrote " + a.write)
     if a.gaps:
         n = write_gap_list(a.gaps, rows, lines_by_row)
         print(f"gap list: {n} gaps written to {a.gaps}")
     return 0
 
 
-def write_markdown(path: str, out: dict, rows: list) -> None:
+def _behind_with_markers(rows: list, lines_by_row: dict, out: dict) -> list:
+    """The behind rows whose own line carries a missing= marker, in order.
+
+    Read from the marker, not from a list typed into a document: the doc is
+    the tool's output, so a row that gains or loses its marker changes the
+    doc on the next run and nowhere else.
+    """
+    scored = {r["row"]: r for r in out["published"]["rows"]}
+    behind = []
+    for r in rows:
+        got = scored.get(r[0])
+        if not got or got["verdict"] in ("Tie", "Solus ahead"):
+            continue
+        line = lines_by_row.get(r[0], "")
+        m = re.search(r"missing=([^|]*?)\s*(?:\||-->)", line)
+        if not m:
+            continue
+        behind.append({"row": r[0], "w": got["w"], "token": m.group(1).strip(),
+                       "feature": r[FEATURE][:58]})
+    return behind
+
+
+def _numbers(out: dict, behind: list) -> dict:
+    """Every figure the document prints, computed once."""
+    p = out["published"]
+    got = sum(x["points"] * x["w"] for x in p["rows"])
+    wb = sum(b["w"] for b in behind)
+    # the closing figure is built from the number the document prints, not
+    # from the unrounded score, so the two lines of arithmetic agree as read
+    hyp = round(p["score"] + 0.5 * wb / p["weight"] * 100.0, 1) \
+        if p["weight"] else 0.0
+    return {"score": p["score"], "scored": p["scored"], "weight": p["weight"],
+            "ahead": p["counts"]["Solus ahead"], "tie": p["counts"]["Tie"],
+            "other": p["counts"]["other ahead"], "got": round(got, 3),
+            "behind": len(behind), "behind_w": wb, "hyp": hyp,
+            "delta": round(hyp - p["score"], 1)}
+
+
+def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
     p, s = out["published"], out["audited"]
-    lines = ["# The score, audited against the merged tree", "",
-             f"Published number: **{p['score']}** over {p['scored']} scored "
-             f"rows carrying weight {p['weight']}.", "",
-             f"Audited number: **{s['score']}** over {s['scored']} scored "
-             f"rows carrying weight {s['weight']}.", "",
-             "A row is scored here only if the thing it names is on this "
-             "tree. A row that names a file, a symbol, a route or a test that "
-             "is missing - or a test that fails here - is scored as not "
-             "there, because a row whose code is not in the tree is not a "
-             "row.", "",
-             f"{len(out['moved'])} row(s) moved. {len(out['unverified'])} "
-             f"row(s) claim nothing this command can check and keep their "
-             f"published verdict; they are listed below so the reader knows "
-             f"what is not evidence.", "",
-             "## What moved", "",
-             "| Row | Feature | W | Published | Audited | Why |",
-             "|---|---|---|---|---|---|"]
-    for m in out["moved"]:
-        lines.append(f"| {m['row']} | {m['feature']} | {m['w']} | "
+    n = nums
+    L = ["# The score, audited against the merged tree", "",
+         "Generated. Do not hand-edit: every figure below is printed by "
+         "`backend/scripts/score_audit.py`, which refuses to write this file "
+         "if the numbers in it do not close.", "",
+         "## What the number is", "",
+         f"**{n['score']}** out of 100 over {n['scored']} scored rows "
+         f"carrying weight {n['weight']}: Solus ahead {n['ahead']}, tie "
+         f"{n['tie']}, another agent ahead {n['other']}.", "",
+         "Reproduce it with:", "",
+         "    cd backend && python3 scripts/score_audit.py", "",
+         "That run resolves every row's claim against the tree, checks every "
+         "\"this is missing\" claim for the absence it asserts, and runs the "
+         "test a row names, one file at a time. The audited number, which "
+         f"counts a row as not there when its code is not on the tree, is "
+         f"**{s['score']}** over {s['scored']} rows carrying weight "
+         f"{s['weight']}.", "",
+         "When the audited number and the published number disagree, that is "
+         "a finding and not a rounding: a row claims something this tree does "
+         "not have, or a test it names fails here. Each such row is listed "
+         "under \"Verdicts that moved\" with the reason the resolver gave, "
+         "and it is fixed by changing the row or the tree, never by editing "
+         "the figure.", "",
+         "## The arithmetic", "",
+         f"- {n['scored']} scored rows, total weight {n['weight']}, points "
+         f"{n['got']} (a tie is half its weight, a row Solus leads is all of "
+         f"it, a row another agent leads is none).",
+         f"- {n['score']} = 100 x {n['got']} / {n['weight']}.",
+         f"- {n['behind']} behind rows carry a `missing=` marker, weight "
+         f"{n['behind_w']}. Closing every one of them to a tie would add "
+         f"+{n['delta']} points, from {n['score']} to {n['hyp']}.", "",
+         "## Verdicts that moved, and what each rests on", ""]
+    if out["moved"]:
+        L += ["| Row | Feature | W | Was | Is | Why |", "|---|---|---|---|---|---|"]
+        for m in out["moved"]:
+            L.append(f"| {m['row']} | {m['feature']} | {m['w']} | "
                      f"{m['published']} | {m['audited']} | {m['why']} |")
-    if not out["moved"]:
-        lines.append("| - | nothing moved | - | - | - | - |")
-    lines += ["", "## Rows that claim nothing checkable", "",
-              "These keep their published verdict. They are not evidence for "
-              "the number; they are the part of it this command cannot "
-              "stand behind. The last column says what would make the row "
-              "checkable: a named artefact for a row that claims something, "
-              "and nothing for a row whose cell already says the capability "
-              "is absent (absence needs no marker; it is scored as behind).",
-              "", "| Row | W | Verdict | What would make it checkable |",
-              "|---|---|---|---|"]
+    else:
+        L.append("No row moved on this run.")
+    L += ["", "## The rows still behind, with a machine-checked gap", "",
+          f"{n['behind']} behind rows carry a `missing=` marker: the token "
+          "whose appearance would close the gap. The audit checks that the "
+          "token really is absent, so a row that claims a gap it does not "
+          "have is caught.", "",
+          "| Row | W | Gap, as a checkable token |", "|---|---|---|"]
+    for b in behind:
+        L.append(f"| {b['row']} | {b['w']} | `{b['token']}` - {b['feature']} |")
+    if not behind:
+        L.append("| - | - | nothing behind names a checkable token |")
+    L += ["", "## Rows that claim nothing checkable", "",
+          "These keep their published verdict. They are not evidence for the "
+          "number; they are the part of it this command cannot stand behind. "
+          "The last column says what would make the row checkable: a named "
+          "artefact for a row that claims something, and nothing for a row "
+          "whose cell already says the capability is absent (absence needs no "
+          "marker; it is scored as behind).", "",
+          "| Row | W | Verdict | What would make it checkable |",
+          "|---|---|---|---|"]
     for u in sorted(out["unverified"], key=lambda x: int(x["row"])):
-        lines.append(f"| {u['row']} | {u['w']} | {u['verdict']} | "
-                     f"{u['needs']} |")
+        L.append(f"| {u['row']} | {u['w']} | {u['verdict']} | {u['needs']} |")
+    if out["doubts"]:
+        L += ["", "## Rows whose cell and verdict disagree", "",
+              "| Row | Verdict | The cell says |", "|---|---|---|"]
+        for d in out["doubts"]:
+            L.append(f"| {d['row']} | {d['verdict']} | {d['said']} |")
+    return "\n".join(L) + "\n"
+
+
+def _verify(text: str, nums: dict) -> list:
+    """Re-read the rendered document and check its own arithmetic.
+
+    Independent of how the text was built: the figures are parsed back out and
+    recomputed, so a document that says one thing and a table that sums to
+    another is refused instead of written.
+    """
+    bad = []
+
+    def one(pat, what, cast=float):
+        m = re.search(pat, text)
+        if not m:
+            bad.append(f"the document does not state {what}")
+            return None
+        try:
+            return cast(m.group(1))
+        except (TypeError, ValueError):
+            bad.append(f"the document's {what} is not a number")
+            return None
+
+    score = one(r"\*\*(\d+(?:\.\d+)?)\*\* out of 100 over", "the score")
+    scored = one(r"over (\d+) scored rows", "the scored row count", int)
+    weight = one(r"carrying weight (\d+)", "the total weight", int)
+    ahead = one(r"Solus ahead (\d+)", "the rows Solus leads", int)
+    tie = one(r"tie (\d+)", "the tied rows", int)
+    other = one(r"another agent ahead (\d+)", "the rows behind", int)
+    behind_n = one(r"(\d+) behind rows carry a `missing=` marker",
+                   "the behind row count", int)
+    behind_w = one(r"marker, weight (\d+)", "the behind weight", int)
+    hyp = one(r"from [\d.]+ to (\d+(?:\.\d+)?)", "the closing figure")
+    delta = one(r"add \+(\d+(?:\.\d+)?) points", "the closing delta")
+
+    rows_in_table = len(re.findall(r"^\| \d+ \| \d+ \| `", text, re.M))
+    w_in_table = sum(int(x) for x in
+                     re.findall(r"^\| \d+ \| (\d+) \| `", text, re.M))
+    if behind_n is not None and rows_in_table != behind_n:
+        bad.append(f"the prose says {behind_n} behind rows and the table has "
+                   f"{rows_in_table}")
+    if behind_w is not None and w_in_table != behind_w:
+        bad.append(f"the prose says behind weight {behind_w} and the table "
+                   f"sums to {w_in_table}")
+    if None not in (ahead, tie, other, scored) and ahead + tie + other != scored:
+        bad.append(f"{ahead} + {tie} + {other} is not the {scored} scored rows")
+    if None not in (score, weight, hyp, delta, behind_w):
+        want = round(score + 0.5 * behind_w / weight * 100.0, 1)
+        if abs(want - hyp) > 0.05:
+            bad.append(f"closing every behind row comes to {want}, the "
+                       f"document says {hyp}")
+        if abs(round(hyp - score, 1) - delta) > 0.05:
+            bad.append(f"the delta {delta} is not {hyp} - {score}")
+    for k, v in (("score", score), ("scored", scored), ("weight", weight),
+                 ("behind rows", behind_n), ("behind weight", behind_w)):
+        if v is not None and nums.get({"behind rows": "behind",
+                                       "behind weight": "behind_w"}.get(k, k)) \
+                != v:
+            bad.append(f"the document says {k} {v}, the run computed "
+                       f"{nums.get(k)}")
+    return bad
+
+
+def write_markdown(path: str, out: dict, rows: list,
+                   lines_by_row: dict | None = None) -> list:
+    """Write the audit document, or refuse and leave it alone.
+
+    Returns the problems found. An empty list means the file was written: the
+    document's own figures were parsed back out and recomputed, and a document
+    whose numbers do not close is never written over the old one.
+    """
+    behind = _behind_with_markers(rows, lines_by_row or {}, out)
+    nums = _numbers(out, behind)
+    text = _render(out, rows, behind, nums)
+    problems = _verify(text, nums)
+    if problems:
+        return problems
     with open(path, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
+        f.write(text)
+    return []
 
 
 if __name__ == "__main__":

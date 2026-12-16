@@ -28,10 +28,17 @@
 #   /var/lib/solus  the data dir (the agent's memory, database, backups)
 set -euo pipefail
 
-PREFIX="${SOLUS_PREFIX:-/opt/solus}"
-ETC="${SOLUS_ETC:-/etc/solus}"
-DATA="${SOLUS_DATA:-/var/lib/solus}"
+ROOT="${SOLUS_ROOT:-}"          # a temp root for the tests; empty on a real host
+PREFIX="${ROOT}${SOLUS_PREFIX:-/opt/solus}"
+ETC="${ROOT}${SOLUS_ETC:-/etc/solus}"
+DATA="${ROOT}${SOLUS_DATA:-/var/lib/solus}"
+DATADIR="$DATA/data"            # where config.paths.data points: the db,
+                                # the backups and the upgrade record live here
+UNIT_DIR="${ROOT}/etc/systemd/system"
+BIN_DIR="${ROOT}/usr/local/bin"
+LOGROTATE_DIR="${ROOT}/etc/logrotate.d"
 USER_NAME="${SOLUS_USER:-solus}"
+SHELL_USER="${SOLUS_SHELL_USER_NAME:-solus-shell}"   # runs shell commands
 # the branch deployed defaults to the one this script is running from, so
 # running it out of a checkout installs that checkout's branch, not main
 BRANCH="${SOLUS_BRANCH:-}"
@@ -45,7 +52,51 @@ if [ -z "$BRANCH" ]; then
 fi
 
 say()  { printf '\n== %s\n' "$*"; }
+
+# after an upgrade, the migration that just ran took a backup; the rollback
+# needs its path, so it goes into the record the upgrade wrote
+record_migration_backup() {
+  [ -f "$DATADIR/.previous-version" ] || return 0
+  newest=$(ls -t "$DATADIR"/backups/pre-migration-*.db 2>/dev/null | head -1 || true)
+  [ -n "$newest" ] || return 0
+  "$(solus_py)" - "$DATADIR" "$newest" <<'PYEOF'
+import json, os, sys
+data, backup = sys.argv[1], sys.argv[2]
+path = os.path.join(data, ".previous-version")
+try:
+    with open(path) as f:
+        rec = json.load(f)
+except (OSError, ValueError):
+    sys.exit(0)
+if not rec.get("backup"):
+    rec["backup"] = backup
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=2)
+    print("  pre-migration backup recorded for a rollback:", backup)
+PYEOF
+}
+
+# the interpreter that can import this package: the venv when it exists (an
+# upgrade), plain python3 before the venv is built (a first install)
+solus_py() {
+  if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
+  else echo python3; fi
+}
 step() { printf '[%s] %s\n' "$1" "$2"; }
+
+# What this install created, one entry per line, written as each thing is made.
+# Uninstall reads it and removes exactly those, instead of guessing at a list
+# and leaving the rest behind. Entries: a path, `user:<name>`, `group:<name>`,
+# `fstab:<line>`, `logrotate:<file>`.
+MANIFEST="$ETC/install-manifest.txt"
+record() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$(dirname "$MANIFEST")" 2>/dev/null || true
+  if [ -f "$MANIFEST" ] && grep -qxF "$1" "$MANIFEST" 2>/dev/null; then
+    return 0
+  fi
+  printf '%s\n' "$1" >> "$MANIFEST" 2>/dev/null || true
+}
 run()  {
   if [ "$DRY" = "1" ]; then printf '  would run: %s\n' "$*"; return 0; fi
   "$@"
@@ -53,17 +104,149 @@ run()  {
 
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
+# one command, four things it can do. Everything else (data, config) is
+# left alone by all of them unless --purge says otherwise.
+MODE=install
+for a in "$@"; do
+  case "$a" in
+    --upgrade)   MODE=install ;;
+    --rollback)  MODE=rollback ;;
+    --uninstall) MODE=uninstall ;;
+    --purge)     PURGE=1 ;;
+  esac
+done
+
 # ---------------------------------------------------------------- 0. checks
 # a dry run changes nothing, so it needs no root
-[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] \
+[ "$(id -u)" = "0" ] || [ "$DRY" = "1" ] || [ -n "$ROOT" ] \
   || die "run as root: sudo SOLUS_GIT_TOKEN=... bash $0"
+
+# uninstall: the unit and the code go, his data and config stay unless
+# --purge. Never touches the data directory without the flag.
+if [ "$MODE" = "uninstall" ]; then
+  say "Solus uninstall"
+  if [ "$DRY" = "1" ]; then
+    printf '  would stop and disable solus, remove the unit, %s\n' "$PREFIX"
+    if [ "${PURGE:-0}" = "1" ]; then
+      printf '  would also remove %s and %s (--purge)\n' "$DATA" "$ETC"
+    else
+      printf '  would keep %s and %s (his data and config)\n' "$DATA" "$ETC"
+    fi
+    exit 0
+  fi
+  systemctl stop solus 2>/dev/null || true
+  systemctl disable solus 2>/dev/null || true
+  manifest="$ETC/install-manifest.txt"
+  removed=""
+  if [ -f "$manifest" ]; then
+    while IFS= read -r entry; do
+      case "$entry" in
+        "") continue ;;
+        user:*)
+          u="${entry#user:}"
+          if id -u "$u" >/dev/null 2>&1; then
+            userdel "$u" 2>/dev/null && removed="$removed user $u"
+          fi ;;
+        group:*)
+          g="${entry#group:}"
+          if getent group "$g" >/dev/null 2>&1; then
+            groupdel "$g" 2>/dev/null && removed="$removed group $g"
+          fi ;;
+        fstab:*)
+          line="${entry#fstab:}"
+          if [ -f "$fstab" ] && grep -q "^$line " "$fstab"; then
+            grep -v "^$line " "$fstab" > "$fstab.tmp" && mv "$fstab.tmp" "$fstab"
+            removed="$removed fstab-line $line"
+          fi ;;
+        logrotate:*)
+          f="${entry#logrotate:}"
+          [ -e "$f" ] && rm -f "$f" && removed="$removed $f" ;;
+        *)
+          if [ -e "$entry" ]; then
+            rm -rf "$entry" && removed="$removed $entry"
+          fi ;;
+      esac
+    done < "$manifest"
+  else
+    # an install from before the manifest: the paths the doc names, and say so
+    printf '  no install manifest: removing the paths this script has always made\n'
+    rm -f "$UNIT_DIR/solus.service" "$BIN_DIR/solus-ctl" \
+      "$LOGROTATE_DIR/solus" 2>/dev/null || true
+    rm -rf "$PREFIX"
+    removed=" unit, solus-ctl, the code"
+  fi
+  systemctl daemon-reload 2>/dev/null || true
+  printf '  removed:%s\n' "${removed:- nothing (it was already gone)}"
+  kept=""
+  if [ "${PURGE:-0}" = "1" ]; then
+    rm -rf "$DATA" "$ETC"
+    printf '  removed: %s and %s (--purge)\n' "$DATA" "$ETC"
+  else
+    [ -d "$DATA" ] && kept="$kept $DATA"
+    [ -d "$ETC" ] && kept="$kept $ETC"
+    printf '  kept:%s (his data and config; --purge removes them too)\n' "$kept"
+  fi
+  printf '  nothing else was touched: everything above is a path this install made\n'
+  exit 0
+fi
+
+# rollback: back to the version the last upgrade replaced, with its data
+if [ "$MODE" = "rollback" ]; then
+  say "Solus rollback"
+  prev="$DATADIR/.previous-version"
+  [ -f "$prev" ] || die "no previous version recorded at $prev: nothing to roll back to (it is written by an upgrade)"
+  py=$(solus_py)
+  rev=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("revision",""))' "$prev")
+  was=$("$py" -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("version","?"),"("+d.get("build","?")+")")' "$prev")
+  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+  [ -n "$rev" ] || die "$prev has no revision recorded"
+  printf '  now %s, going back to %s\n' "$now" "$was"
+  if [ "$DRY" = "1" ]; then
+    printf '  would restore the data if the schema moved, then check out %s\n' "$rev"
+    exit 0
+  fi
+  # the data first: an older build cannot read a newer schema, and would
+  # refuse to open rather than mangle it
+  plan=$(PYTHONPATH="$PREFIX/backend" "$py" -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from solus import upgrade
+print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATADIR")
+  action=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["action"])' "$plan")
+  reason=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["reason"])' "$plan")
+  backup=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1]).get("backup",""))' "$plan")
+  printf '  data: %s\n' "$reason"
+  if [ "$action" = "restore" ]; then
+    [ -n "$backup" ] && [ -f "$backup" ] \
+      || die "the data is newer than $was and no pre-migration backup was recorded; restore one by hand before rolling back"
+    PYTHONPATH="$PREFIX/backend" "$py" -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from solus import upgrade
+print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
+      "$PREFIX/backend" "$backup" "$DATADIR"
+  fi
+  run git -C "$PREFIX" checkout --quiet -f "$rev"
+  if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+    printf '  test run: pip skipped\n'
+  else
+    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
+  fi
+  rm -f "$DATADIR/.previous-version"
+  run systemctl daemon-reload
+  run systemctl restart solus
+  printf '  rolled back to %s; config and keys were not touched\n' "$was"
+  exit 0
+fi
 
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
 # ------------------------------------------------------------ 1. host packages
 step 1/9 "host packages"
-if command -v apt-get >/dev/null 2>&1; then
+if [ -n "$ROOT" ]; then
+  printf '  test root: no packages to install\n'
+elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
   run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap ca-certificates ffmpeg
@@ -78,34 +261,131 @@ fi
 # ------------------------------------------------------------- 2. swap, if small
 step 2/9 "swap for a small host"
 mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || echo 0)
-if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e /swapfile ]; then
+# under a test root the swapfile and fstab are that root's, never the host's
+swapfile="${ROOT}/swapfile"
+fstab="${ROOT}/etc/fstab"
+if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
   step 2/9 "1 GB swapfile (${mem_mb} MB RAM, no swap yet)"
-  run fallocate -l 1G /swapfile
-  run chmod 600 /swapfile
-  run mkswap /swapfile
-  run swapon /swapfile
-  if [ "$DRY" != "1" ] && ! grep -q '^/swapfile ' /etc/fstab; then
-    printf '/swapfile none swap sw 0 0\n' >> /etc/fstab
+  # A swapfile is a nicety, not a requirement: on a ZFS root (or an overlay
+  # that refuses holes) fallocate and swapon fail, and failing the whole
+  # install over it would leave him with nothing running on a box that was
+  # fine without swap. Say what happened and carry on.
+  if [ "$DRY" = "1" ]; then
+    printf '  would create a 1 GB swapfile\n'
+  elif swap_err=$( { fallocate -l 1G "$swapfile" \
+        && chmod 600 "$swapfile" \
+        && mkswap "$swapfile" >/dev/null \
+        && swapon "$swapfile"; } 2>&1 ); then
+    printf '  1 GB swapfile on\n'
+    record "$swapfile"
+    if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
+      printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
+      record "fstab:$swapfile"
+    fi
+  else
+    rm -f "$swapfile"
+    printf '  no swap: this host will not take a swapfile (%s)\n' \
+      "$(printf '%s' "$swap_err" | tail -1)"
+    printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
+      "${mem_mb:-?}"
+    printf '  can take the agent down; give the host a swap zvol or a swap\n'
+    printf '  partition if you want one.\n'
   fi
 else
   printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
-    "$([ -e /swapfile ] && echo present || echo absent)"
+    "$([ -e "$swapfile" ] && echo present || echo absent)"
 fi
 
 # --------------------------------------------------------------- 3. the user
 step 3/9 "system user $USER_NAME"
-if id -u "$USER_NAME" >/dev/null 2>&1; then
+if [ -n "$ROOT" ]; then
+  printf '  test root: no system user\n'
+  run install -d -m 0750 "$DATA" "$DATA/data"
+  OWNER=""
+elif id -u "$USER_NAME" >/dev/null 2>&1; then
   printf '  exists\n'
 else
   nologin=$(command -v nologin || echo /bin/false)
   run useradd --system --create-home --home-dir "$DATA" --shell "$nologin" "$USER_NAME"
 fi
-run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA"
-run install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA/data"
+[ -n "${OWNER+set}" ] || OWNER="-o $USER_NAME -g $USER_NAME"
+# shellcheck disable=SC2086
+run install -d $OWNER -m 0750 "$DATA"
+# shellcheck disable=SC2086
+run install -d $OWNER -m 0750 "$DATA/data"
+
+# ------------------------------------------- 3b. a separate shell identity
+# The service runs as $USER_NAME, and that user holds the keys: the env file,
+# the config, the store and the vault pages are all readable by it. A shell
+# command that runs as the same user can read every one of them. So it runs as
+# its own user, which is in no group that reaches any of it.
+step 3/9 "shell user ${SHELL_USER}"
+SHELL_WORK="${ROOT}/var/lib/solus-work"
+SHELL_OK=0
+if [ -n "$ROOT" ]; then
+  printf '  test root: no shell user\n'
+elif id -u "$SHELL_USER" >/dev/null 2>&1; then
+  printf '  %s exists\n' "$SHELL_USER"
+  SHELL_OK=1
+else
+  nologin=$(command -v nologin || echo /bin/false)
+  if getent group "$SHELL_USER" >/dev/null 2>&1 \
+      || groupadd --system "$SHELL_USER" 2>/dev/null; then
+    if useradd --system --no-create-home --home-dir "$SHELL_WORK" \
+        --shell "$nologin" --gid "$SHELL_USER" "$SHELL_USER" 2>/dev/null; then
+      printf '  created %s (a system user with no login and no home)\n' \
+        "$SHELL_USER"
+      SHELL_OK=1
+    else
+      printf '  could not create %s: shell commands will run as %s\n' \
+        "$SHELL_USER" "$USER_NAME"
+    fi
+  else
+    printf '  could not create the group %s: shell commands will run as %s\n' \
+      "$SHELL_USER" "$USER_NAME"
+  fi
+fi
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
+  # the folder a command may write in: his user owns it, the shell user's
+  # group writes it (setgid so new files keep the group), and neither group
+  # is the one that reads the config
+  install -d -m 2770 -o "$USER_NAME" -g "$SHELL_USER" "$SHELL_WORK"
+  record "$SHELL_WORK"
+  usermod -aG "$SHELL_USER" "$USER_NAME" 2>/dev/null \
+    && printf '  %s may write %s too\n' "$USER_NAME" "$SHELL_WORK"
+  # a folder he set himself gets the same treatment, never a move: shared with
+  # the shell user's group and setgid, or said plainly if that cannot be done
+  his_folder=""
+  if [ -f "$ETC/solus.env" ]; then
+    his_folder=$(sed -n 's/^SOLUS_WORKSPACE_ROOT=//p' "$ETC/solus.env" 2>/dev/null | tail -1)
+  fi
+  if [ -n "$his_folder" ] && [ "$his_folder" != "$SHELL_WORK" ]; then
+    if [ -d "$his_folder" ]; then
+      if chgrp "$SHELL_USER" "$his_folder" 2>/dev/null \
+          && chmod g+ws "$his_folder" 2>/dev/null; then
+        printf '  his folder %s is shared with %s (group, setgid): a command\n' \
+          "$his_folder" "$SHELL_USER"
+        printf '  can write there and he is not moved off it\n'
+      else
+        printf '  could not share %s with %s: it is not owned by %s, or it is\n' \
+          "$his_folder" "$SHELL_USER" "$USER_NAME"
+        printf '  on another filesystem. His setting is left alone, and a shell\n'
+        printf '  command will not be able to write there.\n'
+      fi
+    else
+      printf '  his folder %s does not exist yet; nothing to share\n' "$his_folder"
+    fi
+  fi
+fi
 
 # --------------------------------------------------------------- 4. the code
 step 4/9 "code in $PREFIX"
 if [ "$DRY" != "1" ]; then
+  # an upgrade run from the box needs a credential too: without one the fetch
+  # waits for a password nobody is there to type
+  if [ -z "${SOLUS_GIT_TOKEN:-}" ] && [ -f "$ETC/git-token" ]; then
+    SOLUS_GIT_TOKEN=$(cat "$ETC/git-token")
+  fi
   ASKPASS=""
   if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
     # the token goes in a 0600 helper, never in argv: `ps` is world-readable
@@ -115,19 +395,81 @@ if [ "$DRY" != "1" ]; then
       "$SOLUS_GIT_TOKEN" > "$ASKPASS"
     export GIT_ASKPASS="$ASKPASS" GIT_TERMINAL_PROMPT=0
   fi
-  cleanup() { [ -n "${ASKPASS:-}" ] && rm -f "$ASKPASS"; }
+  cleanup() { if [ -n "${ASKPASS:-}" ]; then rm -f "$ASKPASS"; fi; return 0; }
   trap cleanup EXIT
 
   if [ -d "$PREFIX/.git" ]; then
-    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
     git -C "$PREFIX" fetch --quiet origin "$BRANCH"
+    old_rev=$(git -C "$PREFIX" rev-parse HEAD)
+    new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
+    if [ "$old_rev" = "$new_rev" ]; then
+      # nothing to do, and saying so is better than a restart he did not need
+      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+      printf '  already current: %s, nothing to do\n' "$was"
+      printf '\ninstall: already current, nothing changed\n'
+      exit 0
+    fi
+    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+
+    # BEFORE anything changes: would the new build's migrations run on his
+    # data? They are run on a copy, so a failure costs nothing and the old
+    # version keeps running
+    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
+      step 4b/9 "upgrade preflight"
+      wt=$(mktemp -d)
+      if git -C "$PREFIX" worktree add --detach --quiet "$wt" \
+          "origin/$BRANCH" 2>/dev/null; then
+        # run it from the worktree: `-m solus` imports from the working
+        # directory first, and the working directory here is not that tree
+        if ! ( cd "$wt/backend" && PYTHONPATH="$wt/backend" "$(solus_py)" \
+            -m solus --upgrade-check "$ETC/config.yaml" ); then
+          git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
+            || rm -rf "$wt"
+          was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+          die "the upgrade cannot run: a migration failed above. Nothing was changed; still running $was"
+        fi
+        git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
+          || rm -rf "$wt"
+      else
+        printf '  could not stage the new revision, so the preflight was skipped\n'
+      fi
+    fi
+
+    # remember what we are replacing: the version, the build, the revision and
+    # the schema, so --rollback knows whether the data moved under it
+    schema_now=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo 0)
+    "$(solus_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[2], "backend"))
+from solus import releases
+data, prefix, rev, schema = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+os.makedirs(data, exist_ok=True)
+i = releases.info()
+with open(os.path.join(data, ".previous-version"), "w") as f:
+    json.dump({"version": i["version"], "build": i["build"],
+               "revision": rev, "schema": int(schema or 0), "backup": ""}, f,
+              indent=2)
+print("  recorded the version being replaced:", i["version"], "(" + i["build"] + ")")
+PYEOF
     git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
     git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
+
+    # the code is new now, so bring his data up to it here rather than
+    # leaving it to the first start: an upgrade either finishes migrated or
+    # says why not
+    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
+      step 4c/9 "migrate his data"
+      if ! ( cd "$PREFIX/backend" && PYTHONPATH="$PREFIX/backend" \
+          "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
+        die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
+      fi
+    fi
   else
     printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
     rm -rf "$PREFIX"
     git clone --quiet --branch "$BRANCH" "$REPO" "$PREFIX"
   fi
+  record "$PREFIX"
   cleanup
   trap - EXIT
 else
@@ -136,11 +478,17 @@ fi
 
 # --------------------------------------------------------------- 5. the venv
 step 5/9 "python venv + dependencies"
-if [ ! -x "$PREFIX/venv/bin/python" ]; then
-  run python3 -m venv "$PREFIX/venv"
+if [ "${SOLUS_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
+  printf '  test run: venv and pip skipped\n'
+  mkdir -p "$PREFIX/venv/bin"
+  ln -sf "$(command -v python3)" "$PREFIX/venv/bin/python"
+else
+  if [ ! -x "$PREFIX/venv/bin/python" ]; then
+    run python3 -m venv "$PREFIX/venv"
+  fi
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 --upgrade pip
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
 fi
-run "$PREFIX/venv/bin/pip" install --quiet --upgrade pip
-run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
 
 # ------------------------------------------------------------- 6. config file
 step 6/9 "config $ETC/config.yaml"
@@ -180,7 +528,7 @@ if bad:
     sys.exit(1)
 print("  overrides applied: telegram on, data %s/data, app api off" % data)
 PY
-  chown root:"$USER_NAME" "$ETC/config.yaml"
+  [ -n "$ROOT" ] || chown root:"$USER_NAME" "$ETC/config.yaml"
   chmod 0640 "$ETC/config.yaml"
 fi
 
@@ -190,7 +538,8 @@ envfile="$ETC/solus.env"
 if [ "$DRY" = "1" ]; then
   printf '  would write %s (0600, owner %s) with the keys from the environment\n' "$envfile" "$USER_NAME"
 else
-  touch "$envfile"; chmod 600 "$envfile"; chown "$USER_NAME" "$envfile"
+  touch "$envfile"; chmod 600 "$envfile"
+  [ -n "$ROOT" ] || chown "$USER_NAME" "$envfile"
   set_kv() {   # set_kv NAME VALUE - replace the line or append it; no echo
     local name="$1" value="$2"
     [ -z "$value" ] && return 0
@@ -206,6 +555,9 @@ PY
       printf '%s=%s\n' "$name" "$value" >> "$envfile"
     fi
   }
+  # where the key files are, so the deny rules can refuse a command that
+  # names them without guessing at a path
+  set_kv SOLUS_ENV_FILE "$envfile"
   set_kv SOLUS_TG_TOKEN "${SOLUS_TG_TOKEN:-}"
   set_kv SOLUS_TG_ENABLED 1
   set_kv SOLUS_TG_ALLOWED_USERS "${SOLUS_TG_USER_ID:-}"
@@ -214,6 +566,27 @@ PY
   done
   if "$PREFIX/venv/bin/python" -c 'from solus import shellrun; raise SystemExit(0 if shellrun.bwrap_available() else 1)' 2>/dev/null; then
     set_kv SOLUS_REQUIRE_SANDBOX 1
+  fi
+  # kept so the box can update itself later, and only ever in a 0600 file the
+  # service user owns: shell commands run as another user, so it is not in
+  # their reach
+  if [ -n "${SOLUS_GIT_TOKEN:-}" ]; then
+    tokfile="$ETC/git-token"
+    ( umask 077; printf '%s\n' "$SOLUS_GIT_TOKEN" > "$tokfile" )
+    chmod 0600 "$tokfile"
+    [ -n "$ROOT" ] || chown "$USER_NAME" "$tokfile" 2>/dev/null || true
+    record "$tokfile"
+    set_kv SOLUS_GIT_TOKEN_FILE "$tokfile"
+    printf '  the git token is in %s (0600) so /update can fetch without one\n' \
+      "$tokfile"
+  fi
+  if [ "$SHELL_OK" = "1" ]; then
+    set_kv SOLUS_SHELL_USER "$SHELL_USER"
+    # his folder is where a command may write; only set it when the config
+    # does not name one already
+    if ! grep -q '^ *workspace_root:' "$ETC/config.yaml" 2>/dev/null; then
+      set_kv SOLUS_WORKSPACE_ROOT "$SHELL_WORK"
+    fi
   fi
   if ! grep -q '^SOLUS_TG_TOKEN=.\+' "$envfile"; then
     printf '  no bot token yet: SOLUS_TG_TOKEN is empty, so the preflight will stop here.\n'
@@ -225,13 +598,96 @@ PY
   fi
 fi
 
+# ------------------------------------- 7a. prove the separation is real
+# Done here, as root, once: a claim that a user cannot read the keys is worth
+# exactly as much as the check behind it.
+if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] && command -v runuser >/dev/null 2>&1; then
+  step 7/9 "the shell user cannot read what holds the keys"
+  leak=""
+  for p in "$envfile" "$ETC/config.yaml"; do
+    [ -e "$p" ] || continue
+    if runuser -u "$SHELL_USER" -- cat "$p" >/dev/null 2>&1; then
+      leak="$p"
+      break
+    fi
+  done
+  if [ -z "$leak" ] && runuser -u "$SHELL_USER" -- ls "$DATADIR" \
+      >/dev/null 2>&1; then
+    leak="$DATADIR"
+  fi
+  if [ -n "$leak" ]; then
+    printf '  FAIL: %s can read %s, so the separation is not real.\n' \
+      "$SHELL_USER" "$leak"
+    printf '  shell commands will run as %s, the user that holds the keys.\n' \
+      "$USER_NAME"
+    SHELL_OK=0
+    sed -i '/^SOLUS_SHELL_USER=/d' "$envfile"
+  else
+    printf '  %s cannot read the env file, the config or the data dir\n' \
+      "$SHELL_USER"
+    if runuser -u "$SHELL_USER" -- sh -c "printf ok > '$SHELL_WORK/.probe'" \
+        2>/dev/null && [ "$(cat "$SHELL_WORK/.probe" 2>/dev/null)" = "ok" ]; then
+      printf '  and it can write in its own folder %s\n' "$SHELL_WORK"
+      rm -f "$SHELL_WORK/.probe"
+    else
+      printf '  but it cannot write %s: a command that needs to write will fail\n' \
+        "$SHELL_WORK"
+    fi
+  fi
+fi
+
+# ------------------------------------- 7b. let the box update itself
+# /update runs this same installer with --upgrade, and it needs root. One
+# sudoers rule, for exactly this command and no other, is how the service user
+# gets it: `sudo -n` then fails at once when the rule is absent instead of
+# leaving a card that cannot work.
+SUDOERS="${ROOT}/etc/sudoers.d/solus-update"
+if [ "$DRY" = "1" ]; then
+  printf '  would write %s (one NOPASSWD rule for the upgrade)\n' "$SUDOERS"
+elif [ -z "$ROOT" ]; then
+  if command -v visudo >/dev/null 2>&1; then
+    install -d -m 0750 "$(dirname "$SUDOERS")"
+    cat > "$SUDOERS.tmp" <<SUDO
+# written by solus/deploy/install.sh: /update runs the installer's own upgrade
+${USER_NAME} ALL=(root) NOPASSWD: /bin/bash ${PREFIX}/deploy/install.sh --upgrade
+SUDO
+    if visudo -c -q -f "$SUDOERS.tmp" >/dev/null 2>&1; then
+      mv "$SUDOERS.tmp" "$SUDOERS"
+      chmod 0440 "$SUDOERS"
+      record "$SUDOERS"
+      printf '  %s may run one command as root: the upgrade (%s)\n' \
+        "$USER_NAME" "$SUDOERS"
+    else
+      rm -f "$SUDOERS.tmp"
+      printf '  the sudoers rule did not validate: /update will refuse and say\n'
+      printf '  it needs root. Updating from a shell on the box still works.\n'
+    fi
+  else
+    printf '  no visudo: not writing a sudoers rule, so /update will refuse and\n'
+    printf '  say it needs root. Updating from a shell on the box still works.\n'
+  fi
+fi
+
+# ----------------------------------------------------------- 7b. log rotation
+step 7/9 "log rotation"
+if [ -f "$PREFIX/deploy/solus.logrotate" ]; then
+  run install -d -m 0755 "$LOGROTATE_DIR"
+  run install -m 0644 "$PREFIX/deploy/solus.logrotate" "$LOGROTATE_DIR/solus"
+  record "logrotate:$LOGROTATE_DIR/solus"
+  printf '  installed /etc/logrotate.d/solus (data/log.jsonl: weekly, 4 kept)\n'
+fi
+
 # -------------------------------------------------------------- 8. the unit
 step 8/9 "systemd unit + operator command"
-run install -m 0644 "$PREFIX/deploy/solus.service" /etc/systemd/system/solus.service
+run install -d -m 0755 "$UNIT_DIR"
+run install -m 0644 "$PREFIX/deploy/solus.service" "$UNIT_DIR/solus.service"
+record "$UNIT_DIR/solus.service"
 if [ "$DRY" != "1" ]; then
-  cat > /usr/local/bin/solus-ctl <<'SH'
+  install -d -m 0755 "$BIN_DIR"
+  cat > "$BIN_DIR/solus-ctl" <<'SH'
 #!/bin/sh
-# Solus operator commands: solus-ctl health | check | smoke | logs | restart
+# Solus operator commands: solus-ctl health | check | budget | version |
+# whats-new | backups | smoke | logs | restart
 set -e
 cfg=/etc/solus/config.yaml
 as_solus() {
@@ -244,16 +700,28 @@ as_solus() {
 case "${1:-health}" in
   health)  shift 0; as_solus --health ;;
   check)   shift 0; as_solus --check ;;
+  budget)  shift 0; as_solus --budget ;;
+  version) shift 0; exec /opt/solus/venv/bin/python -m solus --version ;;
+  whats-new) shift 0; as_solus --whats-new ;;
+  backups) shift 0; as_solus --backup-check ;;
+  report)  shift 0; as_solus --status ;;
   smoke)   shift 0; as_solus --smoke ;;
   logs)    exec journalctl -u solus -f --no-pager ;;
   restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|smoke|logs|restart|status" >&2; exit 2 ;;
+  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|logs|restart|start|stop|status" >&2; exit 2 ;;
 esac
 SH
-  chmod 0755 /usr/local/bin/solus-ctl
+  chmod 0755 "$BIN_DIR/solus-ctl"
+  record "$BIN_DIR/solus-ctl"
 fi
-run systemctl daemon-reload
-run systemctl enable solus
+if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+  # a rehearsal box has no systemd and no root: the unit file is installed
+  # and checked, and step 9 starts the process the way the unit would
+  printf '  rehearsal: systemd is not called here; the unit above is what a VPS runs\n'
+else
+  run systemctl daemon-reload
+  run systemctl enable solus
+fi
 
 # ------------------------------------------------- 9. preflight, start, health
 step 9/9 "preflight, start, health"
@@ -263,10 +731,66 @@ if [ "$DRY" = "1" ]; then
   exit 0
 fi
 
-# the preflight runs exactly as the unit will: same user, same env file
+if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
+  # a rehearsal: the same three things systemd does (preflight, start, health),
+  # run here instead, because this box has no systemd to run them. This is the
+  # only way the last mile of the deploy gets exercised off his VPS.
+  step 9/9 "preflight, start, health (rehearsal: started here, not by systemd)"
+  set -a; . "$envfile"; set +a
+  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+        --check "$ETC/config.yaml" ); then
+    printf '\ninstall: the preflight failed (above). Nothing was started.\n'
+    exit 1
+  fi
+  # systemctl restart stops the old one first; do the same, or the new
+  # process refuses to start on a lock the old one still holds
+  old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+    printf '  stopping the running instance (pid %s) first\n' "$old_pid"
+    kill -TERM "$old_pid" 2>/dev/null || true
+    for _ in $(seq 1 60); do
+      kill -0 "$old_pid" 2>/dev/null || break
+      sleep 0.5
+    done
+  fi
+  printf '  preflight ok; starting it the way the unit does\n'
+  startlog="$DATA/install-start.log"
+  : > "$startlog"
+  ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+      "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
+  up=0
+  for _ in $(seq 1 120); do
+    if grep -q 'solus up' "$startlog" 2>/dev/null; then up=1; break; fi
+    sleep 0.5
+  done
+  if [ "$up" != "1" ]; then
+    printf '\ninstall: it never reached "solus up". Last lines:\n\n'
+    tail -40 "$startlog" || true
+    exit 1
+  fi
+  printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
+  "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+  record_migration_backup
+  printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
+  exit 0
+fi
+
+if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
+  # a test root: no systemd, no real service, so only the unit install and
+  # the enable/restart calls are exercised (the fake systemctl records them)
+  run systemctl restart solus
+  record_migration_backup
+  printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
+  exit 0
+fi
+
+# the preflight runs exactly as the unit will: same user, same env file, and
+# the same working directory. `-m solus` imports from the current directory,
+# so without the cd it fails "No module named solus" on a box where the unit
+# itself starts fine.
 set -a; . "$envfile"; set +a
-if ! runuser -u "$USER_NAME" -- "$PREFIX/venv/bin/python" -m solus \
-      --check "$ETC/config.yaml"; then
+if ! ( cd "$PREFIX/backend" && runuser -u "$USER_NAME" -- \
+      "$PREFIX/venv/bin/python" -m solus --check "$ETC/config.yaml" ); then
   printf '\ninstall: the preflight failed (above). Nothing was started.\n'
   printf 'Fix %s or %s, then re-run this script.\n' "$ETC/config.yaml" "$envfile"
   exit 1
@@ -287,9 +811,11 @@ if [ "$up" != "1" ]; then
   journalctl -u solus --no-pager -n 40 || true
   exit 1
 fi
+record_migration_backup
 
 printf '\n== Solus is running\n'
-"$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+    --health "$ETC/config.yaml" ) || true
 cat <<EOF
 
 Next:

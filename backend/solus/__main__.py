@@ -2,11 +2,22 @@
 
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
-deploy health line, --smoke for the end-to-end deploy path."""
+deploy health line, --budget for what the box is using against its bounds,
+--status for the whole box on one screen,
+--backup-check for whether the newest backup restores,
+--migrations for the schema version list, --upgrade-check for whether this
+build's migrations would run on the live database, --migrate to bring the data
+dir up to this build now, --version for what this build is,
+--whats-new for what changed since he last asked, --update for whether
+this box can update itself and to run it,
+--smoke for the end-to-end deploy path, --rehearse for the whole deploy on a
+box that has never had Solus (install, first answer, restart), and
+--rehearse-upgrade for an existing install upgraded to this build."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -102,7 +113,21 @@ def check(cfg_path: str) -> int:
 async def amain() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
     cfg_path = args[0] if args else "config.yaml"
-    cfg = config_mod.load(cfg_path)
+    setup_mode = False
+    if not os.path.exists(cfg_path):
+        # a fresh box: boot into setup with what can be inferred, and let
+        # the chat ask the rest (solus/firstrun.py). No hand-edited config.
+        cfg = config_mod.Config(
+            telegram_token_env="SOLUS_TG_TOKEN", allowed_users=[],
+            providers=[], data_dir=os.path.abspath("data"), app_api=True,
+            deployment="a VPS (set up from chat)")
+        cfg.timezone = "Asia/Calcutta"
+        cfg._loaded_from = os.path.abspath(cfg_path)
+        setup_mode = True
+        print("[setup] no config at " + cfg_path + ": starting in first-run "
+              "setup", flush=True)
+    else:
+        cfg = config_mod.load(cfg_path)
 
     if cfg.telegram_on and not cfg.telegram_token:
         raise SystemExit(f"missing env {cfg.telegram_token_env} (Telegram bot token)")
@@ -162,6 +187,8 @@ async def amain() -> None:
         from .telegram import NullTG
         tg = NullTG()
     app = Solus(cfg, store, llm, tg)
+    if setup_mode:
+        app._setup_mode = True
     await tg.setup()
     print("solus up", flush=True)
 
@@ -191,6 +218,17 @@ async def amain() -> None:
         store.close()
 
 
+class _NullStore:
+    """The kv a one-off command needs when there is no data dir to read: it
+    remembers nothing, so the answer is "everything". """
+
+    def kv_get(self, k, default=""):
+        return default
+
+    def kv_set(self, k, v):
+        return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
         # solus doctor [config] [--fix] [--json]: the checks, and the safe
@@ -210,8 +248,149 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--migrate" in sys.argv:
+        # bring the data dir's schema up to this build, now, and say what
+        # happened. The install runs this after the code changes and before
+        # the restart, so an upgrade either finishes migrated or says so.
+        from .store import Store
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"migrate: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        try:
+            store = Store(cfg.data_dir)
+        except Exception as e:      # noqa: BLE001
+            from . import migrations as mig
+            if isinstance(e, (mig.TooNew, mig.MigrationError)):
+                print(str(e))
+                sys.exit(1)
+            raise
+        try:
+            m = store.migration or {}
+            if m.get("applied"):
+                print(f"migrate: schema {m['from']} -> {m['to']} "
+                      f"({len(m['applied'])} migration(s))")
+                if m.get("backup"):
+                    print(f"migrate: backup before the change: {m['backup']}")
+            else:
+                print(f"migrate: already at schema "
+                      f"{store.migration and store.migration.get('to', '?')}"
+                      f", nothing to do")
+        finally:
+            store.close()
+        sys.exit(0)
+    if "--upgrade-check" in sys.argv:
+        # would the migrations this build needs run cleanly? Runs them on a
+        # copy of the live database and touches nothing.
+        from . import upgrade as upgrade_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"upgrade-check: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        from .store import SCHEMA
+        p = upgrade_mod.preflight(cfg.data_dir, new_schema_text=SCHEMA)
+        print(upgrade_mod.render_preflight(p))
+        if "--json" in sys.argv:
+            print(json.dumps(p))
+        sys.exit(0 if p["ok"] else 1)
+    if "--version" in sys.argv:
+        from . import releases
+        i = releases.info()
+        e = releases.entry(i["version"])
+        print(f"solus {i['version']} (build {i['build']})"
+              + (f", released {e['date']}" if e and e["date"] else ""))
+        sys.exit(0)
+    if "--whats-new" in sys.argv:
+        # what changed since he last asked, from the changelog, not from git
+        from . import releases
+        from . import config as config_mod
+        from .store import Store
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        store = None
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+            store = Store(cfg.data_dir)
+        except Exception as e:      # noqa: BLE001
+            from .migrations import TooNew
+            if isinstance(e, TooNew):
+                print(str(e))
+                sys.exit(1)
+            # no config, no store: still answer from the changelog, with no
+            # memory of what he saw (everything newer than nothing)
+            store = _NullStore()
+        try:
+            print(releases.whats_new_text(store, mark=True))
+        finally:
+            if hasattr(store, "close"):
+                store.close()
+        sys.exit(0)
+    if "--status" in sys.argv:
+        # one screen: health, disk, memory, backup, budget
+        from . import boxreport
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(boxreport.main(_a[0] if _a else "config.yaml",
+                                as_json="--json" in sys.argv))
+    if "--backup-check" in sys.argv:
+        # does the newest backup actually restore? One line, exit 1 if not
+        from . import backupcheck
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"backup-check: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        r = backupcheck.verify(cfg.data_dir)
+        print(backupcheck.line(r))
+        if "--json" in sys.argv:
+            print(json.dumps(r))
+        sys.exit(0 if r["ok"] else 1)
+    if "--migrations" in sys.argv:
+        # the schema version list, in order, with what each migration does
+        from . import migrations as migrations_mod
+        for row in migrations_mod.describe():
+            print(f"{row['version']:>3}  {row['name']:<18}"
+                  f"{'data' if row['data'] else 'ddl ':<5}"
+                  f"{'down' if row['has_down'] else '    '}  {row['what']}")
+        print(f"current: {migrations_mod.CURRENT}")
+        sys.exit(0)
+    if "--budget" in sys.argv:
+        # what the box is using and the rule each store obeys, one line each
+        from . import budget as budget_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(budget_mod.main(_a[0] if _a else "config.yaml",
+                                 as_json="--json" in sys.argv))
+    if "--update" in sys.argv:
+        # what is installed, and the installer's own upgrade, from the box
+        from . import update as update_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(update_mod.main(_a, as_json="--json" in sys.argv))
     if "--smoke" in sys.argv:
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
-    asyncio.run(amain())
+    if "--rehearse-upgrade" in sys.argv:
+        # an existing install upgraded to this build: his data, config and
+        # pairing kept, and the new version says what changed
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main_upgrade(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
+    if "--rehearse" in sys.argv:
+        # the whole deploy on a box that has never had it: install.sh for
+        # real, into an empty root, then first answer and a restart
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
+    try:
+        asyncio.run(amain())
+    except Exception as e:      # noqa: BLE001
+        from . import migrations
+        if isinstance(e, migrations.TooNew):
+            print(str(e))
+            sys.exit(1)
+        raise

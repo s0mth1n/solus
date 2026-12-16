@@ -10,6 +10,13 @@ import subprocess
 _HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+def version() -> str:
+    """The release number, from VERSION (see releases.py). Kept here too so a
+    build report carries both without importing the changelog."""
+    from .releases import version as _v
+    return _v()
+
+
 @functools.lru_cache(maxsize=1)
 def sha() -> str:
     env = os.environ.get("SOLUS_BUILD", "").strip()

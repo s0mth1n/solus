@@ -213,6 +213,19 @@ class Config:
     voice_max_mb: int = 25         # a bigger voice note is refused before upload
     voice_max_seconds: int = 900   # and one longer than this
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
+    selfmon_minutes: int = 10  # 0 = off; watches the box's own health and
+    # speaks only when the answer changes (no model call, no network)
+    mem_pause_percent: int = 85  # hold new work back at this percent of the
+    # box's own memory limit (mempressure.py)
+    mem_resume_percent: int = 70  # and resume under this one
+    key_setaside_after: int = 3  # a key that keeps being rate limited is
+    # set aside rather than retried forever (llm.py)
+    key_setaside_minutes: int = 30  # for this long, then it is tried again
+    disk_warn_percent: int = 85  # the disk warning he sets: percent of the
+    # filesystem in use before the box says anything (diskguard.py)
+    budget_minutes: int = 360  # 0 = off; how often the stores are held to
+    # their bounds (budget.py); counting is cheap, deleting only happens
+    # when a store is over
     album_debounce: float = 1.5  # merge window for photo albums
     loop_guard: bool = False  # debug: warn when DB work runs
     # on the event loop (spec F); never blocks, tests assert on it
@@ -341,6 +354,16 @@ class Config:
             problems.append("debounce windows must be >= 0")
         if self.heartbeat_minutes < 0:
             problems.append("heartbeat_minutes must be >= 0")
+        if self.selfmon_minutes < 0:
+            problems.append("selfmon_minutes must be >= 0")
+        if self.budget_minutes < 0:
+            problems.append("budget_minutes must be >= 0")
+        if not (50 <= self.mem_pause_percent <= 99) \
+                or not (20 <= self.mem_resume_percent < self.mem_pause_percent):
+            problems.append("mem_pause_percent 50-99 and mem_resume_percent "
+                            "below it")
+        if not (50 <= self.disk_warn_percent <= 99):
+            problems.append("disk_warn_percent must be 50-99")
         if self.telegram_unknown_senders not in ("silent", "pair"):
             problems.append("telegram.unknown_senders is silent or pair")
         if not self.allowed_users and not self.app_api \
@@ -560,6 +583,13 @@ def load(path: str) -> Config:
         voice_max_mb=int(raw.get("voice_max_mb", 25)),
         voice_max_seconds=int(raw.get("voice_max_seconds", 900)),
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),
+        selfmon_minutes=int(raw.get("selfmon_minutes", 10)),
+        budget_minutes=int(raw.get("budget_minutes", 360)),
+        disk_warn_percent=int(raw.get("disk_warn_percent", 85)),
+        key_setaside_after=int(raw.get("key_setaside_after", 3)),
+        mem_pause_percent=int(raw.get("mem_pause_percent", 85)),
+        mem_resume_percent=int(raw.get("mem_resume_percent", 70)),
+        key_setaside_minutes=int(raw.get("key_setaside_minutes", 30)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),

@@ -1,0 +1,117 @@
+"""A shell command must not run as the user that holds the secrets (12-16).
+
+The service runs as the user that reads the env file with his provider keys,
+the config, the store and the vault pages. A command that runs as that user
+can read all of it, so on a box with no proven sandbox the shell runs as a
+separate user that holds none of it, and the box report says which user that
+is - or says plainly that it is the key-holding one.
+
+What can be checked here without root: the identity the module resolves, that
+it never claims an isolation it cannot deliver, and the two report lines. What
+needs root - creating the user and dropping to it - is done by the installer
+on the box, and it proves the refusal there (deploy/install.sh, step 7a).
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import pytest
+
+from solus import boxreport, shellrun
+
+
+def _box(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(f"""deployment: "a box"
+services:
+  app_api: true
+providers:
+  - name: p1
+    base_url: http://127.0.0.1:9/v1
+    api_key_env: NOPE_KEY
+    model: m1
+    keyless: true
+paths:
+  data: {data}
+""")
+    return str(cfg), str(data)
+
+
+def test_with_no_shell_user_it_says_it_runs_as_the_key_holding_user(monkeypatch,
+                                                                   tmp_path):
+    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    cfg, data = _box(tmp_path)
+    ident = shellrun.shell_identity(data, cfg)
+    assert ident["set"] is False
+    assert ident["runs_as_shell_user"] is False
+    assert ident["reaches_secrets"] is True
+    assert "holds the keys" in ident["why"]
+    assert ident["effective"]          # a real user name, not ""
+
+
+def test_a_shell_user_that_is_not_on_the_box_is_not_claimed_as_working(
+        monkeypatch, tmp_path):
+    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    cfg, data = _box(tmp_path)
+    ident = shellrun.shell_identity(data, cfg)
+    assert ident["set"] is True
+    assert ident["runs_as_shell_user"] is False
+    assert ident["reaches_secrets"] is True
+    assert "not on this box" in ident["why"]
+
+
+def test_a_real_user_that_cannot_be_dropped_to_is_not_called_isolated(
+        monkeypatch, tmp_path):
+    """nobody exists on any Linux box; not being root means we cannot drop to
+    it, and that must not read as isolation."""
+    import pwd
+    try:
+        pwd.getpwnam("nobody")
+    except KeyError:
+        pytest.skip("no nobody user")
+    monkeypatch.setenv("SOLUS_SHELL_USER", "nobody")
+    cfg, data = _box(tmp_path)
+    os.chmod(data, 0o700)
+    ident = shellrun.shell_identity(data, cfg)
+    assert ident["can_drop"] is False
+    assert ident["runs_as_shell_user"] is False
+
+
+def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
+                                                           tmp_path):
+    monkeypatch.setenv("SOLUS_SHELL_USER", "no-such-user-here")
+    out = tmp_path / "out.txt"
+    with open(out, "w") as f:
+        rc, note = shellrun.run("printf hello", str(tmp_path), 20, f,
+                                sandbox=False)
+    assert rc == 0
+    assert "hello" in out.read_text()
+    # it ran as this process, and the note says so instead of pretending
+    assert "NOT" in note and "not on this box" in note
+
+
+def test_the_box_report_says_which_user_shell_runs_as(monkeypatch, tmp_path):
+    cfg, data = _box(tmp_path)
+    monkeypatch.delenv("SOLUS_SHELL_USER", raising=False)
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "shell"][0]
+    assert sec["ok"] is False
+    assert sec["line"].startswith("shell: runs as ")
+    assert "holds the keys" in sec["line"]
+    assert r["ok"] is False
+
+
+def test_the_report_is_fine_when_the_shell_user_is_proven(monkeypatch,
+                                                          tmp_path):
+    cfg, data = _box(tmp_path)
+    monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
+        "user": "solus-shell", "uid": 997, "gid": 997, "set": True,
+        "can_drop": True, "reaches_secrets": False, "why": "",
+        "effective": "solus-shell", "runs_as_shell_user": True})
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "shell"][0]
+    assert sec["ok"] is True
+    assert "solus-shell" in sec["line"]

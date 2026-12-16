@@ -1,128 +1,56 @@
 # The score, audited against the merged tree
 
-Audited 2026-12-16 on `main` (ae4df67). The comparison file said **40 out of
-100**; its own prose said 40.4 over 109 rows carrying weight 228. Neither
-reproduced from the matrix.
+Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-## What the number is now
+## What the number is
 
-**44.5** over 108 scored rows carrying weight 227: Solus ahead 9, tie 70,
-another agent ahead 29. Reproduce it with:
+**44.7** out of 100 over 108 scored rows carrying weight 227: Solus ahead 9, tie 74, another agent ahead 25.
+
+Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is
-missing" claim for the absence it asserts, and runs the test a row names, one
-file at a time.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **44.7** over 108 rows carrying weight 227.
 
-He is never told a stored figure. `backend/solus/scoreline.py` runs this
-script for the answer and states the number with the rows scored and the
-unverifiable count; when the run cannot happen it gives the figure with the
-date it was produced and says it is not fresh, and when a fresh run disagrees
-with this document the disagreement is what gets reported and the document is
-left alone. A reply that states a score no run produced is corrected in
-`backend/solus/agent.py` before it is sent.
+When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
-## Checkable against before
+## The arithmetic
 
-| | At the start of the audit | Now |
-|---|---|---|
-| Rows carrying a claim the audit can resolve | 10 | **62** |
-| Rows that name nothing checkable | 98 | **67** |
-| Rows claimed ahead with their own evidence | 0 of 9 | **9 of 9** |
-| Rows claimed behind whose gap is machine-checked | 0 | **22** |
+- 108 scored rows, total weight 227, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 44.7 = 100 x 101.5 / 227.
+- 21 behind rows carry a `missing=` marker, weight 37. Closing every one of them to a tie would add +8.1 points, from 44.7 to 52.8.
 
 ## Verdicts that moved, and what each rests on
 
-| Row | Was | Is | W | Rests on |
-|---|---|---|---|---|
-| 36 Worker verify step | Hermes ahead | Tie | 2 | `agent.py::verify_step`; `tests/test_worker_verify.py` passes |
-| 41 Schedule management | Hermes ahead | Tie | 2 | `store.py` schedule_runs table and reader, the per-job `deliver` column; `tests/test_ops_runs.py` |
-| 48 Shell risk classification | OpenHands ahead | Tie | 3 | `risk.py::_INTERP` and the pipe-to-interpreter rule, `bash -c`/`eval`/`$(...)` unwrapped; `tests/test_risk.py` |
-| 59 Egress inspection | goose ahead | Tie | 2 | `egress.py::def inspect` at two call sites in `agent.py`; `tests/test_egress_scan.py` |
-| 71 Code execution | Hermes ahead | Tie | 2 | `codeexec.py` and the `execute_code` tool; `tests/test_code_exec.py` |
-| 74 Email/calendar/drive/docs tools | Instinct ahead | Tie | 3 | the `mail_*`, `calendar_*`, `drive_*`, `docs_*` tools; `tests/test_drive_tools.py`. Messaging-app tools still absent |
-| 99 Doctor / health | OpenClaw ahead | Tie | 2 | `doctor.py --fix` and `/v1/doctor`; `tests/test_doctor.py` |
-| 115 Photo understanding | Iva ahead | Tie | 2 | `vision.py` with `modelcaps.vision`; `tests/test_vision.py` |
-| 120 Google Workspace from chat | Iva ahead | Tie | 3 | `gmail.py`, `gcal.py`, `gdrive.py`, `gdocs.py` behind the tools; `tests/test_mail_calendar_wiring.py` |
+No row moved on this run.
 
-Nine rows, 21 weight, from zero to half: 38.3 -> **43.0**.
+## The rows still behind, with a machine-checked gap
 
-## The rows still behind, now work items
+21 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
-22 behind rows carry a `missing=` marker: the token whose appearance would
-close the gap. The audit checks that the token really is absent, so a row that
-claims a gap it does not have is caught - that is how rows 48 and 76 surfaced.
-Each row's note now reads "Work item: closing it means ...", so the sentence is
-a task rather than an opinion:
-
-| Row | Gap, as a checkable token |
-|---|---|
-| 2 | `agent.py::compact_midturn` - mid-turn summarise for long tool loops |
-| 8 | `agent.py::"/compress"` - the missing slash commands |
-| 11 | `llm.py::cache_control` - prompt-cache control |
-| 15 | `store.py::reworded` - write-time dedupe of rewordings |
-| 17 | `agent.py::extract_facts` - extraction that keeps a phrased fact |
-| 18 | `store.py::rrf` - rank fusion across recall lanes |
-| 52 | `redact.py::PATTERNS_BREADTH` - a wider secret pattern set |
-| 58 | `deny.py::shell_deny` - a deny list checked before shell |
-| 60 | `providerenv.py::def rotate` - a credential proxy |
-| 62 | `tools.py::"image_generate"` - tool breadth |
-| 63 | `mcp.py::oauth` - MCP OAuth and elicitation |
-| 68 | `store.py::skill_usage` - a skills usage ledger |
-| 72 | `tools.py::"image_generate"` - image generation |
-| 76 | `agent.py::def _snapshot_files` - file checkpoints and rollback |
-| 77 | `kanban.py::` - a board over the task rows |
-| 78 | `index.py::` - a document index with citations |
-| 87 | `llm.py::anthropic_native` - native protocol adapters |
-| 89 | `providerenv.py::def rotate` - a key pool |
-| 92 | `whatsapp.py::` - the Cloud API adapter |
-| 95 | `delivery.py::` - a delivery ledger |
-| 101 | `agent.py::"/update"` - self-update behind a card |
-| 102 | `telemetry.py::` - OpenTelemetry export |
-| 107 | `backend/evals/behaviour.py::` - the PARITY checks as scenarios |
-| 108 | `agent.py::reply_language` - reply in his language |
-| 112 | `store.py::last_contact` - a person kind with a follow-up date |
-| 125 | `whatsapp.py::` - both channels in one agent |
-
-Two tokens are coarse on purpose: `image_generate` stands for tool breadth and
-`def rotate` for a key pool. Each is the smallest artefact whose appearance
-would make the row's gap false, and the row's note carries the full sentence.
-
-The same 22 rows are in `docs/GAP-LIST.md`, ranked by the weight closing them
-moves and then by the size of the change, with the files each would touch and
-how it would be proved. It is generated from these markers, so the two cannot
-drift apart:
-
-    cd backend && python3 scripts/score_audit.py --gaps ../docs/GAP-LIST.md
-
-Closing all 22 would move the score by +8.4 points, from 44.5 to 52.9. Three rows left this list on 2026-12-16 because their `missing=` markers named artefacts that never existed while the work was on the tree: 52, 58 and 89 are ties, and the score moved from 43.0 to 44.5 because of it.
-
-The list also asks git, because a list that only reads the tree repeats work:
-a row whose `missing=` token is present in some branch's version of the file
-the token names is not a gap, it is a merge, and it moves to an integration
-queue that names the branch and what that branch is stacked on. A marker that
-names a whole file, with no token after it, is answered by a branch that has
-that file. A row whose branch only shares words with its feature is flagged as
-a lead to check first, and stays a gap until someone looks. On 2026-12-16 that
-moved four rows to the queue - 95, 78, 92 and 125, worth +2.0 points once
-merged - and thirteen rows carry a lead. The file a gap names is read for the
-row's own number too: `solus/redact.py` says "comparison row 52" while the list
-was advertising row 52 as work, so a row whose file names it is flagged with
-what the file says.
-
-## What is still uncheckable
-
-67 rows name nothing this command can resolve. They are listed at the end with
-what each would need. Nothing here was moved on a branch's existence: the chain
-adding open threads, run history, the delivery ledger, the unified search and
-the search index is not on main, and those rows kept their verdicts.
-
-## What moved
-
-| Row | Feature | W | Published | Audited | Why |
-|---|---|---|---|---|---|
-| - | nothing moved | - | - | - | - |
+| Row | W | Gap, as a checkable token |
+|---|---|---|
+| 2 | 3 | `solus/agent.py::compact_midturn` - In-turn context fitting (long tool loops) |
+| 8 | 1 | `solus/agent.py::"/compress"` - Slash commands |
+| 11 | 1 | `solus/llm.py::cache_control` - Provider prompt-cache control |
+| 15 | 3 | `solus/store.py::reworded` - Write-time dedupe of reworded repeats |
+| 17 | 3 | `solus/agent.py::extract_facts` - Auto-remember extraction from owner turns, question guard |
+| 18 | 2 | `solus/store.py::rrf` - Recall: FTS5 porter bm25 + lexical bridge + time-window +  |
+| 60 | 1 | `solus/providerenv.py::def rotate` - Credential proxy outside the agent process |
+| 62 | 3 | `solus/tools.py::"image_generate"` - Tool count and breadth |
+| 63 | 1 | `solus/mcp.py::oauth` - MCP client |
+| 68 | 1 | `solus/store.py::skill_usage` - Skills: bundled, learned, imported, curated |
+| 72 | 2 | `solus/tools.py::"image_generate"` - Image generation and vision input |
+| 77 | 1 | `solus/kanban.py::` - Kanban / projects / todo |
+| 78 | 1 | `solus/index.py::` - Document RAG / knowledge base |
+| 87 | 1 | `solus/llm.py::anthropic_native` - Native protocols (Anthropic, Gemini, Bedrock, Codex respon |
+| 92 | 3 | `solus/whatsapp.py::` - WhatsApp |
+| 95 | 2 | `solus/delivery.py::` - Durable outbound delivery |
+| 102 | 1 | `solus/telemetry.py::` - Logging and observability |
+| 107 | 2 | `backend/evals/scenarios.py::PARITY` - Test suite and evals |
+| 108 | 1 | `solus/agent.py::reply_language` - Internationalisation |
+| 112 | 1 | `solus/store.py::last_contact` - Personal CRM (people, agreements, follow-up dates) |
+| 125 | 3 | `solus/whatsapp.py::` - Telegram and WhatsApp in one chat agent |
 
 ## Rows that claim nothing checkable
 

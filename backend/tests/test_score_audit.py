@@ -293,3 +293,76 @@ def test_a_named_row_leaves_the_open_list_but_is_not_a_merge():
     assert A.open_gaps(gaps) == []
     assert A.merge_queue(gaps) == []
     assert [g["row"] for g in A.named_on_a_branch(gaps)] == ["15"]
+
+
+# ---- the audit document is the tool's own output ----------------------
+
+_MATRIX = (
+    "| 1 | Feature one | built it | other | yes | Tie | 2 useful. | note "
+    "| C <!--claim: row_1 \\| code=solus/store.py::superseded_by --> |\n"
+    "| 2 | Feature two | absent | other | yes | Hermes ahead | 3 core. "
+    "| note | C <!--claim: row_2 \\| missing=solus/kanban.py:: --> |\n"
+    "| 3 | Feature three | ahead here | other | yes | Solus ahead | 1 minor. "
+    "| note | C |\n")
+
+
+def _out(text=_MATRIX):
+    rows = A.rows_of(text)
+    aud = {r[0]: {"state": "unverified", "missing": []} for r in rows}
+    pub = A.compute(rows, aud, downgrade=False)
+    return {"published": pub, "audited": pub, "moved": [], "unverified": [],
+            "doubts": []}, rows
+
+
+def _lines(text=_MATRIX):
+    d = {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == A.COLS and c[0].isdigit():
+            d[c[0]] = line
+    return d
+
+
+def test_the_document_states_the_numbers_the_command_computes(tmp_path):
+    out, rows = _out()
+    path = str(tmp_path / "SCORE-AUDIT.md")
+    assert A.write_markdown(path, out, rows, _lines()) == []
+    text = open(path, encoding="utf-8").read()
+    assert f"**{out['published']['score']}** out of 100" in text
+    assert "Generated. Do not hand-edit" in text
+    # the behind table comes from the markers, not from a list typed in
+    assert "`solus/kanban.py::`" in text
+    assert "`solus/store.py::superseded_by`" not in text
+
+
+def test_a_document_whose_numbers_do_not_close_is_refused(tmp_path):
+    out, rows = _out()
+    path = str(tmp_path / "SCORE-AUDIT.md")
+    open(path, "w", encoding="utf-8").write("the old document\n")
+    real = A._verify
+    A._verify = lambda text, nums: ["the delta is not the difference"]
+    try:
+        problems = A.write_markdown(path, out, rows, _lines())
+    finally:
+        A._verify = real
+    assert problems == ["the delta is not the difference"]
+    # refused means untouched, not half-written
+    assert open(path, encoding="utf-8").read() == "the old document\n"
+
+
+def test_a_wrong_closing_figure_is_caught_by_re_reading_the_document():
+    out, rows = _out()
+    behind = A._behind_with_markers(rows, _lines(), out)
+    nums = A._numbers(out, behind)
+    text = A._render(out, rows, behind, nums)
+    assert A._verify(text, nums) == []
+    bad = text.replace(f"add +{nums['delta']} points",
+                       f"add +{round(nums['delta'] + 3, 1)} points")
+    assert any("delta" in p or "comes to" in p for p in A._verify(bad, nums))
+
+
+def test_a_tie_and_a_lead_are_worth_half_and_all_of_their_weight():
+    out, _rows = _out()
+    p = out["published"]
+    assert p["scored"] == 3 and p["weight"] == 6
+    assert p["score"] == round(100.0 * (1 + 0.5 * 2) / 6, 1)

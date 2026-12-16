@@ -46,18 +46,64 @@ def test_down_process_and_provider_count(tmp_path):
     assert "sk-health-test-value" not in str(h["providers"])
 
 
-def test_up_when_the_lock_is_held(tmp_path):
+def _running(tmp_path, *, db=True, listen=None):
+    """A held lock, a store that opens, and optionally something on the
+    app api port: the three things a live process should show."""
     path = _cfg(tmp_path)
-    os.makedirs(tmp_path / "data", exist_ok=True)
-    lock = tmp_path / "data" / "solus.lock"
-    lock.write_text("")
+    data = tmp_path / "data"
+    os.makedirs(data, exist_ok=True)
+    if db:
+        import sqlite3
+        con = sqlite3.connect(data / "solus.db")
+        con.execute("CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)")
+        con.commit()
+        con.close()
+    return path, data
+
+
+def test_up_when_the_lock_is_held(tmp_path):
     import fcntl
+    import socket
+    path, data = _running(tmp_path)
+    lock = data / "solus.lock"
+    lock.write_text("")
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # the store opens; the channel is the one thing still missing, and
+        # that is exactly what the check has to say
+        h = H.health(path, probe_telegram=False)
+        assert h["process"]["state"] == "up"
+        assert h["store"]["ok"] is True
+        assert h["ok"] is False
+        assert any("no channel can reach it" in p for p in h["problems"])
+        # with the app api listening, everything it can check is true
+        from solus.config import load
+        port = load(path).app_port
+        srv.bind(("127.0.0.1", port))
+        srv.listen(5)
+        h = H.health(path, probe_telegram=False)
+        assert h["channel"]["ok"] is True, h["channel"]
+        assert h["ok"] is True, h["problems"]
+    finally:
+        srv.close()
+        os.close(fd)
+
+
+def test_a_store_that_will_not_open_is_a_problem(tmp_path):
+    import fcntl
+    path, data = _running(tmp_path, db=False)
+    (data / "solus.db").write_text("not a database")
+    lock = data / "solus.lock"
+    lock.write_text("")
     fd = os.open(lock, os.O_RDWR)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         h = H.health(path, probe_telegram=False)
-        assert h["process"]["state"] == "up"
-        assert h["ok"] is True, h["problems"]
+        assert h["store"]["ok"] is False
+        assert any("store will not open" in p for p in h["problems"])
     finally:
         os.close(fd)
 

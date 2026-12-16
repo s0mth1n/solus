@@ -103,12 +103,14 @@ class TelegramStub:
     """Just enough Bot API for the long-polling client: one stranger
     message, then one from the owner, then empty polls."""
 
-    def __init__(self):
+    def __init__(self, initial: bool = True):
         self.sent: list[tuple] = []       # (chat_id, text)
         self.methods: list[str] = []
         self._lock = threading.Lock()
         now = int(time.time())
-        self._updates = [
+        # initial=False starts with nothing to deliver: the rehearsal pushes
+        # its own messages, so it controls the order and the count
+        self._updates = [] if not initial else [
             {"update_id": 1, "message": {
                 "message_id": 11, "date": now,
                 "chat": {"id": STRANGER_ID, "type": "private"},
@@ -140,6 +142,24 @@ class TelegramStub:
                 pass
 
         self.srv = _Server(H)
+
+    def push(self, chat_id: int, text: str) -> None:
+        """Deliver a message as if the owner (or a stranger) sent it.
+
+        Ids come from the clock, not from a counter: the agent remembers the
+        message ids it has seen, so a rehearsal that pushed 201 twice would
+        have its second message dropped as a duplicate.
+        """
+        with self._lock:
+            n = len(self._updates) + 1
+            base = int(time.time()) % 100000 * 10
+            self._updates.append({"update_id": base + n, "message": {
+                "message_id": base + n, "date": int(time.time()),
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": chat_id, "is_bot": False,
+                         "first_name": "Owner" if chat_id == OWNER_ID
+                         else "Stranger"},
+                "text": text}})
 
     def _result(self, method: str, body: dict):
         if method == "getMe":

@@ -402,6 +402,12 @@ class LLM:
         self.cfg = cfg
         self.usage_store = None       # set by the agent: enables accounting
         self._down_until: dict[str, float] = {}
+        # a key that keeps being rate limited is set aside for a stated time
+        # rather than retried forever: name -> until, and the count of 429s
+        # in a row per key
+        self._setaside: dict[str, float] = {}
+        self._setaside_reason: dict[str, str] = {}
+        self._key_429s: dict[str, int] = {}
         self.last_served: str | None = None
         self.last_account: str | None = None
         self.last_usage: dict = {}      # tokens of the latest reply (app)
@@ -584,6 +590,13 @@ class LLM:
             if not honor_pin and p.name == self._pin and p.catalog:
                 continue
             if self._down_until.get(p.name, 0) > now:
+                continue
+            if self._setaside.get(p.name, 0) > now:
+                continue
+            if self.__dict__.get("_parked", {}).get(p.name):
+                # parked: a rejected key or one that spent the whole ladder
+                # repeatedly is not a candidate at all, and the report names
+                # it (keys.py)
                 continue
             if background and self.__dict__.get("_bg_down_until", {}) \
                     .get(p.name, 0) > now:
@@ -1009,7 +1022,8 @@ class LLM:
             raise AllProvidersDown(
                 wait,
                 provider=soonest.name if soonest else "",
-                model=soonest.model if soonest else "")
+                model=soonest.model if soonest else "",
+                reason=self.pool_line())
 
         # V token-bucket pacing: providers with a token ready go first;
         # when every bucket is empty, wait for the soonest refill instead
@@ -1068,7 +1082,8 @@ class LLM:
                      - time.time()), 5) if soonest else 30
                 raise AllProvidersDown(
                     wait, provider=soonest.name if soonest else "",
-                    model=soonest.model if soonest else "")
+                    model=soonest.model if soonest else "",
+                    reason=self.pool_line())
 
         last_err: Exception | None = None
         for p in providers:
@@ -1126,6 +1141,9 @@ class LLM:
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
                     self._fails.pop(p.name, None)   # success resets the ladder
+                    self._key_429s.pop(p.name, None)
+                    self._setaside.pop(p.name, None)
+                    self._setaside_reason.pop(p.name, None)
                     self.__dict__.get("_bg_fails", {}).pop(p.name, None)
                     self._learn_ok(p)
                     self.last_served = p.name
@@ -1136,6 +1154,7 @@ class LLM:
                     return out
                 except _RateLimited as rl:
                     self._learn_429(p)
+                    self._count_429(p)
                     if background:
                         # a quiet job never cools a provider the front
                         # chat needs, but a dead entry is benched for
@@ -1378,12 +1397,14 @@ class LLM:
             raise AllProvidersDown(
                 wait, provider=soonest.name if soonest else "",
                 model=soonest.model if soonest else "",
-                reason=str(last_err)[:200]
-                if isinstance(last_err, _RequestError) else ""
+                reason=(self.pool_line()
+                        or (str(last_err)[:200]
+                            if isinstance(last_err, _RequestError) else ""))
                 ) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
-            model=soonest.model if soonest else "")
+            model=soonest.model if soonest else "",
+            reason=self.pool_line())
 
     async def chat_stream(self, messages: list, tools: list | None = None,
                           max_tokens: int | None = None,
@@ -1538,6 +1559,23 @@ class LLM:
             base = p.cooldown_429 if kind == "429" else p.cooldown_5xx
             ladder = (60, 300, 900, 3600)
             wait = float(max(base, ladder[min(n - 1, 3)]))
+        # A KEY THAT KEEPS FAILING IS PARKED, WITH THE REASON: a rejected key
+        # never recovers on its own, and one that spent the whole ladder four
+        # times running is not a candidate either. It stops being tried until
+        # the process restarts or he fixes it, and the report says which key
+        # and why, so the pool does not quietly shrink to the one key that
+        # still answers.
+        if kind == "billing" or n >= 4:
+            why = ("bad API key" if kind == "billing"
+                   else f"{kind} {n} times in a row")
+            self.__dict__.setdefault("_parked", {})[key] = why
+            self._down_reason[key] = f"parked: {why}"
+            cb = getattr(self, "trace_cb", None)
+            if cb:
+                try:
+                    cb("key_parked", provider=p.name, why=why)
+                except Exception:
+                    pass
         if not self._others_can_serve(p):
             # the ladder is still computed and the streak still counted, so
             # the key's health is on record; only the cooldown is withheld
@@ -1572,6 +1610,71 @@ class LLM:
         """Current calls per minute for a provider (for status and the
         worker auto-scale)."""
         return self._rate_of(p)
+
+    def _count_429(self, p: Provider) -> None:
+        """A key that is rate limited over and over is set aside for a stated
+        time. Retrying it every turn is how one exhausted key holds up the
+        whole chain."""
+        n = self._key_429s.get(p.name, 0) + 1
+        self._key_429s[p.name] = n
+        after = int(getattr(self.cfg, "key_setaside_after", 3) or 3)
+        if n < after:
+            return
+        mins = int(getattr(self.cfg, "key_setaside_minutes", 30) or 30)
+        self._setaside[p.name] = time.time() + mins * 60
+        self._setaside_reason[p.name] = (f"rate limited {n} times in a row, "
+                                         f"set aside for {mins} minutes")
+        self._down_reason[p.name] = self._setaside_reason[p.name]
+
+    def key_report(self) -> str:
+        """How many keys each provider pool has usable right now, and why
+        each one that is out is out. Never a key value: an entry is named by
+        its config name."""
+        from . import keys as _keys
+        now = time.time()
+        # a timed set-aside is this branch's own state; folding it into the
+        # parked map is what keeps the report from calling it usable
+        mins = int(getattr(self.cfg, "key_setaside_minutes", 30) or 30)
+        parked = dict(self.__dict__.get("_parked") or {})
+        for name, until in (self._setaside or {}).items():
+            if until > now:
+                parked[name] = f"set aside {mins}m"
+        rows = _keys.describe(self.cfg.providers, self._down_until, parked,
+                              now, enabled=lambda p: p.enabled)
+        return _keys.report_line(rows)
+
+    def pool_line(self) -> str:
+        """One line, in plain words, when every key is limited: how many are
+        set aside and how long the wait is. Empty when something can serve."""
+        now = time.time()
+        live = [p for p in self.cfg.providers
+                if p.enabled and (p.api_key() or p.keyless)
+                and self._setaside.get(p.name, 0) <= now
+                and self._down_until.get(p.name, 0) <= now]
+        if live:
+            return ""
+        keys = [p for p in self.cfg.providers
+                if self._setaside.get(p.name, 0) > now]
+        cooling = [p for p in self.cfg.providers
+                   if self._down_until.get(p.name, 0) > now]
+        if not keys and not cooling:
+            return ""
+        waits = [self._setaside.get(p.name, 0) for p in keys] + \
+                [self._down_until.get(p.name, 0) for p in cooling]
+        wait = max(0.0, min(waits) - now) if waits else 0.0
+        mins = int(round(wait / 60)) if wait >= 60 else 0
+        when = (f"about {mins} minute{'s' if mins != 1 else ''}"
+                if mins else f"{int(max(wait, 1))} seconds")
+        bits = []
+        if keys:
+            setaside_mins = int(getattr(self.cfg, "key_setaside_minutes", 30)
+                                or 30)
+            bits.append(f"{len(keys)} key{'s' if len(keys) != 1 else ''} set "
+                        f"aside for {setaside_mins} minutes")
+        if cooling:
+            bits.append(f"{len(cooling)} cooling off")
+        return (f"every key is rate limited right now ({'; '.join(bits)}); "
+                f"the next one is usable in {when}")
 
     def _learn_429(self, p: Provider) -> None:
         cur = self._rate_of(p)

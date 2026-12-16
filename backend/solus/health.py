@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sqlite3
 import time
 
@@ -117,28 +118,79 @@ def _telegram(cfg, last_poll, probe: bool = True) -> dict:
     return out
 
 
+def _store(data_dir: str) -> dict:
+    """Can the database be opened and read? A file that exists but will not
+    open is the one failure a running process hides until a restart."""
+    path = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(path):
+        return {"ok": False, "error": "no database yet (never started)"}
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
+        try:
+            con.execute("SELECT 1 FROM kv LIMIT 1").fetchone()
+        finally:
+            con.close()
+        return {"ok": True, "error": "", "path": path}
+    except sqlite3.Error as e:
+        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+
+
+def _channel(cfg, tg) -> dict:
+    """Can anyone actually reach it? Telegram answers getMe, or the app API
+    is listening on its port. One of them is enough."""
+    if tg.get("enabled") and tg.get("api") == "ok":
+        return {"ok": True, "detail": "telegram getMe answered",
+                "kind": "telegram"}
+    if cfg.app_api:
+        try:
+            socket.create_connection(("127.0.0.1", int(cfg.app_port)),
+                                     1.0).close()
+            return {"ok": True, "kind": "app",
+                    "detail": f"app api listening on {cfg.app_port}"}
+        except OSError as e:
+            return {"ok": False, "kind": "app",
+                    "detail": f"app api not listening on {cfg.app_port} "
+                              f"({e.__class__.__name__})"}
+    if tg.get("enabled"):
+        return {"ok": False, "kind": "telegram",
+                "detail": f"telegram enabled but getMe said "
+                          f"{tg.get('api')}: {tg.get('error', '')}"[:120]}
+    return {"ok": False, "kind": "none", "detail": "no channel is enabled"}
+
+
 def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     cfg = config_mod.load(cfg_path)
     providers = _providers(cfg)
     with_key = [p for p in providers if p["key"] in ("set", "keyless")]
     lock = lock_state(cfg.data_dir)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
+    store = _store(cfg.data_dir)
+    chan = _channel(cfg, tg)
     problems = []
     if lock != "held":
         problems.append(f"process is not running (data-dir lock {lock})")
+    if not store["ok"]:
+        problems.append(f"store will not open: {store['error']}")
     if not with_key:
         problems.append("no provider has its key in the environment")
+    if not chan["ok"]:
+        problems.append(f"no channel can reach it: {chan['detail']}")
     if tg["enabled"] and tg["api"] == "error":
         problems.append(f"telegram getMe failed: {tg.get('error', '')}")
     if tg["enabled"] and not tg["allowlist"] \
             and tg["unknown_senders"] == "silent":
         problems.append("telegram allowlist is empty and unknown senders are "
                         "ignored, so nobody can reach the bot")
+    from . import releases
     return {"ok": not problems, "problems": problems,
+            "version": releases.version(),
+            "build": releases.info()["build"],
             "process": {"state": "up" if lock == "held" else "down",
                         "pid": (_pid(cfg.data_dir) if lock == "held" else None),
                         "lock": lock,
                         "data_dir": cfg.data_dir},
+            "store": store,
+            "channel": chan,
             "providers": {"count": len(providers), "with_key": len(with_key),
                           "items": providers},
             "telegram": tg}
@@ -146,6 +198,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
 
 def render(h: dict) -> str:
     p, tg, prov = h["process"], h["telegram"], h["providers"]
+    ver = h.get("version", "")
     names = ", ".join(i["name"] for i in prov["items"]
                       if i["key"] != "missing")
     if tg["enabled"]:
@@ -157,7 +210,10 @@ def render(h: dict) -> str:
                       if "last_poll_age_s" in tg else ", no poll yet"))
     else:
         tg_line = "off"
-    lines = [f"process:   {p['state']}"
+    lines = ([f"version:   {ver} ({h.get('build', '')})"] if ver else []) + [
+             f"process:   {p['state']}",
+             f"store:     {'opens' if h['store']['ok'] else 'FAILS: ' + h['store']['error']}",
+             f"channel:   {'reachable (' + h['channel']['detail'] + ')' if h['channel']['ok'] else 'none: ' + h['channel']['detail']}"
              + (f" (pid {p['pid']})" if p.get("pid") else "")
              + f", data dir {p['data_dir']}",
              f"providers: {prov['with_key']}/{prov['count']} with a key"
