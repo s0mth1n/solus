@@ -1370,7 +1370,20 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                # 5000-byte budget: the fan-out tool and his own message
                # history. Both stay one use_toolsets call away and the
                # front prompt says which (prompts.py rule 19).
-               "delegate_group", "history_search"}
+               "delegate_group", "history_search",
+               # THE MEMORY DIAGNOSTICS, off the front block 12-17. They are
+               # the tools that inspect the memory rather than use it - how
+               # old a fact is, why a recall matched, what changed, a
+               # timeline, an export - and between them they were 2334 bytes
+               # of a 14368-byte front schema paid on every call, for
+               # questions he asks rarely. refresh/age/timeline/export and
+               # recall_why stay one use_toolsets call away, which rule 19
+               # in prompts.py already tells the model. Not moved: the
+               # people group, because filter_tools drops a group's tools
+               # entirely and a model cannot ask for a group whose tools it
+               # has never seen - that is what broke "tell Priya X" on 12-16.
+               "memory_refresh", "memory_export", "memory_age",
+               "memory_timeline", "recall_why"}
 
 # ungrouped tools that stay available even under a pin. request_secret
 # belongs here rather than in a group: it is how a lane asks the owner for a
