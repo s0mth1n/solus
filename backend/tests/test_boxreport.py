@@ -72,11 +72,16 @@ def test_a_bad_section_does_not_take_the_others_down(tmp_path):
     assert "disk" in ok_names and "memory" in ok_names
 
 
-def test_the_screen_says_all_fine_or_what_is_wrong(tmp_path):
+def test_the_screen_names_what_it_checked_not_the_whole_box(tmp_path):
+    # THE HEADER USED TO SAY "all fine", WHICH IS A VERDICT ON THE BOX
+    # (main 12-16). What the code knows is whether the checks below it are
+    # ok; a check it never runs cannot make the box fine, and a reader
+    # cannot tell the difference from the sentence alone.
     r = boxreport.collect(_box(tmp_path))
     text = boxreport.render(r)
     assert text.startswith("solus ")
-    assert "something is wrong" in text or "all fine" in text
+    assert "all fine" not in text, text
+    assert "something is wrong" in text or "every check below is ok" in text
     assert text.count("\n") >= 5
     assert "[ok  ]" in text or "[BAD ]" in text
 
