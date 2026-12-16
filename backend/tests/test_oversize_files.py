@@ -69,12 +69,22 @@ def test_a_file_over_the_cap_arrives_in_parts_that_fit(tmp_path):
     os.makedirs(out, exist_ok=True)
     size = LIMIT + 8 * 1024 * 1024            # 58MB: two parts
     path = sparse(os.path.join(out, "bundle.zip"), size)
+    # measured as each part is handed to the channel: the parts are scratch
+    # and are removed once they have all gone out, so reading them afterwards
+    # would be reading files that are meant to be gone
+    sized = []
+    real_doc = app.tg.send_document
+
+    async def doc(part, *a, **k):
+        sized.append((part, os.path.getsize(part)))
+        return await real_doc(part, *a, **k)
+
+    app.tg.send_document = doc
     try:
         deliver(app, path)
         lines = said(app)
-        parts = [p for p in docs(app) if ".part" in p]
-        names = getattr(app.tg, "doc_names", [])
-        sizes = [os.path.getsize(p) for p in parts]
+        parts = [p for p, _s in sized if ".part" in p]
+        sizes = [s for _p, s in sized]
     finally:
         srv.stop()
     assert len(parts) == 2, (parts, lines)
@@ -82,7 +92,7 @@ def test_a_file_over_the_cap_arrives_in_parts_that_fit(tmp_path):
     assert sum(sizes) == size, (sizes, size)
     assert all(".part1of2" in p or ".part2of2" in p for p in parts), parts
     assert any("in 2 parts" in t and "cat " in t for t in lines), lines
-    assert "bundle.zip" in names[0] or "bundle.zip.part" in str(names), names
+    assert "bundle.zip.part" in os.path.basename(parts[0]), parts
 
 
 def test_a_file_too_big_to_split_usefully_says_so(tmp_path):
@@ -162,3 +172,51 @@ def test_a_file_that_fits_is_not_split_even_when_asked_directly(tmp_path):
         srv.stop()
     assert len(parts) == 2, parts
     assert all(os.path.getsize(p) <= cap for p, _ in parts), parts
+
+
+def test_the_parts_are_scratch_and_a_failed_one_is_kept(tmp_path):
+    """Parts exist to get the file through the channel: once they have gone
+    out they are removed, and a part that did not go out is kept so it can be
+    sent again."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(str(app.cfg.data_dir), "out")
+    os.makedirs(out, exist_ok=True)
+    path = sparse(os.path.join(out, "big-build.apk"), LIMIT + 1)
+    calls = []
+
+    async def doc(p, caption=""):
+        calls.append(p)
+        if len(calls) == 2:
+            raise RuntimeError("channel said no")
+
+    app.tg.send_document = doc
+    try:
+        deliver(app, path)
+        split_dir = os.path.join(out, "split")
+        left = sorted(os.listdir(split_dir)) if os.path.isdir(split_dir) else []
+    finally:
+        srv.stop()
+    assert len(calls) == 2, calls
+    assert left, "the part that did not go out has to stay"
+    assert all(".part" in n for n in left), left
+
+
+def test_the_parts_are_gone_once_they_have_all_gone_out(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(str(app.cfg.data_dir), "out")
+    os.makedirs(out, exist_ok=True)
+    path = sparse(os.path.join(out, "big-build.apk"), LIMIT + 1)
+    calls = []
+
+    async def doc(p, caption=""):
+        calls.append(p)
+
+    app.tg.send_document = doc
+    try:
+        deliver(app, path)
+        split_dir = os.path.join(out, "split")
+        left = sorted(os.listdir(split_dir)) if os.path.isdir(split_dir) else []
+    finally:
+        srv.stop()
+    assert len(calls) == 2, calls
+    assert left == [], left

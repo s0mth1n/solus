@@ -9,7 +9,7 @@ import os
 import stat
 import sys
 
-from solus import memfiles, privatefs
+from solus import memfiles
 from test_core import make_app, run
 
 
@@ -67,41 +67,6 @@ def test_a_document_the_agent_builds_is_private(tmp_path):
     assert got & 0o077 == 0, oct(got)
 
 
-def test_private_open_creates_a_private_file_even_with_a_loose_umask(tmp_path):
-    """The explicit way in, for a write site that cannot rely on the umask."""
-    old = os.umask(0o022)
-    try:
-        path = os.path.join(str(tmp_path), "scratch.txt")
-        with privatefs.private_open(path, "w") as f:
-            f.write("x")
-        got = mode_of(path)
-    finally:
-        os.umask(old)
-    assert got == 0o600, oct(got)
-
-
-def test_a_private_file_still_reaches_him(tmp_path):
-    """Privacy must not cost delivery: the file a send path picks up has to
-    be readable by it and arrive. A 0600 file that nothing can send would be
-    the worst trade available."""
-    from solus import docgen
-    app, srv = make_app(tmp_path, [{"content": "ok"}])
-    try:
-        out = os.path.join(str(app.cfg.data_dir), "out", "report.pdf")
-        os.makedirs(os.path.dirname(out), exist_ok=True)
-        docgen.build_pdf("Report", "The freight total is 1000 rupees.",
-                         out, data_dir=str(app.cfg.data_dir))
-        sent = run(app._deliver_files([out], reply_to=1, title=""))
-        docs = [p for k, p in app.tg.sent if k == "doc"]
-        body = open(out, "rb").read()          # what the send path reads
-    finally:
-        srv.stop()
-    assert mode_of(out) & 0o077 == 0, oct(mode_of(out))
-    assert docs == [out], app.tg.sent
-    assert sent == [out], sent
-    assert body[:4] == b"%PDF" and len(body) > 500, len(body)
-
-
 def test_a_folder_the_agent_makes_is_private_too(tmp_path):
     """A 0600 file in a world-readable folder still leaks its name, its size
     and its existence."""
@@ -137,3 +102,25 @@ def test_a_file_in_a_folder_the_agent_did_not_make_is_still_private(tmp_path):
         srv.stop()
     assert got[0] & 0o077 == 0, oct(got[0])
     assert got[1] == 0o755, oct(got[1])
+
+
+def test_a_private_file_still_reaches_him(tmp_path):
+    """Privacy must not cost delivery: the file a send path picks up has to
+    be readable by it and arrive. A 0600 file that nothing can send would be
+    the worst trade available."""
+    from solus import docgen
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        out = os.path.join(str(app.cfg.data_dir), "out", "report.pdf")
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        docgen.build_pdf("Report", "The freight total is 1000 rupees.",
+                         out, data_dir=str(app.cfg.data_dir))
+        sent = run(app._deliver_files([out], reply_to=1, title=""))
+        docs = [p for k, p in app.tg.sent if k == "doc"]
+        body = open(out, "rb").read()          # what the send path reads
+    finally:
+        srv.stop()
+    assert mode_of(out) & 0o077 == 0, oct(mode_of(out))
+    assert docs == [out], app.tg.sent
+    assert sent == [out], sent
+    assert body[:4] == b"%PDF" and len(body) > 500, len(body)

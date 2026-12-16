@@ -8130,11 +8130,13 @@ class Solus:
                         "in the app under Files, or ask me for a smaller "
                         "version.", reply_to=reply_to)
                     continue
+                _all_sent = True
                 for part, part_name in parts:
                     try:
                         await self._send_document(part, part_name)
                         sent.append(part)
                     except Exception as e:  # noqa: BLE001
+                        _all_sent = False
                         self.trace("attach_error", error=str(e)[:200])
                         await self._say(_attach_failed_line(part_name, e),
                                         reply_to=reply_to)
@@ -8142,6 +8144,18 @@ class Solus:
                     f"Sent in {len(parts)} parts: join them with "
                     f"`cat {name}.part* > {name}` (in order).",
                     reply_to=reply_to)
+                if _all_sent:
+                    # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
+                    # exist to get the file through the channel and the
+                    # channel has it now; leaving them means a 51MB file
+                    # costs 100MB on his disk until a sweep gets round to it.
+                    # A part that did not go out is kept, so it can be sent
+                    # again.
+                    for part, _part_name in parts:
+                        try:
+                            os.remove(part)
+                        except OSError:
+                            pass
                 continue
             if str(path).lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
                 album.append(path)

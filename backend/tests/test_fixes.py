@@ -4072,8 +4072,17 @@ def test_oversize_file_is_explained_not_dropped(tmp_path):
     run(app._deliver({"task_id": tid, "ok": True,
                       "text": "done, file attached", "files": [str(big)]}))
     srv.stop()
-    assert docs == []
-    assert any("50MB" in t and "51MB" in t for t, _ in sent)
+    # the contract changed when a file over the cap started arriving in parts
+    # (solus/oversize): what must hold now is that he is told the size and the
+    # cap, that the file arrives as parts rather than nowhere, and that the
+    # parts are scratch rather than a second copy on his disk
+    assert any("50MB" in t and "51MB" in t for t, _ in sent), sent
+    assert len(docs) == 2, docs
+    assert all(p.endswith(".part1of2") or p.endswith(".part2of2")
+               for p in docs), docs
+    split_dir = tmp_path / "out" / "split"
+    assert not split_dir.is_dir() or not os.listdir(split_dir), \
+        list(split_dir.iterdir())
 
 
 def test_growing_file_is_not_delivered_as_done(tmp_path, monkeypatch):
