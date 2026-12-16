@@ -4030,11 +4030,10 @@ class Solus:
     #: the wait before each restart, in seconds
     POLL_BACKOFF = (5, 15, 45, 120, 300)
     #: no completed getUpdates round-trip for this long is a wedged poll.
-    #: Telegram answers a long poll inside ~30s (we ask for timeout=30) and
-    #: the client's read timeout is 45s, so a healthy poller completes a
-    #: round-trip well inside this window; 150s is a little over three times
-    #: the worst case, which leaves room for a slow network without waiting
-    #: minutes to notice a socket that will never answer.
+    #: The worst case for a healthy one is 30s of long poll (what we ask for)
+    #: plus the client's 45s read timeout, so 150s is twice the worst case:
+    #: enough room for a slow network, without waiting minutes to notice a
+    #: socket that will never answer.
     #: Ported from hermes-agent, commit a6a2820ad (PR #93185), whose
     #: _POLLING_STALL_TIMEOUT = 150.0 is justified the same way: their long
     #: poll can wedge without ever raising, so updater.running stays true and
