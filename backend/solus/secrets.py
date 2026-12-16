@@ -239,7 +239,12 @@ def _register(value: str) -> None:
 
 
 def save(name: str, value: str, hosts: list) -> None:
-    """Write-only: the value is stored, never returned by any call."""
+    """Write-only: the value is stored, never returned by any call.
+
+    A value shorter than REDACT_MIN is refused rather than stored: the
+    exact-match set the chat egress path masks with starts at that length, so
+    a shorter one would be accepted here and then printed in clear there.
+    """
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name or ""):
         raise SecretError("bad name")
     hosts = [str(h).strip().lower().lstrip("*.") for h in hosts or []
@@ -248,6 +253,17 @@ def save(name: str, value: str, hosts: list) -> None:
         raise SecretError("list at least one host")
     if not isinstance(value, str) or not value:
         raise SecretError("empty value")
+    # THE FLOOR IS THE REDACTOR'S OWN (main 12-16): REDACT_MIN is the length
+    # below which no path masks reliably, and register_secret() ignores
+    # anything shorter, so _register below would store a value it did not
+    # register. Refusing it at the write keeps what is stored and what is
+    # masked the same set. The reason states the minimum and the consequence;
+    # the value is never echoed.
+    if len(value) < REDACT_MIN:
+        raise SecretError(
+            f"a secret value must be at least {REDACT_MIN} characters: "
+            "below that it is not registered for masking, so it would reach "
+            "a reply or an approval card unredacted")
     store = dict(_load())
     store[name] = {"value": value, "hosts": hosts}
     # ONE PLACE, AT THE WRITE (main 12-16): nothing is stored without being

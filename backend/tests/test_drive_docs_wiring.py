@@ -27,7 +27,8 @@ def run(c):
 def _clean(tmp_path):
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     gauth.reset()
     yield
     gauth.reset()
@@ -153,7 +154,8 @@ def test_a_drive_ask_is_refused_while_google_is_not_connected(tmp_path):
     assert agent_mod._drive_ask_no_access("read my docs about the trip")
     # connected: the worker may read
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     assert agent_mod._drive_ask_no_access("find the lease in my drive") is None
 
 

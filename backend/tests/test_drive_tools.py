@@ -22,7 +22,8 @@ def run(c):
 def _clean(tmp_path, monkeypatch):
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:      # a connected account unless a test says not
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     gauth.reset()
     netpolicy.configure(None, None)
     yield

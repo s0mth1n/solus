@@ -28,7 +28,8 @@ def _connected(tmp_path):
     fake the call itself."""
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     gauth.reset()
     yield
     gauth.reset()
@@ -41,7 +42,8 @@ def ctx(tmp_path):
     # check is the dispatch and the gate, not the setup refusal
     secrets.configure(str(tmp_path))
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     gauth.reset()
     yield ToolContext(SimpleNamespace(data_dir=str(tmp_path),
                                       timezone="Asia/Calcutta"),
@@ -210,5 +212,6 @@ def test_a_mail_ask_is_refused_while_google_is_not_connected(tmp_path):
     secrets.configure(str(tmp_path / "empty"))
     assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice")
     for name in gauth.NAMES:
-        secrets.save(name, "v", ["oauth2.googleapis.com"])
+        secrets.save(name, "fixture-not-a-real-credential",
+                     ["oauth2.googleapis.com"])
     assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice") is None
