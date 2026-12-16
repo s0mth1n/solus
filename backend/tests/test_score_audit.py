@@ -9,6 +9,7 @@ it downgrades a row for something that is there.
 """
 
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
@@ -510,3 +511,33 @@ def test_a_tie_and_a_lead_are_worth_half_and_all_of_their_weight():
     p = out["published"]
     assert p["scored"] == 3 and p["weight"] == 6
     assert p["score"] == round(100.0 * (1 + 0.5 * 2) / 6, 1)
+
+def test_the_headline_agrees_with_the_table():
+    """The headline is the only part most people read, and at 6c7fe32d it
+    read 101.5 of 227 while the same document's table already scored 106.5
+    of 225. Nothing failed for days, because nothing compared the two: the
+    header is written by a full audit pass and every lane after that edits
+    the table. So compare them here, where every run sees it."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    head = re.search(r"\*\*(\d+(?:\.\d+)?) points of a possible (\d+), "
+                     r"across (\d+) scored rows\*\* \(score (\d+(?:\.\d+)?) "
+                     r"out of 100", doc)
+    assert head, "the headline line is missing or changed shape"
+    rows = A.rows_of(doc)
+    out = A.compute(rows, {r[0]: {"state": "backed"} for r in rows},
+                    downgrade=False)
+    points = round(sum(r["w"] * r["points"] for r in out["rows"]), 1)
+    assert float(head.group(1)) == points, (
+        f"headline says {head.group(1)} points, the table scores {points}")
+    assert int(head.group(2)) == out["weight"], (
+        f"headline says weight {head.group(2)}, the table carries "
+        f"{out['weight']}")
+    assert int(head.group(3)) == out["scored"], (
+        f"headline says {head.group(3)} scored rows, the table has "
+        f"{out['scored']}")
+    want = out["score"]
+    assert float(head.group(4)) == want, (
+        f"headline says {head.group(4)} out of 100, the arithmetic gives "
+        f"{want}")
