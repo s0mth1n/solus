@@ -813,6 +813,7 @@ class Telegram:
             item = {"kind": "text", "text": item}
         item.setdefault("attempts", 0)
         item.setdefault("next_at", 0.0)
+        item.setdefault("queued_at", time.time())
         if self._store and not item.get("id"):
             try:
                 summary = (str(item.get("text") or "")
@@ -858,7 +859,23 @@ class Telegram:
                     if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
-            if self._outbox_note and due[0] is self._outbox[0]:
+            # what is too old goes before any lead-in promises it: he has
+            # moved on, and an old answer reads as the product being
+            # confused about the time (12-16)
+            for item in list(due):
+                age = (time.time()
+                       - float(item.get("queued_at") or time.time()))
+                if age > OUTBOX_STALE and not item.get("notice"):
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    await self._mark_dead(item, why="too old", age=age)
+                    due.remove(item)
+            if not due:
+                return
+            # never promise "here it is" when what is left is only the
+            # notice that says it is not coming (12-16)
+            if (self._outbox_note and due[0] is self._outbox[0]
+                    and not due[0].get("notice")):
                 res = await self._post_quiet(
                     "sendMessage", json=self._threaded(
                         {"chat_id": self.chat_id,
@@ -872,6 +889,8 @@ class Telegram:
             for item in list(due):
                 if item not in self._outbox:
                     continue
+                if age > OUTBOX_LATE and not item.get("notice"):
+                    await self._say_late(age)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -946,15 +965,33 @@ class Telegram:
         """Count the failure; past the last attempt the message is dead and
         said once, never retried again."""
         self._failed_attempt(item, error)
-        if int(item.get("attempts") or 0) >= OUTBOX_TRIES:
-            if item in self._outbox:
-                self._outbox.remove(item)
-            self._save_outbox()
-            await self._mark_dead(item)
+        if not item.get("notice"):
+            age = time.time() - float(item.get("queued_at") or time.time())
+            if age > OUTBOX_STALE:
+                # the deadline is an age, not a count of attempts, and it
+                # holds on every path, including a failed lead-in (12-16)
+                if item in self._outbox:
+                    self._outbox.remove(item)
+                self._save_outbox()
+                await self._mark_dead(item, why="too old", age=age)
+                return
+        if item.get("notice"):
+            # a notice is the last thing he would hear: it keeps trying
+            # until it lands, and is only dropped after a day (12-16)
+            age = time.time() - float(item.get("queued_at") or time.time())
+            if age > OUTBOX_NOTICE_AGE:
+                if item in self._outbox:
+                    self._outbox.remove(item)
+                self._save_outbox()
+            return
+        # a count is not an age: the message keeps trying until it is too
+        # old to be worth sending, which is the deadline the owner feels
+        # (12-16). The attempts are still counted for the ledger.
 
     def _failed_attempt(self, item: dict, error: str) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
+                    OUTBOX_RETRY_MAX)
         item["next_at"] = time.time() + delay
         self._save_outbox()
         did = item.get("id")
@@ -973,7 +1010,19 @@ class Telegram:
             except Exception:      # noqa: BLE001
                 pass
 
-    async def _mark_dead(self, item: dict) -> None:
+    async def _say_late(self, age: float) -> None:
+        """A message that is late says so before it arrives, so it never
+        reads as current (12-16)."""
+        mins = int(age // 60)
+        when = f"{mins} minutes" if mins < 90 else f"{round(mins / 60)} hours"
+        await self._post_quiet(
+            "sendMessage", json=self._threaded(
+                {"chat_id": self.chat_id,
+                 "text": f"This was ready {when} ago, so it may be out of "
+                         "date."}))
+
+    async def _mark_dead(self, item: dict, why: str = "gave up after retries",
+                         age: float = 0.0) -> None:
         """A message that never went through is said once, then left.
 
         The line itself is queued when it cannot go out now, so he hears it
@@ -982,7 +1031,7 @@ class Telegram:
         did = item.get("id")
         if self._store and did:
             try:
-                self._store.delivery_dead(did, "gave up after retries")
+                self._store.delivery_dead(did, why)
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
@@ -990,8 +1039,16 @@ class Telegram:
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
         summary = summary.split("\n")[0][:80]
-        line = (f"I couldn't deliver this: {summary}. "
-                "It is in the delivery log, so nothing is lost.")
+        if why == "too old":
+            mins = int(age // 60)
+            when = (f"{mins} minutes" if mins < 90
+                    else f"{round(mins / 60)} hours")
+            line = (f"That answer is {when} old now, so I am not sending it: "
+                    "it would read as current when it is not. Ask me again "
+                    "and I'll do it fresh.")
+        else:
+            line = (f"I couldn't deliver this: {summary}. "
+                    "It is in the delivery log, so nothing is lost.")
         res = await self._post_quiet(
             "sendMessage", json=self._threaded(
                 {"chat_id": self.chat_id, "text": line}))
@@ -1423,6 +1480,10 @@ TG_LIMIT = 4096   # Telegram's hard per-message character cap
 MAX_CHUNKS = 10    # past this, the rest follows as its own delivery
 OUTBOX_CAP = 20    # messages kept for a later retry; a wedged send is bounded
 OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
+OUTBOX_LATE = 300       # seconds after which a delivered message says it is late
+OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at all
+OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
+OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
 OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 OUTBOX_KEY = "tg_outbox"
 

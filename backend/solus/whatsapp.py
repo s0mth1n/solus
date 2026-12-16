@@ -67,7 +67,11 @@ MEDIA_LIMITS = {"image": 5 * _MB, "audio": 16 * _MB, "video": 16 * _MB,
 OUTBOX_CAP = 20    # messages kept for a later retry
 OUTBOX_KEY = "wa_outbox"
 OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
-OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
+OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt
+OUTBOX_LATE = 300       # seconds after which a delivered message says it is late
+OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at all
+OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
+OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -691,6 +695,7 @@ class WhatsApp:
             item = {"kind": "text", "text": item}
         item.setdefault("attempts", 0)
         item.setdefault("next_at", 0.0)
+        item.setdefault("queued_at", time.time())
         if self.store and not item.get("id"):
             try:
                 summary = (str(item.get("text") or "")
@@ -736,14 +741,32 @@ class WhatsApp:
                     if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
-            mid = await self._send_text(
-                "One message didn't get through earlier. Here it is:")
-            if mid is None:
-                await self._after_failure(due[0], "lead-in failed")
+            # what is too old goes before any lead-in promises it: an old
+            # answer reads as the product being confused about the time
+            # (12-16)
+            for item in list(due):
+                age = (time.time()
+                       - float(item.get("queued_at") or time.time()))
+                if age > OUTBOX_STALE and not item.get("notice"):
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    await self._mark_dead(item, why="too old", age=age)
+                    due.remove(item)
+            if not due:
                 return
+            # never promise "here it is" when what is left is only the
+            # notice that says it is not coming (12-16)
+            if not all(it.get("notice") for it in due):
+                mid = await self._send_text(
+                    "One message didn't get through earlier. Here it is:")
+                if mid is None:
+                    await self._after_failure(due[0], "lead-in failed")
+                    return
             for item in list(due):
                 if item not in self._outbox:
                     continue
+                if age > OUTBOX_LATE and not item.get("notice"):
+                    await self._say_late(age)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -799,9 +822,16 @@ class WhatsApp:
             redact_literals(outgoing_text(item.get("text", "")))))
         return mid is not None
 
+    async def _say_late(self, age: float) -> None:
+        mins = int(age // 60)
+        when = f"{mins} minutes" if mins < 90 else f"{round(mins / 60)} hours"
+        await self._send_text(f"This was ready {when} ago, so it may be out "
+                              "of date.")
+
     async def _after_failure(self, item: dict, error: str) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
+                    OUTBOX_RETRY_MAX)
         item["next_at"] = time.time() + delay
         self._save_outbox()
         did = item.get("id")
@@ -810,11 +840,25 @@ class WhatsApp:
                 self.store.delivery_attempt(did, error, item["next_at"])
             except Exception:      # noqa: BLE001
                 pass
-        if item["attempts"] >= OUTBOX_TRIES:
-            if item in self._outbox:
-                self._outbox.remove(item)
-            self._save_outbox()
-            await self._mark_dead(item)
+        if not item.get("notice"):
+            age = time.time() - float(item.get("queued_at") or time.time())
+            if age > OUTBOX_STALE:
+                # the deadline is an age, not a count of attempts, and it
+                # holds on every path, including a failed lead-in (12-16)
+                if item in self._outbox:
+                    self._outbox.remove(item)
+                self._save_outbox()
+                await self._mark_dead(item, why="too old", age=age)
+                return
+        if item.get("notice"):
+            age = time.time() - float(item.get("queued_at") or time.time())
+            if age > OUTBOX_NOTICE_AGE:
+                if item in self._outbox:
+                    self._outbox.remove(item)
+                self._save_outbox()
+            return
+        # a count is not an age: the message keeps trying until it is too
+        # old to be worth sending (12-16)
 
     def _settle_sent(self, item: dict) -> None:
         did = item.get("id")
@@ -824,14 +868,15 @@ class WhatsApp:
             except Exception:      # noqa: BLE001
                 pass
 
-    async def _mark_dead(self, item: dict) -> None:
+    async def _mark_dead(self, item: dict, why: str = "gave up after retries",
+                         age: float = 0.0) -> None:
         """A message that never went through is said once, then left. The
         line is queued when it cannot go out now, and a notice that dies is
         never announced again (12-16)."""
         did = item.get("id")
         if self.store and did:
             try:
-                self.store.delivery_dead(did, "gave up after retries")
+                self.store.delivery_dead(did, why)
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
@@ -839,8 +884,16 @@ class WhatsApp:
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
         summary = summary.split("\n")[0][:80]
-        line = (f"I couldn't deliver this: {summary}. It is in the delivery "
-                "log, so nothing is lost.")
+        if why == "too old":
+            mins = int(age // 60)
+            when = (f"{mins} minutes" if mins < 90
+                    else f"{round(mins / 60)} hours")
+            line = (f"That answer is {when} old now, so I am not sending it: "
+                    "it would read as current when it is not. Ask me again "
+                    "and I'll do it fresh.")
+        else:
+            line = (f"I couldn't deliver this: {summary}. It is in the "
+                    "delivery log, so nothing is lost.")
         mid = await self._send_text(line)
         if mid is None:
             self._queue({"kind": "text", "text": line, "notice": True})

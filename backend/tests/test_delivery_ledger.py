@@ -70,13 +70,13 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
     try:
         tg, state = _tg(app, monkeypatch, lambda n: "fail")
         assert asyncio.run(tg.send("the answer he waited for")) is None
-        for _ in range(T.OUTBOX_TRIES):
-            asyncio.run(tg._flush_outbox(force=True))
+        _age_out(tg, T)
         dead = [r for r in tg.deliveries() if r["state"] == "dead"]
         assert len(dead) == 1, tg.deliveries()
-        assert dead[0]["attempts"] >= T.OUTBOX_TRIES, dead
+        assert "too old" in str(dead[0]), dead
+        assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
         # what is left is the one line, not the message
-        assert all("couldn't deliver" in r["summary"]
+        assert all("not sending it" in r["summary"]
                    for r in tg.deliveries("pending")), tg.deliveries()
         calls_after = state["calls"]
         asyncio.run(tg._flush_outbox(force=True))
@@ -169,12 +169,12 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         from solus import whatsapp as W
         ch, state = _wa(app, monkeypatch, lambda n: "fail")
         asyncio.run(ch.send("the answer he waited for"))
-        for _ in range(W.OUTBOX_TRIES + 2):
-            asyncio.run(ch._flush_outbox(force=True))
+        _age_out(ch, W)
         dead = [r for r in ch.deliveries() if r["state"] == "dead"]
         assert len(dead) == 1, ch.deliveries()
-        assert dead[0]["attempts"] >= W.OUTBOX_TRIES, dead
-        assert all("couldn't deliver" in r["summary"]
+        assert "too old" in str(dead[0]), dead
+        assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
+        assert all("not sending it" in r["summary"]
                    for r in ch.deliveries("pending")), ch.deliveries()
         asyncio.run(ch._flush_outbox(force=True))
         assert not [t for t in state["sent"]
@@ -200,8 +200,18 @@ def test_both_doors_share_one_ledger(tmp_path, monkeypatch):
         srv.stop()
 
 
-def _said_once(state, needle="couldn't deliver"):
+def _said_once(state, needle="not sending it"):
     return [t for t in state["sent"] if needle in t.lower()]
+
+
+def _age_out(client, module):
+    """A queued message is killed by its age, not by a count of attempts:
+    push it past OUTBOX_STALE and flush once (12-16)."""
+    # one failed try first: the ledger must record the tries it made, and
+    # a message only reaches the queue after a send that failed
+    asyncio.run(client._flush_outbox(force=True))
+    client._outbox[0]["queued_at"] = module.time.time() - module.OUTBOX_STALE - 60
+    asyncio.run(client._flush_outbox(force=True))
 
 
 def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
@@ -212,8 +222,7 @@ def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
     try:
         tg, state = _tg(app, monkeypatch, lambda n: "fail")
         asyncio.run(tg.send("the answer he waited for"))
-        for _ in range(T.OUTBOX_TRIES + 2):
-            asyncio.run(tg._flush_outbox(force=True))
+        _age_out(tg, T)
         dead_rows = [r for r in tg.deliveries() if r["state"] == "dead"]
         assert len(dead_rows) == 1, tg.deliveries()
         # the announcement never got through on this failing transport, so
@@ -227,7 +236,7 @@ def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
         dead = [r for r in second.deliveries() if r["state"] == "dead"]
         assert len(dead) == 1, dead              # not announced twice
         assert not [r for r in second.deliveries("pending")
-                    if "couldn't deliver" not in r["summary"]], (
+                    if "not sending it" not in r["summary"]], (
             "the restart re-queued the dead message")
     finally:
         srv.stop()
@@ -241,8 +250,7 @@ def test_the_dead_line_reaches_him_once_when_the_channel_is_back(
     try:
         tg, state = _tg(app, monkeypatch, lambda n: "fail")
         asyncio.run(tg.send("the answer he waited for"))
-        for _ in range(T.OUTBOX_TRIES + 2):
-            asyncio.run(tg._flush_outbox(force=True))
+        _age_out(tg, T)
         assert not _said_once(state), "it claimed to say it while down"
 
         up, up_state = _tg(app, monkeypatch, lambda n: "ok")
@@ -266,8 +274,7 @@ def test_a_dead_whatsapp_message_is_not_retried_after_a_restart(
         from solus import whatsapp as W
         ch, state = _wa(app, monkeypatch, lambda n: "fail")
         asyncio.run(ch.send("the answer he waited for"))
-        for _ in range(W.OUTBOX_TRIES + 2):
-            asyncio.run(ch._flush_outbox(force=True))
+        _age_out(ch, W)
         calls_before = state["calls"]
         second, second_state = _wa(app, monkeypatch, lambda n: "ok")
         asyncio.run(second._flush_outbox(force=True))
