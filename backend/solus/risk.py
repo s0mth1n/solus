@@ -445,6 +445,65 @@ def may_be_remembered(cmd: str) -> bool:
     something nobody had scored, and that yes must not cover the next one.
     """
     return not cannot_see(cmd)
+_LAUNCHERS = {
+    # launcher: (short options that take a separate value word, long ones).
+    # Per launcher, not one shared table: a bare flag is a value only where the
+    # launcher says so (`time -p` takes none, `sudo -u` does), and one table let
+    # a bare flag swallow the shell name. Hermes' pipe_launchers.py splits the
+    # same way for the same reason.
+    "sudo": ("ugUCDhpRrtT", ("user", "group", "other-user", "close-from",
+                             "chdir", "host", "prompt", "role", "type",
+                             "command-timeout", "chroot")),
+    "doas": ("uC", ()),
+    "env": ("uCa", ("unset", "chdir", "argv0")),
+    "exec": ("a", ()),
+    "command": ("", ()),
+    "nohup": ("", ()),
+    "nice": ("n", ("adjustment",)),
+    "time": ("fo", ("format", "output")),
+    "timeout": ("sk", ("signal", "kill-after")),
+    "stdbuf": ("ioe", ("input", "output", "error")),
+    "busybox": ("", ()),
+    "setsid": ("", ()),
+    "ionice": ("cnpPu", ("class", "classdata", "pid", "pgid", "uid")),
+}
+
+
+def _after_launchers(toks: list) -> list:
+    """The tokens after a run of launcher wrappers, so `sudo -u bob bash -c
+    '...'` reads like `bash -c '...'`.
+
+    A LAUNCHER'S VALUED OPTION IS NOT THE VERB (main 12-16). The verb of
+    `timeout 60 sh -c 'echo hi | sh'` was read as `timeout`, so the payload
+    behind -c was never looked at and the command scored MEDIUM - which runs
+    with no card in smart mode - while the same command unwrapped is HIGH. The
+    values `-u bob`, `60`, `-n 5`, `-i` are what put the shell out of reach of
+    the -c unwrap, and each launcher takes its own set.
+    """
+    i, n = 0, len(toks or [])
+    while i < n:
+        verb = os.path.basename(toks[i])
+        if verb not in _LAUNCHERS:
+            break
+        short, longs = _LAUNCHERS[verb]
+        i += 1
+        while i < n and toks[i].startswith("-") and toks[i] != "-":
+            opt = toks[i]
+            i += 1
+            if opt.startswith("--"):
+                name = opt[2:].split("=", 1)[0]
+                if "=" not in opt and name in longs and i < n:
+                    i += 1
+                continue
+            if len(opt) == 2 and opt[1] in short and i < n:
+                i += 1
+        if verb == "timeout" and i < n and re.fullmatch(
+                r"\d+(?:\.\d+)?[smhd]?", toks[i] or ""):
+            i += 1
+        while verb in ("env", "command", "sudo") and i < n and "=" in toks[i] \
+                and not toks[i].startswith("-"):
+            i += 1
+    return toks[i:]
 
 
 def deep_tier(cmd: str, depth: int = 0) -> str:
@@ -453,15 +512,16 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
     if depth > 3 or not cmd:
         return ""
     segs = _segments(cmd)
-    verbs = [os.path.basename(s[0][0]) for s in segs if s[0]]
+    verbs = [os.path.basename(_after_launchers(s[0])[0]) if _after_launchers(s[0])
+             else "" for s in segs if s[0]]
     seps = [s[1] for s in segs]
     piped = [i for i, sp in enumerate(seps) if sp == "|"]
     # a pipeline whose later stage is an interpreter: pipe-to-shell,
     # wget|python, base64 -d | sh
     for i in piped:
-        nxt = segs[i + 1][0] if i + 1 < len(segs) else []
+        nxt = _after_launchers(segs[i + 1][0]) if i + 1 < len(segs) else []
         v = os.path.basename(nxt[0]) if nxt else ""
-        if v in ("sudo", "env", "exec", "nohup", "xargs") and len(nxt) > 1:
+        if v in ("xargs",) and len(nxt) > 1:
             v = os.path.basename(nxt[1])
         if v in _INTERP and not any(
                 a in ("--version", "-V", "-h", "--help") for a in nxt):
@@ -481,6 +541,9 @@ def deep_tier(cmd: str, depth: int = 0) -> str:
         if "$(" in cmd or "`" in cmd:
             return HIGH               # command output sent out
     for toks, _ in segs:
+        if not toks:
+            continue
+        toks = _after_launchers(toks)
         if not toks:
             continue
         verb = os.path.basename(toks[0])

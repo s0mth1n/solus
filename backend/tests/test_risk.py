@@ -332,6 +332,7 @@ def test_click_then_type_then_enter_is_gated_on_the_new_page(tmp_path):
                                 app._browser_host, app._browser_rows_fresh)
 
 
+<<<<<<< HEAD
 def test_a_command_whose_quoting_does_not_close_is_asked_not_medium():
     """Cannot-see is its own verdict (main 12-16). shlex raised, _words fell
     back to a whitespace split, and a command whose quoting nobody could parse
@@ -415,3 +416,28 @@ def test_the_projection_decodes_and_masks_where_it_is_provable():
     for keep in ("python3 - <<'EOF'\nrm -rf /x\nEOF",
                  "git commit -F - <<'EOF'\nrm -rf /x\nEOF"):
         assert "rm -rf" in shellshape.mask_heredoc_bodies(keep), keep
+=======
+def test_a_launcher_does_not_hide_the_payload_behind_c():
+    """The verb of `timeout 60 sh -c '...'` was read as `timeout`, so the
+    payload behind -c was never looked at: a pipe-to-shell scored MEDIUM, which
+    runs with no card in smart mode, while the same command unwrapped is HIGH.
+    The valued options are what put the shell out of reach (`-u bob`, `60`,
+    `-n 5`, `-i`), and each launcher takes its own set - a bare flag is a value
+    only where the launcher says so (`time -p` takes none, `sudo -u` does)."""
+    payload = "echo hi | sh"
+    assert tier(payload) == risk.HIGH
+    for wrap in ("bash -c '{}'", "sudo -u bob bash -c '{}'",
+                 "timeout 60 sh -c '{}'", "nice -n 5 bash -c '{}'",
+                 "env -i bash -c '{}'", "time -p sh -c '{}'",
+                 "sudo -u bob timeout 30 bash -c '{}'"):
+        c = wrap.format(payload)
+        assert tier(c) == risk.HIGH, (c, tier(c))
+
+
+def test_unwrapping_a_launcher_does_not_change_an_ordinary_command():
+    assert tier("timeout 60 python3 build.py") == risk.MEDIUM
+    assert tier("nice -n 5 make test") == risk.MEDIUM
+    assert tier("env -i ls") == risk.MEDIUM
+    # an unfamiliar verb still keeps its card, launcher or not
+    assert tier("sudo -u bob ls -la") == risk.CONSENT
+>>>>>>> 9461db5c (risk: a launcher's valued option does not hide the payload behind -c)
