@@ -24,6 +24,7 @@ import dev.solus.core.AlarmPlan
  */
 object Alarms {
     const val KEY_AT = "alarm_at"            // epoch ms we are armed for
+    const val KEY_DUE = "alarm_due_at"       // epoch ms the last fire was due for
     const val KEY_FIRED = "alarm_fired_at"   // epoch ms of the last fire
     const val KEY_COUNT = "alarm_count"      // fires since install
     const val KEY_EXACT = "alarm_exact"      // whether the system took it exactly
@@ -72,6 +73,11 @@ object Alarms {
 
     /** A fire happened: count it, remember when, and let the process run. */
     fun record(c: Context, firedAt: Long = System.currentTimeMillis()) {
+        // the due time of this fire, kept before rearm clears it: after a fire
+        // the armed time is in the past, so it is cancelled, and without this
+        // copy the outcome would be read off the next wake and a late fire
+        // would report itself as one that never happened
+        Prefs.setText(c, KEY_DUE, Prefs.text(c, KEY_AT))
         Prefs.setText(c, KEY_FIRED, firedAt.toString())
         val n = (Prefs.text(c, KEY_COUNT).toIntOrNull() ?: 0) + 1
         Prefs.setText(c, KEY_COUNT, n.toString())
@@ -79,8 +85,9 @@ object Alarms {
 
     /** What the command socket's ping reports, so the agent can see the wake. */
     fun report(c: Context): Map<String, Any> = AlarmPlan.report(
-        armedFor = Prefs.text(c, KEY_AT).toLongOrNull(),
+        armedFor = Prefs.text(c, KEY_DUE).toLongOrNull(),
         firedAt = Prefs.text(c, KEY_FIRED).toLongOrNull(),
         count = Prefs.text(c, KEY_COUNT).toIntOrNull() ?: 0,
+        nextAt = Prefs.text(c, KEY_AT).toLongOrNull(),
     ).toMutableMap().also { it["alarm_exact"] = Prefs.flag(c, KEY_EXACT, true) }
 }

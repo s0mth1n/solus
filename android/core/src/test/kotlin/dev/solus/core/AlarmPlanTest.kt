@@ -2,6 +2,7 @@ package dev.solus.core
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -85,6 +86,23 @@ class AlarmPlanTest {
         assertEquals(now + 2 * hour, r["alarm_fired_at"])
         assertEquals("late", r["alarm_outcome"])
         assertEquals(3, r["alarm_count"])
+    }
+
+    @Test
+    fun the_outcome_of_the_last_fire_survives_having_nothing_armed() {
+        // After a fire the app clears the armed time, because the time it was
+        // armed for is now in the past. The outcome still has to describe that
+        // fire: read off the next wake instead, a late fire reports "missed".
+        val r = AlarmPlan.report(now, now + 20 * minute, 1, nextAt = null)
+        assertEquals("late", r["alarm_outcome"])
+        assertFalse(r.containsKey("alarm_next"))
+    }
+
+    @Test
+    fun the_report_says_what_is_armed_now_as_well_as_what_fired() {
+        val r = AlarmPlan.report(now, now, 2, nextAt = now + 9 * hour)
+        assertEquals("on_time", r["alarm_outcome"])
+        assertEquals(now + 9 * hour, r["alarm_next"])
     }
 
     @Test

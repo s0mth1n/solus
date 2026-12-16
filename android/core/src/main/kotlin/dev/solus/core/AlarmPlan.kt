@@ -68,14 +68,21 @@ object AlarmPlan {
      * has fired since the app was installed. The count is what makes a
      * repeating problem visible - one late wake is the phone, twelve is the
      * schedule.
+     *
+     * [armedFor] is the time the last fire was due for, not the time currently
+     * armed: after a fire that time is in the past and is cleared, and reading
+     * the outcome off whatever is armed next would call a late wake "missed".
+     * [nextAt] is what is armed now, if anything.
      */
-    fun report(armedFor: Long?, firedAt: Long?, count: Int): Map<String, Any> {
+    fun report(armedFor: Long?, firedAt: Long?, count: Int,
+               nextAt: Long? = null): Map<String, Any> {
         val out = LinkedHashMap<String, Any>()
         if (armedFor != null && armedFor > 0L) out["alarm_at"] = armedFor
         if (firedAt != null && firedAt > 0L) {
             out["alarm_fired_at"] = firedAt
             out["alarm_outcome"] = outcome(armedFor, firedAt)
         }
+        if (nextAt != null && nextAt > 0L) out["alarm_next"] = nextAt
         out["alarm_count"] = if (count < 0) 0 else count
         return out
     }

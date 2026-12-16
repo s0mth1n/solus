@@ -81,6 +81,15 @@ def test_the_agent_can_see_the_wake_and_arm_the_next_one():
     assert "Alarms.record(c)" in recv, "a fire is not recorded"
     # recorded before anything that can fail, so a fire is never invisible
     assert recv.index("Alarms.record(c)") < recv.index("KeepAliveService.start")
+    # and the due time of that fire is kept before rearm clears it, or the
+    # outcome would be read off the next wake and read "missed"
+    alarms = _read("app/src/main/kotlin/dev/solus/app/a11y/Alarms.kt")
+    assert ("Prefs.setText(c, KEY_DUE, Prefs.text(c, KEY_AT))"
+            in alarms), "the due time of the last fire is not kept"
+    assert alarms.index("Prefs.setText(c, KEY_DUE") < alarms.index(
+        "Prefs.setText(c, KEY_FIRED"), "the due time is kept after the fire"
+    assert "armedFor = Prefs.text(c, KEY_DUE)" in alarms, \
+        "the report reads the armed time, not the time that fire was due for"
 
 
 def test_the_decisions_live_in_the_testable_module():
