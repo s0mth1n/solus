@@ -9480,10 +9480,12 @@ class Solus:
                 if fixed == r["text"]:
                     continue
                 fixed = self._swap_date(fixed, days[0], q)
-                _cands.append((len(_shared), r["id"], r["kind"], fixed))
+                _cands.append((len(_shared), r["id"], r["kind"], fixed,
+                               r["text"]))
             if not _cands:
                 return False
             _best = max(_cands, key=lambda c: (c[0], c[1]))
+            _old_best = _best[4]
             self.trace("correction_pick", row=_best[1], score=_best[0],
                        of=len(_cands))
             new_id = self.store.remember(
@@ -9492,6 +9494,9 @@ class Solus:
             if not new_id:
                 return False
             retired = bool(self.store.supersede(_best[1], new_id))
+            if retired:
+                _day_audit(self.store, "day_fact_replaced_swap", _best[1],
+                           new_id, _old_best, _best[3])
             self.trace("correction_swap", old=_best[1], new=new_id,
                        text=_best[3][:60], retired=retired)
             if not retired:
@@ -9500,6 +9505,7 @@ class Solus:
                            new=new_id)
                 return False
             self._corr_text = (q or "").strip()
+            self._corr_applied = True
             self._corr_line = ("Changed it - " + _best[3].rstrip(".") + ".")
             return True
         if len(days) < 2:
@@ -9518,17 +9524,52 @@ class Solus:
         rows = self.store.db.execute(
             "SELECT id, kind, text FROM memory WHERE superseded_by IS NULL"
             " ORDER BY id DESC LIMIT 50").fetchall()
-        for r in rows:
-            if not re.search(r"(?i)\b" + old_day + r"\b", r["text"] or ""):
-                continue
+        # THE ROW THIS CORRECTS IS THE ONE THE SUBJECT NAMES (12-16): the loop
+        # below used to match any live row holding the old day, so "i meant
+        # sunday not friday for the party" retired the shoot and said it had
+        # changed the shoot. A correction that lands on the wrong fact and
+        # says so confidently is worse than the silence it replaced.
+        _holding = [r for r in rows
+                    if re.search(r"(?i)\b" + old_day + r"\b", r["text"] or "")]
+        _subj_words = [w for w in re.findall(r"\w+", (subject or "").lower())
+                       if len(w) > 2]
+        if _subj_words:
+            _holding = [r for r in _holding
+                        if all(re.search(r"(?i)\b" + re.escape(w) + r"\b",
+                                         r["text"] or "")
+                               for w in _subj_words)]
+        if len(_holding) > 1:
+            # MORE THAN ONE ROW FITS, SO NOTHING MOVES: picking the newest is
+            # how the dinner got changed when he said "the thing"
+            _names = "; ".join((r["text"] or "")[:60] for r in _holding[:4])
+            self._corr_text = (q or "").strip()
+            self._corr_applied = True
+            self._corr_line = (
+                "I have " + str(len(_holding)) + " on " + old_day.title()
+                + ": " + _names + ". Which one did you mean? I have changed "
+                "nothing.")
+            self.trace("correction_ambiguous", of=len(_holding),
+                       day=old_day)
+            return True
+        for r in _holding:
             fixed = re.sub(r"(?i)\b" + old_day + r"\b", new_day,
                            r["text"], count=1)
+            # THE SWAP LEAVES THE OLD DAY'S DATE BEHIND (12-16): "i meant
+            # sunday not friday" produced "the shoot is on sunday 18 Dec
+            # 2026" - his day, the date of the day it replaced, and lower
+            # case because the word came from his message as typed. The
+            # one-day branch above already recomputes the date through
+            # _swap_date; this branch did the word swap alone.
+            fixed = self._swap_date(fixed, new_day, q)
             new_id = self.store.remember(r["kind"], fixed, source="chat",
                                          log_action=False,
                                          source_message_id=msg_id)
             if not new_id:
                 continue
             retired = bool(self.store.supersede(r["id"], new_id))
+            if retired:
+                _day_audit(self.store, "day_fact_replaced_swap", r["id"],
+                           new_id, r["text"], fixed)
             self.trace("correction_swap", old=r["id"], new=new_id,
                        text=fixed[:60], retired=retired)
             if not retired:
@@ -9536,6 +9577,7 @@ class Solus:
                            new=new_id)
                 continue
             self._corr_text = (q or "").strip()
+            self._corr_applied = True
             self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
             return True
         if not subject:
@@ -9557,7 +9599,10 @@ class Solus:
                             and any(re.search(r"(?i)\b" + d + r"\b",
                                               r2["text"])
                                     for d in _WD_NUM if d != new_day):
-                        self.store.supersede(r2["id"], new_id)
+                        if self.store.supersede(r2["id"], new_id):
+                            _day_audit(self.store, "day_fact_replaced_swap",
+                                       r2["id"], new_id, r2["text"], text)
+                            self._corr_applied = True
                         self.trace("correction_supersede_old", old=r2["id"])
             self._corr_line = (f"Noted - {text}. I had nothing stored for "
                                "it before, so this is the first note.")
@@ -13378,7 +13423,24 @@ class Solus:
                              else f" I keep the {day.title()} one.")
                     self._day_note = (
                         f" That replaces what I had: {_dropped}.{_keep}")
-                self.store.supersede(r["id"], new_id)
+                if self.store.supersede(r["id"], new_id):
+                    # THE DECISION IS WRITTEN DOWN (12-16): the row already
+                    # names its successor and the instant it stopped being
+                    # live, and none of that says WHY it went. A reader could
+                    # not tell the deliberate ambiguous merge from a wrong
+                    # one without re-deriving the rule from the two sentences.
+                    # The action is the rule's name - the same shape as the
+                    # store's own loose_row_dropped_agrees and
+                    # date_conflict_asks - and the texts are scrubbed through
+                    # the same redaction memory text gets, because an audit
+                    # row is a new place a card number could otherwise live.
+                    if same:
+                        _rule = "day_fact_replaced_same"
+                    elif short:
+                        _rule = "day_fact_replaced_subset"
+                    else:
+                        _rule = "day_fact_replaced_value_slot"
+                    _day_audit(self.store, _rule, r["id"], new_id, body, line)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
             # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
@@ -18352,6 +18414,7 @@ class Solus:
                     self._react_pick(reply_to, ["❤"])
                 return
             self._corr_line = None
+            self._corr_applied = False     # one turn's correction, not the next
             _day_line = None
             if isinstance(text, str) and not photo_id:
                 try:
@@ -18830,10 +18893,16 @@ class Solus:
                 reply = _back_blocked_report(reply, text)
             if reply and not delegated \
                     and getattr(self, "_corr_line", None) \
-                    and _CORR_CLAIM.search(reply):
-                # a correction applied in code: the reply says what
-                # actually changed, never a change from a value that was
-                # never stored (dogfood run9-ic8)
+                    and (getattr(self, "_corr_applied", False)
+                         or _CORR_CLAIM.search(reply)):
+                # A CORRECTION APPLIED IN CODE SAYS WHAT CHANGED, whatever the
+                # model wrote (main 12-16): the guard used to key on the
+                # reply already claiming a correction, so a reply of "ok"
+                # claimed nothing and he was left with his own words and no
+                # confirmation of what was recorded. When the day path has
+                # actually retired a row the product knows a fact changed,
+                # and that is not something to leave to the model's phrasing.
+                # The claim guard stays for the case where no row moved.
                 self.trace("correction_line", text=self._corr_line[:60])
                 reply = self._corr_line
             if not delegated:
@@ -30987,6 +31056,25 @@ def _same_value_slot(new_subject: str, old_body: str) -> bool:
                  if re.search(r"(?i)\b%s\b" % p,
                               _subject_part_of_row(old_body))]
     return bool(new_preps) and new_preps == old_preps
+
+
+def _day_audit(store, rule: str, old_id: int, new_id: int,
+               old_text: str, new_text: str) -> None:
+    """One audit row per retirement of a fact, named by the rule that decided.
+
+    The action IS the rule's name - day_fact_replaced_same, _subset,
+    _value_slot, _swap - so a reader can sort on it and a free-text reason
+    cannot drift. The texts go through the store's own redaction, because an
+    audit row is a new place a card number could otherwise live.
+    """
+    try:
+        store.audit_add("model", rule,
+                        "old=%d new=%d old_text=%r new_text=%r"
+                        % (int(old_id), int(new_id),
+                           store.redact_text(str(old_text))[:120],
+                           store.redact_text(str(new_text))[:120]))
+    except Exception:                      # noqa: BLE001 - never break a turn
+        pass
 
 
 def _split_two_facts(fact: str) -> list:
