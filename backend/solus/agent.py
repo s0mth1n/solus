@@ -26691,7 +26691,19 @@ def _drop_false_secret_refusal(reply: str, owner_text: str) -> str:
             or _SECRETISH_WORDS.search(owner_text):
         return reply
     out = _SECRET_REFUSAL.sub("", reply)
-    out = re.sub(r"\s{2,}", " ", out).strip()
+    # tidy the gap the removed sentence leaves, and NOTHING else. This was
+    # re.sub(r"\s{2,}", " "), which also swallowed every blank line in the
+    # answer: a list and a code block arrived at storage as one paragraph,
+    # on every channel, because "\n\n" is two whitespace characters too
+    # (12-16, 26 newlines in and 4 stored). A blank line is the answer's
+    # shape, not a gap left by our own edit.
+    # a run of spaces INSIDE a line is the gap the removal left; the spaces
+    # that open a line are its indentation, and a code block's indentation
+    # is its meaning
+    out = re.sub(r"(?<=[^\s])[ \t]{2,}", " ", out)
+    out = re.sub(r"[ \t]+\n", "\n", out)
+    out = re.sub(r"\n{3,}", "\n\n", out)
+    out = out.strip()
     return out or reply
 
 
