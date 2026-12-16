@@ -35,6 +35,14 @@ These rows carry a `missing=` marker and a branch already does the work. They ar
 | 92 WhatsApp | 3 | `origin/solus/cite-range` (also: `origin/solus/link-handling`, `origin/solus/long-read`, `origin/solus/message-shape`, `origin/solus/multi-hop`, `origin/solus/newline-integrity`, `origin/solus/one-conversation`, `origin/solus/recommend`, `origin/solus/search-quality`, `origin/solus/table-attribution`, `origin/solus/whatsapp`) | `origin/solus/long-read` | `solus/whatsapp.py::` |
 | 125 Telegram and WhatsApp in one chat agent | 3 | `origin/solus/cite-range` (also: `origin/solus/link-handling`, `origin/solus/long-read`, `origin/solus/message-shape`, `origin/solus/multi-hop`, `origin/solus/newline-integrity`, `origin/solus/one-conversation`, `origin/solus/recommend`, `origin/solus/search-quality`, `origin/solus/table-attribution`, `origin/solus/whatsapp`) | `origin/solus/long-read` | `solus/whatsapp.py::` |
 
+## Blocked on something only he can give
+
+These rows cannot be finished by an agent, whatever the branch. The list says what is missing so nobody starts them again.
+
+| Row | W | Blocked on |
+|---|---|---|
+| 62 Tool count and breadth | 3 | the write half (a Doc, a Drive file, a Sheet) needs a Google consent he has not given: the token is documents.readonly and drive.readonly, so a write tool would 403 on its first call. The read half is done, and origin/solus/tool-breadth adds weather, directions and fx. Do not start it until he says yes. |
+
 ## Named on a branch, marker not found
 
 A commit on these branches says it does this row, and the row's `missing=` token is still absent from the branch's tree. That is a lead with a quotation, not a merge: read the branch before starting from zero.

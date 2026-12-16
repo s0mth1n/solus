@@ -24,6 +24,12 @@ _MATRIX = ("- **Score: 41 out of 100 against the best-of-field on each row** "
            "carrying weight 210, in docs/SCORE-AUDIT.md)\n")
 
 
+def _score() -> str:
+    """The matrix's own figure, formatted the way the answer writes it. No
+    test pins the score of the day: it moves when a row is fixed."""
+    return f'{scoreline.stored()["score"]:.1f}'
+
+
 def fake_tree(tmp_path, out=None, code=0, err="the tree is on fire",
               matrix=None):
     """A tree whose audit script answers from the test, so the failure path
@@ -46,7 +52,7 @@ def fake_tree(tmp_path, out=None, code=0, err="the tree is on fire",
 
 def test_the_matrix_figure_is_read_with_the_date_it_was_produced():
     old = scoreline.stored()
-    assert old["score"] == 43.0
+    assert old["score"] > 0
     assert old["date"] == "2026-12-16"
     assert old["scored"] == 108 and old["weight"] == 227
 
@@ -55,13 +61,15 @@ def test_the_matrix_figure_is_read_with_the_date_it_was_produced():
 
 def test_a_real_run_answers_with_the_rows_and_the_unverifiable_count():
     a = scoreline.answer()
-    assert a["state"] == "fresh"
-    assert a["fresh"]["score"] == 43.0
-    assert a["fresh"]["unverified"] == 67
+    # the number moves as rows are fixed, so the test checks that the answer
+    # agrees with the matrix and with its own run, not that it is 43.0
+    assert a["state"] == "fresh", a["text"]
+    assert a["fresh"]["score"] == scoreline.stored()["score"]
+    assert a["fresh"]["unverified"] > 0
     assert a["fresh"]["rows"] > a["fresh"]["scored"]   # not every row weighs
-    assert "43.0 out of 100" in a["text"]
+    assert f'{a["fresh"]["score"]:.1f} out of 100' in a["text"]
     assert "just now" in a["text"]
-    assert "67 of the 108" in a["text"]
+    assert f'{a["fresh"]["unverified"]} of the {a["fresh"]["scored"]}' in a["text"]
     assert "not re-run" in a["text"]        # a pass without the row tests
 
 
@@ -168,8 +176,8 @@ def test_he_asks_for_the_score_and_gets_the_fresh_one(tmp_path):
     unverifiable count behind it."""
     script = {"front": [
         {"tool_calls": [("project_score", {})]},
-        {"content": "Solus scores 43.0 out of 100 against the best of the "
-                    "field."}],
+        {"content": f"Solus scores {scoreline.stored()['score']:.1f} out of "
+                    "100 against the best of the field."}],
         "memory": [], "supersede": []}
     app, srv = _front(script, tmp_path)
 
@@ -180,9 +188,9 @@ def test_he_asks_for_the_score_and_gets_the_fresh_one(tmp_path):
     fresh = scoreline.fresh_run(app.store)
     srv.stop()
     assert fresh and fresh["ok"], "no run was made in the turn"
-    assert fresh["score"] == 43.0 and fresh["unverified"] == 67
+    assert fresh["score"] == scoreline.stored()["score"]
     assert texts, "no reply"
-    assert "43.0" in texts[-1]
+    assert f'{fresh["score"]:.1f}' in texts[-1]
     # the run produced it, so the guard did not have to date or correct it
     assert "not fresh" not in texts[-1]
 
@@ -222,7 +230,7 @@ def test_a_report_with_a_stale_figure_and_counts_is_corrected():
     old = {"score": 43.0, "date": "2026-12-16", "scored": 108, "weight": 227}
     out = scoreline.guard(_STALE_REPORT, None, old)
     assert "52" not in out and "240" not in out and "120 of 130" not in out
-    assert "43.0 out of 100" in out
+    assert "43.0 out of 100" in out      # the figure this test passed in
     assert "108 rows scored" in out and "weight 227" in out
     # the count the stored record does not carry is named, not invented
     assert "12 unverifiable" not in out
@@ -273,7 +281,7 @@ def test_a_worker_reporting_a_stale_score_is_delivered_corrected(tmp_path):
         texts = _texts(app)
         last = texts[-1]
         assert "52" not in last and "240" not in last, last
-        assert "43.0 out of 100" in last, last
+        assert f"{_score()} out of 100" in last, last
         assert "108 rows scored" in last and "weight 227" in last, last
         assert "2026-12-16" in last and "not fresh" in last, last
     finally:
@@ -298,7 +306,7 @@ def test_a_card_carrying_a_stale_score_is_corrected(tmp_path):
         srv.stop()
     text = [b for k, b in app.tg.sent if k == "text"][-1]
     assert "52" not in text and "240" not in text, text
-    assert "43.0 out of 100" in text and "108 rows scored" in text, text
+    assert f"{_score()} out of 100" in text and "108 rows scored" in text, text
     assert "2026-12-16" in text and "not fresh" in text, text
 
 
@@ -310,7 +318,7 @@ def test_a_progress_line_carrying_a_stale_score_is_corrected(tmp_path):
         srv.stop()
     text = [b for k, b in app.tg.sent if k == "text"][-1]
     assert "52 out of 100" not in text, text
-    assert "43.0 out of 100" in text and "not fresh" in text, text
+    assert f"{_score()} out of 100" in text and "not fresh" in text, text
 
 
 def test_a_document_caption_is_checked_too(tmp_path):
@@ -322,7 +330,7 @@ def test_a_document_caption_is_checked_too(tmp_path):
     finally:
         srv.stop()
     assert "52 out of 100" not in app.tg.captions[-1], app.tg.captions[-1]
-    assert "43.0 out of 100" in app.tg.captions[-1]
+    assert f"{_score()} out of 100" in app.tg.captions[-1]
 
 
 def test_a_text_with_prices_and_dates_comes_out_byte_for_byte(tmp_path):

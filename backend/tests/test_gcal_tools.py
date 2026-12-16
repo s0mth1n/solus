@@ -174,7 +174,7 @@ def test_one_event_by_id(rec):
 # ---------- create ----------
 
 def test_create_posts_both_boundaries_and_reports_what_was_saved(rec):
-    r = rec([ev(summary="Dentist")])
+    r = rec([ev(summary="Dentist"), ev(summary="Dentist")])
     out = run(gcal.calendar_manage(
         {"action": "create", "summary": "Dentist",
          "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"}, Ctx()))
@@ -209,7 +209,9 @@ def test_create_refuses_a_missing_summary_or_end():
 
 def test_create_with_meet_asks_for_conference_data(rec):
     r = rec([ev(conferenceData={"entryPoints": [
-        {"entryPointType": "video", "uri": "https://meet/abc"}]})])
+        {"entryPointType": "video", "uri": "https://meet/abc"}]}),
+        ev(conferenceData={"entryPoints": [
+            {"entryPointType": "video", "uri": "https://meet/abc"}]})])
     out = run(gcal.calendar_manage(
         {"action": "create", "summary": "Call", "start": "2026-12-17T15:00",
          "end": "2026-12-17T16:00", "add_meet": True}, Ctx()))
@@ -220,6 +222,8 @@ def test_create_with_meet_asks_for_conference_data(rec):
 
 def test_an_all_day_event_reports_the_exclusive_end(rec):
     rec([{"id": "e3", "summary": "Trip",
+          "start": {"date": "2026-12-17"}, "end": {"date": "2026-12-19"}},
+         {"id": "e3", "summary": "Trip",
           "start": {"date": "2026-12-17"}, "end": {"date": "2026-12-19"}}])
     out = run(gcal.calendar_manage(
         {"action": "create", "summary": "Trip", "start": "2026-12-17",
@@ -230,7 +234,7 @@ def test_an_all_day_event_reports_the_exclusive_end(rec):
 # ---------- update / delete / respond ----------
 
 def test_update_patches_only_what_is_named(rec):
-    r = rec([ev(summary="Dentist moved")])
+    r = rec([ev(summary="Dentist moved"), ev(summary="Dentist moved")])
     out = run(gcal.calendar_manage(
         {"action": "update", "event_id": "e1",
          "start": "2026-12-18T10:00"}, Ctx()))
@@ -290,3 +294,29 @@ def test_status_names_the_secrets_when_none_are_stored(tmp_path):
     from solus import secrets
     secrets.configure(str(tmp_path))
     assert "GOOGLE_CLIENT_ID" in run(gcal.status())
+
+
+def test_a_change_that_reads_back_different_names_the_difference(rec):
+    rec([ev(summary="Dentist"),
+         ev(summary="Dentist at the other clinic")])
+    out = run(gcal.calendar_manage(
+        {"action": "create", "summary": "Dentist",
+         "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"}, Ctx()))
+    assert "reads back different" in out and "other clinic" in out
+
+
+def test_a_change_that_cannot_be_read_back_is_not_called_verified(rec):
+    class Boom:
+        def __init__(self):
+            self.n = 0
+
+        async def __call__(self, *a, **k):
+            self.n += 1
+            if self.n == 1:
+                return ev(summary="Dentist")
+            raise gcal.gauth.GoogleError("backend said no")
+    gcal.gauth.call = Boom()
+    out = run(gcal.calendar_manage(
+        {"action": "create", "summary": "Dentist",
+         "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"}, Ctx()))
+    assert "reading it back failed" in out and "check the calendar" in out

@@ -529,6 +529,18 @@ def _clip(text: str, n: int) -> str:
     return text[:n].rsplit(" ", 1)[0] + "..."
 
 
+# Rows whose remaining half needs something only he can give. The list says
+# so instead of carrying work nobody can start: row 62's read side is done and
+# its write side (Docs, Drive, Sheets) needs a Google consent he has not given.
+BLOCKED_INFO = {
+ "62": ("the write half (a Doc, a Drive file, a Sheet) needs a Google "
+        "consent he has not given: the token is documents.readonly and "
+        "drive.readonly, so a write tool would 403 on its first call. The "
+        "read half is done, and origin/solus/tool-breadth adds weather, "
+        "directions and fx. Do not start it until he says yes."),
+}
+
+
 _SIZE_ORDER = {"S": 0, "M": 1, "L": 2}
 _POINTS_PER_WEIGHT = 0.5
 
@@ -879,6 +891,8 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
             "pairs": info.get("pairs", ""),
             "points": round(100.0 * _POINTS_PER_WEIGHT * w / 227.0, 2),
         })
+    for g in out:
+        g["blocked"] = BLOCKED_INFO.get(str(g["row"]), "")
     says = row_mentions(out, repo)
     for g in out:
         g["says"] = says.get(str(g["row"]), "")
@@ -902,7 +916,9 @@ def gap_rows(rows: list, raw: dict | None = None, repo=None,
 
 def open_gaps(gaps: list) -> list:
     """The rows that are still work: a row a branch already does is a merge."""
-    return [g for g in gaps if not g.get("done_on") and not g.get("named")]
+    return [g for g in gaps
+            if not g.get("done_on") and not g.get("named")
+            and not g.get("blocked")]
 
 
 def named_on_a_branch(gaps: list) -> list:
@@ -979,6 +995,17 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
             lines.append("| %s %s | %d | `%s`%s | `%s` | `%s` |" % (
                 g["row"], _clip(g["feature"], 40), g["weight"], branch, more,
                 base, g["missing"]))
+    blocked = [g for g in gaps if g.get("blocked")]
+    if blocked:
+        lines += ["", "## Blocked on something only he can give", "",
+                  "These rows cannot be finished by an agent, whatever the "
+                  "branch. The list says what is missing so nobody starts "
+                  "them again.", "",
+                  "| Row | W | Blocked on |", "|---|---|---|"]
+        for g in blocked:
+            lines.append("| %s %s | %d | %s |" % (
+                g["row"], _clip(g["feature"], 36), g["weight"],
+                g["blocked"].replace("|", "\\|")))
     if named:
         lines += ["", "## Named on a branch, marker not found", "",
                   "A commit on these branches says it does this row, and the "

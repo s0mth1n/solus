@@ -486,10 +486,13 @@ MAIL_TOOLS = [
         "Send an email as him. Always shown to him on an approval card before "
         "it goes, so state the recipient and the gist in your reply. For an "
         "answer to a message, pass reply_to (its id from mail_search) and the "
-        "subject, threading and recipient are taken from the original.",
+        "subject, threading and recipient are taken from the original. To send "
+        "a draft he already has, pass draft_id and nothing else: that sends "
+        "the saved draft itself, not a second composition of it.",
         {"to": {"type": "string"}, "subject": {"type": "string"},
          "body": {"type": "string"}, "cc": {"type": "string"},
-         "bcc": {"type": "string"}, "reply_to": {"type": "string"}},
+         "bcc": {"type": "string"}, "reply_to": {"type": "string"},
+         "draft_id": {"type": "string"}},
         ["body"]),
     _fn("mail_draft",
         "Write a draft into his Gmail without sending it. Same arguments as "
