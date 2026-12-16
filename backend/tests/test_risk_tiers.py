@@ -120,6 +120,7 @@ def test_the_table_matches_what_the_shell_does(tmp_path):
     d = _data(tmp_path)
     for shape, command, tier in risk.SHAPES:
         if shape in ("delete outside", "network upload", "package install",
+                     "package install (npm)",
                      "device access", "device settings", "git push",
                      "git force push", "disk write", "kill", "secret read",
                      "env sent out", "network piped to a shell",
