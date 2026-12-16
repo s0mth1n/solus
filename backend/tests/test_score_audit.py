@@ -254,6 +254,20 @@ def test_every_row_claimed_ahead_carries_its_own_marker():
             A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
 
 
+def test_an_unrecognised_verdict_stops_the_run():
+    """A verdict this script cannot read used to be a silent skip, and a
+    skipped row leaves the average: row 125's cell read "Level: ..." after a
+    merge and a weight-3 row vanished from the count. It is an error now."""
+    line = ('| 125 | x | y | peers | Unknown | Level: both have it | '
+            '3 core. | n | D |')
+    rows = A.rows_of(line)
+    assert rows, "the fixture line did not parse as a row"
+    out = A.compute(rows, {"125": {"state": "backed"}}, downgrade=False)
+    assert out["errors"], out
+    assert out["errors"][0]["row"] == "125"
+    assert "Level" in out["errors"][0]["verdict"]
+
+
 def test_a_missing_marker_asserts_absence_and_goes_out_of_date_when_closed():
     """A behind row names the token whose appearance would close it. If the
     token is there the row is out of date, not missing: the capability

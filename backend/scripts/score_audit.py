@@ -82,7 +82,12 @@ def points_of(verdict: str):
         return 0.5
     if v.lower().endswith("ahead"):
         return 0.0
-    return None
+    # anything else is a verdict this script cannot read. Returning None
+    # here dropped the row out of the average without a word: row 125's cell
+    # read "Level: Bryti has both channels..." after a merge, and a weight-3
+    # row left the denominator while the score moved for a reason nobody
+    # could see. A row that cannot be scored stops the run.
+    raise ValueError(f"unrecognised verdict {verdict!r}")
 
 
 # ---- what a cell names -------------------------------------------------
@@ -562,9 +567,14 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
     got = 0.0
     counts = {"Solus ahead": 0, "Tie": 0, "other ahead": 0}
     per_w = {}
+    errors = []
     for r in rows:
         w = weight_of(r[FIT])
-        p = points_of(r[VERDICT])
+        try:
+            p = points_of(r[VERDICT])
+        except ValueError as e:
+            errors.append({"row": r[0], "verdict": r[VERDICT], "why": str(e)})
+            continue
         if w is None:
             skipped.append({"row": r[0], "why": "no fit weight"})
             continue
@@ -602,7 +612,8 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
         b["ahead" if verdict == "Solus ahead" else
           "tie" if verdict == "Tie" else "other"] += 1
     return {"score": round(100.0 * got / total_w, 1) if total_w else 0.0,
-            "scored": len(scored), "skipped": skipped, "weight": int(total_w),
+            "scored": len(scored), "skipped": skipped, "errors": errors,
+            "weight": int(total_w),
             "counts": counts, "per_weight": per_w, "rows": scored}
 
 
@@ -1284,6 +1295,13 @@ def main() -> int:
                 got["seconds"] = round(time.time() - t0, 1)
                 proofs[r[0]] = got
     published = compute(rows, audited, downgrade=False)
+    if published.get("errors"):
+        for e in published["errors"]:
+            print(f"row {e['row']}: {e['why']} - its verdict cell reads "
+                  f"{e['verdict']!r}")
+        print("refusing to score: a verdict this script cannot read would "
+              "drop the row out of the average silently")
+        return 2
     audited_score = compute(rows, audited, downgrade=True)
     moved = []
     for row in audited_score["rows"]:
