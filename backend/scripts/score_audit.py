@@ -489,6 +489,8 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
+    broke = []
+    ambiguous = []
     for path, literal in lits:
         full = _repo_path(path, root)
         try:
@@ -496,6 +498,22 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         except OSError:
             continue
         if literal not in orig:
+            continue
+        hits = orig.count(literal)
+        at_line = orig[:orig.index(literal)].count("\n") + 1
+        at_text = orig.splitlines()[at_line - 1].strip()[:100]
+        broke.append(f"{path}:{at_line}: {at_text}")
+        if hits > 1:
+            # A LITERAL MUST BE UNIQUE IN ITS FILE (gate, 12-17): the
+            # mutation breaks the first textual occurrence, which need not be
+            # the line the row means. `_front_tool` is inside both
+            # `base_front_tools` and `_front_tool_inner`, so a red on it says
+            # nothing about the front tool. Two different lines answering the
+            # same question is how a tool agrees with itself while measuring
+            # the wrong one.
+            ambiguous.append(
+                f"{literal!r} appears {hits} times in {path}; the first is "
+                f"line {at_line}: {at_text}")
             continue
         if not _inside_copy(full, root):
             # the copy is the only thing between a mutation and the working
@@ -527,6 +545,13 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 # names two tests needs both shown, and stopping at the
                 # first red would leave the second file unproven
                 reds.append((literal, path, rel))
+    rec["broken"] = broke
+    if ambiguous:
+        rec["result"] = "ambiguous"
+        rec["detail"] = ("; ".join(ambiguous[:3])
+                         + " - a literal that is not unique in its file "
+                           "cannot prove which line a red came from")
+        return rec
     if reds:
         rec["result"] = "proven"
         rec["detail"] = "; ".join(f"breaking {lit!r} in {pp} turned {rr} red"
