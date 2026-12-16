@@ -1,8 +1,8 @@
-"""Google account access for the mail and calendar tools.
+"""Google account access for the mail, calendar, Drive and Docs tools.
 
-One OAuth grant covers both: this module owns the credential, the token
-exchange and the HTTP call, so gmail.py and gcal.py never touch Google's
-auth surface themselves.
+One OAuth grant covers all of them: this module owns the credential, the
+token exchange and the HTTP call, so gmail.py, gcal.py, gdrive.py and
+gdocs.py never touch Google's auth surface themselves.
 
 The credential is three model-blind secrets, written by the app's key entry
 (solus/secrets.py) and read through secrets.resolve, so a value never enters
@@ -34,10 +34,16 @@ from . import netpolicy, secrets
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 GMAIL_API = "https://gmail.googleapis.com/gmail/v1"
 CALENDAR_API = "https://www.googleapis.com/calendar/v3"
+DRIVE_API = "https://www.googleapis.com/drive/v3"
+DOCS_API = "https://docs.googleapis.com/v1"
 
-# the scopes the tools need; named in the setup message so he grants them once
+# the scopes the tools need; named in the setup message so he grants them once.
+# Drive and Docs are read-only: nothing in Solus writes, moves or shares a
+# file, so it asks for the narrowest grant that reads one.
 SCOPES = ("https://www.googleapis.com/auth/gmail.modify "
-          "https://www.googleapis.com/auth/calendar")
+          "https://www.googleapis.com/auth/calendar "
+          "https://www.googleapis.com/auth/drive.readonly "
+          "https://www.googleapis.com/auth/documents.readonly")
 
 # the secret names, in the order the setup message lists them
 CLIENT_ID = "GOOGLE_CLIENT_ID"
@@ -50,7 +56,18 @@ _HOSTS = {CLIENT_ID: TOKEN_URL, CLIENT_SECRET: TOKEN_URL,
           REFRESH_TOKEN: TOKEN_URL}
 
 _RETRY_STATUS = (429, 500, 502, 503, 504)
-_TIMEOUT = 30.0
+_TIMEOUT = 30.0          # one attempt, inside the deadline below
+
+# How long one Google call may take, retries and the token exchange
+# included. A call that has not answered by then is cut off and comes back
+# as GoogleTimeout, so a stalled Google ends the turn in words instead of
+# leaving him looking at a reaction with nothing behind it (live 12-16:
+# mail_send sat 25 seconds with no message, no error and no card).
+DEADLINE = 12.0
+
+# a download is one long transfer rather than a hang-prone request: an
+# export or a PDF gets its own, longer deadline
+DOWNLOAD_DEADLINE = 30.0
 
 _token: dict = {}          # {"value": str, "expires": float, "scope": str}
 _lock = asyncio.Lock()
@@ -62,6 +79,20 @@ class GoogleError(Exception):
     def __init__(self, msg: str):
         super().__init__(msg)
         self.msg = msg
+
+
+class GoogleTimeout(GoogleError):
+    """Google did not answer inside the deadline.
+
+    A separate type because the words that follow depend on what was being
+    done: a read can say nothing was read, a send cannot say whether it went
+    out. tools.py turns this into the sentence the model reads.
+    """
+
+    def __init__(self, msg: str = "", seconds: float = 0.0):
+        super().__init__(msg or f"Google did not answer within {seconds:g} "
+                                "seconds.")
+        self.seconds = seconds
 
 
 def _stored() -> set:
@@ -76,6 +107,18 @@ def missing() -> list:
 
 def ready() -> bool:
     return not missing()
+
+
+def require() -> None:
+    """Refuse in one sentence, naming every secret that is missing, before
+    any call is attempted.
+
+    A read with no credential is a setup question, not a Google error, and
+    it must never become a raw "GoogleError: no secret named ..." in front
+    of him, nor a web search for his own files. Every Google tool calls this
+    first, so all four rows answer the same way."""
+    if missing():
+        raise GoogleError(setup_hint())
 
 
 def _value(name: str) -> str:
@@ -95,15 +138,15 @@ def _value(name: str) -> str:
 
 
 def setup_hint() -> str:
-    """What the owner must add, by name only, for mail and calendar to work."""
+    """What the owner must add, by name only, for Google to work."""
     miss = missing()
     if not miss:
         return ""
     return ("Google is not connected: add " + ", ".join(miss)
             + " in the app's key entry (Desktop-app OAuth client, refresh "
               "token with offline access), allowed for "
-              "oauth2.googleapis.com, gmail.googleapis.com and "
-              "www.googleapis.com. Scopes: " + SCOPES)
+              "oauth2.googleapis.com, gmail.googleapis.com, "
+              "www.googleapis.com and docs.googleapis.com. Scopes: " + SCOPES)
 
 
 async def _post_token(client: httpx.AsyncClient) -> dict:
@@ -188,6 +231,18 @@ async def _sleep_for(r: httpx.Response, attempt: int) -> None:
 async def call(method: str, url: str, *, params: dict | None = None,
                json: dict | None = None, headers: dict | None = None,
                expect: tuple = (200, 201, 204)) -> dict:
+    """One Google API call, cut off at DEADLINE (see `_call` for the rest)."""
+    try:
+        return await asyncio.wait_for(
+            _call(method, url, params=params, json=json, headers=headers,
+                  expect=expect), DEADLINE)
+    except asyncio.TimeoutError:
+        raise GoogleTimeout(seconds=DEADLINE) from None
+
+
+async def _call(method: str, url: str, *, params: dict | None = None,
+                json: dict | None = None, headers: dict | None = None,
+                expect: tuple = (200, 201, 204)) -> dict:
     """One Google API call: allow-listed host, bearer token, bounded retries.
 
     A 401 forces one token refresh and one retry, because a token can be
@@ -232,6 +287,61 @@ async def call(method: str, url: str, *, params: dict | None = None,
             raise GoogleError(
                 f"Google answered {r.status_code} with no JSON.") from None
     raise GoogleError(f"Google kept failing ({last}); nothing was changed.")
+
+
+async def fetch_bytes(url: str, *, params: dict | None = None,
+                      headers: dict | None = None,
+                      expect: tuple = (200,)) -> bytes:
+    """One Google download, cut off at DOWNLOAD_DEADLINE."""
+    try:
+        return await asyncio.wait_for(
+            _fetch_bytes(url, params=params, headers=headers, expect=expect),
+            DOWNLOAD_DEADLINE)
+    except asyncio.TimeoutError:
+        raise GoogleTimeout(seconds=DOWNLOAD_DEADLINE) from None
+
+
+async def _fetch_bytes(url: str, *, params: dict | None = None,
+                       headers: dict | None = None,
+                       expect: tuple = (200,)) -> bytes:
+    """One Google download, on the same credential as `call`.
+
+    An export or a media download is not JSON, so the body comes back as
+    bytes; everything else is `call`'s: the allow-listed host, the bearer
+    token, one refresh on a 401, bounded retries on 429 and 5xx, and a 4xx
+    turned into a plain refusal rather than a traceback.
+    """
+    why = netpolicy.blocked(url)
+    if why:
+        raise GoogleError(f"not called: {why}.")
+    refreshed = False
+    last = ""
+    for attempt in range(3):
+        tok = await access_token(force=refreshed and attempt > 0)
+        hdr = {"Authorization": f"Bearer {tok}"}
+        hdr.update(headers or {})
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                r = await client.request("GET", url, params=params,
+                                         headers=hdr)
+        except httpx.HTTPError as e:
+            last = f"{type(e).__name__}: {e}"
+            if attempt < 2:
+                await asyncio.sleep(0.5 * (attempt + 1))
+                continue
+            raise GoogleError(f"Google could not be reached ({last[:120]})."
+                              ) from None
+        if r.status_code == 401 and not refreshed:
+            refreshed = True
+            continue
+        if r.status_code in _RETRY_STATUS and attempt < 2:
+            last = f"{r.status_code}"
+            await _sleep_for(r, attempt)
+            continue
+        if r.status_code not in expect and r.status_code >= 400:
+            raise GoogleError(_refusal(r))
+        return r.content or b""
+    raise GoogleError(f"Google kept failing ({last}); nothing was downloaded.")
 
 
 def _refusal(r: httpx.Response) -> str:

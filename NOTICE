@@ -45,17 +45,20 @@ transport that carried the answer, an append-only ledger, typed outcomes
 and a timeout that fails closed. The code is our own implementation in
 Python for SQLite and asyncio; no source is vendored.
 
-Gmail, Google Calendar and the Google credential path (solus/gmail.py,
-solus/gcal.py, solus/gauth.py) are adapted from
+Gmail, Google Calendar, Google Drive, Google Docs and the Google credential
+path (solus/gmail.py, solus/gcal.py, solus/gdrive.py, solus/gdocs.py,
+solus/gauth.py) are adapted from
 taylorwilsdon/google_workspace_mcp, MIT License, Copyright (c) Taylor Wilsdon.
 The MIME build for an outgoing message, the body decode and its charset
 fallback chain, the block-preserving HTML-to-text extractor, the reply header
 derivation, the event boundary handling (each boundary in its own zone), the
 event formatting and the create/patch/delete/RSVP request bodies are that
 project's code, moved onto httpx and the standard library (its
-google-api-python-client and pytz dependencies are not used). Each module's
-docstring names the source file it came from, and docs/PROVENANCE.md marks it
-"code reused".
+google-api-python-client and pytz dependencies are not used). The Drive query
+build, the files.list parameters, the incompleteSearch warning and the native
+export map come from gdrive/, and the plain-text and structure renderers and
+the link-target resolution from gdocs/. Each module's docstring names the
+source file it came from, and docs/PROVENANCE.md marks it "code reused".
 
 Web reading (solus/webread.py, solus/research.py, 2026-12-16):
 

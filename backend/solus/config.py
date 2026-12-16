@@ -252,12 +252,14 @@ class Config:
     browser_backend: str = "auto"      # auto | app | cdp
     browser_bridge: str = ""           # host:port of the app WebView
     phone_enabled: bool = False
-    # his mail and calendar (solus/gmail.py, solus/gcal.py). On by default:
-    # with no Google credential the tools answer with the setup steps, which
-    # is more use than "I cannot", and a worker only carries the schemas once
-    # the credential is there (agent.py).
+    # his Google surfaces (solus/gmail.py, gcal.py, gdrive.py, gdocs.py). On
+    # by default: with no Google credential the tools answer with the setup
+    # steps, which is more use than "I cannot", and a worker only carries the
+    # schemas once the credential is there (agent.py).
     mail_enabled: bool = True
     calendar_enabled: bool = True
+    drive_enabled: bool = True
+    docs_enabled: bool = True
     deployment: str = ""         # where this runs, as a provisioned fact
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
@@ -580,6 +582,8 @@ def load(path: str) -> Config:
         phone_enabled=bool(raw.get("services", {}).get("phone", False)),
         mail_enabled=bool(raw.get("services", {}).get("mail", True)),
         calendar_enabled=bool(raw.get("services", {}).get("calendar", True)),
+        drive_enabled=bool(raw.get("services", {}).get("drive", True)),
+        docs_enabled=bool(raw.get("services", {}).get("docs", True)),
         deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
     )
@@ -593,7 +597,9 @@ def load(path: str) -> Config:
                               ("browser", "browser_enabled"),
                               ("phone", "phone_enabled"),
                               ("mail", "mail_enabled"),
-                              ("calendar", "calendar_enabled")):
+                              ("calendar", "calendar_enabled"),
+                              ("drive", "drive_enabled"),
+                              ("docs", "docs_enabled")):
                 if isinstance(ov.get(key), bool):
                     setattr(cfg, attr, ov[key])
     except (OSError, ValueError):

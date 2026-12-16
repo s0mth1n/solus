@@ -1042,12 +1042,13 @@ class Solus:
             self.approve = self._phone_approve
             phone.register(self)
             self._extra_tools += phone.tools()
-        if cfg.mail_enabled or cfg.calendar_enabled:
-            # the mail and calendar schemas cost a worker ~500 tokens on every
-            # call, so a worker carries them only once the Google credential
-            # is really there. The front still offers them on a matching turn
-            # when it is not, because the tool's own refusal is what tells him
-            # which three secrets to add.
+        if cfg.mail_enabled or cfg.calendar_enabled or cfg.drive_enabled \
+                or cfg.docs_enabled:
+            # the Google schemas cost a worker ~1000 tokens on every call, so
+            # a worker carries them only once the Google credential is really
+            # there. The front still offers them on a matching turn when it is
+            # not, because the tool's own refusal is what tells him which
+            # three secrets to add.
             try:
                 from . import gauth as _gauth
                 _google_ready = _gauth.ready()
@@ -14546,16 +14547,18 @@ class Solus:
             base_front_tools = list(tools.FRONT_TOOLS) + phone_mod.tools()
             self.trace("phone_turn_in_front")
         if isinstance(user_content, str) and not page_turn \
-                and (self.cfg.mail_enabled or self.cfg.calendar_enabled) \
+                and (self.cfg.mail_enabled or self.cfg.calendar_enabled
+                     or self.cfg.drive_enabled or self.cfg.docs_enabled) \
                 and _google_ask(user_content):
-            # his mail and calendar, offered on the turn that asks about them
+            # his Google surfaces, offered on the turn that asks about them
             # (and even with no credential set up, because the tool's own
             # refusal names the three secrets to add)
+            _on = {"mail": self.cfg.mail_enabled,
+                   "calendar": self.cfg.calendar_enabled,
+                   "drive": self.cfg.drive_enabled,
+                   "docs": self.cfg.docs_enabled}
             _g = [t for t in tools.google_tools()
-                  if (t["function"]["name"].startswith("mail")
-                      and self.cfg.mail_enabled)
-                  or (t["function"]["name"].startswith("calendar")
-                      and self.cfg.calendar_enabled)]
+                  if _on.get(tools._toolset_of(t["function"]["name"]), False)]
             if _g:
                 base_front_tools = list(base_front_tools) + _g
                 self.trace("google_turn_in_front", tools=len(_g))
@@ -14972,6 +14975,10 @@ class Solus:
             if _nomail:
                 self.trace("delegate_mail_without_inbox")
                 return _nomail
+            _nodrive = _drive_ask_no_access(_TURN_TEXT.get() or "")
+            if _nodrive:
+                self.trace("delegate_drive_without_access")
+                return _nodrive
             if _flight_ask_job_no_origin(_TURN_TEXT.get() or "",
                                          self.store):
                 # a flight ask with no origin is never a job: a worker with
@@ -26299,12 +26306,18 @@ _MAIL_TURN = re.compile(
 _CAL_TURN = re.compile(
     r"(?i)\b(?:calendar|appointments?|invitations?|invites?|rsvp|"
     r"meetings?|stand-?up|agenda|free|busy)\b")
+# narrow on purpose: "document" and "folder" are everyday words for a file
+# on his phone, and this only decides which schemas ride along on a turn
+_DRIVE_TURN = re.compile(r"(?i)\b(?:drive|docs?)\b")
 
 
 def _google_ask(text: str) -> bool:
-    """True when his message could be about his mail or his calendar."""
+    """True when his message could be about his mail, calendar, Drive or
+    Docs. A longer word such as doctor is not a doc: the boundary after it
+    holds."""
     t = text or ""
-    return bool(_MAIL_TURN.search(t) or _CAL_TURN.search(t))
+    return bool(_MAIL_TURN.search(t) or _CAL_TURN.search(t)
+                or _DRIVE_TURN.search(t))
 
 
 def _mail_ask_no_inbox(text: str) -> str | None:
@@ -26330,6 +26343,36 @@ def _mail_ask_no_inbox(text: str) -> str | None:
             "read his email. Tell him that plainly and offer what does "
             "work - forward the message, paste the text, or connect the "
             "inbox - and do not search the public web for his mail.")
+
+
+# a Google-flavoured ask, not every use of the word document: "summarize
+# the document" is his own file, and refusing to delegate that would be worse
+# than the hazard this guard exists for
+_DRIVE_READ_ASK = re.compile(
+    r"(?i)\b(?:google\s+drive|my\s+drive|shared\s+drive|google\s+docs?|"
+    r"my\s+docs?|drive\s+folders?)\b"
+    r"|\b(?:check|read|search|scan|find|open|look (?:through|in|at)|"
+    r"pull up|summari[sz]e|list)\b[^.\n]{0,40}\b(?:drive|docs)\b")
+
+
+def _drive_ask_no_access(text: str) -> str | None:
+    """An ask to read his Drive or his Docs when Google is not connected.
+
+    Same hazard as a mail ask (REG-631): with no credential the worker has no
+    Drive tool, so it can only go looking on the public web for his files and
+    come back with a page that has nothing to do with them. Say it plainly."""
+    if not text or not _DRIVE_READ_ASK.search(text):
+        return None
+    try:
+        from . import gauth as _ga
+        if _ga.ready():
+            return None             # connected: let the worker read
+    except Exception:
+        pass
+    return ("not delegated: no Google account is connected to me, so I "
+            "cannot open his Drive or his Docs. Tell him that plainly and "
+            "offer what does work - connect the Google account, or paste the "
+            "text - and do not search the public web for his files.")
 
 
 def _no_origin_flight(text: str, store=None) -> bool:

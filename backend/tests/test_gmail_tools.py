@@ -13,11 +13,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gmail
+from solus import gauth, gmail, secrets
 
 
 def run(c):
     return asyncio.run(c)
+
+
+@pytest.fixture(autouse=True)
+def _connected(tmp_path):
+    """Every tool checks the credential before it calls Google
+    (gauth.require), so these tests start from a connected account and fake
+    the call itself."""
+    secrets.configure(str(tmp_path))
+    for name in gauth.NAMES:
+        secrets.save(name, "v", ["oauth2.googleapis.com"])
+    gauth.reset()
+    yield
+    gauth.reset()
 
 
 class Ctx:
@@ -263,7 +276,7 @@ def test_a_reply_send_carries_the_thread_id(rec):
 
 def test_status_names_the_secrets_when_none_are_stored(tmp_path, monkeypatch):
     from solus import gauth, secrets
-    secrets.configure(str(tmp_path))
+    secrets.configure(str(tmp_path / "empty"))
     text = run(gmail.status())
     assert "GOOGLE_CLIENT_ID" in text and "GOOGLE_REFRESH_TOKEN" in text
 

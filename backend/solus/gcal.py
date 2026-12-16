@@ -324,6 +324,7 @@ def _one_event(item: dict, detailed: bool) -> str:
 # ---------- tools ----------
 
 async def calendar_list(args, ctx, app=None) -> str:
+    gauth.require()
     cal = str(args.get("calendar_id") or "primary").strip() or "primary"
     zone = str(args.get("timezone") or _zone_name(ctx))
     event_id = str(args.get("event_id") or "").strip()
@@ -525,6 +526,7 @@ def _notify(args) -> str:
 
 
 async def calendar_manage(args, ctx, app=None) -> str:
+    gauth.require()
     action = str(args.get("action") or "").strip().lower()
     zone = str(args.get("timezone") or _zone_name(ctx))
     if action == "create":
