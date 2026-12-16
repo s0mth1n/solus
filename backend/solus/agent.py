@@ -11252,6 +11252,12 @@ class Solus:
             await self._say(_asr.plain(self._asr_reason or "empty"))
             return
         self._voice_in.add(item["message_id"])
+        try:
+            from . import tts as _tts
+            self._voice_lang = _tts.detect_language(text)
+            self._voice_want = _tts.asks_for(text)
+        except Exception:
+            self._voice_lang, self._voice_want = "", {}
         await self._front_turn(text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to) -> bool:
@@ -11269,8 +11275,28 @@ class Solus:
             how = _tts.policy(mode, reply_to in self._voice_in, reply)
             if how == "text":
                 return False
+            # the language he used, not a setting: a Hinglish note is answered
+            # by a voice that can say it, and an English one still gets the
+            # English voice
+            lang = (getattr(self, "_voice_lang", "")
+                    if reply_to in self._voice_in else "")
+            lang = lang or _tts.detect_language(reply)
+            want = getattr(self, "_voice_want", {}) or {}
+            plan = _tts.voice_plan(self.cfg, lang, want)
+            if "why" in plan:
+                # never a wrong-accented read-out and never silence: say why
+                # it is text, then the caller sends the words
+                self.trace("tts_no_voice", language=lang)
+                await self._say(plan["why"])
+                return False
             spoken = reply.strip() if how == "voice" else _tts.one_liner(reply)
-            got = await _tts.synthesize(spoken, self.cfg, trace=self.trace)
+            if how == "voice+text":
+                # a spoken summary must not leave out a number or a name
+                if _tts.has_words_that_matter(reply):
+                    spoken = reply.strip()
+            got = await _tts.synthesize(spoken, self.cfg, trace=self.trace,
+                                        voice=plan.get("voice") or "",
+                                        language=lang, want=want)
             if not got:
                 return False
             audio, ext = got

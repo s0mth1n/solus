@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import unicodedata
 import wave
 
 DEFAULT_VOICE = "en-IN-NeerjaNeural"   # the edge-tts voice, kept as before
@@ -53,6 +54,108 @@ LOCAL_FILES = (
     ("unicode_indexer", ("unicode_indexer.bin",)),
     ("voice_style", ("voice*.bin",)),
 )
+
+# Which installed engine can speak which language, and with which voice.
+# The local voice is an English model: reading a Hinglish reply in it is the
+# thing that makes the note feel foreign, so it is not used for one. edge-tts
+# has an Indian English voice (which reads romanized Hindi the way he says it)
+# and a Hindi one for Devanagari.
+LANG_NAMES = {"en": "English", "hinglish": "Hinglish", "hi": "Hindi"}
+LANG_VOICES = {
+    "en": {"edge": "en-IN-NeerjaNeural", "edge_male": "en-IN-PrabhatNeural"},
+    "hinglish": {"edge": "en-IN-NeerjaNeural",
+                 "edge_male": "en-IN-PrabhatNeural"},
+    "hi": {"edge": "hi-IN-SwaraNeural", "edge_male": "hi-IN-MadhurNeural"},
+}
+DEVANAGARI = re.compile("[\u0900-\u097F]")
+# romanized Hindi words that an English sentence does not carry
+_HINGLISH = re.compile(
+    r"(?i)\b(hai|hain|nahi|nahin|haan|kya|kyun|kaise|kab|karna|karo|kar|"
+    r"kal|aaj|abhi|phir|baje|bhej|bata|batana|theek|thik|accha|acha|mera|"
+    r"meri|mujhe|tum|aap|yaar|bhai|chahiye|samajh|dena|dedo|de|raha|rahi|"
+    r"gaya|gayi|kuch|bahut|matlab|bhi|hoga|hogi|chalega|chalta)\b")
+_ASK_SPEED = re.compile(r"(?i)\b(slower|slow down|dheere|dheere se|"
+                        r"faster|speed up|jaldi)\b")
+_ASK_MALE = re.compile(r"(?i)\b(male voice|man'?s voice|a man|male|"
+                       r"purush|aadmi ki awaaz)\b")
+_ASK_FEMALE = re.compile(r"(?i)\b(female voice|woman'?s voice|a woman|"
+                         r"female|aurat ki awaaz)\b")
+
+
+def detect_language(text: str) -> str:
+    """The language of a note or a reply: hi, hinglish or en."""
+    t = text or ""
+    if DEVANAGARI.search(t):
+        return "hi"
+    hits = {m.group(0).lower() for m in _HINGLISH.finditer(t)}
+    return "hinglish" if len(hits) >= 2 else "en"
+
+
+def asks_for(text: str) -> dict:
+    """A voice he asked for by name: {'gender': 'male'|'female', 'speed': x}.
+
+    Read from his own words, so a turn cannot invent a preference.
+    """
+    t = text or ""
+    want = {}
+    if _ASK_MALE.search(t):
+        want["gender"] = "male"
+    elif _ASK_FEMALE.search(t):
+        want["gender"] = "female"
+    if _ASK_SPEED.search(t):
+        want["speed"] = 0.8 if re.search(r"(?i)slower|slow down|dheere", t) \
+            else 1.2
+    return want
+
+
+_MATTERS_NUM = re.compile(
+    r"\b\d{1,2}[:.]\d{2}\b|\b\d{1,3}(?:,\d{3})+\b"
+    r"|(?:\u20b9|Rs\.?|\$)\s?\d|\b\d+\s?(?:rupees?|lakh|crore)\b")
+# a name is a capital inside a sentence, not the word a sentence opens with
+_MATTERS_NAME = re.compile(r"[A-Z][a-z]{2,}")
+
+
+def has_words_that_matter(text: str) -> bool:
+    """A number, an amount or a name: the words a spoken summary may not
+    drop, so a reply carrying one is spoken whole instead of as a gist."""
+    t = text or ""
+    if _MATTERS_NUM.search(t):
+        return True
+    for sentence in re.split(r"(?<=[.!?])\s+", t):
+        if _MATTERS_NAME.search(sentence[1:]):
+            return True
+    return False
+
+
+def voice_plan(cfg, language: str = "en", want: dict | None = None) -> dict:
+    """{'engine', 'voice', 'speed'} for this language, or {'why': reason}.
+
+    The language decides the engine, so an English note still gets the local
+    voice while a Hinglish one gets the Indian English one - no global
+    setting that breaks the other case. An engine that cannot do what he
+    asked says so instead of doing something else.
+    """
+    want = dict(want or {})
+    lang = language if language in LANG_VOICES else "en"
+    have = engines(cfg)
+    speed = float(want.get("speed") or 0)
+    gender = want.get("gender") or ""
+    if lang == "en" and "local" in have and not gender:
+        return {"engine": "local", "voice": "", "speed": speed or 1.0}
+    if "edge" in have:
+        voices = LANG_VOICES[lang]
+        key = "edge_male" if gender == "male" else "edge"
+        return {"engine": "edge", "voice": voices.get(key) or voices["edge"],
+                "speed": speed or 1.0}
+    if lang != "en":
+        return {"why": f"No installed voice can speak {LANG_NAMES[lang]}: the "
+                       "local voice is English only. Here it is in text."}
+    if gender:
+        return {"why": "The voice installed here has one style, so I cannot "
+                       "give you a different one. Text it is."}
+    return {"why": "No speech engine is set up on this host, so replies stay "
+                   "text."}
+
 
 # ffmpeg first (it is on most hosts), then opusenc (opus-tools, much smaller).
 OPUS_CMDS = (
@@ -175,11 +278,11 @@ def to_opus(wav: bytes) -> bytes:
     raise RuntimeError("no opus encoder on this host (install ffmpeg)")
 
 
-async def _local(text: str, cfg) -> tuple[bytes, str]:
+async def _local(text: str, cfg, speed: float = 0.0) -> tuple[bytes, str]:
     folder = local_dir(cfg)
     tts = await asyncio.to_thread(_load, folder)
     sid = int(getattr(cfg, "voice_style", 0) or 0)
-    speed = float(getattr(cfg, "voice_speed", 1.0) or 1.0)
+    speed = float(speed or getattr(cfg, "voice_speed", 1.0) or 1.0)
     audio = await asyncio.to_thread(
         functools.partial(tts.generate, text[:CHUNK], sid=sid, speed=speed))
     wav = await asyncio.to_thread(wav_bytes, audio)
@@ -221,11 +324,18 @@ def one_liner(text: str) -> str:
 
 
 def speakable(text: str) -> bool:
-    """Code, tables and link dumps are read, not listened to."""
+    """Code, tables and link dumps are read, not listened to.
+
+    A Devanagari vowel sign is a combining mark, not a letter, so counting
+    only isalpha() called every Hindi sentence unreadable and quietly kept it
+    text (measured on a Hindi reply, 2026-12-16).
+    """
     t = text or ""
     if "```" in t or t.count("http") > 1 or t.count("|") > 6:
         return False
-    return sum(c.isalpha() for c in t) >= 0.5 * max(len(t), 1)
+    letters = sum(1 for c in t if c.isalpha()
+                  or unicodedata.category(c) in ("Mn", "Mc"))
+    return letters >= 0.5 * max(len(t), 1)
 
 
 _MD_LINK = re.compile(r"\[([^\]]+)\]\([^)]*\)")
@@ -285,35 +395,68 @@ async def _keyed(text: str, cfg) -> tuple[bytes, str]:
     return r.content, "ogg"
 
 
-async def _edge(text: str, voice: str) -> tuple[bytes, str]:
+async def _edge(text: str, voice: str,
+                speed: float = 1.0) -> tuple[bytes, str]:
     import edge_tts
+    rate = f"{int(round((speed - 1.0) * 100)):+d}%"
     out = b""
-    async for ch in edge_tts.Communicate(text, voice).stream():
+    async for ch in edge_tts.Communicate(text, voice, rate=rate).stream():
         if ch.get("type") == "audio":
             out += ch["data"]
     if not out:
         raise RuntimeError("edge returned no audio")
-    return out, "mp3"
+    # edge hands back mp3; a voice note is ogg/opus, so it is transcoded when
+    # an encoder is here and sent as mp3 (which Telegram also plays as a
+    # voice note) when one is not
+    try:
+        return to_opus(out), "ogg"
+    except Exception:
+        return out, "mp3"
 
 
 async def synthesize(text: str, cfg, trace=None,
-                     voice: str = DEFAULT_VOICE) -> tuple[bytes, str] | None:
-    """(audio bytes, extension) or None (one trace line per engine tried)."""
+                     voice: str = DEFAULT_VOICE, language: str = "",
+                     want: dict | None = None) -> tuple[bytes, str] | None:
+    """(audio bytes, extension) or None, with one trace line per reason.
+
+    The language picks the voice (voice_plan), so a Hinglish reply is not read
+    out in an English accent and an English one still gets the local voice.
+    A language nothing installed can speak returns None: the reply goes out
+    as text rather than in the wrong voice.
+    """
     text = speech_text(text)
     if not text:
         return None
-    tried = engines(cfg)
-    if not tried and trace:
-        trace("tts_no_engine")
-    for name in tried:
-        try:
-            if name == "keyed":
-                return await _keyed(text[:CHUNK], cfg.tts)
-            if name == "local":
-                return await _local(text, cfg)
-            return await _edge(text[:CHUNK], voice)
-        except Exception as e:
-            if trace:
-                trace("tts_failed", engine=name,
-                      error=f"{type(e).__name__}: {e}"[:160])
-    return None
+    lang = language or detect_language(text)
+    plan = voice_plan(cfg, lang, want)
+    if "why" in plan:
+        if trace:
+            trace("tts_no_voice", language=lang, why=plan["why"][:120])
+        return None
+    name = plan["engine"]
+    speed = float(plan.get("speed") or 1.0)
+    try:
+        if name == "local":
+            return await _local(text, cfg, speed)
+        if name == "edge":
+            return await _edge(text[:CHUNK], plan["voice"] or voice, speed)
+        # the owner's own endpoint: nothing here knows its languages
+        return await _keyed(text[:CHUNK], cfg.tts)
+    except Exception as e:
+        if trace:
+            trace("tts_failed", engine=name,
+                  error=f"{type(e).__name__}: {e}"[:160])
+        for other in engines(cfg):
+            if other == name:
+                continue
+            try:
+                if other == "edge":
+                    alt = voice_plan(cfg, "en")
+                    if "why" not in alt:
+                        return await _edge(text[:CHUNK],
+                                           alt.get("voice") or voice, speed)
+                if other == "keyed" and getattr(cfg, "tts", None):
+                    return await _keyed(text[:CHUNK], cfg.tts)
+            except Exception:
+                continue
+        return None
