@@ -9821,6 +9821,25 @@ class Solus:
         return bool(cls._DAY_ASK.match(q) or cls._DAY_INSTRUCTION.match(q))
 
     @classmethod
+    def _repair_day_subject(cls, subject: str) -> str:
+        """A subject whose own copula carries a place ("flight is to
+        Delhi") is rebuilt as one noun phrase ("flight to Delhi"), so the
+        fact is stored as a proper sentence instead of being dropped: a
+        stated fact this path can state properly must not be lost
+        (main 12-16)."""
+        sub = " ".join((subject or "").split())
+        m = re.match(
+            r"(?i)^(?P<np>.+?)\s+(?:is|was|are|were)\s+"
+            r"(?P<prep>to|at|in|with|for|from)\s+(?P<rest>.+)$", sub)
+        if not m:
+            return sub
+        np_ = m.group("np").strip()
+        rest = m.group("rest").strip()
+        if not np_ or not rest:
+            return sub
+        return f"{np_} {m.group('prep')} {rest}"
+
+    @classmethod
     def _subject_refuses(cls, subject: str) -> bool:
         """A subject the composer cannot turn into a proper sentence is
         refused: storing "the flight is to Delhi is on Friday" is worse
@@ -9891,6 +9910,7 @@ class Solus:
         # electrician is coming at 4pm is on Saturday" both read as
         # nonsense and both reached him. His own verb is kept and only the
         # day is appended.
+        subject = self._repair_day_subject(subject)
         if self._subject_refuses(subject):
             # the composer cannot build a proper sentence from this subject
             self.trace("day_fact_refused", why="subject", text=subject[:60])

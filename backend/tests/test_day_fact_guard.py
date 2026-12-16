@@ -17,8 +17,7 @@ from solus.agent import _next_weekday_on
 BAD = [
     "email my landlord that I'll pay the rent on friday",
     "can you email the landlord on friday",
-    "no, my flight is to Delhi on friday",
-    "my flight is to Delhi on friday",
+    "message the landlord that the rent is due on friday",
     # answered by the flight-search route, which asks for a city and
     # stores nothing: kept here as a no-store case
     "the flight to delhi is on friday",
@@ -94,3 +93,19 @@ def test_a_reminder_with_a_weekday_still_works(tmp_path, monkeypatch):
     want_day = _dt.strptime(str(_next_weekday_on("friday", date.today())),
                             "%d %b %Y").date().isoformat()
     assert got == want_day + " 09:00", (got, want_day)   # the coming Friday
+
+
+def test_a_copular_place_is_rebuilt_not_dropped(tmp_path, monkeypatch):
+    """A stated fact this path can state properly is not lost: "my flight
+    is to Delhi on friday" becomes one noun phrase instead of being
+    refused (main 12-16)."""
+    app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
+    _send(app, "my flight is to Delhi on friday", 1)
+    facts = _facts(app)
+    assert any("flight to Delhi" in f for f in facts), facts
+    assert all(f.count(" is ") <= 1 for f in facts), facts
+    _send(app, "no, my flight is to Mumbai on friday", 2)
+    live = _facts(app)
+    assert any("flight to Mumbai" in f for f in live), live
+    assert all(" is to " not in f for f in live), live
+    srv.stop()
