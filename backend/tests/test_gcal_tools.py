@@ -10,11 +10,24 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import gcal
+from solus import gcal, gauth, secrets
 
 
 def run(c):
     return asyncio.run(c)
+
+
+@pytest.fixture(autouse=True)
+def _connected(tmp_path):
+    """Every tool checks the credential before it calls Google
+    (gauth.require), so these tests start from a connected account and fake
+    the call itself."""
+    secrets.configure(str(tmp_path))
+    for name in gauth.NAMES:
+        secrets.save(name, "v", ["oauth2.googleapis.com"])
+    gauth.reset()
+    yield
+    gauth.reset()
 
 
 class Ctx:
