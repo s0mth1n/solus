@@ -7,6 +7,7 @@ wrote (a tasks table without the newer columns, no version recorded), then
 opened by the real Store.
 """
 import os
+import re
 import sqlite3
 import sys
 
@@ -411,8 +412,15 @@ def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
     # fixture opens now adopts four columns, and the sentence is right to list
     # them all, so the assertion is on the fact - each column that was added is
     # named - rather than on the phrase and the order.
+    # AND THE NAMES ARE COMPARED WHOLE (gate, 12-16): `"tasks.depth" in msg`
+    # is a substring test, so a clause naming tasks.depth_extra in its place
+    # satisfied it. The clause is split into names and each is compared as
+    # one, which is the difference between proving a prefix and proving the
+    # column.
+    names = _added_clause(line[0]["message"])
+    assert names is not None, line[0]
     for col in ("tasks.depth", "messages.msg_id"):
-        assert col in line[0]["message"], line[0]
+        assert col in names, (col, names)
     assert line[0]["level"] == "ok", line[0]
 
 
@@ -471,6 +479,23 @@ def test_an_undo_runs_when_the_connection_has_pending_work(tmp_path):
 # The store is at schema version 3" and nothing else, because the additions it
 # named lived in the memory of the process that did the adding.
 
+def _added_clause(msg):
+    """The names inside the clause that says they were added, or None. The
+    gate measured what a bare "name in message" gives up: a sentence that
+    only lists them (" Columns: messages.msg_id, tasks.depth") passed, so the
+    test no longer proves the line claims they were added."""
+    # the names carry dots of their own (tasks.depth), so the clause runs to
+    # the end of the sentence that introduces it, not to the first period.
+    # A LIST, not the sentence: `"tasks.depth" in "tasks.depth_extra"` is
+    # true, so a substring test proves a prefix is there, not the column
+    # (gate, 12-16). Each name is split out and compared whole.
+    m = re.search(r"Columns added on an earlier start: (.+)$", msg or "")
+    if not m:
+        return None
+    tail = m.group(1).split(" The stored tables are missing")[0]
+    return [n.strip() for n in tail.rstrip(".").split(",") if n.strip()]
+
+
 def _doctor_schema_line(app):
     from solus import doctor as _doctor
     line = [c for c in _doctor.doctor(app)["checks"] if c["id"] == "schema"]
@@ -526,8 +551,9 @@ def test_a_column_adopted_by_an_earlier_start_is_still_named_today(tmp_path):
         line = _doctor_schema_line(probe)
     finally:
         probe.store.close()
-    assert "tasks.depth" in line["message"], line
-    assert "added on an earlier start" in line["message"].lower(), line
+    names = _added_clause(line["message"])
+    assert names is not None, line
+    assert "tasks.depth" in names, (names, line)
 
 
 def test_a_column_a_migration_added_is_still_named_today(tmp_path):
@@ -542,5 +568,6 @@ def test_a_column_a_migration_added_is_still_named_today(tmp_path):
         line = _doctor_schema_line(probe)
     finally:
         probe.store.close()
-    assert "tasks.depth" in line["message"], line
-    assert "added on an earlier start" in line["message"].lower(), line
+    names = _added_clause(line["message"])
+    assert names is not None, line
+    assert "tasks.depth" in names, (names, line)
