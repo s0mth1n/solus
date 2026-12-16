@@ -5730,6 +5730,30 @@ class Store:
                     n += 1
         return n
 
+    def pin_subject(self, topic: str, pinned: bool = True) -> dict:
+        """Keep everything he has said about one subject, or let it go.
+
+        The app can pin the row it is showing; he cannot say it in chat, which
+        is where he thinks of it ("keep the flat deposit forever"). The
+        subject match is the forget path's, so the two agree about what
+        belongs to a subject: pinning the flat pins what forgetting the flat
+        would have taken, and a pinned fact is reported rather than deleted
+        when he does forget the topic."""
+        words = self._topic_words(topic)
+        if not words:
+            return {"ok": False, "topic": topic, "pinned": [], "count": 0}
+        ids, _notes = self._topic_match(topic)
+        done = []
+        for i in ids:
+            got = self.memory_pin(int(i), pinned)
+            if got:
+                done.append(got.get("text") or "")
+        self.audit_add("owner",
+                       "pin_subject" if pinned else "unpin_subject",
+                       f"n={len(done)} topic={topic[:40]}")
+        return {"ok": True, "topic": topic, "pinned": done,
+                "count": len(done)}
+
     def forget_now(self, topic: str, purge_history: bool = True) -> dict:
         """Forget a topic everywhere in one step (the model's forget tool
         and the owner's confirm flow share this): facts, daily notes,

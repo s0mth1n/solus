@@ -9646,6 +9646,22 @@ class Solus:
         only - the swap and the forget - so this costs no provider call
         and the answer is composed knowing whether the store changed."""
         out = {"kind": None, "changed": False, "ok": True, "gone": 0}
+        if _PIN_CUE.search(q):
+            # "keep the flat deposit forever" is a write he can ask for, and
+            # "never forget" is a keep rather than a delete: the forget cue is
+            # anchored at the start of the sentence, so it does not match
+            # these, and this branch runs first in any case.
+            out["kind"] = "pin"
+            self._last_pin = None
+            try:
+                out["changed"] = bool(await self._pin_from_text(q))
+            except Exception as e:
+                out["ok"] = False
+                self.trace("memory_prestep_failed", err=str(e)[:200])
+            lp = getattr(self, "_last_pin", None) or {}
+            out["ok"] = bool(lp.get("ok", out["ok"]))
+            out["pinned"] = int(lp.get("count", 0))
+            return out
         if _FORGET_CUE.search(q):
             out["kind"] = "forget"
             self._last_forget = None
@@ -9736,6 +9752,25 @@ class Solus:
         self.trace("forget_from_text", topic=topic[:60], gone=gone,
                    ok=bool((out or {}).get("ok")))
         return bool(gone)
+
+    async def _pin_from_text(self, q: str) -> bool:
+        """A 'keep ... forever' he said in chat, applied through the same
+        pin the app sets on a row it is showing. Returns whether anything was
+        actually pinned, so the reply can be told the truth rather than
+        agreeing to a pin that matched nothing."""
+        topic = _pin_topic(q)
+        if not topic:
+            return False
+        try:
+            out = self.store.pin_subject(topic)
+        except Exception as e:
+            self.trace("pin_from_text_failed", err=str(e)[:200])
+            return False
+        self._last_pin = {"topic": topic, "count": int((out or {}).get(
+            "count") or 0), "ok": bool((out or {}).get("ok"))}
+        self.trace("pin_from_text", topic=topic[:60],
+                   n=self._last_pin["count"])
+        return self._last_pin["count"] > 0
 
     async def _drain_pending(self) -> None:
         """Retry the extractions that were abandoned. One at a time, and the
@@ -17521,6 +17556,11 @@ class Solus:
             # the memory step entirely (REG-620)
             _forgetting = bool(isinstance(text, str)
                                and _FORGET_CUE.search(text))
+            # "keep the flat deposit forever" is the third write he can ask
+            # for in a sentence, and it was reaching the extractor like the
+            # forgets used to: nothing pinned, and the reply agreed anyway.
+            _pinning = bool(isinstance(text, str)
+                            and _PIN_CUE.search(text))
             # REG-BC-29: "note that the deposit is 25000 and it is due
             # friday" is a finding he asked to keep.  The only writer of
             # daily_notes was the session summary, so it landed when a
@@ -17561,9 +17601,9 @@ class Solus:
                         self.trace("daily_note_failed", error=str(e)[:120])
             if self.cfg.auto_memory and isinstance(text, str) \
                     and (len(text.split()) >= 4 or _correcting
-                         or _forgetting) \
+                         or _forgetting or _pinning) \
                     and not text.startswith("/") and not photo_id:
-                if _correcting or _forgetting:
+                if _correcting or _forgetting or _pinning:
                     # REG-630: the guard may only speak for the store, so it
                     # reads the store. The live ids before the local half
                     # are the baseline; a write from any other path in the
@@ -34598,6 +34638,30 @@ _FORGET_CUE = re.compile(
     r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
     r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:forget|delete|erase|drop)\b(?!\s+(?:it|this|that)\s*$)")
+
+
+_PIN_CUE = re.compile(
+    r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
+    r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+    r"(?:keep|pin|always remember|never forget|don'?t forget|"
+    r"do not forget|remember forever)\b")
+
+
+def _pin_topic(text: str) -> str:
+    """The subject a 'keep ... forever' message names, with the cue and the
+    'forever' stripped: 'keep the flat deposit forever' -> 'the flat
+    deposit'. Returns '' when the message names no subject."""
+    q = (text or "").strip()
+    q = re.sub(
+        r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
+        r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
+        r"(?:keep|pin|always remember|never forget|don'?t forget|"
+        r"do not forget|remember forever)\b", "", q, count=1)
+    q = re.sub(r"(?i)^\s*(?:that|about|all (?:about|of)|"
+               r"everything (?:about|on))\s+", "", q)
+    q = re.sub(r"(?i)\s*\b(?:forever|for good|permanently)\b\s*", " ", q)
+    q = re.sub(r"(?i)\s*(?:please|\.|!)\s*$", "", q)
+    return q.strip()
 
 
 def _forget_topic(text: str) -> str:
