@@ -83,3 +83,16 @@ def test_an_unproven_sandbox_does_not_blame_the_command(monkeypatch):
     said = shellrun.sandbox_reason()
     assert "could not be shown to work" in said, said
     assert "did not land" not in said, said
+
+
+def test_only_one_umask_in_shellrun():
+    """TWO UMASK CALLS MERGE CLEANLY AND THE LAST ONE WINS (main 12-16): a
+    second os.umask in shellrun._limits looked like a tidy merge and silently
+    overrode the 0007 the shell boundary needs, taking the shell's files back
+    to 0644. One call, and it is the one this test names."""
+    import inspect
+    src = inspect.getsource(shellrun)
+    calls = [ln.strip() for ln in src.splitlines() if "os.umask(" in ln
+             and not ln.strip().startswith("#")]
+    assert len(calls) == 1, calls
+    assert "0o007" in calls[0], calls[0]
