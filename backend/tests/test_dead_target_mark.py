@@ -215,3 +215,50 @@ def test_a_dead_row_says_why_it_is_dead(tmp_path, monkeypatch):
         assert "dead target" in text or "chat not found" in text, text
     finally:
         srv.stop()
+
+
+def test_the_first_death_is_the_one_recorded(tmp_path, monkeypatch):
+    """Four sends to the same dead address leave ONE mark, with its first ts.
+
+    The mark used to be rewritten on every failed attempt, so "marked dead
+    since <when>" could only ever mean "as of the last attempt" - a counter
+    with a timestamp on it rather than a mark.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        marks = []
+        real = tg._note_dead_target
+
+        def counting(why=""):
+            marks.append(why)
+            return real(why)
+        monkeypatch.setattr(tg, "_note_dead_target", counting)
+        asyncio.run(tg.send("one"))
+        first = tg.dead_target_info()
+        assert first, "the first send did not mark the target"
+        for n in ("two", "three", "four"):
+            asyncio.run(tg.send(n))
+        assert len(marks) == 1, f"{len(marks)} marks for one dead address"
+        after = tg.dead_target_info()
+        assert after["ts"] == first["ts"], (first, after)
+        assert "chat not found" in after["why"]
+    finally:
+        srv.stop()
+
+
+def test_a_failed_send_writes_its_own_row_dead_now(tmp_path, monkeypatch):
+    """The row and the head line must not disagree about the same message.
+
+    A direct send that fails permanently left its row 'pending' with an empty
+    error until a flush got round to it, so /deliveries showed "pending:
+    <summary>" under a head line saying the chat was dead.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("first answer"))
+        rows = tg.deliveries()
+        assert rows, "no delivery row was written"
+        assert rows[0]["state"] == "dead", rows[0]
+        assert "dead target" in (rows[0]["error"] or ""), rows[0]
+    finally:
+        srv.stop()

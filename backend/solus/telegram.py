@@ -897,11 +897,24 @@ class Telegram:
         if last_id is None:
             # every attempt failed: the words are kept, not swallowed, and
             # they go out with a line saying so as soon as a send works
+            _kept = None
             if text.strip():
-                self._queue(text)
+                _kept = self._queue(text)
             # a permanent failure marks the target here, at the send he
             # asked for, so the next attempt is one call and not a budget
             self._maybe_mark_dead(self._last_error)
+            # AND THE MESSAGE'S OWN ROW SAYS SO NOW (row 12). This message is
+            # not waiting for anything: the address refused it. Left pending
+            # until a flush got round to it, /deliveries showed "pending"
+            # under a head line saying the chat was dead, and the two
+            # disagreed about the same message.
+            _kind, _ = classify_send_error(self._last_error)
+            if _kept is not None and _kind == "dead":
+                if _kept in self._outbox:
+                    self._outbox.remove(_kept)
+                self._save_outbox()
+                await self._mark_dead(
+                    _kept, why=f"dead target: {self._last_error}"[:200])
             self._outbox_note = True
             print(f"[send] kept for a later retry: {len(text)} chars",
                   flush=True)
@@ -1028,9 +1041,12 @@ class Telegram:
         except Exception:          # noqa: BLE001 - never lose a reply to this
             pass
 
-    def _queue(self, item) -> None:
+    def _queue(self, item):
         """Keep one message or file for a later retry, bounded so a wedged
-        send cannot grow the queue without end."""
+        send cannot grow the queue without end.
+
+        Returns the item, because the caller that just failed needs the row id
+        it carries to mark that row dead at the moment it failed (row 12)."""
         if isinstance(item, str):
             item = {"kind": "text", "text": item}
         item.setdefault("attempts", 0)
@@ -1053,6 +1069,7 @@ class Telegram:
             print(f"[send] outbox full: dropped {dropped} oldest item(s)",
                   flush=True)
         self._save_outbox()
+        return item
 
     @staticmethod
     def _forget_temp(path: str) -> None:
@@ -1302,6 +1319,11 @@ class Telegram:
         kind, _wait = classify_send_error(error)
         if kind != "dead":
             return False
+        if self.dead_target_info():
+            # ALREADY MARKED, SO NOTHING IS WRITTEN AND NOTHING IS RECORDED
+            # AGAIN (row 12): the first death is the one that stands, and a
+            # second call here would only move the timestamp he reads.
+            return True
         self._note_dead_target(error)
         return True
 
@@ -1310,10 +1332,25 @@ class Telegram:
         does not spend a budget on it, cleared by the next send that works
         (12-16).
 
-        The REASON is kept with the mark (row 12): "your chat is marked dead"
-        is not something he can act on, and "403 chat not found" is."""
+        THE FIRST DEATH IS THE ONE RECORDED (row 12). This used to write on
+        every failed attempt, so the timestamp moved with each send and the
+        line he reads - "marked dead since <when>" - could only mean "as of
+        the last attempt". A mark that is rewritten on every failure is not a
+        mark, it is a counter with a timestamp on it. A deliberate re-check
+        after a cleared mark still writes, because the mark is gone by then.
+
+        The REASON is kept with the mark: "your chat is marked dead" is not
+        something he can act on, and "403 chat not found" is."""
         if not self._store or self.chat_id is None:
             return
+        try:
+            rec = json.loads(
+                self._store.kv_get("tg_dead_target", "{}") or "{}")
+        except Exception:          # noqa: BLE001 - an unreadable mark is no mark
+            rec = {}
+        if str(rec.get("chat_id") or "") == str(self.chat_id) \
+                and float(rec.get("ts") or 0):
+            return                 # already marked: keep the first death
         try:
             self._store.kv_set("tg_dead_target", json.dumps(
                 {"chat_id": str(self.chat_id), "ts": time.time(),
