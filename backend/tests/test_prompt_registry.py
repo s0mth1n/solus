@@ -6,7 +6,12 @@ tests are the guard: they fail when the typed text names a tool this build
 does not have, when a tool exists that the config switches off, and when
 the capability block stops matching the schema the model is actually given.
 """
+import os
 import re
+
+# THE KEY THIS FILE NAMES (12-17): the provider below reads K1, so the test
+# passed or failed by whatever the machine had set.
+os.environ.setdefault("K1", "test-key")
 
 from solus import prompts, tools
 from solus.config import Config, Provider
