@@ -136,3 +136,32 @@ def test_a_work_ask_on_a_cadence_reaches_schedule_task(tmp_path):
     # migration here (duplicate column full_tools) and that is a harness
     # artefact, not this rule
     assert sched[0].get("ok"), sched
+
+
+def test_a_bare_number_without_at_is_not_a_time():
+    """The reader takes a bare hour only after "at", and only 0-23. With the
+    "at" optional and the number unbounded, "every day 8 times" became 08:00
+    and "every day 2 hours of study" became 02:00."""
+    from solus.agent import _recurrence_from_turn
+    assert _recurrence_from_turn("remind me every day at 8 to check the box") \
+        == "every day at 8"
+    assert _recurrence_from_turn("daily at 8") == "daily at 8"
+    assert _recurrence_from_turn("every day 8 times") is None
+    assert _recurrence_from_turn("every day 2 hours of study") is None
+    # no cadence, no recurrence: the one-shot path is right for this one
+    assert _recurrence_from_turn("remind me at 8 to check the box") is None
+
+
+def test_the_row_assertion_reds_when_the_row_is_missing(tmp_path):
+    """The assertion that caught the last cut: a set_reminder call that
+    reports ok but writes no schedule row fails here."""
+    app, srv, events = _drive(
+        tmp_path, "remind me every day at 8 to check the box",
+        [{"tool_calls": [("set_reminder",
+                          {"when": "every day at 8",
+                           "text": "check the box"})]},
+         {"content": "Set."}])
+    rows = app.store.db.execute(
+        "SELECT text, every_seconds, cron FROM schedules").fetchall()
+    assert rows, "a daily reminder wrote no schedule row"
+    assert any(r["cron"] == "0 8 * * *" for r in rows), [dict(r) for r in rows]
