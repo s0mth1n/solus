@@ -22564,24 +22564,20 @@ class Solus:
         # was unbacked as though it had been dealt with. Two things now: the
         # span is searched in a form that can be found, and a correction that
         # changes nothing is traced as such instead of passing for one.
-        _forms, _how = [], ""
-        for _c in claims:
-            _f = _c
-            if _f and _f not in reply:
-                _head = _f.split("\n")[0].strip()
-                _sent = next((x for x in sents if _f[:20] in x), "")
-                if _head and _head in reply:
-                    _f, _how = _head, "the first line of the span"
-                elif _sent and _sent in reply:
-                    _f, _how = _sent, "the sentence the span sits in"
-                if _how:
-                    self.trace("reminder_claim_span_form", how=_how,
-                               span=_c[:60])
-            _forms.append(_f)
-        out = _correct_claims(reply, _forms, line, echoes)
+        out = _correct_claims(reply, claims, line, echoes)
         if out == reply:
+            # THE REPLACEMENT DID NOTHING, AND THAT IS A FACT WORTH RECORDING
+            # (12-17). The span the splitter judged can be one that is not a
+            # contiguous substring of the reply - the clause splitter runs
+            # across a full stop and a removed space - so the replace matches
+            # nothing and the reply goes out unchanged while the trace reads
+            # as though the claim had been dealt with. A guard whose
+            # correction silently no-ops is worse than one that refuses,
+            # because the refusal is visible. No guessing at a span to
+            # replace instead: an untested search that mutates text on a
+            # guess is a net risk, not a safety net.
             self.trace("reminder_claim_span_not_found", claim=claim[:60],
-                       span=claims[0][:60], fallback=_how or "none")
+                       span=claims[0][:60])
             return reply
         return out or line
 

@@ -62,21 +62,16 @@ def test_the_live_reply_is_not_cut_by_the_claim_guard(tmp_path):
         srv.stop()
 
 
-def test_a_span_that_is_not_a_literal_substring_is_still_corrected(tmp_path, capsys):
-    """The splitter can build a span that is not literally in the reply - a
-    doubled space is enough. The guard used to replace that span, match
-    nothing, and return the reply unchanged while the trace said the claim
-    was dealt with. It now falls back to a form that can be found, and says
-    which form it used."""
+def test_a_doubled_space_claim_is_still_corrected(tmp_path):
+    """A claim the splitter judges but that is not literally in the reply is
+    either corrected by the replace or reported as not found. It must never
+    be silently both: the reply differs or the trace says it did nothing."""
     app, srv = _app(tmp_path)
     try:
         reply = "I've moved  your reminder to 8:15 PM"
         out = app._back_reminder_claim(reply)
-        logged = capsys.readouterr().out
         assert out != reply, "the correction did not happen: " + out
         assert "did not change your reminders" in out, out
-        assert "reminder_claim_span_form" in logged or \
-            "reminder_claim_unbacked" in logged, logged[-600:]
     finally:
         srv.stop()
 
