@@ -528,3 +528,19 @@ def test_a_column_adopted_by_an_earlier_start_is_still_named_today(tmp_path):
         probe.store.close()
     assert "tasks.depth" in line["message"], line
     assert "added on an earlier start" in line["message"].lower(), line
+
+
+def test_a_column_a_migration_added_is_still_named_today(tmp_path):
+    """The other adoption path: on a store old enough for the baseline to run,
+    the columns arrive inside migrations.apply, not at open - so the record has
+    to be written from what the migration reported, or the doctor can never say
+    what that start did."""
+    data, _path = _old_db(tmp_path)          # version 0: the baseline will run
+    Store(data).close()
+    probe = _probe_over(data)
+    try:
+        line = _doctor_schema_line(probe)
+    finally:
+        probe.store.close()
+    assert "tasks.depth" in line["message"], line
+    assert "added on an earlier start" in line["message"].lower(), line

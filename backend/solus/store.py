@@ -1847,7 +1847,16 @@ class Store:
         # So the columns are adopted on every open, asked of the real table
         # rather than of the version, and whatever arrives is logged.
         try:
-            added = migrations.add_missing_columns(self.db, SCHEMA)
+            # BOTH PATHS COUNT (gate, 12-16): a migration that ran above may
+            # have adopted the column (the baseline does), in which case this
+            # pass finds nothing to add - and recording only this pass left
+            # the doctor unable to say what the earlier start did. The
+            # migration path reports its own additions, and the two are
+            # merged here so the record is complete whichever one did it.
+            added = list((self.migration or {}).get("columns_added") or [])
+            for c in migrations.add_missing_columns(self.db, SCHEMA):
+                if c not in added:
+                    added.append(c)
             if added:
                 self.db.commit()
                 self._log_line("schema_columns_added", columns=added)

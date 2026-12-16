@@ -233,12 +233,13 @@ def _baseline(db, schema: str) -> None:
     EXISTS (already run before this) covers new tables; this covers new
     columns on tables that predate them, which is what every old solus.db
     needs before any later migration can touch it."""
-    add_missing_columns(db, schema)
+    added = add_missing_columns(db, schema)
     # the search index is derived: rebuild it for rows that predate it
     try:
         db.execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
     except sqlite3.Error:
         pass
+    return added
 
 
 # ----------------------------------------------------------------- migration 2
@@ -382,7 +383,16 @@ def apply(db, db_path: str, data_dir: str, schema: str) -> dict:
             out["backup"] = path
         try:
             _begin(db)
-            m.up(db, schema)
+            # A MIGRATION THAT ADOPTS COLUMNS SAYS WHICH ONES (gate, 12-16):
+            # the baseline is one caller of the adoption pass and the open is
+            # the other, so a store whose columns arrived through a migration
+            # had nothing recorded and the doctor could not name them later.
+            did = m.up(db, schema)
+            if isinstance(did, list) and did:
+                out.setdefault("columns_added", [])
+                for c in did:
+                    if c not in out["columns_added"]:
+                        out["columns_added"].append(c)
             _set_version(db, m.version)
             db.execute("COMMIT")
         except Exception as e:      # noqa: BLE001
