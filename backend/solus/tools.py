@@ -5354,7 +5354,7 @@ def _short_of_the_ask(acc, ctx, asks) -> str:
                         refused.add(v)
         except Exception:
             pass
-    pages, missing = [], []
+    pages, missing, unread = [], [], []
     for r in acc:
         u = str(_rowval(r, "source_url", "") or "")
         if not u or u in pages:
@@ -5364,6 +5364,14 @@ def _short_of_the_ask(acc, ctx, asks) -> str:
             _sha, txt = _page_text_get(ctx, u)
         except Exception:
             txt = ""
+        if not str(txt or "").strip():
+            # A PAGE THAT COULD NOT BE READ IS NOT A PAGE WITH NOTHING ON IT
+            # (main 12-16). This used to fall through to an empty text, which
+            # yields no rows, which yields no shortfall, which returns "" -
+            # silence the caller reads as "the table covers the ask". The
+            # check did not happen, and saying nothing about it is the same
+            # defect as a sandbox note that only speaks when it is true.
+            unread.append(u)
         for fl, dep, fare in _page_rows_in_scope(txt, win):
             if fl in shown or fl in refused:
                 continue
@@ -5371,6 +5379,19 @@ def _short_of_the_ask(acc, ctx, asks) -> str:
                 continue
             missing.append((fl, dep, fare))
     if not missing:
+        if unread:
+            _which = ("the page this table was built from"
+                      if len(unread) == 1
+                      else f"{len(unread)} of the pages this table was "
+                           "built from")
+            return (f"error: I couldn't read {_which}, so I can't say this "
+                    "table covers what was asked: " + ", ".join(unread[:4])
+                    + ("" if len(unread) <= 4 else
+                       f", and {len(unread) - 4} more")
+                    + ". That is not the same as a complete comparison, and "
+                    "it must not be reported as one. Build again, or say "
+                    "plainly which options could not be checked - the "
+                    "shortfall is recorded either way.")
         return ""
     cheapest = min((f for f in shown.values() if f is not None), default=None)
     cheaper = [m for m in missing
