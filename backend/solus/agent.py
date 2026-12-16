@@ -22746,12 +22746,31 @@ class Solus:
                                 if t["function"]["name"] != "delegate_task"]
             self.trace("front_only_turn_no_delegate",
                        added=sorted(_added_only)[:6], sched=_sched_turn)
+        # A LIGHT TURN HAS NO TOOLS, SO A TURN THAT NEEDS ONE MUST NOT BE
+        # LIGHT (12-17). _effort_tier decides light by length, and a light
+        # turn is offered no tools at all: measured over 28 short asks that
+        # need a tool, 22 came back "simple". The one he hit was "set a
+        # daily reminder at 12:30 am to check the box" (49 bytes): no tool
+        # call was possible, the model answered as though it had, and he
+        # heard "that reminder change did not go through". The predicate
+        # here is the same one the delegation rule uses - whatever put a
+        # tool on this turn also takes the light model off it - so a
+        # phrasing nobody thought of cannot defeat it. It runs after the
+        # tool selection, which is why it can.
+        if light and (_added_only or _sched_turn):
+            light = False
+            self.trace("light_turn_needs_tools", added=sorted(_added_only)[:6],
+                       sched=_sched_turn)
+        light_retried = False
         for _ in range(steps):
             try:
+                # a light turn's text is BUFFERED, not streamed: it may be
+                # replaced by the re-run below, and streaming it first would
+                # put two answers on his screen for one ask
                 msg = await self._chat(msgs, tools=tools.filter_tools(
                                           base_front_tools, fc),
                                           needs_vision=needs_vision,
-                                          light=light, _stream_app=True,
+                                          light=light, _stream_app=not light,
                                           hedge=True)
                 # the wait is over: a later one in this turn speaks again
                 self._wait_noted = False
@@ -22832,6 +22851,20 @@ class Solus:
                 msgs.append({"role": "user", "content": _CUT_NOTE})
                 continue
             if not msg["tool_calls"]:
+                # THE BACKSTOP (12-17): a light turn cannot call a tool, so
+                # an answer from one that says the thing was done is a lie -
+                # and it is the whole class, not the phrasings the predicate
+                # above can see ("forget what I said about the car" names a
+                # base front tool and adds nothing). One re-run on the normal
+                # model, never a loop, and the light text was never streamed,
+                # so nothing is doubled.
+                if light and not light_retried \
+                        and _claims_action_done(msg.get("content") or ""):
+                    light = False
+                    light_retried = True
+                    self.trace("light_turn_claim_retry",
+                               claim=(msg.get("content") or "")[:80])
+                    continue
                 if not (msg["content"] or "").strip() \
                         and not getattr(self, "_delegated_this_turn", False) \
                         and empty_retries < 2:

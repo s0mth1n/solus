@@ -1,0 +1,143 @@
+"""A turn that needs a tool does not go to the light model (12-17).
+
+_effort_tier decides the tier by length: under 50 bytes with no reasoning
+word is "simple", and simple is the light model. Measured over 28 short
+asks that need a tool, 22 came back simple - "set a daily reminder at 12:30
+am to check the box" (49 bytes), "email Priya the invoice", "book a table
+for 4 at 8", "pay the electricity bill", "delete the 7am reminder",
+"what's on my calendar today" and the rest. He asked for a reminder on a
+build carrying the delegation fix and heard "that reminder change did not
+go through": the light model answered, no tool was called, and nothing was
+written.
+
+Two rules, because one is not enough:
+  - the predicate: whatever put a tool on this turn also takes the light
+    model off it, using the same test the delegation rule uses
+    (_added_only or _sched_turn), so a phrasing nobody thought of cannot
+    defeat it;
+  - the backstop: a light answer that claims an action and made no tool
+    call is re-run on the normal model, once, so the class is closed by
+    behaviour for the asks the predicate cannot see (a base front tool
+    named in short words, like "forget what I said about the car").
+
+The light text is buffered, never streamed, so the re-run replaces the
+answer instead of arriving after it.
+"""
+import asyncio
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from solus.agent import _effort_tier  # noqa: E402
+from test_core import make_app  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+NOW = datetime(2026, 12, 17, 23, 50, tzinfo=IST)
+
+#: the asks the table was measured on, and the tier each one got. A tier of
+#: "simple" here is the bug: the light model answered all of them with no
+#: tool call.
+SHORT_TOOL_ASKS = [
+    "set a daily reminder at 12:30 am to check the box",
+    "email Priya the invoice",
+    "forget what I said about the car",
+    "remember the wifi is solus123",
+    "book a table for 4 at 8",
+    "what's on my calendar today",
+    "how many steps today",
+    "search my email for the invoice",
+    "cancel my 5pm",
+    "send Priya the doc",
+    "pay the electricity bill",
+    "delete the 7am reminder",
+    "list my reminders",
+    "make a note: keys are in the drawer",
+    "mute the group for an hour",
+]
+
+
+def test_the_short_tool_asks_are_the_ones_that_went_light():
+    """The table, as a test: these are all "simple" by length, which is why
+    the turn-level rule is needed - the tier alone cannot know."""
+    simple = [a for a in SHORT_TOOL_ASKS if _effort_tier(a) == "simple"]
+    assert len(simple) >= 14, simple
+
+
+def _app(tmp_path, answers):
+    """A front door whose model answers from a list, one per call."""
+    queue = list(answers)
+
+    def step(body):
+        return queue.pop(0) if queue else {"content": "ok"}
+    app, srv = make_app(tmp_path, {"front": [step], "worker": [step]})
+    app.cfg.timezone = "Asia/Calcutta"
+    app._local_now = lambda ts=None: NOW
+    events = []
+    orig = app.trace
+    app.trace = lambda e, **f: (events.append((e, f)), orig(e, **f))
+    app.events = events
+    return app, srv
+
+
+def _drive(app, srv, text):
+    async def go():
+        await app.handle({"text": text, "message_id": 1})
+        for _ in range(60):
+            await asyncio.sleep(0.02)
+    try:
+        asyncio.run(go())
+    finally:
+        srv.stop()
+    return app.events
+
+
+def test_a_short_reminder_ask_is_not_a_light_turn(tmp_path):
+    """The live failure: 49 bytes, tier simple, and the light model answered
+    with no tool call. The turn carries a schedule tool, so it is not light."""
+    app, srv = _app(tmp_path, [{"content": "Set for 12:30 am."}])
+    events = _drive(app, srv, "set a daily reminder at 12:30 am to check the box")
+    names = [e for e, _f in events]
+    assert "light_turn_needs_tools" in names, names
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert turns and all(f.get("light") is False for f in turns), turns
+
+
+def test_a_short_chat_turn_stays_light(tmp_path):
+    """The rule is about tool work, not about short asks: ordinary chat still
+    takes the fast model, or the rule would cost a slow turn on every line."""
+    app, srv = _app(tmp_path, [{"content": "Pretty good. You?"}])
+    events = _drive(app, srv, "how are you")
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert turns and turns[0].get("light") is True, turns
+    assert "light_turn_claim_retry" not in [e for e, _f in events]
+
+
+def test_a_light_claim_is_re_run_once_on_the_normal_model(tmp_path):
+    """The backstop: "forget what I said about the car" adds no tool and names
+    no schedule, so the predicate cannot see it. A light answer that says it
+    was done is not an answer: the turn runs again on the normal model."""
+    app, srv = _app(tmp_path, [{"content": "Done - forgotten."},
+                               {"content": "Which note about the car?"}])
+    events = _drive(app, srv, "forget what I said about the car")
+    names = [e for e, _f in events]
+    assert "light_turn_claim_retry" in names, names
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert [f.get("light") for f in turns] == [True, False], turns
+    retries = [f for e, f in events if e == "light_turn_claim_retry"]
+    assert retries and "forgotten" in str(retries[0].get("claim", "")).lower()
+
+
+def test_the_re_run_is_bounded_to_one(tmp_path):
+    """A model that claims twice does not loop: one re-run, then the answer
+    stands. A loop here would spend the turn's budget on a liar."""
+    app, srv = _app(tmp_path, [{"content": "Done."},
+                               {"content": "Done."},
+                               {"content": "Done."}])
+    events = _drive(app, srv, "forget what I said about the car")
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert len(turns) == 2, [f.get("light") for f in turns]
+    retries = [f for e, f in events if e == "light_turn_claim_retry"]
+    assert len(retries) == 1, retries
