@@ -1672,6 +1672,10 @@ class Solus:
             self.trace("pdf_renderer_check_failed", err=type(e).__name__)
         await self._boot_recovery()
         self._validate_skills()
+        # a hand-back left waiting when the process stopped says so once, at
+        # boot: the card died with the process and nothing else would ever
+        # tell him that tap never landed (12-17)
+        await self._say_handback_orphans()
         # a fresh box says so, and asks the first question, without waiting
         # for him to guess (solus/firstrun.py)
         try:
@@ -7547,6 +7551,72 @@ class Solus:
 
     #: how long a hand-back may hold the delivery before it is left running
     HANDBACK_WAIT_S = 20.0
+
+    def _handback_orphans(self) -> list:
+        """Pieces that were waiting when the process stopped (12-17).
+
+        A hand-back that ran past the boundary says "waiting on your tap" and
+        then lives only in memory: a restart drops it, and the card dies with
+        the process, so nothing ever says the tap never landed. The trace is
+        the only record, so it is read at boot: every handback_waiting with
+        no matching done, failed or cancelled is a piece that did not
+        finish. Returns [(id, tool, ts)].
+        """
+        waited, ended = {}, set()
+        for path in (self._log_path + ".1", self._log_path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    lines = f.readlines()[-4000:]
+            except OSError:
+                continue
+            for line in lines:
+                try:
+                    e = json.loads(line)
+                except Exception:      # noqa: BLE001 - a torn line is not data
+                    continue
+                if not isinstance(e, dict):
+                    continue
+                ev, key = e.get("event"), (e.get("id"), e.get("tool"))
+                if ev == "handback_waiting":
+                    waited[key] = e.get("ts")
+                elif ev in ("handback_done", "handback_failed",
+                            "handback_cancelled"):
+                    ended.add(key)
+        return [(k[0], k[1], ts) for k, ts in waited.items() if k not in ended]
+
+    async def _say_handback_orphans(self) -> None:
+        """One line, once per orphan: a thing that did not happen must not be
+        left looking like a thing that is still going to."""
+        try:
+            orphans = self._handback_orphans()
+        except Exception as e:         # noqa: BLE001 - boot never blocked
+            self.trace("handback_orphan_scan_failed", err=type(e).__name__)
+            return
+        fresh = []
+        for tid, tool, ts in orphans:
+            key = f"hb_orphan:{tid}:{tool}:{int(float(ts or 0))}"
+            try:
+                if self.store.kv_get(key):
+                    continue
+                self.store.kv_set(key, "1")
+            except Exception:          # noqa: BLE001
+                pass
+            fresh.append((tid, tool))
+            self.trace("handback_orphan_said", id=tid, tool=tool)
+        if not fresh:
+            return
+        if len(fresh) == 1:
+            line = ("One thing did not finish: it was waiting for your tap "
+                    "when I restarted, so it never went through.")
+        else:
+            line = (f"{len(fresh)} things did not finish: they were waiting "
+                    "for your tap when I restarted, so they never went "
+                    "through.")
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+        except Exception:              # noqa: BLE001
+            pass
+        await self._say(line)
 
     def _track_piece(self, piece, tid, name: str) -> None:
         """Keep a slow hand-back alive and land its outcome in the trace."""
