@@ -1228,6 +1228,12 @@ class Solus:
         """
         spoke = 0
         now = time.time()
+        # a message a failed send kept retries on its own backoff here, so a
+        # quiet hour does not hold it until his next message (12-16)
+        try:
+            await self.tg._flush_outbox()
+        except Exception as e:  # noqa: BLE001 - the sweep never dies on this
+            self.trace("outbox_flush_failed", err=type(e).__name__)
         try:
             rows = self.store.tasks_undelivered(now)
         except Exception as e:  # noqa: BLE001
@@ -1646,6 +1652,8 @@ class Solus:
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
         ("/audit", "/audit", "Audit log", False),
+        ("/deliveries", "/deliveries", "What was sent, pending or failed",
+         True),
         ("/style", "/style", "Reload the voice file", False),
         ("/voice", "/voice on|off|always", "Voice note replies", False),
         # the daily brief (solus/brief.py): a command the front door handles,
@@ -13021,6 +13029,20 @@ class Solus:
                     f"({res['facts']} facts).")
             else:
                 await self._say(f"Could not restore: {res['why']}")
+            return True
+        if cmd == "/deliveries":
+            rows = self.tg.deliveries(limit=15)
+            if not rows:
+                await self._say("Nothing queued or sent through the "
+                                "delivery log yet.")
+                return True
+            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED"}
+            lines = []
+            for r in rows:
+                t = _owner_str(self.cfg, r["ts"], "%d %b %H:%M")
+                lines.append(f"{t} {marks.get(r['state'], r['state'])}: "
+                             f"{r['summary'][:60]}")
+            await self._say("Deliveries (newest first):\n" + "\n".join(lines))
             return True
         if cmd == "/audit":
             rows = self.store.audit_list(15)

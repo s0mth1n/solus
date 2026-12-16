@@ -811,6 +811,18 @@ class Telegram:
         send cannot grow the queue without end."""
         if isinstance(item, str):
             item = {"kind": "text", "text": item}
+        item.setdefault("attempts", 0)
+        item.setdefault("next_at", 0.0)
+        if self._store and not item.get("id"):
+            try:
+                summary = (str(item.get("text") or "")
+                           or str(item.get("name") or "")
+                           or os.path.basename(str(item.get("path") or "")))
+                item["id"] = self._store.delivery_add(
+                    "telegram", item.get("kind", "text"),
+                    summary.strip().split("\n")[0][:120] or "(file)")
+            except Exception:      # noqa: BLE001 - the ledger never blocks a send
+                pass
         self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
@@ -831,58 +843,135 @@ class Telegram:
         except OSError:
             pass
 
-    async def _flush_outbox(self) -> None:
-        """Send what a failed attempt kept, with one line that says so."""
+    async def _flush_outbox(self, force: bool = False) -> None:
+        """Send what a failed attempt kept, with one line that says so.
+
+        Each item retries with backoff and is marked dead after
+        OUTBOX_TRIES: a target that never answers gets one plain line, not
+        a loop (12-16)."""
         if self._flushing or not self._outbox or self.chat_id is None:
             return
         self._flushing = True
         try:
-            if self._outbox_note:
+            now = time.time()
+            due = [it for it in self._outbox
+                    if force or float(it.get("next_at") or 0) <= now]
+            if not due:
+                return
+            if self._outbox_note and due[0] is self._outbox[0]:
                 res = await self._post_quiet(
                     "sendMessage", json=self._threaded(
                         {"chat_id": self.chat_id,
                          "text": "One message didn't get through earlier. "
                                  "Here it is:"}))
                 if res is None:
+                    await self._after_failure(self._outbox[0],
+                                              "lead-in failed")
                     return
                 self._outbox_note = False
-            while self._outbox:
-                item = self._outbox[0]
-                if item.get("kind") == "doc":
-                    ok = await self._send_document_once(
-                        item.get("path", ""), item.get("caption", ""),
-                        item.get("name") or os.path.basename(
-                            str(item.get("path", ""))))
-                    if not ok:
-                        return          # still down: the file stays queued
-                    self._outbox.pop(0)
-                    self._save_outbox()
-                    self._forget_temp(item.get("path", ""))
+            for item in list(due):
+                if item not in self._outbox:
                     continue
-                pairs, overflow = _rendered_split(item.get("text", ""))
-                sent = False
-                for chunk, plain_text in pairs:
-                    res = await self._post_quiet(
-                        "sendMessage", json=self._threaded(
-                            {"chat_id": self.chat_id, "text": chunk,
-                             "parse_mode": "HTML"}))
-                    if res is None:
-                        res = await self._post_quiet(
-                            "sendMessage", json=self._threaded(
-                                {"chat_id": self.chat_id,
-                                 "text": plain_text[:4000]}))
-                    if res is None:
-                        return          # still down: it stays queued
-                    sent = True
-                self._outbox.pop(0)
-                self._save_outbox()
-                if overflow:
-                    for part in overflow:
-                        self._queue({"kind": "text", "text": part})
-                if not sent:
-                    return
+                ok = await self._deliver_item(item)
+                if ok:
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    self._settle_sent(item)
+                    continue
+                await self._after_failure(item, "send failed")
+                return                  # one failure stops the pass
         finally:
             self._flushing = False
+
+    async def _deliver_item(self, item: dict) -> bool:
+        if item.get("kind") == "doc":
+            ok = await self._send_document_once(
+                item.get("path", ""), item.get("caption", ""),
+                item.get("name") or os.path.basename(
+                    str(item.get("path", ""))))
+            if ok:
+                self._forget_temp(item.get("path", ""))
+            return ok
+        pairs, overflow = _rendered_split(item.get("text", ""))
+        sent = False
+        for chunk, plain_text in pairs:
+            res = await self._post_quiet(
+                "sendMessage", json=self._threaded(
+                    {"chat_id": self.chat_id, "text": chunk,
+                     "parse_mode": "HTML"}))
+            if res is None:
+                res = await self._post_quiet(
+                    "sendMessage", json=self._threaded(
+                        {"chat_id": self.chat_id,
+                         "text": plain_text[:4000]}))
+            if res is None:
+                return False
+            sent = True
+        if overflow:
+            for part in overflow:
+                self._queue({"kind": "text", "text": part})
+        return sent
+
+    async def _after_failure(self, item: dict, error: str) -> None:
+        """Count the failure; past the last attempt the message is dead and
+        said once, never retried again."""
+        self._failed_attempt(item, error)
+        if int(item.get("attempts") or 0) >= OUTBOX_TRIES:
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(item)
+
+    def _failed_attempt(self, item: dict, error: str) -> None:
+        item["attempts"] = int(item.get("attempts") or 0) + 1
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        item["next_at"] = time.time() + delay
+        self._save_outbox()
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_attempt(did, error,
+                                             item["next_at"])
+            except Exception:      # noqa: BLE001
+                pass
+
+    def _settle_sent(self, item: dict) -> None:
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_sent(did)
+            except Exception:      # noqa: BLE001
+                pass
+
+    async def _mark_dead(self, item: dict) -> None:
+        """A message that never went through is said once, then left."""
+        summary = (str(item.get("text") or "")
+                   or str(item.get("name") or "a file")).strip()
+        summary = summary.split("\n")[0][:80]
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_dead(did, "gave up after retries")
+            except Exception:      # noqa: BLE001
+                pass
+        try:
+            await self._post_quiet(
+                "sendMessage", json=self._threaded(
+                    {"chat_id": self.chat_id,
+                     "text": f"I couldn't deliver this: {summary}. "
+                             "It is in the delivery log, so nothing is lost."}))
+        except Exception:          # noqa: BLE001
+            pass
+
+    def deliveries(self, state: str | None = None, limit: int = 20) -> list:
+        """The ledger he can open: what was sent, what is pending, what
+        failed."""
+        if not self._store:
+            return []
+        try:
+            return self._store.delivery_rows(state, limit)
+        except Exception:          # noqa: BLE001
+            return []
 
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:
@@ -1278,6 +1367,8 @@ def _md_to_html(text: str) -> str:
 TG_LIMIT = 4096   # Telegram's hard per-message character cap
 MAX_CHUNKS = 10    # past this, the rest follows as its own delivery
 OUTBOX_CAP = 20    # messages kept for a later retry; a wedged send is bounded
+OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
+OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 OUTBOX_KEY = "tg_outbox"
 
 

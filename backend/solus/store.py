@@ -201,6 +201,20 @@ CREATE TABLE IF NOT EXISTS held_messages (
   kind TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS delivery (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,                -- when it was first queued
+  transport TEXT NOT NULL,         -- telegram | whatsapp
+  kind TEXT NOT NULL,              -- text | doc
+  summary TEXT NOT NULL,           -- first line, so the row reads
+  state TEXT NOT NULL,             -- pending | sent | dead
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_at REAL,
+  error TEXT NOT NULL DEFAULT '',
+  done_ts REAL
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
+
 CREATE TABLE IF NOT EXISTS skill_usage (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL,              -- the skill's name, as it is saved
@@ -5414,6 +5428,58 @@ class Store:
                 "audit": n_audit, "schedule_runs": n_runs,
                 "session_trash": n_trash, "orphan_pdfs": orphans,
                 "vacuumed": vacuumed}
+
+    # ---- outbound delivery ledger ----
+    def delivery_add(self, transport: str, kind: str, summary: str,
+                     next_at: float | None = None) -> int:
+        cur = self.db.execute(
+            "INSERT INTO delivery(ts, transport, kind, summary, state,"
+            " attempts, next_at) VALUES (?,?,?,?, 'pending', 0, ?)",
+            (time.time(), transport, kind, summary[:200], next_at))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def delivery_attempt(self, did: int, error: str = "",
+                         next_at: float | None = None) -> int:
+        self.db.execute(
+            "UPDATE delivery SET attempts = attempts + 1, error = ?,"
+            " next_at = ? WHERE id = ?",
+            (str(error or "")[:300], next_at, did))
+        self.db.commit()
+        row = self.db.execute("SELECT attempts FROM delivery WHERE id=?",
+                              (did,)).fetchone()
+        return int(row[0]) if row else 0
+
+    def delivery_sent(self, did: int) -> None:
+        self.db.execute(
+            "UPDATE delivery SET state='sent', done_ts=?, error='',"
+            " next_at=NULL WHERE id=?", (time.time(), did))
+        self.db.commit()
+
+    def delivery_dead(self, did: int, error: str = "") -> None:
+        self.db.execute(
+            "UPDATE delivery SET state='dead', done_ts=?, error=?,"
+            " next_at=NULL WHERE id=?",
+            (time.time(), str(error or "")[:300], did))
+        self.db.commit()
+
+    def delivery_rows(self, state: str | None = None,
+                      limit: int = 50) -> list:
+        """What was sent, what is pending and what failed: newest first."""
+        sql = "SELECT * FROM delivery"
+        args: tuple = ()
+        if state:
+            sql += " WHERE state=?"
+            args = (state,)
+        sql += " ORDER BY id DESC LIMIT ?"
+        return [dict(r) for r in self.db.execute(sql, args + (int(limit),))]
+
+    def delivery_pending(self, now: float | None = None) -> list:
+        """Rows still owed to him, oldest first."""
+        now = time.time() if now is None else now
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM delivery WHERE state='pending' AND"
+            " (next_at IS NULL OR next_at <= ?) ORDER BY id", (now,))]
 
     def kv_get(self, k: str, default=None):
         r = self.db.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
