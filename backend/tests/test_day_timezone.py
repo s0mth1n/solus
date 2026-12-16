@@ -64,7 +64,11 @@ def test_the_prompt_states_the_utc_instant_beside_his_time(tmp_path):
     app, srv = _app(tmp_path)
     his = _dt.datetime(2026, 12, 19, 0, 30, tzinfo=IST)   # 19:00 UTC on the 18th
     _pin_his_clock(app, his)
-    run(app.handle({"text": "what's on today", "message_id": 940}))
+    # "what's on today" is answered locally now (set_things_asked), so it
+    # never reaches a model and there is no system prompt to read. This test
+    # is about the sentence in the prompt, so it has to ask something the
+    # model answers (main 12-16).
+    run(app.handle({"text": "tell me a joke", "message_id": 940}))
     srv.stop()
     system = str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
     assert "his time is 00:30, which is 2026-12-18 19:00 UTC" in system, \
@@ -78,7 +82,8 @@ def _system_of(tmp_path, zone, monkeypatch, host="Etc/UTC"):
     import solus.agent as _A
     monkeypatch.setattr(_A, "_host_zone", lambda: host)
     app, srv = _app(tmp_path, zone)
-    run(app.handle({"text": "what's on today", "message_id": 950}))
+    # a message the model answers: "what's on today" is a local query now
+    run(app.handle({"text": "tell me a joke", "message_id": 950}))
     srv.stop()
     return str((srv.requests[0].get("messages") or [{}])[0].get("content", ""))
 
