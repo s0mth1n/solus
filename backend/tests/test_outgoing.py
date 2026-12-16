@@ -7,6 +7,7 @@ output, one registration to add a guard, no change to a text nobody has
 anything to say about, and no send path that goes around it.
 """
 import ast
+import glob
 import os
 
 import pytest
@@ -138,40 +139,103 @@ def test_a_card_goes_through_the_same_funnel(tmp_path):
 
 # ---------- nobody goes around it ----------
 
+def _package_sources():
+    """Every module in the package, not only agent.py.
+
+    The funnel was the only door in one file; a send added in a second file
+    went round it without this test noticing, which is the same hole in a
+    different place (main 12-16)."""
+    root = os.path.dirname(scoreline.__file__)
+    return sorted((os.path.basename(p), p) for p in
+                  glob.glob(os.path.join(root, "*.py")))
+
+
+def _calls_in(fn):
+    """The calls directly in *fn*, not inside a function nested in it.
+
+    A send written in a closure belongs to the closure: attributing it to the
+    enclosing function as well reports one bypass twice (main 12-16)."""
+    stack = list(getattr(fn, "body", []))
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call):
+            yield node
+        stack.extend(ast.iter_child_nodes(node))
+
+
 def test_every_send_goes_through_the_funnel():
     """A path added later cannot skip the guards: any send that carries text
     has to be inside `_say` or one of the caption funnels, and the caption
-    funnels have to come through `_caption`."""
-    src = open(os.path.join(os.path.dirname(scoreline.__file__),
-                            "agent.py"), encoding="utf-8").read()
-    tree = ast.parse(src)
+    funnels have to come through `_caption`.
+
+    Every module under solus/ is scanned, so the claim the name makes is
+    about the package rather than about one file. It was about one file
+    until now, and the send that went round the funnel lived in the other
+    one (main 12-16)."""
     funnels = {"_say", "_say_document", "_say_photo", "_say_voice"}
     offenders = []
-    for fn in ast.walk(tree):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for node in ast.walk(fn):
-            if not isinstance(node, ast.Call):
+    scanned = 0
+    modules = _package_sources()
+    assert len(modules) > 10, len(modules)
+    for name, path in modules:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        scanned += 1
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
-            f = node.func
-            if not isinstance(f, ast.Attribute) or f.attr not in (
-                    "send", "send_document", "send_photo", "send_album",
-                    "send_voice"):
+            # the funnels are agent.py's; a function of the same name
+            # elsewhere is not the door
+            if name == "agent.py" and fn.name in funnels:
                 continue
-            if not (isinstance(f.value, ast.Attribute)
-                    and f.value.attr == "tg"):
-                continue
-            if fn.name in funnels:
-                continue
-            # a file with no caption carries no text
-            if f.attr in ("send_photo", "send_album") and not node.keywords \
-                    and len(node.args) <= 1:
-                continue
-            offenders.append((fn.name, node.lineno, f.attr))
-    assert offenders == [], offenders
+            for node in _calls_in(fn):
+                f = node.func
+                if not isinstance(f, ast.Attribute) or f.attr not in (
+                        "send", "send_document", "send_photo", "send_album",
+                        "send_voice"):
+                    continue
+                if not (isinstance(f.value, ast.Attribute)
+                        and f.value.attr == "tg"):
+                    continue
+                # a file with no caption carries no text
+                if f.attr in ("send_photo", "send_album") \
+                        and not node.keywords and len(node.args) <= 1:
+                    continue
+                hit = (name, fn.name, node.lineno, f.attr)
+                if hit not in offenders:
+                    offenders.append(hit)
+    assert scanned == len(modules)
+    # THESE ARE REAL BYPASSES, NOT EXEMPTIONS (main 12-16): a text sent from
+    # one of them skips every guard and leaves no delivery row. Looking past
+    # agent.py found them the first time the scan did; each needs its own
+    # row, and until then this list is the debt, not a permission slip. A
+    # sixth one fails here, and so does a fixed one nobody removed.
+    #
+    # KEYED BY FILE AND FUNCTION, NOT LINE: a merge that adds six lines above
+    # a send moved one of these from 1773 to 1779 and turned this into a test
+    # that goes red on drift rather than on a new bypass (main 12-16).
+    known = sorted([
+        ("agent.py", "_say_everywhere", "send"),      # the resume notice
+        ("goals.py", "send", "send"),                 # a goal speaking
+        ("watch.py", "send", "send"),                 # a watch firing
+        ("tools.py", "_speak", "send_voice"),         # the voice note
+        ("tools.py", "_set_reminder", "send"),        # the reminder ack
+    ])
+    found = sorted((module, fn_name, attr)
+                   for module, fn_name, _line, attr in offenders)
+    assert found == known, {
+        "new bypasses": [k for k in found if k not in known],
+        "fixed but still listed": [k for k in known if k not in found],
+    }
     # and the three that used to skip it call the funnel by name, so a revert
     # to a bare self.tg.send is caught here as well as by the scan above
     # (main 12-16)
+    src = open(os.path.join(os.path.dirname(scoreline.__file__),
+                            "agent.py"), encoding="utf-8").read()
+    tree = ast.parse(src)
     per_fn = {}
     for fn in ast.walk(tree):
         if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
