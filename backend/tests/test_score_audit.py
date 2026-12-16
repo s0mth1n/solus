@@ -604,33 +604,45 @@ def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
 def test_prove_row_ignores_a_poisoned_disk_cache(tmp_path, monkeypatch):
     """prove_row must not take a cached green for the mutated run.
 
-    The measurement above pins run_test_file's switch; this pins the call
-    site, which is where the switch is used. A disk cache is poisoned to say
-    every test file passed at this head - which is what a baseline run writes
-    - and then a real row is proved. If prove_row's mutated run reads the
-    cache, it sees a green for code it just broke and the row comes back
-    vacuous; with the call site right, the row is proven. Deleting the
-    `disk=False` argument is exactly the regression this catches, and the
-    source assertion alone cannot.
+    The measurement below pins run_test_file's switch; this pins the call
+    site, where the switch is used. The row is built inside the test rather
+    than borrowed from the document: a throwaway tree whose only test calls a
+    function defined beside it, so breaking that function's def is known to
+    red the test by construction and cannot drift out of biting. A disk cache
+    is then poisoned to say the file passed at this head - what a baseline run
+    writes - and the row is proved. If prove_row's mutated run reads the
+    cache, it takes the green for code it just broke and the row comes back
+    vacuous; with the call site right the row is proven. Deleting the
+    `disk=False` argument is exactly the regression this catches.
     """
-    root = A.proof_root()
+    tree = tmp_path / "tree"
+    tests = tree / "backend" / "tests"
+    tests.mkdir(parents=True)
+    probe = ("def zz_marker():\n    return 1\n\n\n"
+             "def test_zz():\n    assert zz_marker() == 1\n")
+    (tests / "test_zz_probe.py").write_text(probe, encoding="utf-8")
+
+    saved = (A.REPO, A.BACKEND, A._PROOF_ROOT, A._TEST_CACHE_FILE)
+    A.REPO = str(tree)
+    A.BACKEND = str(tree / "backend")
+    A._PROOF_ROOT = None
     try:
-        rel = "tests/test_cooling_keeps_its_reason.py"
+        root = A.proof_root()
+        rel = "tests/test_zz_probe.py"
         cache_file = tmp_path / "poison.json"
         cache_file.write_text(json.dumps({
             "head": A._git_head(),
-            "rows": {str((root, rel)): [True, ""],
-                     str(rel): [True, ""]},
+            "rows": {str((root, rel)): [True, ""]},
         }), encoding="utf-8")
-        monkeypatch.setattr(A, "_TEST_CACHE_FILE", str(cache_file))
-        marks = [{"test": [rel],
-                  "code": ["solus/llm.py::_learn_429"]}]
+        A._TEST_CACHE_FILE = str(cache_file)
+        marks = [{"test": [rel], "code": [f"{rel}::def zz_marker"]}]
         rec = A.prove_row(marks, {})
         assert rec["result"] == "proven", (
             "prove_row read the shared cache for the run against broken code: "
             f"{rec['result']} - {rec['detail'][:120]}")
     finally:
         A.drop_proof_root()
+        A.REPO, A.BACKEND, A._PROOF_ROOT, A._TEST_CACHE_FILE = saved
 
 
 def test_a_proof_never_reads_the_shared_test_cache(tmp_path, monkeypatch):
