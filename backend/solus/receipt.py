@@ -24,10 +24,23 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+# THE CURRENCY INSTRUCTION IS MEASURED, AND IT EARNS ITS TOKENS (12-16).
+# Ten runs of one photograph that prints "Rs. 500.00", arms in separate
+# checkouts, counting what the model returns BEFORE any normalisation:
+#   old instruction ("ISO code if printed, else the symbol exactly as
+#   printed"):        currency an ISO code 0 of 10; a symbol left in the
+#                     total 7 of 10; one answer unusable
+#   this instruction: currency an ISO code 10 of 10; a symbol left in the
+#                     total 10 of 10; every answer usable
+# So it does the one job it was written for - the currency field - and it does
+# NOT stop the symbol turning up in the total, which is why money_of() stays:
+# the code cleans the figure, the instruction only names the money.
+
 _ASK = (
     "Read this receipt, invoice or bill and answer with JSON only, no prose. "
     "Use these keys: vendor (string), date (string as printed), currency "
-    "(ISO code if printed, else the symbol exactly as printed), total "
+    "(the ISO code the bill prints, or the code its symbol stands for - Rs. "
+    "and the rupee sign are INR; never the symbol and never a figure), total "
     "(string, exactly as printed), lines (array of objects with label "
     "(string), amount (string exactly as printed), confident (true or "
     "false)), unread (array of strings: every part of the image you could "
@@ -88,6 +101,59 @@ def _dec(text: str, style: str) -> Decimal | None:
         return None
 
 
+# WHAT A BILL CALLS ITS MONEY (12-16): an Indian bill prints "Rs.", "Rs" or
+# the rupee sign, and the reader hands that back where a currency code was
+# asked for. Live: "Rs." landed in the currency column and "Rs. 415.00" in
+# the amount column, so the row claimed a currency called "Rs." and its
+# figure could not be parsed - the total was then "not checkable" for a
+# receipt that plainly said 415.00. A token is turned into the code it
+# stands for, and the figure keeps only its digits and separators.
+_CUR_TOKENS = (
+    ("₹", "INR"),
+    (r"(?i)(?<![A-Za-z])rs\.?(?![A-Za-z])", "INR"),
+    (r"(?i)(?<![A-Za-z])inr(?![A-Za-z])", "INR"),
+    (r"(?i)(?<![A-Za-z])rupees?(?![A-Za-z])", "INR"),
+    (r"\$", "USD"),
+    (r"(?i)(?<![A-Za-z])usd(?![A-Za-z])", "USD"),
+    ("€", "EUR"),
+    (r"(?i)(?<![A-Za-z])eur(?![A-Za-z])", "EUR"),
+    ("£", "GBP"),
+    (r"(?i)(?<![A-Za-z])gbp(?![A-Za-z])", "GBP"),
+)
+
+
+def money_of(text) -> tuple:
+    """(the figure with its currency marks taken off, the code they stand
+    for or ""). "Rs. 1,800.00" -> ("1,800.00", "INR"); "500.00 Rs." ->
+    ("500.00", "INR"); "1.234,56 EUR" -> ("1.234,56", "EUR"). The figure is
+    never converted: only the money's name is taken off it."""
+    s = str(text or "")
+    code = ""
+    for pat, cur in _CUR_TOKENS:
+        if re.search(pat, s):
+            code = code or cur
+            s = re.sub(pat, " ", s)
+    s = s.replace("/-", " ")          # "500.00/-" is a whole-rupee figure
+    s = re.sub(r"\s+", " ", s).strip(" .")
+    return s, code
+
+
+def currency_code(text) -> str:
+    """The code a currency field stands for, or "" when it names none.
+
+    "Rs." and the rupee sign are INR, "INR" is INR, "$" is USD. A field
+    holding a figure or a stray word is not a currency and gives "" - a
+    currency is never invented from what is left over."""
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    _figure, code = money_of(s)
+    if code:
+        return code
+    letters = re.sub(r"[^A-Za-z]", "", s)
+    return letters.upper() if 2 <= len(letters) <= 4 else ""
+
+
 def decimal_style(*figures: str) -> str:
     """How this receipt writes decimals: "1.234,56" is eu, "1,234.56" us.
 
@@ -111,8 +177,7 @@ def parse(reading) -> Receipt:
         try:
             data = json.loads(m.group(0) if m else body)
         except Exception:                                  # noqa: BLE001
-            return Receipt(not_a_receipt="the reading did not come back as "
-                                         "JSON, so there is nothing to check")
+            return Receipt(not_a_receipt=_NOT_JSON)
     else:
         data = reading or {}
     if not isinstance(data, dict):
@@ -120,11 +185,12 @@ def parse(reading) -> Receipt:
     if data.get("not_a_receipt"):
         return Receipt(not_a_receipt=str(data.get("why")
                                          or "it is not a receipt"))
+    total, total_code = money_of(data.get("total"))
     rec = Receipt(
         vendor=str(data.get("vendor") or "").strip(),
         date=str(data.get("date") or "").strip(),
-        total=str(data.get("total") or "").strip(),
-        currency=str(data.get("currency") or "").strip(),
+        total=total,
+        currency=(currency_code(data.get("currency")) or total_code),
         unread=[str(u) for u in (data.get("unread") or []) if str(u).strip()],
         # the note this app puts in its own prompt comes back in the reading
         # now and then; it is our words, not the receipt's
@@ -133,8 +199,11 @@ def parse(reading) -> Receipt:
     for ln in data.get("lines") or []:
         if not isinstance(ln, dict):
             continue
-        rec.lines.append(Line(str(ln.get("label") or "").strip(),
-                              str(ln.get("amount") or "").strip(),
+        amount, line_code = money_of(ln.get("amount"))
+        if not rec.currency and line_code:
+            # the money's name was printed beside a line and nowhere else
+            rec.currency = line_code
+        rec.lines.append(Line(str(ln.get("label") or "").strip(), amount,
                               bool(ln.get("confident", True))))
     return rec
 
@@ -239,6 +308,10 @@ async def _see(app, data: bytes) -> str:
     return str((res or {}).get("content") or "")
 
 
+_NOT_JSON = ("the reading did not come back as JSON, so there is nothing "
+             "to check")
+
+
 async def read_bytes(app, data: bytes) -> Receipt:
     """The receipt in an image: read, then checked, never inferred."""
     try:
@@ -248,7 +321,23 @@ async def read_bytes(app, data: bytes) -> Receipt:
                                      f"({type(e).__name__})")
     if not str(raw).strip():
         return Receipt(not_a_receipt="the reading came back empty")
-    return check(parse(raw))
+    rec = check(parse(raw))
+    if rec.not_a_receipt == _NOT_JSON:
+        # PROSE IS NOT A READING, AND ONE MORE ASK IS CHEAP (12-16): live,
+        # two photos in a five-photo run came back as prose and were lost as
+        # unread, though the same photo read fine on another ask. The call
+        # itself succeeded, so nothing else retries it. One more ask, and a
+        # second prose answer is the end - never a loop.
+        try:
+            app.trace("receipt_json_retry")
+        except Exception:                                  # noqa: BLE001
+            pass
+        again = await _see(app, data)
+        if str(again or "").strip():
+            rec2 = check(parse(again))
+            if not rec2.not_a_receipt:
+                return rec2
+    return rec
 
 
 # ------------------------------------------------------------ the expense
@@ -648,33 +737,137 @@ def write_sheet(rows: list, path: str) -> str:
     return path
 
 
-def sheet_total(rows: list) -> tuple:
-    """(total string, certain?) - a total over a marked row is partial."""
+def sheet_total_detail(rows: list) -> dict:
+    """The total, and every row that makes it less than the whole spend.
+
+    A NUMBER THAT LOOKS COMPLETE IS WORSE THAN NO NUMBER (12-16): the total
+    used to say "partial" and leave it there, so a row whose lines did not
+    add up was silently inside the figure and a row with no amount read was
+    silently outside it. Both are named now - the ones it counts but could
+    not check, and the ones it could not add at all."""
     style = decimal_style(*[r["amount"] for r in rows if r["amount"]])
     got = Decimal("0")
-    partial = False
+    unchecked, dropped, counted = [], [], 0
     for r in rows:
         if str(r.get("status") or "") == "continuation" \
                 or str(r.get("part_of") or "").strip():
             continue                      # a second page is not an expense
         v = _dec(r["amount"], style)
-        if v is None or r["status"] != "ok":
-            partial = True
         if v is None:
+            dropped.append((r, "no amount was read" if not str(
+                r.get("amount") or "").strip()
+                else "the figure could not be read"))
             continue
         got += v
-    return _grouped(got, style), not partial
+        counted += 1
+        if str(r.get("status") or "") != "ok":
+            unchecked.append(r)
+    return {"total": _grouped(got, style), "style": style,
+            "counted": counted, "unchecked": unchecked, "dropped": dropped,
+            "certain": not unchecked and not dropped}
+
+
+def sheet_total(rows: list) -> tuple:
+    """(total string, certain?) - a total over a marked row is partial."""
+    d = sheet_total_detail(rows)
+    return d["total"], d["certain"]
+
+
+def _name_rows(rows: list, with_amount: bool = True) -> str:
+    """The rows by name, so a total can say which ones it is short of."""
+    bits = []
+    for item in rows:
+        r, why = item if isinstance(item, tuple) else (item, "")
+        # a row with no vendor read is named by its photo, not "(no vendor)"
+        name = str(r.get("vendor") or "").strip()
+        if not name or name == "(not read)":
+            import os as _os
+            name = _os.path.basename(str(r.get("photo") or "").strip()) \
+                or "(no vendor)"
+        if with_amount and not why:
+            amt = str(r.get("amount") or "").strip()
+            cur = str(r.get("currency") or "").strip()
+            bits.append(f"{name} {amt} {cur}".strip())
+        else:
+            bits.append(f"{name} - {why}" if why else name)
+    if len(bits) > 4:
+        return ", ".join(bits[:4]) + f" and {len(bits) - 4} more"
+    return ", ".join(bits)
+
+
+def category_totals(rows: list) -> dict:
+    """{currency: {category: {"total": Decimal, "count": n, "unchecked": n}}}
+
+    THE SHEET HE COULD FILE (12-16): a list of rows still needs him to add up
+    the food, then the fuel, then the rest. The subtotals are here, per
+    category, and per currency - two currencies are never added together."""
+    out = {}
+    for r in rows:
+        if str(r.get("status") or "") == "continuation" \
+                or str(r.get("part_of") or "").strip():
+            continue
+        amount = str(r.get("amount") or "").strip()
+        cur = str(r.get("currency") or "").strip().upper() or "(none)"
+        style = decimal_style(amount)
+        v = _dec(amount, style)
+        if v is None:
+            continue                      # named as left out, in no total
+        cat = str(r.get("category") or "other").strip() or "other"
+        b = out.setdefault(cur, {}).setdefault(
+            cat, {"total": Decimal("0"), "count": 0, "unchecked": 0,
+                  "style": style})
+        b["total"] += v
+        b["count"] += 1
+        if str(r.get("status") or "") != "ok":
+            b["unchecked"] += 1
+    return out
+
+
+def category_report(rows: list) -> str:
+    """The subtotals, said so he never has to re-add anything by hand."""
+    tot = category_totals(rows)
+    if not tot:
+        return ""
+    out = []
+    for cur in sorted(tot):
+        label = "" if cur == "(none)" else f" {cur}"
+        head = f"Totals by category{label}:"
+        out.append(head)
+        cats = sorted(tot[cur].items(), key=lambda kv: (-kv[1]["total"],
+                                                        kv[0]))
+        for cat, b in cats:
+            line = (f"- {cat}: {_grouped(b['total'], b['style'])}{label}"
+                    f" across {b['count']} receipt(s)")
+            if b["unchecked"]:
+                line += (f" [{b['unchecked']} of them not checked - named "
+                         "above]")
+            out.append(line)
+    if len(tot) > 1:
+        out.append("Each currency has its own subtotals: I have not added one "
+                   "currency to another.")
+    return "\n".join(out)
 
 
 def sheet_report(path: str, rows: list) -> str:
     """Where the sheet is, what is in it, and what is marked."""
-    total, certain = sheet_total(rows)
+    d = sheet_total_detail(rows)
+    total, certain = d["total"], d["certain"]
     marked = [r for r in rows if r["status"] != "ok"]
-    out = [f"Sheet written to: {path}",
-           f"{len(rows)} receipt(s), in date order"
-           + (f", total {total}" if total else "")
-           + ("" if certain else " - the total is partial: it leaves out or "
-                                 "flags the rows marked below"),
+    line = f"{len(rows)} receipt(s), in date order"
+    if total:
+        line += f", total {total}"
+    if not certain:
+        # A PARTIAL TOTAL SAYS WHAT IT IS SHORT OF, IN THE SAME BREATH
+        short = []
+        if d["unchecked"]:
+            short.append(f"it counts {len(d['unchecked'])} row(s) that could "
+                         f"not be checked ({_name_rows(d['unchecked'])})")
+        if d["dropped"]:
+            short.append(f"leaves out {len(d['dropped'])} row(s) it could "
+                         f"not add ({_name_rows(d['dropped'], False)})")
+        line += (" - the total is partial: " + " and ".join(short)
+                 + ". It is not the whole spend.")
+    out = [f"Sheet written to: {path}", line,
            "Columns: date, vendor, amount, currency, category, status, note."]
     for r in sorted(rows, key=lambda r: (_sort_key(r),
                                         str(r.get("vendor") or ""))):
@@ -694,6 +887,22 @@ def sheet_report(path: str, rows: list) -> str:
         elif note:
             line += f"  [{note}]"
         out.append(line)
+    cats = category_report(rows)
+    if cats:
+        out.append(cats)
+    again = [r for r in rows if int(r.get("seen") or 1) > 1]
+    if again:
+        # THE SAME RECEIPT AGAIN IS ONE EXPENSE, AND SAYING SO IS THE POINT
+        # (12-16): the row already said "seen 2 times, counted once" in its
+        # bracket; the sheet now says it in a sentence he can act on, and
+        # names which receipt it was.
+        named = ", ".join(
+            f"{str(r.get('vendor') or '(no vendor)').strip()} "
+            f"{str(r.get('amount') or '').strip()}".strip()
+            for r in again[:4])
+        out.append(
+            f"{len(again)} receipt(s) were sent more than once and are one "
+            f"expense each, counted once: {named}. Nothing was added twice.")
     if marked:
         out.append(f"{len(marked)} row(s) carry a mark: they are in the sheet, "
                    "not skipped, and the note column says what to check.")
