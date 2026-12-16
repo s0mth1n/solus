@@ -4575,7 +4575,11 @@ class Solus:
             return
         self._boot_backup_line = ""
         try:
-            await self.tg.send(line)
+            # through the funnel: a line he reads is a line that leaves a
+            # row, and the funnel is the only place that sees every send
+            # (main 12-16). solus/one-door-sends carries the same change for
+            # the guards; whichever lands first, the other is a no-op here.
+            await self._say(line, proactive=True)
         except Exception:       # noqa: BLE001
             pass
 
@@ -4587,7 +4591,7 @@ class Solus:
             return
         self._boot_disk_line = ""
         try:
-            await self.tg.send(line)
+            await self._say(line, proactive=True)
         except Exception:       # noqa: BLE001
             pass
 
@@ -16967,6 +16971,8 @@ class Solus:
             if sender is not None:
                 n = await sender(text, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
+                if n:
+                    self._record_said(text)
                 return n
         # the claim guard is one of outgoing's registered guards now, applied
         # in the pipeline above with the ids, the date conflict and the score.
@@ -16982,7 +16988,27 @@ class Solus:
             if _g:
                 # the group this turn came from, never his DM
                 kw["chat_id"] = _g.get("chat_id")
-        return await self.tg.send(text, reply_to=reply_to, **kw)
+        _went = await self.tg.send(text, reply_to=reply_to, **kw)
+        if _went:
+            self._record_said(text)
+        return _went
+
+    def _record_said(self, text) -> None:
+        """EVERY USER-FACING SEND LEAVES A ROW (main 12-16).
+
+        On his box a 110-character line went out at 11:43:46 and no table
+        held it afterwards: the store's newest message was two hours older.
+        A send that cannot be accounted for is a defect whether or not it
+        arrived, because nothing can then answer what he was told.
+
+        The funnel is the only place that sees every line, so the row is
+        written here rather than at each call site. add_message drops an
+        identical assistant line written seconds before, so the call sites
+        that already record theirs do not write it twice."""
+        try:
+            self.store.add_message(CHAT_SESSION, "assistant", text)
+        except Exception as e:      # noqa: BLE001 - never lose a send to this
+            self.trace("send_row_failed", err=type(e).__name__)
 
     def _caption(self, caption: str, guard_key=None) -> str:
         """The words on a file go through the same funnel a reply does, and
