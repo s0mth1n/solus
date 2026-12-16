@@ -328,6 +328,17 @@ FRONT_TOOLS = [
         "for voice ('say it', 'read that out', 'in voice'). Never for a "
         "normal reply, and never for what a report or a page says.",
         {"text": {"type": "string"}}, ["text"]),
+    _fn("documents",
+        "Ask his documents a question: searches every file he has given me "
+        "(pdf, docx, xlsx, pptx, csv, text) and returns the passages that "
+        "answer it, each with its file and page. Pass claims - the sentences "
+        "you are about to say - to be told which of them a passage actually "
+        "backs. A claim that comes back not grounded is not in his files, so "
+        "it must not be said. Use this before answering anything about his "
+        "files.",
+        {"question": {"type": "string"},
+         "claims": {"type": "array", "items": {"type": "string"}}},
+        ["question"]),
     _fn("web_search", "Quick fact lookup. For deep research, delegate instead. "
         "Set engine when the owner names one.",
         {"query": {"type": "string"}, "engine": {"type": "string"}},
@@ -715,6 +726,17 @@ WORKER_TOOLS = [
         "(pdf, docx, xlsx, pptx, csv, txt...); a /sdcard path works when "
         "all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("documents",
+        "Ask his documents a question: searches every file he has given me "
+        "(pdf, docx, xlsx, pptx, csv, text) and returns the passages that "
+        "answer it, each with its file and page. Pass claims - the sentences "
+        "you are about to say - to be told which of them a passage actually "
+        "backs. A claim that comes back not grounded is not in his files, so "
+        "it must not be said. Use this before answering anything about his "
+        "files.",
+        {"question": {"type": "string"},
+         "claims": {"type": "array", "items": {"type": "string"}}},
+        ["question"]),
     _fn("read_receipt",
         "Read a photo or scan of a receipt, invoice or bill: the vendor, the "
         "date, the total, the currency and the lines that make up the total, "
@@ -1188,7 +1210,7 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "read_receipt",
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
-              "list_files", "search_files", "project_map",
+              "list_files", "search_files", "documents", "project_map",
               "pdf", "image_generate", "restore_file", "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
@@ -3960,6 +3982,28 @@ def _list_shared(base: str) -> str:
         rows.append(f"{e.name} ({kind}, modified {when})")
     head = f"{len(rows)} entries in {base}"
     return head + "\n" + "\n".join(rows[:300]) if rows else "empty"
+
+
+def _documents(args, ctx, app):
+    """Answer about his documents, with the file and page behind every claim.
+
+    Without claims it returns the passages that answer the question. With
+    claims - the sentences the caller is about to say - each one comes back
+    grounded, with the file and page, or refused with the closest passage and
+    why it was not enough. The refusal is the point: a citation that can be
+    fabricated is worse than none, because it looks checked.
+    """
+    from . import docanswer
+    store = getattr(ctx, "store", None) if ctx is not None else None
+    if store is None:
+        return "error: there is no document index here to search"
+    q = " ".join(str(args.get("question") or "").split())
+    claims = args.get("claims") or []
+    if isinstance(claims, str):
+        claims = [claims]
+    claims = [str(c).strip() for c in claims if str(c).strip()]
+    got = docanswer.answer(store, q, claims or None)
+    return docanswer.said(got)
 
 
 def _search_files(args, ctx, app):
@@ -10370,6 +10414,7 @@ _IMPLS = {
     "expense_total": _expense_total,
     "receipt_currency": _receipt_currency,
     "write_file": _write_file,
+    "documents": _documents,
     "list_files": _list_files,
     "search_files": _search_files,
     "project_map": _project_map,
