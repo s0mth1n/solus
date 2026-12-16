@@ -6269,6 +6269,31 @@ class Solus:
         threads = {h.get("reply_to") for h in held}
         reply_to = threads.pop() if len(threads) == 1 else None
         await self._say(line, reply_to=reply_to)
+        # A FILE HELD WITH ITS LINE GOES WITH ITS LINE (12-17): the line the
+        # window held took its attachment with it, so the morning has to hand
+        # both back - a held file the flush never sends is a file he never
+        # gets. Oldest first, the order they were held.
+        for h in held:
+            try:
+                _raw = self.store.kv_get(f"held_files:{h['id']}")
+            except Exception:                          # noqa: BLE001
+                _raw = None
+            if not _raw:
+                continue
+            try:
+                _paths = [str(x) for x in json.loads(_raw)]
+            except Exception:                          # noqa: BLE001
+                _paths = []
+            _paths = [x for x in _paths if os.path.exists(x)]
+            if _paths:
+                try:
+                    await self._deliver_files(_paths, h.get("reply_to"))
+                    self.trace("held_files_sent", n=len(_paths),
+                               held=h["id"])
+                except Exception as e:                 # noqa: BLE001
+                    self.trace("held_files_failed", err=str(e)[:160])
+                    continue      # leave it held: a failed send drops nothing
+            self.store.kv_set(f"held_files:{h['id']}", "")
         # only after the send: a failed send leaves them held, never dropped
         self.store.held_drop([h["id"] for h in held])
         # the count is kept for the morning brief: one line, only when it is
@@ -8025,6 +8050,7 @@ class Solus:
             _failed = bool(res.get("failed") or res.get("error")
                            or str(res.get("status") or "") in
                            ("failed", "error"))
+            _line_held = False
             if not await self._speak_reply(line, origin, files=files):
                 # the mid comes back from the send: the fold of a later
                 # worker's result edits THIS message, and losing the id here
@@ -8032,9 +8058,16 @@ class Solus:
                 # one already delivered (12-16: the merge dropped it and
                 # test_a_second_worker_finding_a_new_figure_is_added_not_lost
                 # caught it)
+                # A RESULT HE ASKED FOR IS AN ANSWER, NOT A NOTICE: with an
+                # origin it answers his own message, so the quiet window does
+                # not hold it (see quiet.NEVER_HELD). Without one nothing was
+                # asked for, the window may hold it, and then it takes its
+                # files with it rather than sending them unannounced.
                 _mid = await self._autonomous_say(
                     line, reply_to=origin,
-                    kind="failure" if _failed else "task")
+                    kind=("answer" if origin is not None
+                          else "failure" if _failed else "task"))
+                _line_held = _mid is None and origin is None
             else:
                 # a voice note carried it: there is no text row to fold into
                 _mid = None
@@ -8050,6 +8083,23 @@ class Solus:
                 pass
             self.trace("deliver_step", id=tid, step="sent",
                        len=len(line or ""))
+        if files and _line_held:
+            # A HELD LINE TAKES ITS ATTACHMENT WITH IT: a document is not a
+            # sentence, and a file at midnight with a caption that is only its
+            # filename is a notification he cannot read. The pair waits for
+            # the morning together.
+            try:
+                # recorded against the held row itself, so the morning flush
+                # can send each file with the line it belongs to, in order
+                _hrows = self.store.held_all()
+                _hid = _hrows[-1]["id"] if _hrows else None
+                if _hid:
+                    self.store.kv_set(f"held_files:{_hid}",
+                                      json.dumps([str(f) for f in files]))
+            except Exception:                          # noqa: BLE001
+                pass
+            self.trace("files_held_with_line", id=tid, n=len(files))
+            files = []
         for _p in files:
             self._ground_deliverable(_p, tid)
         sent_files = await self._deliver_files(
