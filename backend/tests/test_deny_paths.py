@@ -159,3 +159,42 @@ def test_a_tool_call_that_copies_the_config_is_refused(tmp_path):
     (tmp_path / "config.yaml").write_text("deployment: x\n")
     assert deny.check_call("shell", {"command": "cp %s /tmp/x" % (
         tmp_path / "config.yaml")}, cfg)
+
+
+def test_a_command_that_needs_the_network_is_refused_without_an_approval(tmp_path):
+    """No network by first word: any injected line can start with curl, and
+    with a command that can read the keys that is an exfiltration path. The
+    network comes from an approval for that one call, and even then the command
+    runs confined."""
+    ctx = _ctx(tmp_path)
+    out = asyncio.run(tools.run_tool("shell", {"command": "curl https://example.com"},
+                                     ctx, None))
+    assert out.startswith("I didn't run that"), out
+    assert "network" in out and "approve" in out, out
+    # the same call with the approval for it goes through the runner
+    ctx.network_ok = True
+    out2 = asyncio.run(tools.run_tool("shell", {"command": "curl https://example.com"},
+                                      ctx, None))
+    assert not out2.startswith("I didn't run that"), out2
+
+
+def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
+    """One switch. systemd loads the env and the installer writes it, so the env
+    wins over the config file rather than the two disagreeing."""
+    import os
+    from solus import config as config_mod
+    p = tmp_path / "c.yaml"
+    p.write_text("deployment: x\ntelegram:\n  enabled: false\n  token_env: T\n"
+                 "  allowed_users: [1]\npaths:\n  data: " + str(tmp_path) + "\n"
+                 "limits:\n  workers: 1\n  shell_sandbox_required: false\n"
+                 "services:\n  app_api: true\n  app_port: 8977\n"
+                 "providers:\n  - name: n\n    base_url: https://x/v1\n"
+                 "    api_key_env: NVIDIA_API_KEY\n    model: m\n")
+    os.environ["NVIDIA_API_KEY"] = "sk-x"
+    try:
+        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+        assert config_mod.load(str(p)).shell_sandbox_required is False
+        os.environ["SOLUS_REQUIRE_SANDBOX"] = "1"
+        assert config_mod.load(str(p)).shell_sandbox_required is True
+    finally:
+        os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)

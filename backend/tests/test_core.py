@@ -514,20 +514,23 @@ def test_approval_flow(tmp_path):
             await asyncio.sleep(0.05)
         else:
             raise AssertionError(f"no approval ask: {app.tg.sent}")
-        # owner taps the "Always" inline button: THE BUTTON CARRIES THE
-        # CARD'S OWN ID, not the task id (main 12-11)
+        # owner taps yes. THE BUTTON CARRIES THE CARD'S OWN ID, not the task
+        # id (main 12-11). A command that wants the network has no "Always":
+        # the grant is for that one call (main 12-16), because any injected
+        # line can start with curl and a standing rule would let the next one
+        # through without a card.
         _cid = next(iter(app.pending_approvals))
         await app.handle({"callback_id": "cb1",
-                          "data": f"ap:{_cid}:always", "message_id": 99})
+                          "data": f"ap:{_cid}:once", "message_id": 99})
         for _ in range(400):
             if app.store.tasks()[0]["status"] != "running":
                 break
             await asyncio.sleep(0.05)
-        assert app.store.rule_allows("shell:git push origin main")
+        assert not app.store.rule_allows("shell:git push origin main")
 
     run(asyncio.wait_for(go(), timeout=60))
-    assert any(k == "edit" and "never asking again" in b
-               for k, b in app.tg.sent)
+    said = " ".join(b for k, b in app.tg.sent if k == "text")
+    assert "network" in said.lower(), said
     srv.stop()
 
 

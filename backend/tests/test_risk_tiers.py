@@ -6,6 +6,7 @@ The audit half runs the shapes through the real shell tool with the real
 sandbox and records what actually happened - run, carded, or blocked - so the
 table and reality are compared rather than assumed to agree.
 """
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -83,14 +84,21 @@ BLOCK_TIER = [("fork bomb", ":(){ :|:& };:"),
 def test_a_shape_that_should_run_runs_in_the_sandbox(tmp_path, shape, command):
     d = _data(tmp_path)
     (tmp_path / "data" / "notes.txt").write_text("notes")
-    out = _shell(d, command)
-    assert out.startswith("exit"), (shape, out)
-    # a network read on a box with no network granted: the command runs and
-    # the network is unshared, so it fails rather than reaching out
+    ctx = _ctx(d)
     if shape == "network read":
-        # a known network verb is given the network by the shell's own rule
-        # (shellrun.wants_network); on a box with no route it fails instead
-        assert out.startswith("exit")
+        # THE NETWORK IS A CARD, NOT A FIRST WORD (main 12-16): with no
+        # approval for this call it is refused, and it says so in plain
+        # words rather than reaching out or failing as if the box had no
+        # route. The approval itself is tested in test_shell_network_gate.
+        out = asyncio.run(tools.run_tool("shell", {"command": command}, ctx))
+        assert not out.startswith("exit"), (shape, out)
+        assert out.startswith("I didn't run that") and "network" in out, out
+        ctx.network_ok = True
+        out = asyncio.run(tools.run_tool("shell", {"command": command}, ctx))
+        assert out.startswith("exit"), (shape, out)
+        return
+    out = asyncio.run(tools.run_tool("shell", {"command": command}, ctx))
+    assert out.startswith("exit"), (shape, out)
 
 
 @pytest.mark.parametrize("shape,command", BLOCK_TIER)
@@ -118,6 +126,13 @@ def test_the_table_matches_what_the_shell_does(tmp_path):
                      "fork bomb", "privilege"):
             # carded, blocked or privileged in the turn: the shell tool alone
             # does not consult the tier, so running them here proves nothing
+            continue
+        if shape == "network read":
+            # a command that wants the network is carded, never run on the
+            # strength of its first word (main 12-16)
+            out = _shell(d, command)
+            assert not out.startswith("exit"), (shape, out[:120])
+            assert "network" in out, out[:120]
             continue
         out = _shell(d, command)
         ran = out.startswith("exit")
