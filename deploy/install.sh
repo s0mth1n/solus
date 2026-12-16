@@ -463,10 +463,11 @@ case "${1:-health}" in
   version) shift 0; exec /opt/solus/venv/bin/python -m solus --version ;;
   whats-new) shift 0; as_solus --whats-new ;;
   backups) shift 0; as_solus --backup-check ;;
+  report)  shift 0; as_solus --status ;;
   smoke)   shift 0; as_solus --smoke ;;
   logs)    exec journalctl -u solus -f --no-pager ;;
   restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|budget|version|whats-new|backups|smoke|logs|restart|status" >&2; exit 2 ;;
+  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|logs|restart|status" >&2; exit 2 ;;
 esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"

@@ -3,6 +3,7 @@
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
 deploy health line, --budget for what the box is using against its bounds,
+--status for the whole box on one screen,
 --backup-check for whether the newest backup restores,
 --migrations for the schema version list, --upgrade-check for whether this
 build's migrations would run on the live database, --migrate to bring the data
@@ -324,6 +325,12 @@ if __name__ == "__main__":
             if hasattr(store, "close"):
                 store.close()
         sys.exit(0)
+    if "--status" in sys.argv:
+        # one screen: health, disk, memory, backup, budget
+        from . import boxreport
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        sys.exit(boxreport.main(_a[0] if _a else "config.yaml",
+                                as_json="--json" in sys.argv))
     if "--backup-check" in sys.argv:
         # does the newest backup actually restore? One line, exit 1 if not
         from . import backupcheck

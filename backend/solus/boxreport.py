@@ -1,0 +1,103 @@
+"""One screen: is the box fine, and where is it not?
+
+Every earlier row answers one question - health, the disk guard, memory
+pressure, the backup, the stores' bounds, the keys, the version. This asks
+them all once and prints one line each, so "how is the box" is one command
+and not six.
+
+    python -m solus --status <config>     or: solus-ctl report
+
+Each section is independent: one that cannot answer says so in its own line
+and does not take the others down with it. The exit code is 1 when any
+section is bad, 0 when all are fine, and 2 when the config will not load.
+"""
+from __future__ import annotations
+
+from . import backupcheck, budget, diskguard, health, mempressure, releases
+
+
+def _safe(fn, label: str) -> dict:
+    try:
+        return fn()
+    except Exception as e:      # noqa: BLE001
+        return {"ok": False, "line": f"{label}: cannot be read "
+                                     f"({type(e).__name__}: {str(e)[:80]})"}
+
+
+def collect(cfg_path: str) -> dict:
+    """Every section, each one independent of the others."""
+    from . import config as config_mod
+    cfg = config_mod.load(cfg_path)
+    out = {"sections": [], "ok": True, "version": releases.version()}
+
+    def add(name: str, section: dict) -> None:
+        out["sections"].append({"name": name, **section})
+        if not section.get("ok", True):
+            out["ok"] = False
+
+    def _health():
+        h = health.health(cfg_path, probe_telegram=False)
+        return {"ok": h["ok"], "line": health.render(h).splitlines()[0]
+                if h["ok"] else "health: " + "; ".join(h["problems"])}
+
+    def _disk():
+        m = diskguard.measure(cfg.data_dir)
+        pct = int(getattr(cfg, "disk_warn_percent", 85))
+        return {"ok": not diskguard.over(m, pct),
+                "line": diskguard.line(m, pct)}
+
+    def _memory():
+        m = mempressure.measure()
+        st = mempressure.decide(m, int(getattr(cfg, "mem_pause_percent", 85)),
+                                int(getattr(cfg, "mem_resume_percent", 70)),
+                                mempressure.OK)
+        return {"ok": st != mempressure.PAUSED,
+                "line": mempressure.line(st, m, [],
+                                         int(getattr(cfg, "mem_pause_percent",
+                                                     85)),
+                                         int(getattr(cfg, "mem_resume_percent",
+                                                     70)))}
+
+    def _backup():
+        r = backupcheck.verify(cfg.data_dir)
+        return {"ok": r["ok"], "line": backupcheck.line(r)}
+
+    def _budget():
+        from .store import Store
+        store = Store(cfg.data_dir)
+        try:
+            lines = budget.report(store, cfg.data_dir)
+        finally:
+            store.close()
+        worst = [ln for ln in lines if ln.startswith("process:")]
+        return {"ok": True, "line": (worst[0] if worst else lines[0])}
+
+    add("health", _safe(_health, "health"))
+    add("disk", _safe(_disk, "disk"))
+    add("memory", _safe(_memory, "memory"))
+    add("backup", _safe(_backup, "backup"))
+    add("budget", _safe(_budget, "budget"))
+    return out
+
+
+def render(r: dict) -> str:
+    lines = [f"solus {r['version']}: "
+             + ("all fine" if r["ok"] else "something is wrong")]
+    for s in r["sections"]:
+        mark = "ok  " if s.get("ok", True) else "BAD "
+        lines.append(f"  [{mark}] {s['line']}")
+    return "\n".join(lines)
+
+
+def main(cfg_path: str, as_json: bool = False) -> int:
+    import json
+    try:
+        r = collect(cfg_path)
+    except Exception as e:      # noqa: BLE001
+        print(f"status: config: {type(e).__name__}: {str(e)[:160]}")
+        return 2
+    if as_json:
+        print(json.dumps(r, indent=2))
+    else:
+        print(render(r))
+    return 0 if r["ok"] else 1
