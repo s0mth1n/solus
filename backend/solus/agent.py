@@ -4313,6 +4313,87 @@ class Solus:
                        id=(res or {}).get("task_id"),
                        err=type(e).__name__)
 
+    def _worker_acts(self, task_id) -> tuple:
+        """(the tool names this run's audit rows record as having succeeded,
+        whether that record could be read at all).
+
+        The audit table is the app's own record of every tool call, written
+        with the tool result's own ok flag, so it is the same evidence in
+        this process as in a worker that ran in a child: a send or a store
+        write is checkable across the boundary, and a claim is not.
+        """
+        acts: set = set()
+        try:
+            rows = self.store.db.execute(
+                "SELECT action, ok FROM audit WHERE actor=?",
+                (f"worker#{task_id}",)).fetchall()
+        except Exception:  # noqa: BLE001 - an unreadable record is not a verdict
+            return acts, False
+        for r in rows:
+            if r["ok"]:
+                acts.add(str(r["action"]))
+        return acts, True
+
+    def _verified_result(self, res: dict) -> dict:
+        """The worker's result line, checked against the run's own record.
+
+        Cheap on purpose: the claim scan is a handful of regexes over the
+        text, and the evidence is one indexed SELECT plus a stat of any file
+        name the sentence itself names. A result that claims nothing, or a
+        run that left no record, costs the scan and nothing else.
+        """
+        from . import verify as _vf
+        if not isinstance(res, dict):
+            return res
+        tid = res.get("task_id")
+        text = str(res.get("text") or "")
+        if not tid or not text.strip() or not _vf.claims(text):
+            return res
+        acts, readable = self._worker_acts(tid)
+        files = [str(f) for f in (res.get("files") or [])]
+        try:
+            row = self.store.task_get(tid)
+            if row is not None and row["files"]:
+                files += [str(f) for f in (json.loads(row["files"]) or [])]
+        except Exception:  # noqa: BLE001
+            pass
+        # what the run actually left behind: a file registered with
+        # file_done, and a file a shell redirect wrote without registering
+        # it. Both are on disk, which is the evidence a claim needs.
+        try:
+            files += [str(f) for f in self._task_registered_files(tid)]
+            files += [str(f) for f in self._task_scratch_files(tid, True)]
+        except Exception as e:  # noqa: BLE001
+            self.trace("worker_verify_files_failed", id=tid,
+                       err=str(e)[:100])
+        out, dropped, emptied = _vf.worker_result(
+            text, acts=acts, files=files,
+            data_dir=str(getattr(self.cfg, "data_dir", "") or ""),
+            recorded=readable)
+        if not dropped:
+            return res
+        self.trace("worker_claim_unbacked", id=tid, kinds=",".join(dropped),
+                   emptied=emptied, files=len(files), acts=len(acts))
+        _failed = bool(emptied and res.get("ok"))
+        try:
+            # the row is the record: a redelivery repeats the honest line,
+            # never the claim the run could not back
+            if _failed:
+                self.store.db.execute(
+                    "UPDATE tasks SET result=?, status='failed' WHERE id=?",
+                    (out, tid))
+            else:
+                self.store.db.execute(
+                    "UPDATE tasks SET result=? WHERE id=?", (out, tid))
+            self.store.db.commit()
+        except Exception as e:  # noqa: BLE001
+            self.trace("worker_claim_row_failed", id=tid, err=str(e)[:100])
+        fixed = dict(res)
+        fixed["text"] = out
+        if _failed:
+            fixed["ok"] = False
+        return fixed
+
     async def _deliver(self, res: dict) -> None:
         # the row is the record of what he has been told: a second
         # route to the same finished task (the queue after a direct
@@ -4326,6 +4407,16 @@ class Solus:
             if _row_done is not None and _row_done["delivered"]:
                 self.trace("deliver_already_done", id=_tid_done)
                 return
+        # A CLAIM IS CHECKED BEFORE IT GOES OUT (12-16, worker-verify): a
+        # worker's word is not the record. Everything it says it made, sent
+        # or stored is matched against this run's own audit rows and files
+        # first, and a claim with nothing behind it is replaced by what was
+        # not found (solus/verify.py). A run with no record at all is not
+        # evidence of a lie, so its words are left alone.
+        try:
+            res = self._verified_result(res)
+        except Exception as e:  # noqa: BLE001 - delivery is never blocked
+            self.trace("worker_verify_failed", err=str(e)[:120])
         # a progress line that says "researching" is closed out here, before
         # any branch below can return early: whatever ends the run overwrites
         # it (main 12-12, REG-699)
