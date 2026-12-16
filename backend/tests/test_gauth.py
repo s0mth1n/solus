@@ -63,8 +63,14 @@ class FakeClient:
         FakeClient.calls.append(("POST", url, data))
         return FakeClient.queue.pop(0)
 
-    async def request(self, method, url, params=None, json=None, headers=None):
-        FakeClient.calls.append((method, url, params, headers))
+    async def request(self, method, url, params=None, json=None,
+                      headers=None, content=None):
+        # content= is what production passes (gauth.call sends a raw body for
+        # uploads). This double did not accept it, so every test that reached
+        # gauth.call died with TypeError before it could assert anything:
+        # the 401 refresh and the 429 retry had not run since the argument
+        # was added (main 12-16).
+        FakeClient.calls.append((method, url, params, headers, content))
         return FakeClient.queue.pop(0)
 
 
@@ -120,19 +126,38 @@ def test_a_401_forces_one_refresh_then_the_call_succeeds(fake):
     ]
     out = run(gauth.call("GET", "https://gmail.googleapis.com/gmail/v1/x"))
     assert out == {"ok": True}
+    # exactly one refresh, not a loop of them
     assert len([c for c in fake.calls if c[1] == gauth.TOKEN_URL]) == 2
+    # and the retry carried the NEW token: a refresh that retries with the
+    # old one is the same 401 forever
+    api = [c for c in fake.calls if c[1] != gauth.TOKEN_URL]
+    assert len(api) == 2, api
+    assert api[0][3]["Authorization"] == "Bearer old", api[0]
+    assert api[1][3]["Authorization"] == "Bearer new", api[1]
 
 
 def test_a_429_is_retried_and_then_answers(fake, monkeypatch):
+    # THE WAIT IS THE ASSERTION: a retry that ignores Retry-After hammers a
+    # provider that asked for room, and the double used to raise before this
+    # line was ever reached (main 12-16)
     store_all()
-    monkeypatch.setattr(gauth, "_sleep_for", _no_sleep)
+    slept = []
+
+    async def _record(r, attempt):
+        slept.append((r.status_code, r.headers.get("Retry-After"), attempt))
+
+    monkeypatch.setattr(gauth, "_sleep_for", _record)
     fake.queue = [
         Resp(payload={"access_token": "t", "expires_in": 3600}),
-        Resp(status=429, payload={"error": {"code": 429}}),
+        Resp(status=429, payload={"error": {"code": 429}},
+             headers={"Retry-After": "7"}),
         Resp(payload={"items": []}),
     ]
     assert run(gauth.call("GET", "https://gmail.googleapis.com/x")) == {
         "items": []}
+    assert slept == [(429, "7", 0)], slept
+    api = [c for c in fake.calls if c[1] != gauth.TOKEN_URL]
+    assert len(api) == 2, api          # one retry, not a spin
 
 
 async def _no_sleep(*a, **kw):

@@ -62,7 +62,11 @@ class Hanging:
     async def post(self, url, data=None):
         await asyncio.sleep(5)
 
-    async def request(self, method, url, params=None, json=None, headers=None):
+    async def request(self, method, url, params=None, json=None,
+                      headers=None, content=None):
+        # content= is what production passes; a double that cannot accept it
+        # raises TypeError instead of hanging, and a test that meant to prove
+        # the deadline then proves nothing (main 12-16)
         await asyncio.sleep(5)
 
 
