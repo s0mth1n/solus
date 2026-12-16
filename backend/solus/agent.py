@@ -7136,6 +7136,23 @@ class Solus:
                 self.trace("deliver_step", step="attach_skip_empty")
                 continue            # never an empty file entry (run10 D2)
             name = _display_name(path, title)
+            # A FILE OUTSIDE MY OWN FOLDER IS NOT MINE TO SEND (12-16). Every
+            # path that reaches here came from a worker's report or a tool,
+            # so a path outside the app's data folder is a mistake or a bad
+            # instruction, and sending it would post whatever it happens to
+            # be - a key file, someone's home directory. Refused in the same
+            # plain words as the other failures, never skipped in silence.
+            _outside = self._outside_workspace(path)
+            if _outside:
+                await flush()
+                self.trace("attach_refused_outside", name=name[:60],
+                           path=str(path)[:120])
+                await self._say(
+                    f"I didn't send {name}: it sits outside the folder I "
+                    "work in, so it isn't mine to send. Ask me to copy it "
+                    "into my own folder first, and I'll send that copy.",
+                    reply_to=reply_to)
+                continue
             size = await self._final_size(path)
             self.trace("deliver_step", step="attach_size", name=name[:40],
                        size=size)
@@ -7206,7 +7223,29 @@ class Solus:
         await flush()
         return sent
 
-    async def _send_document(self, path, name: str, guard_key=None) -> None:
+    def _outside_workspace(self, path) -> bool:
+        """True when this path is not inside the app's own data folder.
+
+        Real paths on both sides, so a symlink or a ../ cannot walk out of
+        the folder and still look like a file that lives in it."""
+        # a partial stand-in (object.__new__, the way several tests build
+        # one) has no cfg: there is no folder to be confined to, and the
+        # codebase's convention on these paths is a tolerant read
+        cfg = getattr(self, "cfg", None)
+        root_dir = str(getattr(cfg, "data_dir", "") or "") if cfg else ""
+        if not root_dir:
+            return False
+        try:
+            real = os.path.realpath(str(path))
+            root = os.path.realpath(root_dir)
+        except (OSError, TypeError, ValueError):
+            return True             # unreadable path: not something to send
+        if not real or not root:
+            return True
+        return not (real == root or real.startswith(root + os.sep))
+
+    async def _send_document(self, path, name: str,
+                            guard_key=None) -> None:
         """One document, under the name he reads. A client that takes no
         filename (the app mirror, a test double) gets the file as it is on
         disk rather than an exception."""
