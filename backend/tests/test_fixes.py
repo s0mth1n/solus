@@ -20750,6 +20750,43 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     assert not calls, calls
 
 
+def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
+                                                                monkeypatch):
+    """The guard is a shape, not a list of four constants.
+
+    /storage/emulated/0/Solus was missing from the tuple off the phone, and
+    that is how an ask naming his folder deleted a chat line instead of
+    answering about the folder. A path the tuple does not name, in the same
+    family, is his folder too - no tuple to extend for the next platform - and
+    a path in that family that is NOT the folder (his camera roll) is left to
+    the lanes that handle it.
+    """
+    blocked = tmp_path / "blocked" / "Solus"
+    (tmp_path / "blocked").write_text("not a directory")
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(blocked))
+    from solus import shellrun
+    assert shellrun.workspace_ready() is False
+    # by shape, with no tuple entry for either
+    assert shellrun.is_folder_path("/storage/emulated/10/Solus/note.txt")
+    assert shellrun.is_folder_path("/sdcard/Solus/note.txt")
+    assert not shellrun.is_folder_path("/sdcard/DCIM/photo.jpg")
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return 7
+
+    app.delegate = fake_delegate
+    run(app.handle({"text": "Delete the file /storage/emulated/10/Solus/note.txt",
+                    "message_id": 400}))
+    srv.stop()
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert texts and "storage access" in texts[0], texts
+    assert not calls, calls
+
+
 def test_a_tool_refusal_is_what_he_reads_verbatim_not_the_workers_paraphrase(tmp_path):
     """E4, live 12-12: the product's refusal - "I can only work inside my own
     space, so I can't touch that: <path> is outside it. Nothing was run and

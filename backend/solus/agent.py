@@ -15799,22 +15799,22 @@ class Solus:
         # old order fell through to the inventory and told him "I don't have
         # a file called test-note.txt" - blaming him for a file that exists,
         # in the one case where the folder is the whole point.
-        # THE DEVICE FOLDER IS THE SAME FOLDER ON EVERY PLATFORM (main 12-17).
-        # WORKSPACE_DEFAULT is the host path, so on a box that is not his
-        # phone an ask naming /storage/emulated/0/Solus matched no root at
-        # all: the storage guard never fired and the ask fell through to the
-        # inventory, to a chat-line delete, or to a worker. The Android
-        # default is one of the folders he can mean wherever this runs.
-        _roots = (shellrun.workspace_root(), shellrun.WORKSPACE_DEFAULT,
-                  shellrun.WORKSPACE_DEFAULT_ANDROID,
-                  shellrun.WORKSPACE_MOUNT)
+        # ONE PLACE KNOWS WHERE THE FOLDER CAN BE (main 12-17). This guard
+        # used to carry its own list and the list held the HOST default, so
+        # an ask naming /storage/emulated/0/Solus matched no root off the
+        # phone and fell through - to the inventory, to a chat-line delete,
+        # to a worker. A name that carries the folder's own name is treated
+        # as his folder too, so a platform that moves the folder needs no
+        # change here.
+        _roots = shellrun.folder_roots()
         named = []
         for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
             try:
                 _rp = os.path.realpath(_p)
             except OSError:
                 _rp = _p
-            if any(_rp == r or _rp.startswith(r + os.sep) for r in _roots):
+            if (any(_rp == r or _rp.startswith(r + os.sep) for r in _roots)
+                    or shellrun.is_folder_path(_p)):
                 named.append(_p)
         says = re.search(r"(?i)\b(?:my |the )?solus folder\b", text)
         if not says and not named:
