@@ -1323,6 +1323,8 @@ class Solus:
         thing that can still answer for it."""
         while not self._stopping:
             self._beat("silence")
+            self._loop_waiting("silence", "the next sweep, 20s out",
+                               seconds=20)
             await asyncio.sleep(20)
             try:
                 await self._delivery_sweep()
@@ -1343,6 +1345,7 @@ class Solus:
                 self.store.kv_set("alive_ts", str(time.time()))
             except Exception:
                 pass
+            self._loop_waiting("alive", "the next pulse, 20s out", seconds=20)
             await asyncio.sleep(20)
 
     def _wire_modules(self) -> None:
@@ -2840,7 +2843,10 @@ class Solus:
             self.store.kv_set(f"job_inflight:{job['name']}", "")
         while True:
             self._beat("jobs")
-            await asyncio.sleep(max(5, getattr(self.cfg, "jobs_poll_s", 60)))
+            _wait = max(5, getattr(self.cfg, "jobs_poll_s", 60))
+            self._loop_waiting("jobs", f"the next job poll, {int(_wait)}s out",
+                               seconds=_wait)
+            await asyncio.sleep(_wait)
             try:        # a start that raced the loop's exit is picked up here
                 if self.store.db.execute(
                         "SELECT 1 FROM imports WHERE status='running'"
@@ -3556,13 +3562,18 @@ class Solus:
                 pass
         return n
 
-    def _loop_waiting(self, name: str, doing: str) -> None:
-        """Say what a loop is about to block on, for a stall report.
+    def _loop_waiting(self, name: str, doing: str,
+                      seconds: float | None = None) -> None:
+        """Say what a loop is about to block on, and for how long.
+
+        seconds is the loop declaring its own idle wait, which is how the
+        watchdog tells a sleeping loop from a dead one without a fixed
+        window guessing for it.
 
         Not _waiting: that name is already the set of task ids parked on the
         worker cap, and shadowing it made every poll die with "a set is not
         callable"."""
-        loopsmod.waiting(self, name, doing)
+        loopsmod.waiting(self, name, doing, seconds)
 
     def _beat(self, name: str) -> None:
         """This loop is still turning, and if it was reported down or
@@ -4029,6 +4040,8 @@ class Solus:
         while not self._stopping:
             self._beat("loop_heartbeat")
             self._loop_hb = time.monotonic()
+            self._loop_waiting("loop_heartbeat", "the next pulse, 1s out",
+                               seconds=1)
             await asyncio.sleep(1)
 
     def _loop_watchdog_thread(self) -> None:
@@ -4124,6 +4137,8 @@ class Solus:
         lock is freed so later turns are not stuck behind a corpse."""
         while not self._stopping:
             self._beat("turn_reaper")
+            self._loop_waiting("turn_reaper", "the next check, 15s out",
+                               seconds=15)
             await asyncio.sleep(15)
             try:
                 started = getattr(self, "_turn_started", None)
@@ -4361,7 +4376,9 @@ class Solus:
                 wait = self.store.next_job_in(now)
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
-            self._loop_waiting("schedule", f"the next due time, {int(wait)}s out")
+            self._loop_waiting("schedule",
+                               f"the next due time, {int(wait)}s out",
+                               seconds=wait)
             await asyncio.sleep(wait)
 
     async def _offline_turn(self, text: str, reply_to) -> None:
@@ -4419,7 +4436,7 @@ class Solus:
                     self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
-            self._loop_waiting("watch", "the next check, 20s out")
+            self._loop_waiting("watch", "the next check, 20s out", seconds=20)
             await asyncio.sleep(20)
 
     async def _delegate_fresh(self, title: str, brief: str, **kw):
@@ -4729,7 +4746,8 @@ class Solus:
                 self.trace("heartbeat_error", err=str(e)[:100])
             self._loop_waiting("heartbeat",
                           f"the next check-in, "
-                          f"{self.cfg.heartbeat_minutes} minutes out")
+                          f"{self.cfg.heartbeat_minutes} minutes out",
+                          seconds=self.cfg.heartbeat_minutes * 60)
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
 
     async def _selfmon_loop(self) -> None:
@@ -4744,6 +4762,10 @@ class Solus:
                     await self.watch.tick()
             except Exception as e:      # noqa: BLE001
                 self.trace("selfmon_error", err=str(e)[:100])
+            self._loop_waiting(
+                "selfmon", f"the next health pass, "
+                f"{self.cfg.selfmon_minutes} minutes out",
+                seconds=self.cfg.selfmon_minutes * 60)
             await asyncio.sleep(self.cfg.selfmon_minutes * 60)
 
     async def _say_boot_backup(self) -> None:
@@ -4792,6 +4814,10 @@ class Solus:
                                        after=str(d["after"])[:20])
             except Exception as e:      # noqa: BLE001
                 self.trace("budget_error", err=str(e)[:100])
+            self._loop_waiting(
+                "budget", f"the next budget pass, "
+                f"{self.cfg.budget_minutes} minutes out",
+                seconds=self.cfg.budget_minutes * 60)
             await asyncio.sleep(self.cfg.budget_minutes * 60)
 
     def _quiet_end(self, now: float) -> float:
@@ -14044,6 +14070,8 @@ class Solus:
                 await self._expire_cards()
             except Exception as e:          # noqa: BLE001
                 self.trace("approval_expire_failed", err=str(e)[:120])
+            self._loop_waiting("approval", "the next sweep, 20s out",
+                               seconds=20)
             await asyncio.sleep(20)
 
     async def _expire_cards(self) -> int:
