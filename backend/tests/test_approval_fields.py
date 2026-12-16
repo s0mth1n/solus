@@ -505,3 +505,27 @@ def test_http_approval_decision_takes_the_ui_words(tmp_path):
     assert [o[0] for o in out] == [200, 200, 200, 400]
     assert [c[1] for c in calls] == [True, True, False]
     assert [c[2].get("choice") for c in calls] == ["once", "always", "deny"]
+
+
+def test_the_card_shows_the_bytes_that_will_run(tmp_path):
+    """THE CARD IS THE ONLY PLACE HE CONSENTS (main 12-16). Hermes has a whole
+    module for this (agent/redact_approval_display.py): a card that renders
+    something other than the bytes that run makes his yes a yes to a different
+    command. Their normalisations are invisible code points, padding runs,
+    blank-line runs and the preview cut. Ours quotes the command verbatim with
+    no normalisation at all, so a bidi override moves the tail of the command
+    on screen without moving it in the shell."""
+    a = agent(tmp_path)
+    cmd = "echo safe \u202e; rm -rf /home/u/other\u202c"
+
+    async def go():
+        t = await ask(a, tid=9, cmd=cmd, key="")
+        card_of(a)                       # the card the app receives
+        text = list(a.pending_approvals.values())[0]["card"]["text"]
+        a._app_approval(card_id(a, 9), False)
+        await t
+        return text
+
+    text = asyncio.run(go())
+    assert "\u202e" not in text, "the card shows a bidi override raw"
+    assert "\u202c" not in text, "the card shows a bidi terminator raw"
