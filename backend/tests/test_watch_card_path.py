@@ -74,3 +74,25 @@ def test_the_card_names_what_it_is_arming(tmp_path):
         assert asked and "run the task and tell him" in asked[0], asked
     finally:
         srv.stop()
+
+
+def test_the_words_path_finds_a_card_created_watch(tmp_path):
+    """The second way to stop it: the words on the card. A card-created
+    watch has a url, a pattern, an action and a topic, and watch_stop matches
+    any of them - so the url the card showed him is enough to find it without
+    the id. This is the route the file's own docstring says can fall through,
+    pinned so it stays."""
+    app, srv = _app(tmp_path)
+    try:
+        _card_approved(app)
+        ctx = ToolContext(app.cfg, app.store)
+        run(run_tool("watch", {"url": "https://example.com/p?x=1",
+                               "mode": "changed",
+                               "action": "run the task and tell him",
+                               "every_minutes": 60}, ctx, app=app))
+        out = run(run_tool("watch_stop", {"query": "stop the example watch"},
+                           ctx, app=app))
+        assert out.startswith("watch stopped"), out
+        assert app.store.watch_list() == []
+    finally:
+        srv.stop()
