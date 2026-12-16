@@ -1,12 +1,49 @@
 """Reminders survive restarts and failed sends; memory recall and forget."""
 
 import asyncio
+import contextlib
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from solus import tools
 from solus.store import Store
 from test_core import make_app, run
+
+@contextlib.contextmanager
+def _process_zone(name):
+    """Run the process in a zone that is NOT his, so a line formatted from the
+    box's clock fails here instead of on someone else's CI.
+
+    Same helper as tests/test_day_timezone.py: hold the environment still, then
+    assert. This one holds the ZONE still rather than the instant, because the
+    defect these two tests had was a zone, not a moment.
+    """
+    import os
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = name
+    time.tzset()
+    try:
+        yield
+    finally:
+        if old is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = old
+        time.tzset()
+
+
+def _his_hm(app, ts: float) -> str:
+    """The time HE would read for `ts`: his configured zone, not the box's.
+
+    Computed from cfg.timezone rather than through app._clock_hm, so that a
+    product that went back to the box's clock moves one side of the assertion
+    only. The dedicated guard is test_the_reminder_line_uses_his_zone_not_the_
+    box_clock; this helper keeps these two exact-sentence assertions honest
+    from any box.
+    """
+    return datetime.fromtimestamp(ts, ZoneInfo(app.cfg.timezone)) \
+        .strftime("%H:%M")
 
 
 def _capture_fail(app, fails):
@@ -32,18 +69,18 @@ def test_reminder_survives_restart_and_fires_late(tmp_path):
     st2.close()
     app, srv = make_app(tmp_path, [])
     sent = _capture_fail(app, [])
-    run(app._fire_reminder(app.store.reminders_due(time.time())[0],
-                           time.time()))
+    # fired with the process in a zone that is NOT his: a product that went
+    # back to the box's clock reds here on any box, not only on the UTC one
+    with _process_zone("UTC"):
+        run(app._fire_reminder(app.store.reminders_due(time.time())[0],
+                               time.time()))
     srv.stop()
     # the exact sentence, not a substring: one parenthetical carrying the
-    # scheduled time and how late it is
-    # the sentence is rendered in HIS zone (app._clock_hm), so the expected
-    # one is built from the same clock. time.localtime here was the box's
-    # zone: green on a dev box in IST, red on the live box in UTC, for a
-    # difference the product does not have (12-16).
-    _due = app._clock_hm(
-        app.store.db.execute("SELECT due FROM reminders WHERE id=?",
-                             (rid,)).fetchone()["due"])
+    # scheduled time and how late it is - and the time is HIS, from
+    # cfg.timezone rather than from the product's own formatter, so a change
+    # to _clock_hm moves one side of this assertion only
+    _due = _his_hm(app, app.store.db.execute(
+        "SELECT due FROM reminders WHERE id=?", (rid,)).fetchone()["due"])
     assert sent == [f"Reminder: call Ravi (due {_due}, 3 h ago)"]
     assert app.store.reminders_due(time.time()) == []
 
@@ -53,17 +90,19 @@ def test_failed_send_keeps_reminder_and_retries_with_backoff(tmp_path):
     now = time.time()
     rid = app.store.reminder_add(now - 5, "water plants")
     sent = _capture_fail(app, [1])      # first send fails
-    run(app._fire_reminder(app.store.reminders_due(now)[0], now))
-    assert sent == []
-    # still pending, but waits out the backoff
-    assert app.store.reminders_due(now + 1) == []
-    due = app.store.reminders_due(now + 31)
-    assert [r["id"] for r in due] == [rid]
-    run(app._fire_reminder(due[0], now + 31))
+    # the retry's line is held to the same zone: on a box that happens to be
+    # in his zone, a product that read the box's clock would be invisible
+    with _process_zone("UTC"):
+        run(app._fire_reminder(app.store.reminders_due(now)[0], now))
+        assert sent == []
+        # still pending, but waits out the backoff
+        assert app.store.reminders_due(now + 1) == []
+        due = app.store.reminders_due(now + 31)
+        assert [r["id"] for r in due] == [rid]
+        run(app._fire_reminder(due[0], now + 31))
     srv.stop()
-    _due2 = app._clock_hm(
-        app.store.db.execute("SELECT due FROM reminders WHERE id=?",
-                             (rid,)).fetchone()["due"])
+    _due2 = _his_hm(app, app.store.db.execute(
+        "SELECT due FROM reminders WHERE id=?", (rid,)).fetchone()["due"])
     assert sent == [f"Reminder: water plants (set for {_due2})"]
     assert app.store.reminders_due(now + 4000) == []
 
