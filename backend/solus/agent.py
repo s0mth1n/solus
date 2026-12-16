@@ -22164,6 +22164,43 @@ class Solus:
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
 
+    async def _front_command_gate(self, name: str, args: dict) -> str:
+        """The same tiers on the front's own shell and code calls.
+
+        THE CLASSIFIER IS THE GATE, SO THE GATE HAS TO BE ON EVERY DOOR
+        (row 48, 12-17). The task path refused a block-tier command and carded
+        a high one. The front - the turn that runs when he talks to Solus, and
+        the one a prompt-injected page reaches first - passed the command
+        straight to the runner: `rm -rf ~` classified BLOCK and still reached
+        the executor with no card and no refusal, because nothing on this path
+        asked the classifier anything. Returns "" to go ahead, else what the
+        model sees instead of the run.
+        """
+        cmd = str(args.get("command" if name == "shell" else "code") or "")
+        if not cmd.strip():
+            return ""
+        tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
+        self.trace("risk_tier", lane="front", tier=tier,
+                   mode=self.cfg.approval_mode)
+        if tier == risk.BLOCK:
+            return ("denied: this command could destroy the device or its "
+                    "data and is never run. Use a narrower command, or tell "
+                    "him what you could not do.")
+        if risk.needs_ask(tier, self.cfg.approval_mode):
+            try:
+                granted = await self._ask_approval(
+                    self._new_request_id(), cmd, "", tier=tier,
+                    kind="command", park_front=True)
+            except Exception:          # noqa: BLE001 - no card, nothing runs
+                return ("I didn't run that: the approval could not be shown, "
+                        "so nothing ran.")
+            self.trace("front_command_card", granted=granted, tier=tier,
+                       cmd=_redact_cut(cmd, 80))
+            if not granted:
+                return ("denied: he did not approve this command, so nothing "
+                        "ran.")
+        return ""
+
     async def _front_tool_inner(self, call: dict) -> str:
         name = call["function"]["name"]
         if name == "device_status":
@@ -22249,6 +22286,11 @@ class Solus:
                 self.trace("tool_egress_refused", tool=name)
                 return _why
 
+        if name in ("shell", "execute_code"):
+            # the tiers run before anything on this path can act
+            _gate = await self._front_command_gate(name, args)
+            if _gate:
+                return _gate
         bad = self._phone_web_misroute(name, args)
         if bad:
             return bad
