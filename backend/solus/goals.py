@@ -317,7 +317,11 @@ def register(app) -> Goals:
         return False
 
     async def send(text):
-        await app.tg.send(text)
+        # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this called
+        # app.tg.send directly, so a goal speaking skipped every guard and
+        # left no delivery row. proactive=True is the funnel's door for a
+        # line nobody asked for, which is what a goal wrapping up is.
+        await app._say(text, proactive=True)
         api = getattr(app, "appapi", None)
         if api is not None:
             api.emit("proactive", text=text)

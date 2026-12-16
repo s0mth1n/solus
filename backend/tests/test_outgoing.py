@@ -218,11 +218,6 @@ def test_every_send_goes_through_the_funnel():
     # a send moved one of these from 1773 to 1779 and turned this into a test
     # that goes red on drift rather than on a new bypass (main 12-16).
     known = sorted([
-        ("agent.py", "_say_everywhere", "send"),      # the resume notice
-        ("goals.py", "send", "send"),                 # a goal speaking
-        ("watch.py", "send", "send"),                 # a watch firing
-        ("tools.py", "_speak", "send_voice"),         # the voice note
-        ("tools.py", "_set_reminder", "send"),        # the reminder ack
     ])
     found = sorted((module, fn_name, attr)
                    for module, fn_name, _line, attr in offenders)

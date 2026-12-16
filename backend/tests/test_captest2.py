@@ -53,6 +53,14 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
 
     async def go():
         app.tg.send = _async_send(sent)
+        # the ack goes through the funnel now, not straight at the transport
+        # (main 12-16): this fake stands in for the funnel and passes the
+        # words on, so this pin is still about the ack's text and time. The
+        # funnel's own record is pinned in tests/test_funnel_bypasses.py.
+        async def _say(text, reply_to=None, **kw):
+            await app.tg.send(text, reply_to=reply_to)
+            return 1
+        app._say = _say
         return await tools._set_reminder(
             {"minutes": 2, "text": "drink water"}, ctx_for(st), app)
 
