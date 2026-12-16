@@ -275,6 +275,43 @@ def reconcile(data_dir: str) -> list:
     return changed
 
 
+def overview(data_dir: str, limit: int = 20) -> list:
+    """Every job on record, newest first, each with the state status()
+    computes. The state is NOT worked out again here: two records of what a
+    job is doing is how a stopped job came to read as finished (12-17)."""
+    rows = sorted(_read_registry(data_dir).values(),
+                  key=lambda r: float(r.get("started") or 0), reverse=True)
+    return [status(str(r.get("id") or ""), data_dir=data_dir)
+            for r in rows[:limit]]
+
+
+def render_list(rows: list) -> str:
+    """What is running and what happened to the rest: one line a job, so the
+    answer to "what is running" is the registry, not his memory of an id."""
+    if not rows:
+        return "Nothing has been started in the background."
+    live = [r for r in rows if r.get("status") in ("running", "starting")]
+    out = [f"{len(live)} running." if live else "Nothing is running."]
+    for r in rows:
+        state = r.get("status")
+        if state in ("running", "starting"):
+            when = f"running for {_ago(r.get('started'))}"
+        elif state == "stopped":
+            when = "stopped by him"
+        elif r.get("exit_code") is not None:
+            when = f"exit {r['exit_code']}"
+        elif state in ("gone", "lost"):
+            when = "gone without an exit status"
+        else:
+            when = "finished"
+        cmd = " ".join(str(r.get("command") or "").split())
+        if len(cmd) > 60:
+            cmd = cmd[:57] + "..."
+        line = f"#{r.get('id')} {when}"
+        out.append(f"{line}: {cmd}" if cmd else line)
+    return "\n".join(out)
+
+
 def listing(data_dir: str) -> list:
     return [dict(v) for v in _read_registry(data_dir).values()]
 
@@ -342,6 +379,46 @@ def _cap(clause: str) -> str:
     return clause[:1].upper() + clause[1:]
 
 
+# WHY IT DIED, IN WORDS (row 71). The child writes the shell's status into
+# the exit file, so a command the kernel killed reads as 137 and a command
+# that was never there reads as 127: a number he cannot act on. The statuses
+# that carry a reason get one sentence each, and a plain exit code keeps
+# saying only its number.
+_SIGNAL_WHY = {
+    6: "it aborted (SIGABRT)",
+    9: "killed outright (SIGKILL): the kernel or the sandbox's limit stopped "
+       "it, usually memory",
+    11: "it crashed (SIGSEGV)",
+    15: "it was asked to stop (SIGTERM)",
+    24: "it hit the sandbox's CPU limit (SIGXCPU)",
+    25: "it hit the sandbox's file-size limit (SIGXFSZ)",
+}
+_CODE_WHY = {
+    126: "it could not be executed",
+    127: "the command was not found",
+}
+
+
+def why_died(exit_code) -> str:
+    """Why the command stopped, from the status the shell wrote. Empty when
+    the status says nothing more than itself."""
+    if exit_code is None:
+        return ""
+    try:
+        code = int(exit_code)
+    except (TypeError, ValueError):
+        return ""
+    if code in _CODE_WHY:
+        return _CODE_WHY[code]
+    # a shell reports a signal as 128+n; a status read straight from a wait
+    # is -n. Both are the same event and get the same sentence.
+    if code > 128:
+        return _SIGNAL_WHY.get(code - 128) or f"killed by signal {code - 128}"
+    if code < 0:
+        return _SIGNAL_WHY.get(-code) or f"killed by signal {-code}"
+    return ""
+
+
 def render(res: dict) -> str:
     """The plain line a person reads: is it running, what did it say last."""
     if not res.get("found"):
@@ -357,6 +434,11 @@ def render(res: dict) -> str:
     bits = [head]
     if res.get("exit_code") is not None:
         bits.append(f"Exit {res['exit_code']}.")
+        # a stopped job is already explained by "Stopped."; anything else
+        # that died carries the reason its status names
+        why = why_died(res.get("exit_code")) if state != "stopped" else ""
+        if why:
+            bits.append(why[:1].upper() + why[1:] + ".")
     if res.get("sandboxed"):
         bits.append("Ran inside the sandbox.")
     else:
