@@ -3,13 +3,16 @@
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
 deploy health line, --budget for what the box is using against its bounds,
---migrations for the schema version list, --version for what this build is,
+--migrations for the schema version list, --upgrade-check for whether this
+build's migrations would run on the live database, --migrate to bring the data
+dir up to this build now, --version for what this build is,
 --whats-new for what changed since he last asked,
 --smoke for the end-to-end deploy path."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import signal
 import sys
@@ -240,6 +243,55 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--migrate" in sys.argv:
+        # bring the data dir's schema up to this build, now, and say what
+        # happened. The install runs this after the code changes and before
+        # the restart, so an upgrade either finishes migrated or says so.
+        from .store import Store
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"migrate: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        try:
+            store = Store(cfg.data_dir)
+        except Exception as e:      # noqa: BLE001
+            from . import migrations as mig
+            if isinstance(e, (mig.TooNew, mig.MigrationError)):
+                print(str(e))
+                sys.exit(1)
+            raise
+        try:
+            m = store.migration or {}
+            if m.get("applied"):
+                print(f"migrate: schema {m['from']} -> {m['to']} "
+                      f"({len(m['applied'])} migration(s))")
+                if m.get("backup"):
+                    print(f"migrate: backup before the change: {m['backup']}")
+            else:
+                print(f"migrate: already at schema "
+                      f"{store.migration and store.migration.get('to', '?')}"
+                      f", nothing to do")
+        finally:
+            store.close()
+        sys.exit(0)
+    if "--upgrade-check" in sys.argv:
+        # would the migrations this build needs run cleanly? Runs them on a
+        # copy of the live database and touches nothing.
+        from . import upgrade as upgrade_mod
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"upgrade-check: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        from .store import SCHEMA
+        p = upgrade_mod.preflight(cfg.data_dir, new_schema_text=SCHEMA)
+        print(upgrade_mod.render_preflight(p))
+        if "--json" in sys.argv:
+            print(json.dumps(p))
+        sys.exit(0 if p["ok"] else 1)
     if "--version" in sys.argv:
         from . import releases
         i = releases.info()

@@ -119,13 +119,18 @@ def has_data(db) -> bool:
     """Does this database hold anything worth copying? A brand-new store
     (just created from SCHEMA) has nothing to lose, so a data migration on
     it does not take a backup; a store with rows in it always does."""
-    for table in ("messages", "tasks", "memory", "audit", "daily_notes"):
+    try:
+        tables = [r[0] for r in db.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' "
+            "AND name NOT LIKE 'sqlite_%'")]
+    except sqlite3.Error:
+        return False
+    for table in tables:
         try:
-            row = db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+            if db.execute(f"SELECT 1 FROM \"{table}\" LIMIT 1").fetchone():
+                return True
         except sqlite3.Error:
             continue
-        if row:
-            return True
     return False
 
 

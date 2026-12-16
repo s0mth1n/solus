@@ -142,7 +142,10 @@ def test_a_restart_after_a_kill_is_what_the_unit_is_for(tmp_path):
     assert "enable solus" in log.read_text()
 
 
-def test_an_upgrade_keeps_the_data_and_the_config(tmp_path):
+def test_a_second_run_with_nothing_new_is_a_no_op(tmp_path):
+    """The upgrade path with nothing to upgrade: it says so and stops,
+    without touching the data or the config. A real upgrade (a newer
+    revision, a migration, a rollback) is tests/test_upgrade.py."""
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
     assert _install(tmp_path, repo, fakebin).returncode == 0
@@ -151,26 +154,25 @@ def test_an_upgrade_keeps_the_data_and_the_config(tmp_path):
     his.write_text("his memory")
     cfg = root / "etc/solus/config.yaml"
     before = cfg.read_text()
-    # a second run is the upgrade path
-    assert _install(tmp_path, repo, fakebin).returncode == 0
+    calls_before = log.read_text().count("restart solus")
+    r = _install(tmp_path, repo, fakebin)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "already current" in r.stdout
     assert his.read_text() == "his memory"
     assert cfg.read_text() == before
-    # and the revision it replaced is recorded, so --rollback has a target
-    prev = root / "opt/solus/.previous-revision"
-    assert prev.exists() and len(prev.read_text().strip()) == 40
+    # nothing was restarted for a no-op
+    assert log.read_text().count("restart solus") == calls_before
 
 
-def test_rollback_goes_back_and_leaves_the_data_alone(tmp_path):
+def test_rollback_with_no_record_says_so_and_keeps_the_data(tmp_path):
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
-    assert _install(tmp_path, repo, fakebin).returncode == 0
-    # the second run is an upgrade; it records the revision it replaced
     assert _install(tmp_path, repo, fakebin).returncode == 0
     root = _root(tmp_path)
     (root / "var/lib/solus/data/solus.db").write_text("his memory")
     r = _install(tmp_path, repo, fakebin, "--rollback")
-    assert r.returncode == 0, r.stdout + r.stderr
-    assert "rolling" in r.stdout and "not touched" in r.stdout
+    assert r.returncode != 0
+    assert "no previous version recorded" in (r.stdout + r.stderr)
     assert (root / "var/lib/solus/data/solus.db").read_text() == "his memory"
 
 

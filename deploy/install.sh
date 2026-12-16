@@ -32,6 +32,8 @@ ROOT="${SOLUS_ROOT:-}"          # a temp root for the tests; empty on a real hos
 PREFIX="${ROOT}${SOLUS_PREFIX:-/opt/solus}"
 ETC="${ROOT}${SOLUS_ETC:-/etc/solus}"
 DATA="${ROOT}${SOLUS_DATA:-/var/lib/solus}"
+DATADIR="$DATA/data"            # where config.paths.data points: the db,
+                                # the backups and the upgrade record live here
 UNIT_DIR="${ROOT}/etc/systemd/system"
 BIN_DIR="${ROOT}/usr/local/bin"
 LOGROTATE_DIR="${ROOT}/etc/logrotate.d"
@@ -49,6 +51,36 @@ if [ -z "$BRANCH" ]; then
 fi
 
 say()  { printf '\n== %s\n' "$*"; }
+
+# after an upgrade, the migration that just ran took a backup; the rollback
+# needs its path, so it goes into the record the upgrade wrote
+record_migration_backup() {
+  [ -f "$DATADIR/.previous-version" ] || return 0
+  newest=$(ls -t "$DATADIR"/backups/pre-migration-*.db 2>/dev/null | head -1 || true)
+  [ -n "$newest" ] || return 0
+  "$(solus_py)" - "$DATADIR" "$newest" <<'PYEOF'
+import json, os, sys
+data, backup = sys.argv[1], sys.argv[2]
+path = os.path.join(data, ".previous-version")
+try:
+    with open(path) as f:
+        rec = json.load(f)
+except (OSError, ValueError):
+    sys.exit(0)
+if not rec.get("backup"):
+    rec["backup"] = backup
+    with open(path, "w") as f:
+        json.dump(rec, f, indent=2)
+    print("  pre-migration backup recorded for a rollback:", backup)
+PYEOF
+}
+
+# the interpreter that can import this package: the venv when it exists (an
+# upgrade), plain python3 before the venv is built (a first install)
+solus_py() {
+  if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
+  else echo python3; fi
+}
 step() { printf '[%s] %s\n' "$1" "$2"; }
 run()  {
   if [ "$DRY" = "1" ]; then printf '  would run: %s\n' "$*"; return 0; fi
@@ -104,22 +136,52 @@ if [ "$MODE" = "uninstall" ]; then
   exit 0
 fi
 
-# rollback: back to the revision the last upgrade replaced
+# rollback: back to the version the last upgrade replaced, with its data
 if [ "$MODE" = "rollback" ]; then
   say "Solus rollback"
-  prev="$PREFIX/.previous-revision"
-  [ -f "$prev" ] || die "no previous revision recorded at $prev: nothing to roll back to"
-  rev=$(cat "$prev")
-  printf '  rolling %s back to %s\n' "$PREFIX" "$rev"
+  prev="$DATADIR/.previous-version"
+  [ -f "$prev" ] || die "no previous version recorded at $prev: nothing to roll back to (it is written by an upgrade)"
+  py=$(solus_py)
+  rev=$("$py" -c 'import json,sys;print(json.load(open(sys.argv[1])).get("revision",""))' "$prev")
+  was=$("$py" -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d.get("version","?"),"("+d.get("build","?")+")")' "$prev")
+  now=$("$py" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"],"("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+  [ -n "$rev" ] || die "$prev has no revision recorded"
+  printf '  now %s, going back to %s\n' "$now" "$was"
+  if [ "$DRY" = "1" ]; then
+    printf '  would restore the data if the schema moved, then check out %s\n' "$rev"
+    exit 0
+  fi
+  # the data first: an older build cannot read a newer schema, and would
+  # refuse to open rather than mangle it
+  plan=$(PYTHONPATH="$PREFIX/backend" "$py" -c '
+import json, sys
+sys.path.insert(0, sys.argv[1])
+from solus import upgrade
+print(json.dumps(upgrade.rollback_plan(sys.argv[2])))' "$PREFIX/backend" "$DATADIR")
+  action=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["action"])' "$plan")
+  reason=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1])["reason"])' "$plan")
+  backup=$("$py" -c 'import json,sys;print(json.loads(sys.argv[1]).get("backup",""))' "$plan")
+  printf '  data: %s\n' "$reason"
+  if [ "$action" = "restore" ]; then
+    [ -n "$backup" ] && [ -f "$backup" ] \
+      || die "the data is newer than $was and no pre-migration backup was recorded; restore one by hand before rolling back"
+    PYTHONPATH="$PREFIX/backend" "$py" -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+from solus import upgrade
+print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
+      "$PREFIX/backend" "$backup" "$DATADIR"
+  fi
   run git -C "$PREFIX" checkout --quiet -f "$rev"
   if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
     printf '  test run: pip skipped\n'
   else
     run "$PREFIX/venv/bin/pip" install --quiet -r "$PREFIX/backend/requirements.txt"
   fi
+  rm -f "$DATADIR/.previous-version"
   run systemctl daemon-reload
   run systemctl restart solus
-  printf '  rolled back to %s; the data directory and config were not touched\n' "$rev"
+  printf '  rolled back to %s; config and keys were not touched\n' "$was"
   exit 0
 fi
 
@@ -193,12 +255,71 @@ if [ "$DRY" != "1" ]; then
   trap cleanup EXIT
 
   if [ -d "$PREFIX/.git" ]; then
-    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
-    # remember what we are replacing, so --rollback has somewhere to go
-    git -C "$PREFIX" rev-parse HEAD > "$PREFIX/.previous-revision" 2>/dev/null || true
     git -C "$PREFIX" fetch --quiet origin "$BRANCH"
+    old_rev=$(git -C "$PREFIX" rev-parse HEAD)
+    new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
+    if [ "$old_rev" = "$new_rev" ]; then
+      # nothing to do, and saying so is better than a restart he did not need
+      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+      printf '  already current: %s, nothing to do\n' "$was"
+      printf '\ninstall: already current, nothing changed\n'
+      exit 0
+    fi
+    printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
+
+    # BEFORE anything changes: would the new build's migrations run on his
+    # data? They are run on a copy, so a failure costs nothing and the old
+    # version keeps running
+    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
+      step 4b/9 "upgrade preflight"
+      wt=$(mktemp -d)
+      if git -C "$PREFIX" worktree add --detach --quiet "$wt" \
+          "origin/$BRANCH" 2>/dev/null; then
+        # run it from the worktree: `-m solus` imports from the working
+        # directory first, and the working directory here is not that tree
+        if ! ( cd "$wt/backend" && PYTHONPATH="$wt/backend" "$(solus_py)" \
+            -m solus --upgrade-check "$ETC/config.yaml" ); then
+          git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
+            || rm -rf "$wt"
+          was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
+          die "the upgrade cannot run: a migration failed above. Nothing was changed; still running $was"
+        fi
+        git -C "$PREFIX" worktree remove --force "$wt" 2>/dev/null \
+          || rm -rf "$wt"
+      else
+        printf '  could not stage the new revision, so the preflight was skipped\n'
+      fi
+    fi
+
+    # remember what we are replacing: the version, the build, the revision and
+    # the schema, so --rollback knows whether the data moved under it
+    schema_now=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo 0)
+    "$(solus_py)" - "$DATADIR" "$PREFIX" "$old_rev" "$schema_now" <<'PYEOF'
+import json, os, sys
+sys.path.insert(0, os.path.join(sys.argv[2], "backend"))
+from solus import releases
+data, prefix, rev, schema = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+os.makedirs(data, exist_ok=True)
+i = releases.info()
+with open(os.path.join(data, ".previous-version"), "w") as f:
+    json.dump({"version": i["version"], "build": i["build"],
+               "revision": rev, "schema": int(schema or 0), "backup": ""}, f,
+              indent=2)
+print("  recorded the version being replaced:", i["version"], "(" + i["build"] + ")")
+PYEOF
     git -C "$PREFIX" checkout --quiet -f -B "$BRANCH" "origin/$BRANCH"
     git -C "$PREFIX" reset --hard --quiet "origin/$BRANCH"
+
+    # the code is new now, so bring his data up to it here rather than
+    # leaving it to the first start: an upgrade either finishes migrated or
+    # says why not
+    if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
+      step 4c/9 "migrate his data"
+      if ! ( cd "$PREFIX/backend" && PYTHONPATH="$PREFIX/backend" \
+          "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
+        die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
+      fi
+    fi
   else
     printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"
     rm -rf "$PREFIX"
@@ -364,6 +485,7 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   # a test root: no systemd, no real service, so only the unit install and
   # the enable/restart calls are exercised (the fake systemctl records them)
   run systemctl restart solus
+  record_migration_backup
   printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
   exit 0
 fi
@@ -392,6 +514,7 @@ if [ "$up" != "1" ]; then
   journalctl -u solus --no-pager -n 40 || true
   exit 1
 fi
+record_migration_backup
 
 printf '\n== Solus is running\n'
 "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
