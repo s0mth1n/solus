@@ -208,7 +208,14 @@ class HookServer:
         return 200, json.dumps({"status": "ok", "delivery_id": did}).encode()
 
     def _turn(self, headers: dict, payload: dict) -> dict | None:
-        """The payload as a turn, when a mapper recognises it; else None."""
+        """The payload as a turn, when a mapper recognises it; else None.
+
+        With no mappers configured the payload is the turn: a plain hook is
+        one source that needs no mapping, and returning None there would make
+        every delivery "ignored" (12-16)."""
+        if not self.mappers:
+            # unchanged behaviour for a plain hook: the body is the event
+            return payload if isinstance(payload, dict) else {"payload": payload}
         for header, mapper in self.mappers:
             event = headers.get(str(header).lower(), "")
             if not event:
