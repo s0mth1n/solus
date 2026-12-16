@@ -190,6 +190,64 @@ def _no_inherited_context():
             pass
 
 
+# module-level containers that tests mutate in place. Pattern tables are
+# constants and are not here; these are the registries a test writes into and
+# a later test then reads.
+_SHARED_CONTAINERS = (
+    ("solus.redact", "_LITERALS"),      # registered secrets, redacted on egress
+    ("solus.reacts", "SEEN"),
+    ("solus.reacts", "DECISIONS"),
+    ("solus.silence", "REGISTRY"),
+    ("solus.loops", "LOOPS"),
+    ("solus.egress", "_STATS"),
+    ("solus.phone", "_REF"),
+    ("solus.phone", "_GLOBALS"),
+    ("solus.rollup", "_last_flush"),
+    ("solus.cmdhist", "_SECRETS"),
+)
+
+
+def snapshot_shared() -> list:
+    """A copy of every shared registry that exists right now."""
+    import importlib
+    out = []
+    for mod_name, attr in _SHARED_CONTAINERS:
+        try:
+            obj = getattr(importlib.import_module(mod_name), attr)
+        except Exception:            # noqa: BLE001 - a module may not import
+            continue
+        out.append((obj, type(obj)(obj)))
+    return out
+
+
+def restore_shared(snap: list) -> None:
+    """Put each registry back the way the snapshot says it was, in place, so
+    code that already holds a reference to the container sees the old value."""
+    for obj, saved in snap:
+        if isinstance(obj, set):
+            obj.clear()
+            obj.update(saved)
+        elif isinstance(obj, dict):
+            obj.clear()
+            obj.update(saved)
+        elif isinstance(obj, list):
+            obj[:] = saved
+
+
+@_pytest.fixture(autouse=True)
+def _registries_are_restored():
+    """No test leaves an entry in a module-level registry for the next one.
+
+    Same class as the env leak and the loop policy: a registered secret is
+    redacted from every later test's text, and a react decision left in
+    reacts.DECISIONS changes what the next file sees. The registries are put
+    back in place, so anything already holding one sees the old contents.
+    """
+    snap = snapshot_shared()
+    yield
+    restore_shared(snap)
+
+
 def restore_env(before: dict) -> None:
     """Put os.environ back the way `before` says it was.
 
