@@ -37,6 +37,11 @@ _DANGLING = _re.compile(r"(?i)^\s*(?:that|it|this|those|these|they)\b")
 _POINTS_BACK = _re.compile(
     r"(?i)^\s*(?:that|it|this|those|these|they)\b")
 
+#: the longest text that may be MERGED onto the message before it. A merge
+#: exists so a one-line follow-up ("that's the one I meant") does not arrive as
+#: its own bubble. It is not a delivery path: see _mergeable.
+MERGE_MAX = 120
+
 
 def _points_back(text: str) -> bool:
     """Whether a message's first words point at an earlier message."""
@@ -169,6 +174,14 @@ class Telegram:
         # the only thing allowed to abandon a stale row (12-16)
         self._sweep_stale()
         self._outbox_note = bool(self._outbox)
+        # ---- what reached him, per turn (main 12-17) ----
+        # sent_this_turn counts REAL sends, not merges. A merge is an edit of a
+        # message he already read, so a turn that only merged sent him nothing
+        # new - and on the box such a turn ended with no message at all.
+        self._turn = 0
+        self._last_turn = -1
+        self.sent_this_turn = 0
+        self.merged_this_turn = 0
         # why the last send failed, as the transport said it: a flood wait
         # and a dead target are different failures and a retry policy can
         # only tell them apart if the real error is kept (12-16)
@@ -723,6 +736,33 @@ class Telegram:
                 await asyncio.sleep(delay)
                 delay *= 2
 
+    def begin_turn(self) -> None:
+        """A turn starts: what it sends is counted from here.
+
+        The merge rule needs to know whether the message it would join was sent
+        in THIS turn, and the delivery net needs to know whether this turn sent
+        anything at all."""
+        self._turn += 1
+        self.sent_this_turn = 0
+        self.merged_this_turn = 0
+
+    def _mergeable(self, text: str) -> bool:
+        """Whether this text is a FRAGMENT that belongs on the message before it.
+
+        A merge is for a one-line follow-up, and it must be impossible for it to
+        swallow a complete reply. Live 12-17: a 143-character answer that opened
+        "That reminder change did not go through - your reminders are unchanged"
+        was appended to an older message, send() returned that old id, no new
+        message was sent, and the turn ended in silence with the answer sitting
+        in a message he had already read.
+
+        So the rule is structural, not a list of sentences: short (MERGE_MAX),
+        one line, and the message it joins was sent in this same turn."""
+        t = str(text or "").strip()
+        if not t or len(t) > MERGE_MAX or "\n" in t:
+            return False
+        return self._last_turn == self._turn
+
     async def send(self, text: str, reply_to: int | None = None,
                    buttons: list | None = None,
                    chat_id: int | None = None) -> int | None:
@@ -739,7 +779,8 @@ class Telegram:
             # these rules here, so a new path cannot bypass them (live
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
-            if _points_back(text) and getattr(self, "_last_mid", None):
+            if (_points_back(text) and getattr(self, "_last_mid", None)
+                    and self._mergeable(text)):
                 # a message that opens by pointing at an earlier one only
                 # means anything next to it: append it to the message
                 # already sent rather than sending a fragment alone
@@ -748,6 +789,7 @@ class Telegram:
                 try:
                     await self.edit_message(self._last_mid, merged)
                     self._last_text = merged
+                    self.merged_this_turn += 1
                     print("[telegram] merged backwards-pointing message",
                           flush=True)
                     return self._last_mid
@@ -809,6 +851,10 @@ class Telegram:
             # the next backwards-pointing message is appended to this one
             self._last_mid = last_id
             self._last_text = text[:4000]
+            # a real message reached him, in this turn: the only thing that
+            # counts as one (a merge above does not reach this line)
+            self._last_turn = self._turn
+            self.sent_this_turn += 1
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)
