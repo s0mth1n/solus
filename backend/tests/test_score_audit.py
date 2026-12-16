@@ -541,3 +541,21 @@ def test_the_headline_agrees_with_the_table():
     assert float(head.group(4)) == want, (
         f"headline says {head.group(4)} out of 100, the arithmetic gives "
         f"{want}")
+
+# the number of rows in docs/COMPARISON.md that carry a claim marker. A cell
+# rewrite that rebuilds a row drops the HTML comment at the end of its line
+# and nothing else notices: the score does not move, the row keeps its
+# verdict, and the row silently stops being claimed. Row 74 lost its marker
+# that way on 12-16 and only a hand count caught it. Adding a marker raises
+# this number on purpose, in the same commit that adds it.
+MARKER_COUNT = 40
+
+
+def test_no_row_lost_its_claim_marker():
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    got = doc.count("<!--claim:")
+    assert got == MARKER_COUNT, (
+        f"{got} claim markers in the document, {MARKER_COUNT} expected: a "
+        "rewrite dropped one, or one was added without updating this number")
