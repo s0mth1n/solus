@@ -14,6 +14,9 @@
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <!-- A reboot drops every alarm: the boot receiver re-arms from prefs. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- a capture session has to live in a foreground service of this type -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
 
     <!-- Package visibility: let `launch` resolve any app with a launcher activity
          (Android 11+ hides packages otherwise; getLaunchIntentForPackage returns null). -->
@@ -46,6 +49,16 @@
                 <action android:name="dev.solus.app.ALARM_FIRE" />
             </intent-filter>
         </receiver>
+        <service
+            android:name=".a11y.ProjectionService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <activity
+            android:name=".a11y.ScreenCaptureActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".a11y.BootReceiver"
             android:exported="false">
