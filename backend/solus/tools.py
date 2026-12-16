@@ -108,10 +108,13 @@ def _fn(name, desc, props, required):
 FRONT_TOOLS = [
     _fn("group_state",
         "Every group it knows and where each stands: on, off because he has "
-        "not enabled it, or not his so it stays silent there. With op leave "
-        "and a name it leaves that group, by his word only.",
+        "not enabled it, or not his so it stays silent there. op leave + "
+        "name leaves that group, by his word only; op voice + name + value "
+        "on/off sets whether that group gets voice notes back.",
         {"op": {"type": "string", "description": "list | leave"},
-         "name": {"type": "string"}},
+         "name": {"type": "string"},
+         "value": {"type": "string",
+                   "description": "for voice: on or off"}},
         ["op"]),
     _fn("group_memory",
         "What Solus kept from a group: list it with who said it and when, "
@@ -6355,8 +6358,27 @@ async def _group_state(args, ctx, app):
     op = str(args.get("op") or "list").strip().lower()
     if op == "list":
         return _grp.state_lines(store)
+    if op == "voice":
+        name = " ".join(str(args.get("name") or "").split())
+        if not name:
+            return "error: voice needs the group's name"
+        rows = [g for g in store.groups_all()
+                if name.lower() in str(g.get("title") or "").lower()]
+        if not rows:
+            return f"error: I am not in a group called {name}."
+        if len(rows) > 1:
+            return ("error: which one: " + ", ".join(
+                str(g.get("title") or g.get("chat_id")) for g in rows)
+                + "? Say the full name.")
+        want = str(args.get("value") or "").strip().lower()
+        if want not in ("on", "off"):
+            return "error: voice needs value on or off"
+        row = _grp.set_voice(store, int(rows[0]["chat_id"]), want == "on")
+        title = row.get("title") or name
+        return (f"{title}: voice replies {'on' if want == 'on' else 'off'}"
+                + ("" if want == "on" else " (text from now on)"))
     if op != "leave":
-        return f"error: {op} is not one of list or leave"
+        return f"error: {op} is not one of list, leave or voice"
     name = " ".join(str(args.get("name") or "").split())
     if not name:
         return "error: leave needs the group's name"

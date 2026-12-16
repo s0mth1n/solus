@@ -443,10 +443,24 @@ class Telegram:
                 mention = f"@{self.bot_username}" if self.bot_username else ""
                 replied_to_bot = bool(((m.get("reply_to_message") or {})
                                        .get("from") or {}).get("is_bot"))
+                if not mentioned and not replied_to_bot and m.get("voice") \
+                        and getattr(self, "_store", None) is not None:
+                    # A VOICE NOTE HAS NO TEXT TO CARRY A MENTION. In a group
+                    # that is his and enabled, a note from someone who may
+                    # trigger it is addressed to it (solus/group-voice);
+                    # anywhere else it stays as silent as the rest.
+                    try:
+                        from . import groups as _grp
+                        if _grp.may_answer_voice(
+                                self._store, chat.get("id"), frm.get("id"),
+                                self.owner_id):
+                            mentioned = True
+                    except Exception:      # noqa: BLE001
+                        pass
                 if mention and mention in text:
                     mentioned = True
                     text = text.replace(mention, "").strip()
-                elif not replied_to_bot:
+                elif not replied_to_bot and not mentioned:
                     # observe mode: unmentioned group chatter goes to the
                     # rolling buffer, never to the agent and never to disk.
                     # HIS OWN line is the exception: it is how the gate

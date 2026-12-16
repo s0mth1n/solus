@@ -11509,6 +11509,17 @@ class Solus:
         the text would have said.
         """
         try:
+            # A GROUP GETS TEXT UNLESS THE GROUP'S OWN SETTING SAYS VOICE.
+            # Speaking into a room of friends is not the same as answering
+            # him in kind (solus/group-voice).
+            try:
+                from . import groups as _grp
+                _g = _grp.current()
+                if _g and not _grp.voice_replies(
+                        self.store.group_get(int(_g["chat_id"])) or {}):
+                    return False
+            except Exception:
+                pass
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False

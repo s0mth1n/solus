@@ -302,6 +302,7 @@ CREATE TABLE IF NOT EXISTS groups (
   invited_by_name TEXT NOT NULL DEFAULT '',
   owner_present INTEGER NOT NULL DEFAULT 0,  -- he added it, or he spoke here
   told_at REAL,                        -- when he was told about it
+  voice_replies INTEGER NOT NULL DEFAULT 0,  -- answer a group in voice
   left_at REAL,                        -- when it was removed
   first_seen REAL,                     -- the first message it saw here
   last_seen REAL,                      -- the last one
@@ -4955,6 +4956,13 @@ class Store:
         self.db.execute(
             "UPDATE groups SET owner_present = 1, updated = ?"
             " WHERE chat_id = ?", (time.time(), int(chat_id)))
+        self.db.commit()
+
+    def group_set_voice(self, chat_id: int, on: bool) -> None:
+        self.db.execute(
+            "UPDATE groups SET voice_replies = ?, updated = ?"
+            " WHERE chat_id = ?", (1 if on else 0, time.time(),
+                                   int(chat_id)))
         self.db.commit()
 
     def group_mark_left(self, chat_id: int) -> None:

@@ -129,6 +129,28 @@ def gate(store, chat_id, title: str = "", sender_id=None, owner_id=None,
 # once, with the name and who added it.
 
 
+def voice_replies(row: dict) -> bool:
+    """Does this group get voice back? Text is the default everywhere."""
+    return bool(row and row.get("voice_replies"))
+
+
+def set_voice(store, chat_id: int, on: bool) -> dict:
+    store.group_set_voice(int(chat_id), bool(on))
+    return store.group_get(int(chat_id)) or {}
+
+
+def may_answer_voice(store, chat_id, sender_id, owner_id=None) -> bool:
+    """A voice note in a group is addressed to it when the group is his and
+    enabled and the sender may trigger it: there is no text to match a
+    mention against, so this is the whole test."""
+    row = store.group_get(int(chat_id)) if chat_id else None
+    if not row or not is_his(row) or not row.get("enabled"):
+        return False
+    if owner_id is not None and sender_id == owner_id:
+        return True
+    return may_trigger(row, sender_id)
+
+
 def is_his(row: dict) -> bool:
     return bool(row and row.get("owner_present"))
 
