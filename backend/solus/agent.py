@@ -8995,7 +8995,12 @@ class Solus:
             size = os.path.getsize(str(path))
         except OSError:
             return []
-        room = max(1, limit - 1024)          # a margin for the envelope
+        # A MARGIN FOR THE ENVELOPE, NEVER THE WHOLE CAP (12-16): a flat 1024
+        # bytes is right for a 50MB channel and absurd for one that declares
+        # 1KB - there the margin ate the cap, room fell to 1 byte, and every
+        # oversize file was told it "would need more than 8 parts" however
+        # small it was. A tenth of the cap, capped at the old 1024, scales.
+        room = max(1, limit - min(1024, limit // 10))
         if size <= limit:
             # A FILE THAT FITS IS NOT SPLIT, WHOEVER ASKS (12-16). The call
             # site guards this today, but room is the cap minus a margin, so
@@ -27000,6 +27005,11 @@ def _oversize_line(name: str, size: int, limit: int) -> str:
     is, how big it is, what the cap is, and what happens next. Never a bare
     "too big", and never a size rounded down to nothing."""
     def _mb(n: float) -> str:
+        # A SIZE IS NEVER ROUNDED DOWN TO NOTHING (12-16): under a megabyte
+        # the number is in KB, so a channel with a small cap does not print
+        # "0MB" on both sides of a comparison it is asking him to trust.
+        if n < 1:
+            return f"{n * 1024:.0f}KB" if n * 1024 >= 1 else f"{n * 1048576:.0f}B"
         return f"{n:.0f}MB" if abs(n - round(n)) < 0.05 else f"{n:.1f}MB"
     return (f"{name} is {_mb(size / 1048576)} and this channel takes up to "
             f"{_mb(limit / 1048576)} in one message, so it cannot go as a "

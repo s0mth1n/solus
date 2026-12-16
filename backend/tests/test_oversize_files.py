@@ -220,3 +220,35 @@ def test_the_parts_are_gone_once_they_have_all_gone_out(tmp_path):
         srv.stop()
     assert len(calls) == 2, calls
     assert left == [], left
+
+
+def test_a_small_cap_still_splits_instead_of_refusing(tmp_path):
+    """A channel that declares a small cap must still get parts: the margin
+    reserved for the envelope was a flat 1024 bytes, so on a 1KB cap it ate
+    the whole thing, room fell to one byte, and a 1500-byte file that needs
+    two parts was told it "would need more than 8 parts"."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    out = os.path.join(str(app.cfg.data_dir), "out")
+    os.makedirs(out, exist_ok=True)
+    path = sparse(os.path.join(out, "small.bin"), 1500)
+    app.tg.file_limit = 1000
+    sized = []
+    real_doc = app.tg.send_document
+
+    async def doc(part, *a, **k):
+        sized.append((part, os.path.getsize(part)))
+        return await real_doc(part, *a, **k)
+
+    app.tg.send_document = doc
+    try:
+        deliver(app, path)
+        lines = said(app)
+        sizes = [s for _p, s in sized]
+    finally:
+        srv.stop()
+    assert len(sized) == 2, (sized, lines)
+    assert all(s <= 1000 for s in sizes), sizes
+    assert sum(sizes) == 1500, sizes
+    assert not any("more than 8 parts" in t for t in lines), lines
+    # and the refusal line it would have printed reads in KB, not "0MB"
+    assert any("KB" in t for t in lines), lines
