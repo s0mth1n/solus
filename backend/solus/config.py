@@ -218,6 +218,7 @@ class Config:
     voice_style: int = 0           # which of the model's speakers to use
     voice_speed: float = 1.0       # 1.0 is the model's own pace
     asr_language: str = ""         # BCP-47 hint sent with a voice note
+    asr_prompt: str = ""           # "" = the built-in Hinglish hint
     voice_max_mb: int = 25         # a bigger voice note is refused before upload
     voice_max_seconds: int = 900   # and one longer than this
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
@@ -623,6 +624,7 @@ def load(path: str) -> Config:
         voice_style=int(raw.get("voice_style", 0) or 0),
         voice_speed=float(raw.get("voice_speed", 1.0) or 1.0),
         asr_language=str(raw.get("asr_language") or ""),
+        asr_prompt=str(raw.get("asr_prompt") or ""),
         voice_max_mb=int(raw.get("voice_max_mb", 25)),
         voice_max_seconds=int(raw.get("voice_max_seconds", 900)),
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),

@@ -39,9 +39,11 @@ def _fake_post(monkeypatch, responses):
     """Stand in for the multipart upload; records every call."""
     calls = []
 
-    async def post(url, headers, filename, blob, mime, model, language=""):
+    async def post(url, headers, filename, blob, mime, model, language="",
+                   prompt=""):
         calls.append({"url": url, "filename": filename, "mime": mime,
-                      "model": model, "language": language, "size": len(blob)})
+                      "model": model, "language": language,
+                      "prompt": prompt, "size": len(blob)})
         return responses[min(len(calls) - 1, len(responses) - 1)]
     monkeypatch.setattr(asr, "_post", post)
     monkeypatch.setattr(asr, "BACKOFF", (0, 0, 0))

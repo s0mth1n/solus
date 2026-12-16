@@ -26,6 +26,7 @@ already has so voice notes work without new configuration.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 
 DEFAULT_MAX_MB = 25          # Groq's free upload ceiling, the smallest of the set
@@ -64,7 +65,78 @@ PLAIN = {
             "minute, or type it?",
     "unavailable": "The speech service did not answer. Try again, or type it?",
     "empty": "Got nothing from that voice note. Type it?",
+    "no_speech": "That note had no words I could make out. Type it, or send "
+                 "it again?",
 }
+
+
+# Whisper's own language detection is what mangles a Hinglish note: told
+# nothing, it picks English and writes "Cal sham co panch bahasuresh co phone
+# conai" for "kal shaam ko paanch baje Suresh ko phone karna hai" (measured
+# 2026-12-16 on tests/fixtures/voice). A short mixed-language prompt fixes it
+# without forcing a language - forcing `language=hi` on the same clip turned
+# the Hindi into mangled Devanagari, which is worse, and it would break a
+# plain English note on the same chat.
+PROMPT_HINGLISH = (
+    "Hinglish voice note: Hindi words written in English letters, mixed with "
+    "English words. Example: mera naam Suresh hai, kal milte hain.")
+
+# Whisper's filler on audio it cannot read: it answers with boilerplate
+# instead of nothing, and acting on "thank you for watching" is inventing.
+BOILERPLATE = (
+    "thank you for watching", "thanks for watching", "please subscribe",
+    "subtitles by", "amara.org", "subscribe to my channel",
+    "transcription by", "www.", ".com",
+)
+
+_TIME = re.compile(r"\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}\s?(?:am|pm)\b"
+                   r"|\b\d{1,2}\s?(?:baje|bajkar)\b", re.I)
+_MONEY = re.compile(r"(?:rs\.?|inr|\u20b9|\$)\s?\d[\d,]*|\b\d[\d,]*\s?"
+                    r"(?:rupees?|rupaye|crore|lakh|thousand|hundred)\b", re.I)
+_NAME = re.compile(r"\b[A-Z][a-z]{2,}\b")
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+_STOP_NAME = frozenset("the and for with that this from have will your you "
+                       "what when where which remind call send tomorrow today "
+                       "please done yes but not".split())
+
+
+def words_that_matter(text: str) -> list[str]:
+    """The tokens a misheard note gets wrong: a time, an amount, a name.
+
+    Empty means nothing in the transcript can be misread into the wrong
+    action, so the note can be answered without showing it back.
+    """
+    t = text or ""
+    out = []
+    for rx in (_TIME, _MONEY):
+        out.extend(m.group(0).strip() for m in rx.finditer(t))
+    for m in _NAME.finditer(t):
+        w = m.group(0)
+        if w.lower() not in _STOP_NAME:
+            out.append(w)
+    if _DEVANAGARI.search(t):
+        out.append("hindi")
+    seen, uniq = set(), []
+    for w in out:
+        k = w.lower()
+        if k not in seen:
+            seen.add(k)
+            uniq.append(w)
+    return uniq
+
+
+def looks_like_noise(text: str) -> bool:
+    """A transcript with no words in it, or whisper's own filler."""
+    t = (text or "").strip()
+    if not t:
+        return True
+    low = t.lower()
+    if any(b in low for b in BOILERPLATE) and len(low) < 120:
+        return True
+    if re.fullmatch(r"[\[\(][^\]\)]*[\]\)][\s.!?]*", t):
+        return True        # "[Music]", "(applause)": a marker, not words
+    stripped = re.sub(r"[\[\]()\u266a\u266b\s.,!?\-]+", "", t)
+    return not stripped or not re.search(r"[^\W\d_]", stripped, re.U)
 
 
 class AsrError(Exception):
@@ -83,6 +155,7 @@ class Asr:
     model: str
     key: str
     language: str = ""
+    prompt: str = ""
     max_mb: int = DEFAULT_MAX_MB
     max_seconds: int = DEFAULT_MAX_SECONDS
 
@@ -96,6 +169,17 @@ class Asr:
         if base.endswith("/audio/transcriptions"):
             return base          # already a complete endpoint
         return base + "/audio/transcriptions"
+
+
+def _prompt_for(model: str, cfg) -> str:
+    """The hint sent with the upload. Whisper's language detection is what
+    mangles a Hinglish note, so a whisper model gets the built-in hint unless
+    the owner set his own ("none" turns it off). Another model is sent only
+    what he configured: an unknown field can be a 400 on a strict endpoint."""
+    set_prompt = str(getattr(cfg, "asr_prompt", "") or "").strip()
+    if set_prompt:
+        return "" if set_prompt.lower() == "none" else set_prompt
+    return PROMPT_HINGLISH if "whisper" in (model or "").lower() else ""
 
 
 def _provider_for(base_url: str, name: str = "") -> str:
@@ -146,6 +230,7 @@ def resolve(cfg) -> Asr | None:
         plan = Asr(provider=name or "custom", base_url=base, model=model,
                    key=key,
                    language=str(getattr(cfg, "asr_language", "") or ""),
+                   prompt=_prompt_for(model, cfg),
                    max_mb=int(getattr(cfg, "voice_max_mb", DEFAULT_MAX_MB)),
                    max_seconds=int(getattr(cfg, "voice_max_seconds",
                                           DEFAULT_MAX_SECONDS)))
@@ -154,8 +239,11 @@ def resolve(cfg) -> Asr | None:
     if not key:
         return None
     base, model = PROVIDERS["groq"]
+    # the built-in Hinglish prompt only on the default path: an explicit
+    # `asr:` block is the owner saying what his endpoint should be sent
     return Asr(provider="groq", base_url=base, model=model, key=key,
                language=str(getattr(cfg, "asr_language", "") or ""),
+               prompt=_prompt_for(model, cfg),
                max_mb=int(getattr(cfg, "voice_max_mb", DEFAULT_MAX_MB)),
                max_seconds=int(getattr(cfg, "voice_max_seconds",
                                       DEFAULT_MAX_SECONDS)))
@@ -189,12 +277,15 @@ def ext_for(mime: str = "", filename: str = "") -> str:
 
 
 async def _post(url: str, headers: dict, filename: str, blob: bytes,
-                mime: str, model: str, language: str = "") -> tuple[int, bytes]:
+                mime: str, model: str, language: str = "",
+                prompt: str = "") -> tuple[int, bytes]:
     """One multipart upload. Module-level so a test can stand in for it."""
     import httpx
     fields = {"model": model}
     if language:
         fields["language"] = language
+    if prompt:
+        fields["prompt"] = prompt
     async with httpx.AsyncClient(timeout=60) as c:
         r = await c.post(url, headers=headers,
                          files={"file": (filename, blob, mime)},
@@ -249,7 +340,7 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
         try:
             code, body = await _post(plan.endpoint, headers,
                                      f"voice.{fmt}", data, payload,
-                                     plan.model, plan.language)
+                                     plan.model, plan.language, plan.prompt)
         except Exception as e:      # connect/read/timeout: retry, then give up
             last = "unavailable"
             _trace(trace, "asr_transport", attempt=attempt,
@@ -272,6 +363,11 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
             _trace(trace, "asr_http", code=code)
             return "", "unavailable"
         text, why = _text_of(body)
+        if not why and looks_like_noise(text):
+            # whisper answers unreadable audio with boilerplate or a bracket
+            # marker; passing that on acts on words he never said
+            _trace(trace, "asr_noise", text=text[:120])
+            return "", "no_speech"
         if why:
             _trace(trace, "asr_result", reason=why)
         return text, why

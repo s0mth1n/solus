@@ -12816,6 +12816,8 @@ class Solus:
             self._voice_want = _tts.asks_for(text)
         except Exception:
             self._voice_lang, self._voice_want = "", {}
+        self._record_transcript(item["message_id"], text)
+        await self._echo_transcript(text)
         await self._front_turn(text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -12827,6 +12829,53 @@ class Solus:
         Spoken whole, never a gist: the note he listens to has to say what
         the text would have said.
         """
+
+    def _record_transcript(self, message_id, text: str) -> None:
+        """Keep what was heard against the message it came from.
+
+        The transcript is what the turn acted on, so a wrong action has to be
+        traceable to it: a name, a time or an amount that came out wrong is
+        otherwise only visible while the answer is still on screen. Recorded,
+        never shown - he gets the echo only when a word matters.
+        """
+        try:
+            from . import asr as _asr
+            self.store.audit_add("voice", "transcript", json.dumps({
+                "message_id": message_id, "heard": (text or "")[:300],
+                "chars": len(text or ""),
+                "seconds": int(getattr(self, "_voice_seconds", 0) or 0),
+                "words_that_matter": _asr.words_that_matter(text)},
+                ensure_ascii=False))
+        except Exception as e:      # recording never costs him the answer
+            self.trace("voice_record_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
+
+    async def _echo_transcript(self, text: str) -> None:
+        """Show what was heard when a misheard word would change the action.
+
+        A voice note is acted on as if he had typed it, so the one thing he
+        cannot see is the transcript: a name, a time or an amount that came
+        out wrong turns into the wrong call, reminder or payment with nothing
+        on screen to catch it (his words: he speaks Hinglish and sends voice
+        notes constantly). The echo goes out before the answer, so a "no, I
+        said Tuesday" lands as a correction of the thing that was heard.
+        A note with none of those words is answered without the echo.
+        """
+        from . import asr as _asr
+        try:
+            risky = _asr.words_that_matter(text)
+        except Exception:
+            risky = []
+        if not risky:
+            return
+        self.trace("voice_heard", words=",".join(risky)[:120])
+        heard = " ".join((text or "").split())
+        if len(heard) > 600:
+            heard = heard[:597] + "..."
+        await self._say(
+            f"Heard: {heard}\n(If that is not what you said, tell me and I "
+            "will go by your words.)")
+
         try:
             # A GROUP GETS TEXT UNLESS THE GROUP'S OWN SETTING SAYS VOICE.
             # Speaking into a room of friends is not the same as answering

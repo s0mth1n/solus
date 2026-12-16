@@ -1,0 +1,156 @@
+"""Voice in, through the real front door, with recorded fixtures.
+
+The audio under tests/fixtures/voice is real speech encoded the way Telegram
+hands it over (ogg/opus); recorded.json holds what Groq's whisper returned
+for each file. The transcription service is the only stand-in: everything
+else - the download, the caps, the upload fields, the echo, the turn - is
+the live path.
+"""
+import asyncio
+import json
+import os
+
+from solus import asr
+
+FIX = os.path.join(os.path.dirname(__file__), "fixtures", "voice")
+RECORDED = json.load(open(os.path.join(FIX, "recorded.json"), encoding="utf-8"))
+
+
+def _app(tmp_path, reply, monkeypatch):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {"front": [{"content": reply}]})
+    # the default path, not an `asr:` block: a Groq key he already holds is
+    # what a deployed box has, and it is the path the Hinglish hint is on
+    app.cfg.asr = None
+    app.cfg.asr_language = ""
+    app.cfg.asr_prompt = ""
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    seen = {}
+
+    def fixture(name):
+        path = os.path.join(FIX, name + ".ogg")
+        blob = open(path, "rb").read()
+
+        async def file_bytes(fid):
+            return blob
+        return file_bytes
+
+    def stub(body, code=200):
+        async def post(url, headers, filename, blob, mime, model,
+                       language="", prompt=""):
+            seen["url"], seen["model"] = url, model
+            seen["language"], seen["prompt"] = language, prompt
+            seen["mime"], seen["filename"] = mime, filename
+            seen["bytes"] = len(blob)
+            return code, json.dumps(body).encode() if isinstance(body, dict) \
+                else body
+        monkeypatch.setattr(asr, "_post", post)
+    return app, srv, seen, fixture, stub
+
+
+def _go(app, item):
+    async def go():
+        await app.handle(item)
+        await asyncio.sleep(0.4)
+    asyncio.run(asyncio.wait_for(go(), timeout=60))
+
+
+def _said(app):
+    return [t for k, t in app.tg.sent if k == "text"]
+
+
+def test_english_note_is_answered_and_the_words_that_matter_are_shown(
+        tmp_path, monkeypatch):
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "Calling Suresh tomorrow at 7:40 pm about the invoice.",
+        monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": RECORDED["en-flight"]["heard"]})
+    _go(app, {"voice_file_id": "v1", "message_id": 41, "text": "",
+              "voice_mime": "audio/ogg", "voice_duration": 7})
+    said = _said(app)
+    heard = [t for t in said if t.startswith("Heard: ")]
+    assert heard, said
+    assert "Suresh" in heard[0] and "7.40" in heard[0]
+    assert any("Calling Suresh" in t for t in said)      # the turn answered
+    # the request this code builds: the Hinglish hint, no forced language
+    assert seen["prompt"] == asr.PROMPT_HINGLISH
+    assert seen["language"] == ""
+    assert seen["mime"] == "audio/ogg" and seen["filename"] == "voice.ogg"
+    assert seen["bytes"] == os.path.getsize(os.path.join(FIX, "en-flight.ogg"))
+    srv.stop()
+
+
+def test_hinglish_note_keeps_its_words_and_is_shown(tmp_path, monkeypatch):
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "Theek hai, Suresh ko paanch baje call karunga.", monkeypatch)
+    app.tg.file_bytes = fixture("hinglish-call")
+    stub({"text": RECORDED["hinglish-call"]["heard"]})
+    _go(app, {"voice_file_id": "v2", "message_id": 42, "text": "",
+              "voice_mime": "audio/ogg", "voice_duration": 6})
+    said = _said(app)
+    heard = [t for t in said if t.startswith("Heard: ")]
+    assert heard and "Suresh" in heard[0]
+    # the transcript the turn acts on is the Hinglish one, not an English
+    # rewrite of it
+    assert any("paanch" in t or "panch" in t for t in said)
+    assert any("paanch baje call" in t for t in said)
+    srv.stop()
+
+
+def test_a_note_with_no_name_or_number_is_not_echoed(tmp_path, monkeypatch):
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "It is warm and clear today.", monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": "what is the weather like today"})
+    _go(app, {"voice_file_id": "v3", "message_id": 43, "text": "",
+              "voice_mime": "audio/ogg"})
+    assert not [t for t in _said(app) if t.startswith("Heard: ")]
+    assert any("warm and clear" in t for t in _said(app))
+    srv.stop()
+
+
+def test_a_transcript_with_no_words_says_so_and_answers_nothing(
+        tmp_path, monkeypatch):
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "This must never be sent.", monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": "[Music]"})
+    _go(app, {"voice_file_id": "v4", "message_id": 44, "text": "",
+              "voice_mime": "audio/ogg"})
+    said = _said(app)
+    assert any(asr.plain("no_speech") in t for t in said), said
+    assert not any("must never be sent" in t for t in said)
+    srv.stop()
+
+
+def test_a_rejected_key_says_so_and_invents_nothing(tmp_path, monkeypatch):
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "This must never be sent.", monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"error": {"message": "bad key"}}, code=401)
+    _go(app, {"voice_file_id": "v5", "message_id": 45, "text": "",
+              "voice_mime": "audio/ogg"})
+    said = _said(app)
+    assert any(asr.plain("auth") in t for t in said), said
+    assert not any("must never be sent" in t for t in said)
+    srv.stop()
+
+
+def test_the_transcript_is_recorded_against_the_message(tmp_path, monkeypatch):
+    import json as _json
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "Calling Suresh tomorrow.", monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": RECORDED["en-flight"]["heard"]})
+    _go(app, {"voice_file_id": "v6", "message_id": 46, "text": "",
+              "voice_mime": "audio/ogg", "voice_duration": 7})
+    rows = app.store.db.execute(
+        "SELECT detail FROM audit WHERE actor='voice' AND action='transcript'"
+    ).fetchall()
+    assert rows, "the transcript was not recorded"
+    rec = _json.loads(rows[-1]["detail"])
+    assert rec["message_id"] == 46
+    assert "Suresh" in rec["heard"] and rec["chars"] > 10
+    assert "Suresh" in rec["words_that_matter"]
+    srv.stop()

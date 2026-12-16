@@ -226,7 +226,11 @@ providers:
 #   base_url: https://integrate.api.nvidia.com/v1
 #   api_key_env: NVIDIA_API_KEY
 #   model: nvidia/parakeet-ctc-1.1b-asr   # set to an ASR model your key can call
-# asr_language: en        # optional BCP-47 hint sent with each voice note
+# asr_language: ""        # leave empty: whisper then detects the language,
+#                         # which is what keeps a Hinglish note readable.
+#                         # Forcing 'en' turns Hindi into mangled English.
+# asr_prompt: ""          # "" = the built-in Hinglish hint, which fixed
+#                         # a mangled Hinglish transcript on a real clip
 # voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
 # voice_max_seconds: 900  # and one longer than this
 
