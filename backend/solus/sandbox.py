@@ -302,6 +302,14 @@ def _verdict(said: str, wrote_inside: bool, canary_text: str) -> str:
 
 _PROBE: dict[tuple, tuple[bool, str]] = {}
 
+# True once the probe has seen the drop itself fail while the sandbox worked.
+_DROP_FAILED = False
+
+
+def drop_failed() -> bool:
+    """Whether the probe found the drop to the shell user impossible here."""
+    return _DROP_FAILED
+
 
 def _probe_run(argv: list[str], cwd: str, canary: str, inside: str,
                timeout: int) -> tuple[int, str, bool, str]:
@@ -447,6 +455,31 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 else:
                     result = (False, "probe_no_proc_failed", said3 or said,
                               False)
+            elif verdict == "could_not_run" and prefix:
+                # THE DROP AND THE SANDBOX ARE TWO FACTS (main 12-16). On his
+                # box the probe prepends setpriv --reuid=<shell user>, and
+                # that setpriv fails inside the process that runs the probe
+                # ("setresuid failed: Operation not permitted"), so bwrap never
+                # starts and nothing is measured. The sandbox is fine there;
+                # the drop is not. Measure without the drop, and if that is
+                # confined, say so and stop pretending the shell user can be
+                # reached - a shell that runs as the app user is what that box
+                # had before, and it worked.
+                argv4 = build_argv(
+                    _probe_script(canary, secret), ws, ws, launcher=launcher,
+                    shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
+                rc4, said4, wrote4, canary4 = _probe_run(
+                    argv4, ws, canary, inside, timeout)
+                try:
+                    os.remove(inside)
+                except OSError:
+                    pass
+                if _verdict(said4, wrote4, canary4) == "confined":
+                    global _DROP_FAILED
+                    _DROP_FAILED = True
+                    result = (True, "", "drop_failed: " + said, False)
+                else:
+                    result = (False, "probe_could_not_run", said, False)
             elif verdict == "could_not_run":
                 # NOTHING WAS MEASURED (main 12-16). The sandbox never ran
                 # the script: its own preconditions do not hold here. That is

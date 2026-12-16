@@ -100,7 +100,10 @@ def _exec_prefix(ident: dict) -> list[str]:
     user to drop to, the caps are still cleared, which is what makes bwrap
     start on a box where it otherwise refuses.
     """
-    if ident.get("can_drop"):
+    # a drop the probe has already seen fail is not attempted again: the
+    # prefix is what made bwrap never start on his box, and a command that
+    # runs as the app user is better than a command that cannot run at all
+    if ident.get("can_drop") and not _sandbox.drop_failed():
         return _sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))
     return _sandbox.exec_prefix()
 

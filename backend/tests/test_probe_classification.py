@@ -62,3 +62,30 @@ def test_a_clean_run_is_confined(monkeypatch):
                     "p:inside=ok p:canary=absent p:canary_write=denied "
                     "p:root_write=denied p:net=blocked p:done=1", wrote=True)
     assert rep[0] is True and rep[1] == "", rep
+
+
+def test_a_drop_that_fails_is_not_the_sandbox_failing(monkeypatch):
+    """His box: setpriv --reuid=<shell user> fails inside the probe process, so
+    bwrap never starts. The sandbox is fine; the drop is not. Measure without
+    it, say so, and stop attempting it."""
+    monkeypatch.setattr(sandbox, "build_argv", lambda *a, **k: ["/bin/true"])
+    calls = []
+
+    def fake(argv, cwd, canary, inside, timeout):
+        calls.append(list(argv))
+        if "--reuid=997" in argv:
+            return 1, "setpriv: setresuid failed: Operation not permitted", \
+                   False, "unchanged"
+        return 0, ("p:inside=ok p:canary=absent p:canary_write=denied "
+                   "p:root_write=denied p:net=blocked p:done=1"), True, \
+               "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-drop", "/bin/bwrap",
+                                       use_cache=False,
+                                       prefix=["setpriv", "--reuid=997", "--"])
+    assert ok is True, (why, detail)
+    assert "drop_failed" in detail, detail
+    assert len(calls) == 2, calls
+    assert sandbox.drop_failed() is True
