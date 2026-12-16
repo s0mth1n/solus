@@ -21,7 +21,7 @@ Solus is a single-owner, chat-first agent: one chat, free models only, no hostin
 
 **Strengths (verified in code or in PARITY.md):** memory that cannot be poisoned easily (trust tags, quote-verified nightly pass, supersede with history, forget that scrubs); free-tier survival (learned 429 pacing, hedged first token, permanent-4xx class, light-model routing); honest worker reports with code-checked status; instant ack, fragment stitching and a front that never blocks; secrets the model never sees; one-owner pairing; a small deploy that restarts cleanly.
 
-**Weaknesses:** shell runs with the full environment and a classifier with known misses; WhatsApp is documented but not built; no mail, calendar or drive; no voice-note or photo input; one dropped memory write (K2); no in-loop summarising for small-context models; one key per provider on rpm-bound tiers; no egress check on tool calls.
+**Weaknesses:** shell runs with the full environment and a classifier with known misses; WhatsApp is built but off until its Meta credentials exist; no mail, calendar or drive; no voice-note or photo input; one dropped memory write (K2); no in-loop summarising for small-context models; one key per provider on rpm-bound tiers; no egress check on tool calls.
 
 ## Agents compared and how deeply
 

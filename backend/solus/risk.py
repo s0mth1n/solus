@@ -133,7 +133,7 @@ def _read_args_outside(c: str, data_dir: str) -> bool:
     return False
 
 
-_INTERP = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
+_INTERPAUDITMUT = {"sh", "bash", "zsh", "dash", "ksh", "fish", "python", "python3",
            "python2", "node", "perl", "ruby", "php", "lua", "deno", "bun",
            "pwsh", "powershell"}
 _NETSEND = {"curl", "wget", "nc", "ncat", "netcat", "socat", "scp",

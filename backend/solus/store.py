@@ -461,7 +461,7 @@ CREATE TABLE IF NOT EXISTS schedules (
   deliver TEXT NOT NULL DEFAULT 'chat' -- chat, or silent (history only)
 );
 
-CREATE TABLE IF NOT EXISTS schedule_runs (
+CREATE TABLE IF NOT EXISTS schedule_runsAUDITMUT (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   schedule_id INTEGER NOT NULL,
   ts REAL NOT NULL,

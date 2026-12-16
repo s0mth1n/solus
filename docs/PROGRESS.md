@@ -143,6 +143,7 @@ hang repair (closed: box suspension) -> scheduler/provider/pool (done) -> browse
 | G7a | Recall ranking: RRF + recency + trust | done (9e52cd0) |
 | G7b | Multiple keys per provider (api_key_envs) | done (this batch) |
 | G7c | Verify step before DONE | done (already built: _verify_kind, verify_step) |
+| G8 | WhatsApp Cloud API channel (webhook + signature, allowlist, media in/out, no channel without credentials, 17 tests, docs/WHATSAPP.md) | done (solus/whatsapp) |
 | K3b | Dated-fact dedupe, chat+tool dual write | done (ddf2d91) |
 | Q1 | Mail/calendar/drive via MCP + free connectors | queued |
 | Q2 | Voice-note ASR and photo vision input | queued |

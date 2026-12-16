@@ -116,6 +116,14 @@ class Config:
     telegram_transport: str = "polling"   # polling (sandbox/phone) | webhook (Oracle deploy)
     telegram_unknown_senders: str = "silent"   # silent: strangers get
     # nothing at all (a deploy) | pair: an unknown DM gets a pairing code
+    # WhatsApp Cloud API (12-16): off unless whatsapp.enabled is true, and it
+    # only starts when its three credentials are in the secret store
+    # (solus/whatsapp.py). The allowlist is the owner's numbers, E.164.
+    whatsapp_on: bool = False
+    whatsapp_allowed: list[str] = field(default_factory=list)
+    whatsapp_host: str = "127.0.0.1"   # behind the TLS proxy; never 0.0.0.0
+    whatsapp_port: int = 8790
+    whatsapp_path: str = "/webhook"
     max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
@@ -382,10 +390,21 @@ class Config:
             problems.append("disk_warn_percent must be 50-99")
         if self.telegram_unknown_senders not in ("silent", "pair"):
             problems.append("telegram.unknown_senders is silent or pair")
+        if self.whatsapp_on:
+            if not (0 < int(self.whatsapp_port) < 65536):
+                problems.append("whatsapp.port must be 1-65535")
+            if not str(self.whatsapp_path).startswith("/"):
+                problems.append("whatsapp.path must start with /")
+            if self.whatsapp_host not in ("127.0.0.1", "localhost", "::1"):
+                # the webhook is the one inbound surface: a TLS proxy in
+                # front of loopback is the shape the deploy doc describes
+                problems.append("whatsapp.host must be loopback (a TLS proxy "
+                                "or tunnel publishes it)")
         if not self.allowed_users and not self.app_api \
-                and not self.telegram_on:
+                and not self.telegram_on and not self.whatsapp_on:
             problems.append("no front door: set a Telegram token and "
-                            "allowed_users, or turn on services.app_api")
+                            "allowed_users, or turn on services.app_api, "
+                            "or whatsapp.enabled")
         if problems:
             raise ValueError("bad config: " + "; ".join(problems))
 
@@ -504,8 +523,16 @@ def load(path: str) -> Config:
     imp = raw.get("import", {}) or {}
     paths = raw.get("paths", {})
 
+    wa = dict(raw.get("whatsapp") or {})
     cfg = Config(
         telegram_token_env=tg.get("token_env", "SOLUS_TG_TOKEN"),
+        whatsapp_on=(wa.get("enabled", False) is True
+                     or os.environ.get("SOLUS_WA_ENABLED", "").lower()
+                     in ("1", "true", "yes")),
+        whatsapp_allowed=[str(n) for n in (wa.get("allowed_numbers") or [])],
+        whatsapp_host=str(wa.get("host", "127.0.0.1")),
+        whatsapp_port=int(wa.get("port", 8790)),
+        whatsapp_path=str(wa.get("path", "/webhook") or "/webhook"),
         allowed_users=_tg_users(tg),
         telegram_on=(tg.get("enabled", False) is True
                      or os.environ.get("SOLUS_TG_ENABLED", "").lower()
