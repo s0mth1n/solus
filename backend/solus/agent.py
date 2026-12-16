@@ -21143,7 +21143,7 @@ class Solus:
                 # the late copy from the reply. Only the ack SENTENCE
                 # goes - a compound reply keeps its other answers
                 # (captest2 H1, burst regression)
-                stripped = _REMINDER_ACK_LEAD.sub("", reply, count=1).strip()
+                stripped = _strip_reminder_ack(reply)
                 if stripped != reply.strip():
                     self.trace("reminder_ack_stripped", text=reply[:60])
                     reply = stripped
@@ -29855,6 +29855,33 @@ def _check_back_due(phrase: str, tz: str, now: float | None = None):
             return None
         d += timedelta(days=1)
     return d.timestamp()
+
+
+def _strip_reminder_ack(reply: str) -> str:
+    """The reply, minus a leading reminder ack - and never a fragment.
+
+    The tool's own ack already went out when the row was written, so a reply
+    that repeats it is stripped. What the strip used to leave behind was a
+    clause with no subject: "Reminder set for 12:30 every day. And I offered
+    to move it if you want a different time." became "And I offered to move it
+    if you want a different time." - a sentence whose first half was removed,
+    delivered to him as the answer (acceptance, 12-17).
+
+    A remainder that cannot stand alone - one that opens with a conjunction or
+    a connective - is dropped rather than repaired: the ack said what happened,
+    and a rewritten fragment is a sentence he did not get from us either way.
+    """
+    stripped = _REMINDER_ACK_LEAD.sub("", reply or "", count=1).strip()
+    if stripped == (reply or "").strip():
+        return reply
+    if re.match(r"(?i)^(and|but|or|so|then|also|plus|because|which|that|"
+                r"though|although|while)\b", stripped):
+        return ""
+    if stripped and stripped[0].islower():
+        # a lower-case opener is the same defect in another shape: the strip
+        # took the capital with it
+        return ""
+    return stripped
 
 
 _REMINDER_ACK_LEAD = re.compile(

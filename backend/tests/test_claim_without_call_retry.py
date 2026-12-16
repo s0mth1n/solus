@@ -18,6 +18,7 @@ call it then makes writes the row. It cannot show the real model obeys on
 that contaminated history; that is the box.
 """
 import asyncio
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -93,6 +94,13 @@ def test_his_contaminated_history_still_sets_the_reminder(tmp_path):
         "SELECT text, every_seconds, cron, next_due FROM schedules").fetchall()
     assert len(rows) == 1, [dict(r) for r in rows]
     assert rows[0]["cron"] == "30 12 * * *", dict(rows[0])
+    # B (main 12-17): a resolved recurrence must not also land as a one-shot.
+    # The old path rewrote a cadence into "an hour out" and wrote a reminder
+    # row, so the same ask produced a promise in two shapes; neither table
+    # may hold a second row for it.
+    assert app.store.db.execute(
+        "SELECT id FROM reminders").fetchall() == [], (
+            "the cadence also landed as a one-shot reminder")
     # the product's own sentence, not the model's: the scripted model only
     # ever said the guard's line, and that must not be what he reads
     # THE TRANSPORT, NOT _say (gate 12-17): the block said the line and the
@@ -240,3 +248,35 @@ def test_a_question_about_a_reminder_never_writes_one(tmp_path):
             ask, [e for e, _f in events][-10:])
         assert _no_row(app), (ask, "a row was written for a question")
         assert srv.requests, (ask, "the question never reached the model")
+
+
+def test_a_stripped_ack_never_leaves_half_a_sentence():
+    """C (main 12-17), from the user's side. The tool's ack goes out when the
+    row is written, so a reply that repeats it is stripped - and the strip left
+    "And I offered to move it if you want a different time." as the answer: a
+    clause with no subject, half a sentence, delivered as the whole of it.
+    A remainder that cannot stand alone is dropped, not repaired."""
+    from solus.agent import _strip_reminder_ack as strip
+    compound = ("Reminder set for 12:30 every day. And I offered to move it "
+                "if you want a different time.")
+    assert strip(compound) == "", strip(compound)
+    assert strip("Reminder set for 12:30 every day.") == ""
+    # a second, whole answer is still delivered
+    assert strip("Reminder set for 12:30 every day. Your dentist is at 4.") \
+        == "Your dentist is at 4."
+    # nothing to strip, nothing changed
+    assert strip("Your dentist is at 4.") == "Your dentist is at 4."
+
+
+def test_the_turn_never_delivers_half_a_sentence(tmp_path):
+    """The same defect through the real path: a model reply that repeats the
+    ack and then adds a clause, on a turn where the tool already acknowledged.
+    What he reads must be a sentence or nothing, never a fragment."""
+    app, srv, events, said = _drive(
+        tmp_path, ASK_ONCE,
+        [{"tool_calls": [("set_reminder", {"text": "check the box"})]},
+         {"content": "Reminder set for tomorrow at 12:30. And I offered to "
+                     "move it if you want a different time."}])
+    for text in [b for k, b in app.tg.sent if k == "text"]:
+        assert not re.match(r"(?i)^(and|but|or|so|then|also)\b", text.strip()), \
+            text
