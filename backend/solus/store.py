@@ -646,6 +646,23 @@ _MONTHS = {m[:3]: m for m in (
     "january february march april may june july august september "
     "october november december").split()}
 _MONTHS["sept"] = "september"
+# A LINE IS HEADED BY A PERSON OR A THING. Months, weekdays and the words a
+# date is made of name no subject, so two rows that share only one of them
+# are not about one thing and are served as they are.
+_WEEKDAYS = {"monday", "tuesday", "wednesday", "thursday", "friday",
+             "saturday", "sunday"}
+_NOT_A_SUBJECT = set(_MONTHS.values()) | set(_MONTHS) | _WEEKDAYS \
+    | {w[:3] for w in _WEEKDAYS} | {"today", "tomorrow", "tonight",
+                                    "yesterday", "morning", "evening",
+                                    "afternoon", "week", "month", "year",
+                                    "next", "last", "this", "am", "pm"}
+
+
+def _is_date_word(word: str) -> bool:
+    """Whether a capitalised word is a date or a time rather than a thing."""
+    return str(word or "").strip().lower().rstrip(".") in _NOT_A_SUBJECT
+
+
 _KEY_DROP = _FACT_FILLER | {"on", "per", "approx"}
 _CURRENCY = {"rs", "inr", "rupee", "rupees", "rupee's"}
 
@@ -3829,7 +3846,7 @@ class Store:
                 for w in set(re.findall(r"\b[A-Z][a-z]{2,}\b", t)):
                     caps.setdefault(w, set()).add(i)
             for w, idxs in caps.items():
-                if len(idxs) >= 2:
+                if len(idxs) >= 2 and not _is_date_word(w):
                     found[w] = sorted(idxs)
         if not found:
             return rows
