@@ -20283,7 +20283,8 @@ class Solus:
         tool call at all). An unbacked claim is replaced, never sent."""
         if not reply:
             return reply
-        if not _REMINDER_CLAIM.search(reply):
+        if not (_REMINDER_CLAIM.search(reply)
+                or _SCHED_CLAIM.search(reply)):
             return reply
         try:
             now = {r["id"]: (r["due"], r["fired"])
@@ -20303,7 +20304,8 @@ class Solus:
         wms = getattr(self, "_turn_sched_wm", 0)
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
         claim = next((s for s in sents
-                      if _REMINDER_CLAIM.search(s)
+                      if (_REMINDER_CLAIM.search(s)
+                          or _SCHED_CLAIM.search(s))
                       and not _REMINDER_STATE.search(s)), "")
         if not claim:
             return reply     # every match described a reminder, none claimed
@@ -20316,7 +20318,7 @@ class Solus:
             return (any(i in old and new[i] != old[i] for i in new)
                     or any(i in old and i not in new for i in old))
 
-        if _CLAIM_MOVE.search(claim) or _CLAIM_CANCEL.search(claim):
+        if _CLAIM_CHANGE.search(claim):
             backed = _changed(snap, now) or _changed(snaps, nows)
         else:                        # a set/created claim needs a new row
             backed = (any(i > wm for i in now)
@@ -26429,9 +26431,40 @@ _REMINDER_CLAIM = re.compile(
     r"|\b(?:i'?ve|i have|i just|i)\s+(?:just\s+)?(?:moved|rescheduled|"
     r"shifted|cancell?ed|deleted|removed|set)\b[^.!?]{0,80}?\breminders?\b",
     re.I)
-_CLAIM_MOVE = re.compile(r"\b(?:moved|rescheduled|shifted)\b", re.I)
-_CLAIM_CANCEL = re.compile(
-    r"\b(?:cancell?ed|deleted|removed)\b", re.I)
+# The same claim in the words a schedule is talked about in. Measured on
+# the tree before this existed: 11 of 14 shapes walked past the guard,
+# because it matched on the word "reminder" and nothing else - "I've
+# cancelled the water filter check", "Scheduled: check the flights,
+# tomorrow at 9am", "I paused the water filter check".
+#
+# The noun is required so that a claim about something else stays out
+# ("I cancelled the flight booking", "I checked the flights"), and the
+# verbs are past/change forms so a description of state does not match
+# ("The water filter check runs at 7am").
+_SCHED_NOUN = (r"(?:schedules?|jobs?|reminders?|timers?|checks?|"
+               r"watches|alerts?)")
+_SCHED_VERB = (r"(?:set|created|moved|moves|rescheduled|shifted|changed|"
+               r"changes|paused|pauses|resumed|resumes|stopped|stops|"
+               r"cancell?ed|cancels|deleted|deletes|removed|removes|"
+               r"scheduled|added)")
+_SCHED_CLAIM = re.compile(
+    rf"\b{_SCHED_NOUN}\b[^.!?]{{0,80}}?\b{_SCHED_VERB}\b"
+    rf"|\b{_SCHED_VERB}\b[^.!?]{{0,80}}?\b{_SCHED_NOUN}\b"
+    # "I've scheduled that for 7am" with no schedule noun is left alone:
+    # a task can be scheduled too, and a task is not a row this guard can
+    # check, so stripping it would break a true claim (test_reminders_memory
+    # pins that sentence).
+    rf"|^\s*scheduled\b"
+    rf"|\b{_SCHED_NOUN}\b[^.!?]{{0,40}}?\bnow (?:runs|fires)\b"
+    rf"|\b{_SCHED_NOUN}\b[^.!?]{{0,60}}?\bfrom now on\b",
+    re.I)
+# A change to something that already exists (a move, a pause, a cancel)
+# versus a new row (a set, a creation). "paused" and "resumed" were in
+# neither list before, so a truthful pause fell through to the "needs a
+# new row" branch and would have been stripped.
+_CLAIM_CHANGE = re.compile(
+    r"\b(?:moved|rescheduled|shifted|changed|paused|resumed|stopped|"
+    r"cancell?ed|deleted|removed)\b", re.I)
 
 
 
