@@ -4,7 +4,7 @@ Generated. Do not hand-edit: every figure below is printed by `backend/scripts/s
 
 ## What the number is
 
-**108.0** points over **106** scored rows carrying weight 225, which is **48.0** out of 100 (100 x 108.0 / 225). Solus ahead 9, tie 79, another agent ahead 18.
+**108.0** points over **106** scored rows carrying weight 225, which is **48.0** out of 100 (100 x 108.0 / 225). Solus ahead 10, tie 77, another agent ahead 19.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -29,9 +29,9 @@ No row moved on this run.
 
 ## What each row's named test actually proves
 
-41 rows carry a claim marker; 14 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
+42 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 13 of the 14 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 254.1 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again. 14 of the 15 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. The proofs cost 251.5 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -49,6 +49,7 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
 | 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
 | 120 | tests/test_mail_calendar_wiring.py | unproven - the row names no code literal, so there is nothing to break |
+| 124 | tests/test_dream.py | proven - breaking 'def _quote_ok' in solus/dream.py turned tests/test_dream.py red |
 
 ## The rows still behind, with a machine-checked gap
 
@@ -142,7 +143,6 @@ These keep their published verdict. They are not evidence for the number; they a
 | 119 | 1 | Tie | a file, symbol, route or test in the tree that implements "Usage report inside chat" |
 | 121 | 2 | Tie | a file, symbol, route or test in the tree that implements "Tasks and daily brief" |
 | 123 | 2 | Tie | a file, symbol, route or test in the tree that implements "Honest worker reports with checked status" |
-| 124 | 3 | Tie | a file, symbol, route or test in the tree that implements "Memory correctness: trust tags and quote-verified nightly pa" |
 | 126 | 0 | Not comparable | nothing: the cell says the capability is absent, and an absent capability needs no marker |
 | 127 | 0 | Not comparable | a file, symbol, route or test in the tree that implements "Self-update check without model tokens" |
 | 128 | 2 | Tie | a file, symbol, route or test in the tree that implements "Web search provider choice" |
