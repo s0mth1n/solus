@@ -1663,17 +1663,35 @@ def test_the_page_action_regex_covers_login_phrasings():
     assert not f("what is a login page")
 
 
-def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path):
+def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path, monkeypatch):
     """IC-M1: "i need the visa form filled, the fee paid and a call
     booked with the consulate, do what you can" got "Couldn't start
-    that. Say it again?"."""
+    that. Say it again?".
+
+    The empty reply is the behaviour under test; the provider-weather waits
+    around it are not. They are clamped here so the test finishes in a stated
+    time (under 10s, asserted) instead of sitting through four provider
+    backoffs, and the turn is bounded with wait_for so a regression that waits
+    forever fails the run instead of freezing it. Long parks are left alone:
+    they belong to other tasks and the turn does not wait on them.
+    """
+    real_sleep = asyncio.sleep
+
+    async def _brief(delay, *a, **k):
+        await real_sleep(0.002 if delay <= 30 else delay, *a, **k)
+
+    monkeypatch.setattr(asyncio, "sleep", _brief)
     app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 10,
                                    "worker": [{"content": "done"}] * 4})
 
     async def go():
-        await app.handle({"text": "i need the visa form filled, the fee paid "
-                                  "and a call booked with the consulate, do "
-                                  "what you can", "message_id": 1})
+        started = time.monotonic()
+        await asyncio.wait_for(
+            app.handle({"text": "i need the visa form filled, the fee paid "
+                                "and a call booked with the consulate, do "
+                                "what you can", "message_id": 1}),
+            timeout=10)
+        assert time.monotonic() - started < 10
         await asyncio.sleep(1)
 
     run(go())
