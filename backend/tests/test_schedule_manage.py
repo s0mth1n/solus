@@ -240,20 +240,21 @@ def test_an_unknown_name_changes_nothing(tmp_path, clock):
 # ---- only the five verbs ------------------------------------------------
 
 def test_a_verb_he_did_not_ask_for_is_refused(tmp_path, clock):
-    for bad in ("edit", "move", "disable", "enable", "rename"):
+    for bad in ("edit", "disable", "enable", "rename", "snooze"):
         out = run(tools.run_tool(
             "manage_schedule", {"action": bad, "query": "water"},
             _ctx(tmp_path)))
-        assert out == ("error: action must be list, pause, resume, delete "
-                       "or done")
+        assert out == ("error: action must be list, pause, resume, delete, "
+                       "done or move")
 
 
-def test_the_schema_offers_exactly_the_five_verbs():
+def test_the_schema_offers_exactly_the_six_verbs():
     fn = [t for t in tools.FRONT_TOOLS
           if t["function"]["name"] == "manage_schedule"][0]["function"]
     assert fn["parameters"]["properties"]["action"]["enum"] == [
-        "list", "pause", "resume", "delete", "done"]
+        "list", "pause", "resume", "delete", "done", "move"]
     assert "query" in fn["parameters"]["properties"]
+    assert "when" in fn["parameters"]["properties"]      # the move's time
     assert fn["parameters"]["required"] == ["action"]
 
 

@@ -365,12 +365,16 @@ FRONT_TOOLS = [
          "key": {"type": "string"},
          "value": {"type": "string"}},
         ["action"]),
-    _fn("manage_schedule", "A scheduled job: list, pause, resume, delete "
-        "or done. Name it in his words in 'query', never an id. An "
-        "ambiguous name comes back to ask about; nothing changes then.",
+    _fn("manage_schedule", "A scheduled job: list, pause, resume, delete, "
+        "done, or move it to a new time. Name it in his words in 'query', "
+        "never an id; give the new time in 'when' for move ('7am', "
+        "'tomorrow 9am'). An ambiguous name comes back to ask about; "
+        "nothing changes then.",
         {"action": {"type": "string",
-                    "enum": ["list", "pause", "resume", "delete", "done"]},
-         "query": {"type": "string"}},
+                    "enum": ["list", "pause", "resume", "delete", "done",
+                             "move"]},
+         "query": {"type": "string"},
+         "when": {"type": "string"}},
         ["action"]),
     _fn("watch", "Watch a public web page or a topic: mode 'changed' fires "
         "when the page content changes, mode 'contains' fires once when the "
@@ -9391,6 +9395,45 @@ def _sched_resolve(store, query: str):
     return (top[0] if len(top) == 1 else None), top
 
 
+def _schedule_move(args, ctx, name: str, row) -> str:
+    """Move a job to a new time, with the SAME refusals a create gives.
+
+    An edit that fails quietly is worse than a refusal: he asked for a
+    change, and a reply that says nothing (or that names the old time) is
+    the store and the words disagreeing. So a phrase that read fine and has
+    passed, a phrase nothing can read, and a cadence change all come back
+    with the reason, and nothing is written.
+    """
+    from .agent import _parse_when, _WhenError
+    when = str(args.get("when") or "").strip()
+    if not when:
+        return ("error: no new time given - ask him when it should run "
+                "instead, don't pick one.")
+    tz = getattr(ctx.cfg, "timezone", None)
+    try:
+        parsed = _parse_when(when, tz)
+    except _WhenError as e:
+        return f"error: {e}"
+    if parsed is None:
+        return ("error: could not read the time. Use 'in 30 minutes', "
+                "'tomorrow 8am', 'friday 8am', 'daily 08:00' or a cron "
+                "expression.")
+    from .agent import _owner_str
+    job = f'"{str(row["text"])[:80]}"'
+    every, due, cron = parsed
+    if every or cron:
+        return (f"error: that is a cadence, not a new time for {job}. "
+                "A job's repeat is set when it is created: delete it and "
+                "create the new one, or move this one to a single time.")
+    ctx.store.schedule_defer(row["id"], due)
+    after = ctx.store.schedule_get(row["id"])
+    clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
+    if not after["active"]:
+        return (f"moved {job} to {clock}; it is paused, so that is the "
+                "time it fires when you resume it.")
+    return f"moved {job} to {clock}; that is its next fire."
+
+
 async def _manage_schedule(args, ctx, app):
     # A WORKER NEVER MANAGES HIS SCHEDULES (12-16). Checked on the worker's
     # own flags, before anything else, because the other two gates cannot be
@@ -9405,8 +9448,9 @@ async def _manage_schedule(args, ctx, app):
                 "nothing ran. Do this piece with the tools you have and "
                 "report it.")
     action = str(args.get("action", "")).lower()
-    if action not in ("list", "pause", "resume", "delete", "done"):
-        return "error: action must be list, pause, resume, delete or done"
+    if action not in ("list", "pause", "resume", "delete", "done", "move"):
+        return ("error: action must be list, pause, resume, delete, done "
+                "or move")
     if action == "list":
         return _list_schedules(args, ctx, app)
     sid = _strict_id(args.get("schedule_id"))
@@ -9436,6 +9480,8 @@ async def _manage_schedule(args, ctx, app):
         if ctx.store.schedule_count_active() >= 20:
             return ("error: 20 active jobs is the cap; pause or delete one "
                     "before resuming this one")
+    if action == "move":
+        return _schedule_move(args, ctx, name, row)
     if action == "pause" and not row["active"]:
         return f"{name} is already paused; nothing changed."
     if action == "resume" and row["active"]:
