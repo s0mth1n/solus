@@ -57,3 +57,37 @@ def test_the_old_date_does_not_survive_the_swap(tmp_path):
     friday = _next_weekday_on("friday", app._local_now().date())
     srv.stop()
     assert friday not in live[0], live
+
+
+def _send_with_replies(app, texts):
+    async def go():
+        for i, t in enumerate(texts, 1):
+            await app.handle({"text": t, "message_id": i, "chat_id": 555})
+            await asyncio.sleep(0.3)
+    run(go())
+    return [b for k, b in app.tg.sent if k == "text"]
+
+
+def test_the_reply_names_the_corrected_day_and_its_date(tmp_path):
+    """"ok" leaves him with his own words and no confirmation of what was
+    recorded. When the day path has retired a row, the sentence saying what
+    changed is said whatever the model wrote (main 12-16)."""
+    app, srv = _app(tmp_path)
+    said = _send_with_replies(app, ["the shoot is on friday",
+                                    "i meant sunday not friday for the shoot"])
+    want = _next_weekday_on("sunday", app._local_now().date())
+    srv.stop()
+    assert said[-1] != "ok", said
+    assert "Sunday" in said[-1] and want in said[-1], said[-1]
+
+
+def test_the_correction_sentence_does_not_leak_into_the_next_turn(tmp_path):
+    """The sentence is one turn's. Both the line and the applied flag reset
+    with the turn, so a later answer is never the previous correction."""
+    app, srv = _app(tmp_path)
+    said = _send_with_replies(app, ["the shoot is on friday",
+                                    "i meant sunday not friday for the shoot",
+                                    "what is the weather in pune"])
+    srv.stop()
+    assert "Changed it" in said[1], said
+    assert "Changed it" not in said[2], said[2]

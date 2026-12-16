@@ -9272,6 +9272,7 @@ class Solus:
                            new=new_id)
                 return False
             self._corr_text = (q or "").strip()
+            self._corr_applied = True
             self._corr_line = ("Changed it - " + _best[3].rstrip(".") + ".")
             return True
         if len(days) < 2:
@@ -9318,6 +9319,7 @@ class Solus:
                            new=new_id)
                 continue
             self._corr_text = (q or "").strip()
+            self._corr_applied = True
             self._corr_line = ("Changed it - " + fixed.rstrip(".") + ".")
             return True
         if not subject:
@@ -9342,6 +9344,7 @@ class Solus:
                         if self.store.supersede(r2["id"], new_id):
                             _day_audit(self.store, "day_fact_replaced_swap",
                                        r2["id"], new_id, r2["text"], text)
+                            self._corr_applied = True
                         self.trace("correction_supersede_old", old=r2["id"])
             self._corr_line = (f"Noted - {text}. I had nothing stored for "
                                "it before, so this is the first note.")
@@ -17916,6 +17919,7 @@ class Solus:
                     self._react_pick(reply_to, ["❤"])
                 return
             self._corr_line = None
+            self._corr_applied = False     # one turn's correction, not the next
             _day_line = None
             if isinstance(text, str) and not photo_id:
                 try:
@@ -18392,10 +18396,16 @@ class Solus:
                 reply = _back_blocked_report(reply, text)
             if reply and not delegated \
                     and getattr(self, "_corr_line", None) \
-                    and _CORR_CLAIM.search(reply):
-                # a correction applied in code: the reply says what
-                # actually changed, never a change from a value that was
-                # never stored (dogfood run9-ic8)
+                    and (getattr(self, "_corr_applied", False)
+                         or _CORR_CLAIM.search(reply)):
+                # A CORRECTION APPLIED IN CODE SAYS WHAT CHANGED, whatever the
+                # model wrote (main 12-16): the guard used to key on the
+                # reply already claiming a correction, so a reply of "ok"
+                # claimed nothing and he was left with his own words and no
+                # confirmation of what was recorded. When the day path has
+                # actually retired a row the product knows a fact changed,
+                # and that is not something to leave to the model's phrasing.
+                # The claim guard stays for the case where no row moved.
                 self.trace("correction_line", text=self._corr_line[:60])
                 reply = self._corr_line
             if not delegated:
