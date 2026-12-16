@@ -19052,9 +19052,10 @@ class Solus:
             for k in [k for k, v in self.pending_approvals.items()
                       if v.get("task") == task_id]:
                 self.pending_approvals.pop(k, None)
+            _how = (f"{cap / 60:.0f}-minute cap" if cap >= 60
+                    else f"{cap:.0f}-second cap")
             _r = {"task_id": task_id, "ok": False,
-                  "text": f"{title} hit the "
-                          f"{cap // 60:.0f}-minute cap and was "
+                  "text": f"{title} hit the {_how} and was "
                           "stopped. Ask me to retry with a narrower scope.",
                   "files": []}
             await self._handoff_result(_r, src="cap")

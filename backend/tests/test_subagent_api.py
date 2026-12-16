@@ -33,6 +33,11 @@ def mk(tmp_path):
     a.started = []
     a._start_worker = lambda tid, title, brief: a.started.append(
         (tid, title, brief))
+    # the worker asks the memory guard before it starts a job and notes when
+    # one finishes; a stand-in without it crashed every worker test with
+    # AttributeError instead of exercising the cap (12-16)
+    a.memguard = SimpleNamespace(allows=lambda what: (True, ""),
+                                 note_finished=lambda what: None)
     return a
 
 
