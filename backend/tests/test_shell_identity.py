@@ -212,12 +212,14 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     forwarded and the name of a secret is itself information (main 12-16)."""
     from solus import doctor, secrets
     secrets.configure(str(tmp_path))
-    # the threshold is measured, not read off a pattern: 4, 5, 6 and 7 come
-    # back masked and 3 does not, so a 3-character value is the short one here
+    # 8 is the length at which redaction is reliable in every process: 4-7
+    # are masked only by a process that opened the store, 1-3 never (main
+    # 12-16, measured table). Both of these are short, and the one at 8 is not
     secrets.save("short-one", "abc", ["example.com"])
-    secrets.save("long-enough", "abcd", ["example.com"])
-    assert secrets.REDACT_MIN == 4
-    assert secrets.short_values() == 1
+    secrets.save("short-two", "abcd", ["example.com"])
+    secrets.save("long-enough", "abcdefgh", ["example.com"])
+    assert secrets.REDACT_MIN == 8
+    assert secrets.short_values() == 2
 
     class _Nil:
         """A stand-in for every setting this test does not care about: false,
@@ -300,7 +302,7 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     checks = doctor.doctor(_App(), "")["checks"]
     line = next(c for c in checks if c["id"] == "secrets_short")
     assert line["level"] == "warn"
-    assert "1 stored secret " in line["message"], line
+    assert "2 stored secrets shorter than 8 characters" in line["message"], line
     for name in ("short-one", "also-short", "long-enough"):
         assert name not in line["message"], line
     assert "captured or forwarded" in line["message"], line

@@ -284,14 +284,20 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("secrets_short", "warn",
                 f"{_short} stored secret"
                 + ("" if _short == 1 else "s")
-                + f" shorter than the {_secrets.REDACT_MIN}-character "
-                "redaction filter, so the value can appear in output that is "
-                "supposed to be scrubbed. Names are not listed here on "
-                "purpose: this output can be captured or forwarded, and the "
-                "name of a secret is itself information about what is stored.",
-                "Replace each one with a longer value (Settings, or "
-                "`solus secrets set NAME`). The doctor counts them so the "
-                "names stay out of the log.")
+                + f" shorter than {_secrets.REDACT_MIN} characters, the "
+                "length at which redaction is reliable in every process. "
+                "Shorter values are protected only some of the time: masked "
+                "by a process that has opened the store, and not masked at "
+                "all by one that has not, so anything stored before this "
+                "check existed may be partially protected or unprotected "
+                "depending on its length and on what printed it. Replace "
+                "each one. Names are not listed here on purpose: this "
+                "output can be captured or forwarded, and the name of a "
+                "secret is itself information about what is stored.",
+                "Replace each one with a value of at least "
+                f"{_secrets.REDACT_MIN} characters (Settings, or `solus "
+                "secrets set NAME`). The doctor counts them so the names "
+                "stay out of the log.")
     except Exception as e:      # noqa: BLE001 - a check never breaks doctor
         add("secrets_short", "warn",
             f"the stored secrets could not be read ({type(e).__name__}).",

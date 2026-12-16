@@ -174,7 +174,7 @@ def scrub(text: str) -> str:
         return text
     for ent in _load().values():
         v = str(ent.get("value", "")) if isinstance(ent, dict) else ""
-        if len(v) >= REDACT_MIN and v in text:
+        if len(v) >= SCRUB_MIN and v in text:
             text = text.replace(v, "[secret]")
     return text
 
@@ -226,12 +226,21 @@ def delete(name: str) -> bool:
     return True
 
 
-# The shortest stored value scrub() will mask, MEASURED rather than read off a
-# pattern (main 12-16): values of 4, 5, 6 and 7 characters come back masked
-# and 3 does not. Everything that needs the number imports it from here - the
-# doctor, and the save-time validation on the other side - so the threshold
-# cannot drift into two answers again.
-REDACT_MIN = 4
+# Two numbers, two meanings, and they are not the same number (main 12-16).
+#
+# SCRUB_MIN is what scrub() replaces when it runs in a process that has called
+# configure(): 4 characters, measured. That is a best effort inside one
+# process, not a promise about the box.
+#
+# REDACT_MIN is the length below which protection is not reliable ANYWHERE,
+# and it is the number everything else must use. The measured table on current
+# main: 1-3 are never masked; 4-7 are masked only by scrub(), so only in a
+# process that configured the store, and not at all in one that did not; 8-9
+# are registered and masked everywhere. So 8 is the threshold, and a stored
+# value shorter than it may be protected or exposed depending on which process
+# prints it.
+SCRUB_MIN = 4
+REDACT_MIN = 8
 
 
 def short_values(limit: int = REDACT_MIN) -> int:
