@@ -38,7 +38,11 @@ services:
   app_api: true                 # the phone app talks to Solus on loopback
   # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
   #   Copy mcp.example.json there to get the weather tools (open-meteo).
-  #   Each stdio server is a node process: about 43 MB RSS for one.
+  #   Cost, measured: npx route ~190 MB resident (npm exec wrapper ~104 MB
+  #   + server ~89 MB after a call); node route ~89 MB. The wrapper's own
+  #   children used to survive close() and leak the server; solus/mcp-pgroup
+  #   kills the process group, so the npx number is now a real cost and not
+  #   a leak. Two of five servers we tried (nominatim, rss) never handshake.
   #   mcp.json has to be approved before its tools appear (see doctor).
 
 # One-time links the owner can open on his phone (approval + secret entry).
