@@ -32405,7 +32405,18 @@ _WHO_IS = re.compile(r"(?i:^\s*who(?:'s| is| are)\s+)[A-Z]")
 #: by a noun) from re-running a chat reply.
 _INTENT_CLAIM = re.compile(
     rf"(?i)(?:^\s*|\bi(?:'ve| have)?\s+(?:just\s+)?)"
-    rf"{_INTENT_VERB}\b\s+{_INTENT_OBJECT}\b")
+    rf"{_INTENT_VERB}\b\s+{_INTENT_OBJECT}\b"
+    # THE SHAPE CAN BE TURNED AROUND (12-17), and a position rule that only
+    # knows one order fails closed on the others: the claim stands and no
+    # re-run happens. Three shapes, one arm each.
+    # a leading clause: "That one, I moved to Thursday."
+    rf"|^[^.!?]{{0,40}}?,\s*(?:i\s+(?:have\s+|just\s+)?)?"
+    rf"{_INTENT_VERB}\b"
+    # the object first: "The 5pm, cancelled."
+    rf"|\b{_INTENT_OBJECT}\b[^.!?]{{0,30}}?\b{_INTENT_IRREGULAR}\b\s*[.!]?\s*$"
+    # passive: "It has been moved to Thursday."
+    rf"|\b(?:has|have|had|was|were|is|are)\s+(?:been\s+)?"
+    rf"{_INTENT_IRREGULAR}\b")
 
 #: three-letter nouns no ask shares with a tool name: the four-letter floor
 #: that keeps "the" and "you" out would drop them
