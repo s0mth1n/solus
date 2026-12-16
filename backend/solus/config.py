@@ -12,6 +12,30 @@ from dataclasses import dataclass, field
 _EMBED_OVERRIDE = [False]
 
 
+def _flag(value, default: bool = True) -> bool:
+    """A config value as a real bool.
+
+    A WORD THAT MEANS OFF IS OFF (main 12-16). `enabled` was typed as a bool
+    and nothing coerced it, so `enabled: "off"` - a quoted YAML value, or any
+    JSON value, where the word stays a string - was truthy: the provider was
+    called as if it were on, and the doctor warned that a provider he had
+    turned off was "enabled but its key is not set". Unquoted YAML turns
+    `off` into False by itself, which is why this only shows up in some files,
+    and that inconsistency is the argument for coercing rather than trusting
+    the parser."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in ("", "false", "off", "no", "0", "none", "disabled"):
+            return False
+        if word in ("true", "on", "yes", "1", "enabled"):
+            return True
+    return default
+
+
 @dataclass
 class Provider:
     name: str
@@ -51,6 +75,16 @@ class Provider:
 
     def min_interval(self) -> float:
         return 60.0 / self.rpm if self.rpm > 0 else 0.0
+
+    def __post_init__(self) -> None:
+        # one place, so a provider built from the config, from the app's own
+        # API or from a test all mean the same thing by "off". All three
+        # flags, because the mistake was in the boundary and not in the one
+        # field that happened to show it first - and keyless is the sharpest
+        # of them: it says the provider needs no credential at all.
+        self.enabled = _flag(self.enabled)
+        self.keyless = _flag(self.keyless, False)
+        self.light = _flag(self.light, False)
 
     def api_key(self) -> str:
         return os.environ.get(self.api_key_env, "")
