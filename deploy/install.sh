@@ -361,24 +361,37 @@ if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
   # fine without swap. Say what happened and carry on.
   if [ "$DRY" = "1" ]; then
     printf '  would create a 1 GB swapfile\n'
-  elif swap_err=$( { fallocate -l 1G "$swapfile" \
-        && chmod 600 "$swapfile" \
-        && mkswap "$swapfile" >/dev/null \
-        && swapon "$swapfile"; } 2>&1 ); then
-    printf '  1 GB swapfile on\n'
-    record "$swapfile"
-    if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
-      printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
-      record "fstab:$swapfile"
-    fi
   else
-    rm -f "$swapfile"
-    printf '  no swap: this host will not take a swapfile (%s)\n' \
-      "$(printf '%s' "$swap_err" | tail -1)"
-    printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
-      "${mem_mb:-?}"
-    printf '  can take the agent down; give the host a swap zvol or a swap\n'
-    printf '  partition if you want one.\n'
+    # THE ERR TRAP IS OFF INSIDE THIS ONE (main 12-16). The trap fires on any
+    # failing command, including one inside a command substitution, so a host
+    # that refuses the swapfile killed the whole install at step 2 with exit
+    # 255 and no sentence - the nicety became a hard requirement by accident.
+    # Captured here and decided below, which is what the words already said.
+    swap_rc=0
+    # the `|| swap_rc=$?` is the load-bearing part: without it the failing
+    # substitution trips the parent's ERR trap before the line after it runs,
+    # and the install dies here with 255 whatever the branch below says
+    swap_err=$( set +e; trap - ERR
+      fallocate -l 1G "$swapfile" 2>&1 \
+        && chmod 600 "$swapfile" \
+        && mkswap "$swapfile" >/dev/null 2>&1 \
+        && swapon "$swapfile" 2>&1 ) || swap_rc=$?
+    if [ "$swap_rc" = 0 ]; then
+      printf '  1 GB swapfile on\n'
+      record "$swapfile"
+      if [ -f "$fstab" ] && ! grep -q "^$swapfile " "$fstab"; then
+        printf '%s none swap sw 0 0\n' "$swapfile" >> "$fstab"
+        record "fstab:$swapfile"
+      fi
+    else
+      rm -f "$swapfile"
+      printf '  no swap: this host will not take a swapfile (%s)\n' \
+        "$(printf '%s' "$swap_err" | tail -1)"
+      printf '  continuing without it. On %s MB a pip install or a memory spike\n' \
+        "${mem_mb:-?}"
+      printf '  can take the agent down; give the host a swap zvol or a swap\n'
+      printf '  partition if you want one.\n'
+    fi
   fi
 else
   printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
