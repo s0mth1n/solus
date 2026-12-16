@@ -233,7 +233,15 @@ class Watcher:
                         int(getattr(self.cfg, "mem_resume_percent", 70))
                     ).removeprefix("memory: ")}
 
+        def _clock_sig():
+            from . import clockskew
+            line = clockskew.line(self.store)
+            if not line:
+                return {"ok": True, "detail": "the clock agrees"}
+            return {"ok": False, "detail": line.removeprefix("clock: ")}
+
         self._safe(out, "providers", "degraded", self._providers)
+        self._safe(out, "clock", "degraded", _clock_sig)
         self._safe(out, "memory", "degraded", _memory_sig)
         if out.get("store", {}).get("ok") is False:
             # the chain lives in that database: saying "the chain breaks" on

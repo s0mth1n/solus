@@ -2581,6 +2581,17 @@ class Solus:
         self.store.job_upsert("weekly_backup", cron="30 3 * * 0",
                               grace_s=86400)
 
+    def _clock_ok(self, now: float) -> tuple[bool, str]:
+        """A wrong clock must not misfire a schedule: the scheduler asks this
+        before it fires anything, and a jump or a drift holds it."""
+        from . import clockskew
+        try:
+            return clockskew.allows_run(self.store, now=now)
+        except Exception as e:      # noqa: BLE001
+            self.trace("clock_check_error", err=str(e)[:100])
+            return True, ""         # a check that cannot run does not stop
+                                    # the schedule; the self-monitor says it
+
     def _job_due(self, job: dict, now: float) -> bool:
         """Interval jobs: due when now - last_run >= interval. Cron jobs:
         due when the slot after last_run has passed and is still inside
@@ -2639,6 +2650,11 @@ class Solus:
                 if self.store.kv_get(flag):
                     continue                # previous run still in flight
                 if not self._job_due(job, now):
+                    continue
+                ok_clock, why_clock = self._clock_ok(now)
+                if not ok_clock:
+                    self.trace("job_held_clock", job=job["name"],
+                               why=why_clock[:120])
                     continue
                 self.store.kv_set(flag, str(now))
                 self.store.job_mark(job["name"], now)
