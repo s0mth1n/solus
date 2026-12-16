@@ -52,6 +52,156 @@ def validate_rel_path(rel: str, root: str):
     return True, ""
 
 
+# THE STORE HAS A BUDGET (row 77). Every version kept costs the file's bytes
+# at that moment, forever: 201 distinct versions of a 24 KB file came to
+# 4.6 MB, and because the index keeps only the last 50 rows per path, 151 of
+# those versions - 3.5 MB - became blobs nothing could ever name again. An
+# ordinary editing turn is five versions (0.4 MB on a 74 KB file), which is
+# nothing per turn and unbounded over months.
+BUDGET_BYTES = 200 * 1024 * 1024
+# a tmp file older than this is a write that died, not one in flight
+_TMP_STALE_S = 300
+
+
+def _atomic_write(path: str, body: bytes) -> None:
+    """Write whole or not at all: tmp, fsync, rename.
+
+    A blob at its final path is therefore always complete, which is what
+    makes "the store already has these bytes" a trustworthy question. Without
+    this a write that dies part way leaves a truncated blob, and the next
+    snapshot of the same content skips the write and reports success over
+    bytes that are wrong.
+    """
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "wb") as f:
+            f.write(body)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _clean_tmp(data_dir: str) -> int:
+    """Remove tmp files a dead write left behind. Returns how many."""
+    objects = _objects(data_dir)
+    gone = 0
+    try:
+        names = os.listdir(objects)
+    except OSError:
+        return 0
+    now = time.time()
+    for n in names:
+        if not n.endswith(".tmp"):
+            continue
+        p = os.path.join(objects, n)
+        try:
+            if now - os.path.getmtime(p) < _TMP_STALE_S:
+                continue
+            os.unlink(p)
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
+class StoreFull(RuntimeError):
+    """The store is over its budget and no version can be given back."""
+
+
+def _referenced(index: dict) -> set:
+    got = set()
+    for rows in index.values():
+        for row in rows or []:
+            ref = str((row or {}).get("ref") or "")
+            if ref:
+                got.add(ref)
+    return got
+
+
+def prune(data_dir: str, budget: int | None = None) -> dict:
+    """Bring the store under budget: drop blobs nothing names, then the
+    oldest versions, never the newest version of any path.
+
+    Returns {"ok", "freed_bytes", "left_bytes", "dropped", "why"}.
+    """
+    budget = BUDGET_BYTES if budget is None else int(budget)
+    index = _read_index(data_dir)
+    objects = _objects(data_dir)
+    freed = 0
+
+    def _size(ref):
+        try:
+            return os.path.getsize(os.path.join(objects, ref))
+        except OSError:
+            return 0
+
+    # 1. blobs no row names: unreachable the moment the index drops a row
+    live = _referenced(index)
+    try:
+        names = os.listdir(objects)
+    except OSError:
+        names = []
+    for n in names:
+        if n.endswith(".tmp") or n in live:
+            continue
+        try:
+            freed += os.path.getsize(os.path.join(objects, n))
+            os.unlink(os.path.join(objects, n))
+        except OSError:
+            pass
+
+    total = sum(_size(r) for r in _referenced(index))
+    dropped = 0
+    if total > budget:
+        # oldest first, by the time the copy was taken
+        rows = []
+        for rel, vers in index.items():
+            for i, row in enumerate(vers or []):
+                rows.append((int((row or {}).get("at") or 0), rel, i,
+                             str((row or {}).get("ref") or "")))
+        rows.sort()
+        newest = {rel: (len(v) - 1) for rel, v in index.items() if v}
+        given_back = []
+        for at, rel, i, ref in rows:
+            if total <= budget:
+                break
+            if i == newest.get(rel):
+                continue                     # the newest is never given back
+            index[rel][i] = None
+            given_back.append(ref)
+            dropped += 1
+        for rel in list(index):
+            index[rel] = [r for r in index[rel] if r]
+        _write_index(data_dir, index)
+        # a version given back takes its bytes with it, unless another row
+        # still names the same content
+        still = _referenced(index)
+        for ref in given_back:
+            if ref in still:
+                continue
+            try:
+                freed += os.path.getsize(os.path.join(objects, ref))
+                os.unlink(os.path.join(objects, ref))
+            except OSError:
+                pass
+        total = sum(_size(r) for r in still)
+
+    ok = total <= budget
+    return {"ok": ok, "freed_bytes": freed, "left_bytes": total,
+            "dropped": dropped,
+            "why": "" if ok else
+            ("the copies in the store come to %d MB and the budget is %d MB, "
+             "and every copy left is the newest of its file, so none can be "
+             "given back without losing the way back to a file"
+             % (total // (1024 * 1024), budget // (1024 * 1024)))}
+
+
 def _objects(data_dir: str) -> str:
     return os.path.join(str(data_dir), "checkpoints", "objects")
 
@@ -91,12 +241,13 @@ def snapshot(data_dir: str, path: str, root: str = "") -> str:
     ref = hashlib.sha256(body).hexdigest()
     objects = _objects(data_dir)
     os.makedirs(objects, exist_ok=True)
+    _clean_tmp(data_dir)
     blob = os.path.join(objects, ref)
+    # THE SKIP IS HONEST BECAUSE THE WRITE IS ATOMIC: a blob at this path is
+    # whole, so "the store already has these bytes" is true and an unchanged
+    # file costs nothing. (It is not that the bytes could not be written.)
     if not os.path.exists(blob):
-        tmp = blob + ".tmp"
-        with open(tmp, "wb") as f:
-            f.write(body)
-        os.replace(tmp, blob)
+        _atomic_write(blob, body)
     base = os.path.realpath(str(root or data_dir))
     rel = os.path.relpath(os.path.realpath(path), base)
     index = _read_index(data_dir)
@@ -104,6 +255,9 @@ def snapshot(data_dir: str, path: str, root: str = "") -> str:
     rows.append({"ref": ref, "at": int(time.time())})
     index[rel] = rows[-50:]
     _write_index(data_dir, index)
+    got = prune(data_dir)
+    if not got["ok"]:
+        raise StoreFull(got["why"])
     return ref
 
 
