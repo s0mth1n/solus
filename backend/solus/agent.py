@@ -9901,10 +9901,29 @@ class Solus:
                                           "you", "it", "there"):
             return None     # "he flies to delhi on monday" is not a subject
         when = _next_weekday_on(day, self._local_now().date())
-        _last = subject.split()[-1].lower()
-        _plural = _last.endswith("s") and not _last.endswith("ss")
-        _art = "" if re.match(
-            r"(?i)^(?:the|a|an|my|his|her|their)\b", subject) else "the "
+        # the number belongs to the HEAD of the phrase, not its last word:
+        # "the keys to the flat are on friday" is plural, "the rent for the
+        # flats is on friday" is not, and both used to read "is"
+        _toks = [w for w in subject.split()
+                 if w.lower() not in ("the", "a", "an", "my", "his", "her",
+                                      "their", "our", "your", "its")]
+        _prep = re.search(r"(?i)\b(?:of|to|for|about|with|from|in|at)\b",
+                          subject)
+        _head = (_toks[0] if (_prep and _toks) else
+                 (subject.split() or [""])[-1]).lower()
+        _plural = _head.endswith("s") and not _head.endswith("ss")
+        # a possessive subject already carries its determiner: "my sister's
+        # flight", never "the sister's flight"
+        # keep his own possessive: "my sister's flight" is his sister, and
+        # "the sister's flight" is not the same sentence
+        if re.match(r"(?i)^my\s+", q) and not re.match(
+                r"(?i)^(?:my|his|her|their|our|your|the|a|an)\b", subject):
+            subject = "my " + subject
+        _first = (subject.split() or [""])[0].lower()
+        _has_det = bool(re.match(
+            r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \
+            or _first.endswith("'s") or _first.endswith("s'")
+        _art = "" if _has_det else "the "
         # REG-617: a subject that already carries its verb does not get a
         # second one - "the plumber is coming is on Friday" and "the
         # electrician is coming at 4pm is on Saturday" both read as
