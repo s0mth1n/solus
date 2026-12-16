@@ -86,3 +86,8 @@ resolved here: no run of this sweep has seen either pass on any head.
 55-test unit (`tests/test_reminders_memory.py`, from
 `test_set_reminder_coerces_none_strings`) ran past its budget twice. Nothing
 about them is recorded here, because nothing about them was observed.
+
+The three numbers account for the whole collection with no overlap and no
+gap: 5610 tests collected at `df75a580`, of which 3049 executed with a
+result, 2506 were never started, and 55 started with no verdict. 3049 +
+2506 + 55 = 5610.
