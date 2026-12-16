@@ -5,6 +5,15 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The exact alarm that wakes the app for work due at a time it was told
+         about (row 70). USE_EXACT_ALARM is the 33+ grant for a wake the user
+         scheduled; SCHEDULE_EXACT_ALARM is the 31-32 request path, and the app
+         still arms (allowing idle) when the user has not granted it, reporting
+         that the wake may land late rather than pretending it will not. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- A reboot drops every alarm: the boot receiver re-arms from prefs. -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- Package visibility: let `launch` resolve any app with a launcher activity
          (Android 11+ hides packages otherwise; getLaunchIntentForPackage returns null). -->
@@ -30,6 +39,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <receiver
+            android:name=".a11y.AlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="dev.solus.app.ALARM_FIRE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".a11y.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
         <service
             android:name=".a11y.KeepAliveService"
             android:exported="false"
