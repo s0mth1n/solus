@@ -2426,6 +2426,46 @@ class AppAPI:
         except OSError as e:
             unreadable.append({"where": "inbox", "path": "inbox",
                                "error": f"{type(e).__name__}: {e}"[:120]})
+        # HIS DOWNLOADS LIVE IN HIS FOLDER, NOT UNDER data_dir (main 12-16): a
+        # download that arrives on its own is copied there by
+        # solus/downloads.py, and a page that cannot show it is the same defect
+        # one step later.
+        from . import downloads as _dl
+        from . import shellrun as _sr
+        downloads_dir = os.path.realpath(_dl.dest_dir(_sr.workspace_root()))
+        _ws_root = os.path.realpath(_sr.workspace_root())
+
+        def _in_his_folder(p: str) -> bool:
+            real = os.path.realpath(p)
+            return real == _ws_root or real.startswith(_ws_root + os.sep)
+
+        try:
+            for name in sorted(os.listdir(downloads_dir)):
+                p = os.path.join(downloads_dir, name)
+                if not os.path.isfile(p) or name.startswith("."):
+                    continue
+                # a download lives in HIS folder, not under data_dir, so the
+                # containment check above is the wrong one for it
+                if not _in_his_folder(p):
+                    continue
+                try:
+                    st = os.stat(p)
+                except OSError as e:
+                    unreadable.append({"where": "download", "path": name,
+                                       "error": f"{type(e).__name__}: "
+                                                f"{e}"[:120]})
+                    continue
+                # no url yet: /v1/file serves what a task delivered, and a
+                # download is not one. Listing it is this row; serving it from
+                # the app is the next one.
+                files.append({"name": name, "size": int(st.st_size),
+                              "when": int(st.st_mtime), "kind": "download",
+                              "url": ""})
+        except FileNotFoundError:
+            pass          # not there is not the same as unreadable
+        except OSError as e:
+            unreadable.append({"where": "download", "path": "Downloads",
+                               "error": f"{type(e).__name__}: {e}"[:120]})
         parts_dir = os.path.join(self.out_dir, "split")
         try:
             for name in sorted(os.listdir(parts_dir)):

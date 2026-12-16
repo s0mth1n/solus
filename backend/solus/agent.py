@@ -1,5 +1,7 @@
 """The agent: one front chat loop, background workers, a result queue.
 
+DOWNLOADS_EVERY_S = 30      # the downloads sweep's cadence
+
 Structure carries the promises the prompt only asks for:
 - chat is always free: workers are asyncio tasks, the front loop never joins them
 - no narration: nothing streams; only final text is ever sent
@@ -1667,6 +1669,7 @@ class Solus:
                 "approval": self._approval_loop,
                 "heartbeat": self._heartbeat_loop,
                 "selfmon": self._selfmon_loop,
+                "downloads": self._downloads_loop,
                 "budget": self._budget_loop}
         loops = [self._loop_supervisor(name, _fns[name])
                  for name, spec in loopsmod.LOOPS.items()
@@ -5849,6 +5852,28 @@ class Solus:
                           f"{self.cfg.heartbeat_minutes} minutes out",
                           seconds=self.cfg.heartbeat_minutes * 60)
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
+
+    async def _downloads_loop(self) -> None:
+        """A download that finishes while he is not in a turn still arrives.
+
+        No model call and no network: one listdir of the browser's download
+        folder every half minute, and a copy of anything finished that has not
+        been copied yet. The first pass waits one interval so a fresh start is
+        quiet.
+        """
+        from . import downloads as _dl
+        from . import shellrun as _sr
+        await asyncio.sleep(DOWNLOADS_EVERY_S)
+        while not self._stopping:
+            try:
+                if not self.paused:
+                    for one in _dl.sweep(self.cfg.data_dir,
+                                         _sr.workspace_root()):
+                        self.trace("download_arrived", name=one["name"][:60],
+                                   size=one["size"])
+            except Exception as e:      # noqa: BLE001 - never stop the loop
+                self.trace("downloads_error", err=str(e)[:100])
+            await asyncio.sleep(DOWNLOADS_EVERY_S)
 
     async def _selfmon_loop(self) -> None:
         """Watch the box's own health and say something only when the answer
