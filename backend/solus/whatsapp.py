@@ -812,22 +812,19 @@ class WhatsApp:
         self._flushing = True
         try:
             now = time.time()
-            due = [it for it in self._outbox
-                    if force or float(it.get("next_at") or 0) <= now]
-            if not due:
-                return
-            # what is too old goes before any lead-in promises it: an old
-            # answer reads as the product being confused about the time
-            # (12-16)
-            for item in list(due):
+            # what is too old goes first, over the whole outbox and not only
+            # the items due now: a backoff that lands past the deadline must
+            # not keep a dead-on-arrival message alive (12-16)
+            for item in list(self._outbox):
                 age = self._age_of(item)
-                if (age is not None and age > OUTBOX_STALE
+                if (age is not None and age >= OUTBOX_STALE
                         and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
                     await self._mark_dead(item, why="too old", age=age,
                                           recoverable=True)
-                    due.remove(item)
+            due = [it for it in self._outbox
+                   if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
             # never promise "here it is" when what is left is only the
@@ -940,7 +937,7 @@ class WhatsApp:
                 pass
         if not item.get("notice"):
             age = self._age_of(item)
-            if age is not None and age > OUTBOX_STALE:
+            if age is not None and age >= OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:

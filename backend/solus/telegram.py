@@ -937,22 +937,19 @@ class Telegram:
         self._flushing = True
         try:
             now = time.time()
-            due = [it for it in self._outbox
-                    if force or float(it.get("next_at") or 0) <= now]
-            if not due:
-                return
-            # what is too old goes before any lead-in promises it: he has
-            # moved on, and an old answer reads as the product being
-            # confused about the time (12-16)
-            for item in list(due):
+            # what is too old goes first, over the whole outbox and not only
+            # the items due now: a backoff that lands past the deadline must
+            # not keep a dead-on-arrival message alive (12-16)
+            for item in list(self._outbox):
                 age = self._age_of(item)
-                if (age is not None and age > OUTBOX_STALE
+                if (age is not None and age >= OUTBOX_STALE
                         and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
                     await self._mark_dead(item, why="too old", age=age,
                                           recoverable=True)
-                    due.remove(item)
+            due = [it for it in self._outbox
+                   if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
             # never promise "here it is" when what is left is only the
@@ -1065,12 +1062,25 @@ class Telegram:
         return sent
 
     async def _after_failure(self, item: dict, error: str) -> None:
-        """Count the failure; past the last attempt the message is dead and
-        said once, never retried again."""
-        self._failed_attempt(item, error)
+        """Count the failure and decide what kind of failure it is.
+
+        A flood wait is a wait the platform chose, a reconnect is due
+        immediately, a dead target is final, and anything unclassified backs
+        off - each class exists because a different thing is true about it
+        (12-16)."""
+        kind, wait = classify_send_error(error)
+        self._failed_attempt(item, error, kind=kind, wait=wait)
+        if kind == "dead" and not item.get("notice"):
+            # a dead target never succeeds: record it, spend no more budget
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            self._note_dead_target()
+            await self._mark_dead(item, why=f"dead target: {error}"[:200])
+            return
         if not item.get("notice"):
             age = self._age_of(item)
-            if age is not None and age > OUTBOX_STALE:
+            if age is not None and age >= OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:
@@ -1092,21 +1102,68 @@ class Telegram:
         # old to be worth sending, which is the deadline the owner feels
         # (12-16). The attempts are still counted for the ledger.
 
-    def _failed_attempt(self, item: dict, error: str) -> None:
+    def _failed_attempt(self, item: dict, error: str,
+                        kind: str = "unknown", wait: float = 0.0) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
-                    OUTBOX_RETRY_MAX)
+        if kind == "flood":
+            # the platform already decided how long to wait; a second
+            # backoff on top of it guesses against a number it just gave us
+            delay = max(float(wait), 1.0) + FLOOD_SLACK
+        elif kind == "reconnect":
+            delay = 0.0          # only the adapter can fix it, not a timer
+        else:
+            delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
+                        OUTBOX_RETRY_MAX)
+            age = self._age_of(item)
+            if age is not None and age < OUTBOX_STALE:
+                # the floor is derived from the deadline, not a constant: the
+                # next attempt has to land while the message is still
+                # sendable, or the attempt is spent on a row that is already
+                # too old to go out (12-16)
+                delay = min(delay, max((OUTBOX_STALE - age) / 2.0, 1.0))
         item["next_at"] = time.time() + delay
         self._save_outbox()
         did = item.get("id")
         if self._store and did:
             try:
-                self._store.delivery_attempt(did, error,
-                                             item["next_at"])
+                self._store.delivery_attempt(
+                    did, f"{kind}: {error}" if error else kind,
+                    item["next_at"])
             except Exception:      # noqa: BLE001
                 pass
 
+    def _note_dead_target(self) -> None:
+        """The target does not accept messages; a record so the next attempt
+        does not spend a budget on it, cleared by the next send that works
+        (12-16)."""
+        if not self._store or self.chat_id is None:
+            return
+        try:
+            self._store.kv_set("tg_dead_target", json.dumps(
+                {"chat_id": str(self.chat_id), "ts": time.time()}))
+        except Exception:          # noqa: BLE001
+            pass
+
+    def target_dead(self) -> bool:
+        if not self._store or self.chat_id is None:
+            return False
+        try:
+            rec = json.loads(self._store.kv_get("tg_dead_target", "{}") or "{}")
+        except Exception:          # noqa: BLE001
+            return False
+        return str(rec.get("chat_id") or "") == str(self.chat_id)
+
+    def _clear_dead_target(self) -> None:
+        if not self._store:
+            return
+        try:
+            if self.target_dead():
+                self._store.kv_set("tg_dead_target", "{}")
+        except Exception:          # noqa: BLE001
+            pass
+
     def _settle_sent(self, item: dict) -> None:
+        self._clear_dead_target()
         did = item.get("id")
         if self._store and did:
             try:
@@ -1147,6 +1204,9 @@ class Telegram:
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
+            return
+        if self.target_dead():
+            # nothing can be said to a target that does not accept messages
             return
         if recoverable:
             # no per-message line: the notice would be another send on the
@@ -1603,6 +1663,41 @@ OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at al
 OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
 OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
 OUTBOX_ABANDON = 7 * 24 * 3600  # a stale row is abandoned only after this
+FLOOD_SLACK = 5.0               # land just after the platform's own deadline
+FLOOD_WAIT = _re.compile(
+    r"(?:retry|flood)[ _-]*(?:after|in|wait)[ :]*([0-9]+(?:\.[0-9]+)?)",
+    _re.I)
+RECONNECT_SIGNS = ("reconnect", "connection reset", "broken pipe",
+                   "server disconnected", "connection aborted",
+                   "remote protocol error", "eof occurred")
+DEAD_SIGNS = ("chat not found", "bot was blocked", "blocked by the user",
+              "user is deactivated", "peer_id_invalid", "chat_id is empty",
+              "forbidden", "not enough rights", "403")
+
+
+def classify_send_error(error: str) -> tuple:
+    """What kind of failure this is, and how long the platform said to wait.
+
+    Four classes, because a different thing is true about each: a flood wait
+    is a wait the platform already chose; a reconnect is fixed by the adapter
+    and waiting helps nothing; a dead target never succeeds; and anything
+    else is unknown, which is a real answer. A classifier that guesses a
+    class from a string it does not recognise is worse than none - it would
+    treat a dead target as a flood wait (12-16).
+    """
+    e = str(error or "")
+    low = e.lower()
+    m = FLOOD_WAIT.search(low)
+    if m:
+        return "flood", float(m.group(1))
+    if "429" in low or "too many requests" in low or "rate limit" in low \
+            or "flood" in low:
+        return "flood", 0.0
+    if any(sign in low for sign in RECONNECT_SIGNS):
+        return "reconnect", 0.0
+    if any(sign in low for sign in DEAD_SIGNS):
+        return "dead", 0.0
+    return "unknown", 0.0
 OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 OUTBOX_KEY = "tg_outbox"
 

@@ -54,14 +54,16 @@ def test_two_kinds_of_failure_are_told_apart(tmp_path, monkeypatch, clock):
     try:
         asyncio.run(flood.send("the answer"))
         asyncio.run(flood._flush_outbox(force=True))
-        one = (flood.deliveries()[0].get("error") or "")
+        one = [r for r in flood.deliveries()
+               if "the answer" in (r.get("summary") or "").lower()][0]["error"]
     finally:
         srv.stop()
     dead, srv2 = _tg(tmp_path / "b", monkeypatch, "403 chat not found")
     try:
         asyncio.run(dead.send("the answer"))
         asyncio.run(dead._flush_outbox(force=True))
-        two = (dead.deliveries()[0].get("error") or "")
+        two = [r for r in dead.deliveries()
+               if "the answer" in (r.get("summary") or "").lower()][0]["error"]
     finally:
         srv2.stop()
     assert one and two and one != two, (one, two)
