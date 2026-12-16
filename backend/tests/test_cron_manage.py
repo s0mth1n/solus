@@ -96,7 +96,9 @@ def test_delete_removes_and_state_survives_reopen(tmp_path):
 def test_daily_fire_cap_pauses_the_job(tmp_path):
     st = Store(str(tmp_path))
     sid = st.schedule_add(60, time.time(), "chatty")
-    day = time.strftime("%Y-%m-%d", time.localtime())
+    # the seed is the key the code uses: the cap keys his day now (12-16)
+    from solus import dates
+    day = dates.day_in("", time.time())
     st.db.execute("UPDATE schedules SET fires_today=?, fires_day=?"
                   " WHERE id=?", (st.DAILY_FIRE_CAP, day, sid))
     st.db.commit()
