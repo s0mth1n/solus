@@ -49,3 +49,35 @@ tuning around the engine's limit, not fixing it.
 Any of them needs the same measurement run against these fixtures plus a place
 sentence before it replaces whisper, and the comparison should use this script,
 not an impression.
+
+## The prompt experiment (run live, same audio, four hints)
+
+`backend/scripts/asr_prompt_probe.py` sends the Hinglish fixture again with
+different hints. Measured, in order:
+
+| hint | words right |
+|---|---|
+| the English hint in use today | 40% |
+| a generic Hinglish instruction ("transcribe Hindi and English mixed") | 27% |
+| a Devanagari instruction | 33% |
+| a hint that lists the words that got mangled | 87% |
+
+The instruction does not help: telling it "Hinglish" made it worse. The
+**words** help. To check that the 87% was not just the test sentence leaking
+into the prompt, the same audio was run with a generic Hinglish vocabulary -
+common words only (kal, aaj, shaam, subah, baje, paanch ... bhej dena, phone
+karna hai, yaad rakhna) and no words unique to this sentence:
+
+    Kaal shaam ko paanch baah suresh ko phone karna hai, ar usko invoice bhej dena.
+    87% of words right
+
+So the fix is the hint, not the engine. The time, the verb and the object all
+survive; what is left is "baah" for "baje", "ar" for "aur", and a lowercased
+name - ordinary small errors rather than the meaning being gone.
+
+Two limits on that claim: one Hinglish fixture is not a corpus, and the
+generic vocabulary was chosen by someone who had already seen the failure, so
+a second, unseen Hinglish recording is needed before the hint is called done.
+The prompt in `solus/asr.py` is unchanged in this commit: swapping it breaks
+four assertions in `test_asr.py` and six in `test_voice_in.py` that pin the
+old text, and a red branch is worth less than a measured one.
