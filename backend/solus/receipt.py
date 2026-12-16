@@ -706,33 +706,84 @@ def write_sheet(rows: list, path: str) -> str:
     return path
 
 
-def sheet_total(rows: list) -> tuple:
-    """(total string, certain?) - a total over a marked row is partial."""
+def sheet_total_detail(rows: list) -> dict:
+    """The total, and every row that makes it less than the whole spend.
+
+    A NUMBER THAT LOOKS COMPLETE IS WORSE THAN NO NUMBER (12-16): the total
+    used to say "partial" and leave it there, so a row whose lines did not
+    add up was silently inside the figure and a row with no amount read was
+    silently outside it. Both are named now - the ones it counts but could
+    not check, and the ones it could not add at all."""
     style = decimal_style(*[r["amount"] for r in rows if r["amount"]])
     got = Decimal("0")
-    partial = False
+    unchecked, dropped, counted = [], [], 0
     for r in rows:
         if str(r.get("status") or "") == "continuation" \
                 or str(r.get("part_of") or "").strip():
             continue                      # a second page is not an expense
         v = _dec(r["amount"], style)
-        if v is None or r["status"] != "ok":
-            partial = True
         if v is None:
+            dropped.append((r, "no amount was read" if not str(
+                r.get("amount") or "").strip()
+                else "the figure could not be read"))
             continue
         got += v
-    return _grouped(got, style), not partial
+        counted += 1
+        if str(r.get("status") or "") != "ok":
+            unchecked.append(r)
+    return {"total": _grouped(got, style), "style": style,
+            "counted": counted, "unchecked": unchecked, "dropped": dropped,
+            "certain": not unchecked and not dropped}
+
+
+def sheet_total(rows: list) -> tuple:
+    """(total string, certain?) - a total over a marked row is partial."""
+    d = sheet_total_detail(rows)
+    return d["total"], d["certain"]
+
+
+def _name_rows(rows: list, with_amount: bool = True) -> str:
+    """The rows by name, so a total can say which ones it is short of."""
+    bits = []
+    for item in rows:
+        r, why = item if isinstance(item, tuple) else (item, "")
+        # a row with no vendor read is named by its photo, not "(no vendor)"
+        name = str(r.get("vendor") or "").strip()
+        if not name or name == "(not read)":
+            import os as _os
+            name = _os.path.basename(str(r.get("photo") or "").strip()) \
+                or "(no vendor)"
+        if with_amount and not why:
+            amt = str(r.get("amount") or "").strip()
+            cur = str(r.get("currency") or "").strip()
+            bits.append(f"{name} {amt} {cur}".strip())
+        else:
+            bits.append(f"{name} - {why}" if why else name)
+    if len(bits) > 4:
+        return ", ".join(bits[:4]) + f" and {len(bits) - 4} more"
+    return ", ".join(bits)
 
 
 def sheet_report(path: str, rows: list) -> str:
     """Where the sheet is, what is in it, and what is marked."""
-    total, certain = sheet_total(rows)
+    d = sheet_total_detail(rows)
+    total, certain = d["total"], d["certain"]
     marked = [r for r in rows if r["status"] != "ok"]
-    out = [f"Sheet written to: {path}",
-           f"{len(rows)} receipt(s), in date order"
-           + (f", total {total}" if total else "")
-           + ("" if certain else " - the total is partial: it leaves out or "
-                                 "flags the rows marked below"),
+    line = f"{len(rows)} receipt(s), in date order"
+    if total:
+        line += f", total {total}"
+    if not certain:
+        # A PARTIAL TOTAL SAYS WHAT IT IS SHORT OF, IN THE SAME BREATH
+        short = []
+        if d["unchecked"]:
+            short.append(f"it counts {len(d['unchecked'])} row(s) that could "
+                         f"not be checked ({_name_rows(d['unchecked'])})")
+        if d["dropped"]:
+            short.append(f"leaves out {len(d['dropped'])} row(s) it could "
+                         f"not add ({_name_rows(d['dropped'], False)})")
+        line += (" - the total is partial: " + " and ".join(short)
+                 + ". It is not the whole spend.")
+    out = [f"Sheet written to: {path}", line,
            "Columns: date, vendor, amount, currency, category, status, note."]
     for r in sorted(rows, key=lambda r: (_sort_key(r),
                                         str(r.get("vendor") or ""))):
