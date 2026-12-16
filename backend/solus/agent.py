@@ -1472,6 +1472,8 @@ class Solus:
         ("/rules", "/rules", "Standing approvals", False),
         ("/memory", "/memory", "What the agent remembers", False),
         ("/compress", "/compress", "Compress this chat's history now", True),
+        ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
+         True),
         ("/memory-log", "/memory-log", "Memory change history", False),
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
@@ -12031,6 +12033,47 @@ class Solus:
             await self._say("New topic. It is the same chat, and "
                                "everything before it is still remembered.")
             return True
+        if cmd == "/goal":
+            # The goals subsystem already runs - it has its own passes, a
+            # heartbeat revisit and an app API - and there was no way to reach
+            # it from chat, so a goal could only be set from the app (12-16).
+            # This is the front door, not a second mechanism.
+            rest = text[len("/goal"):].strip()
+            try:
+                if not rest or rest.lower() in ("list", "ls", "all"):
+                    rows = (self.goals.list().get("goals") or [])[:10]
+                    if not rows:
+                        await self._say("No goals set. Say /goal and what "
+                                        "you want kept in mind.")
+                    else:
+                        lines = [f"{g['id']} {g['status']}: "
+                                 f"{_clip(g['text'], 60)}" for g in rows]
+                        await self._say("Goals:\n" + "\n".join(lines))
+                    return True
+                if rest.lower().startswith("stop"):
+                    parts = rest.split()
+                    if len(parts) < 2 or not parts[1].isdigit():
+                        await self._say("Which one? /goal stop <id>, and "
+                                        "/goal on its own lists them with "
+                                        "their numbers.")
+                        return True
+                    got = self.goals.stop(int(parts[1]))
+                    if got is None:
+                        await self._say(f"There is no goal {parts[1]}.")
+                    else:
+                        await self._say(f"Stopped goal {got['id']}: "
+                                        f"{_clip(got['text'], 60)}.")
+                    return True
+                goal = self.goals.add(rest)
+                line = (f"Goal {goal['id']} noted: "
+                        f"{_clip(goal['text'], 70)}. I'll come back to it, "
+                        f"and /goal stop {goal['id']} ends it.")
+                if goal.get("warning"):
+                    line += f" {goal['warning']}."
+                await self._say(line)
+            except ValueError as e:
+                await self._say(f"I can't set that as a goal: {e}.")
+            return True
         if cmd == "/compress":
             # Row 8 (slash commands): a long chat had no way to be compressed
             # on demand. Only a worker loop compacted itself, so the front
@@ -12290,7 +12333,8 @@ class Solus:
             return True
         if cmd == "/help":
             await self._say("/new /stop /pause /resume /status /tasks /wyd /model /schedules "
-                               "/watches /rules /memory /compress /audit /style "
+                               "/watches /rules /memory /goal /compress "
+                               "/audit /style "
                                "/approve <id> [always] /deny <id>")
             return True
         return False
