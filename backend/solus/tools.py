@@ -2005,6 +2005,10 @@ async def _shell(args, ctx, app):
     # the shell user has to be able to walk into it and write: the command
     # runs as that user once the drop happens (main 12-16)
     shellrun.make_scratch(cwd)
+    # and the folder above it, which is the app's own data dir: the shell user
+    # must be able to walk through it, not read it
+    shellrun.allow_traverse(os.path.dirname(os.path.abspath(cwd)))
+    shellrun.allow_traverse(str(getattr(ctx.cfg, "data_dir", "") or ""))
     # THE CHOKEPOINT (main 12-12). This used to sit inside the sandbox
     # branch, so with no bwrap nothing looked at all: a path that started in
     # his folder and resolved outside it ran unrefused, and so did every read

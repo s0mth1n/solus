@@ -332,6 +332,24 @@ def make_scratch(path: str) -> str:
     return path
 
 
+def allow_traverse(path: str) -> None:
+    """Let the shell user walk THROUGH a folder it may not read.
+
+    THE SCRATCH LIVES UNDER THE DATA DIR (main 12-16). The data dir is 0750
+    solus:solus because the store is in it, and the shell user cannot traverse
+    it at all, so bwrap cannot stat a scratch path beneath it even when the
+    scratch itself is shared: "Can't find source path .../out/w1: Permission
+    denied". 0751 keeps it unreadable and unlistable to everyone but the owner
+    and the group, and lets a path inside it be walked to, which is all the
+    sandbox needs.
+    """
+    try:
+        st = os.stat(path)
+        os.chmod(path, st.st_mode & 0o7770 | 0o001)
+    except OSError:
+        pass
+
+
 def workspace_root() -> str:
     """Where his folder is. A setting, defaulted to the folder main named."""
     p = (os.environ.get("SOLUS_WORKSPACE_ROOT") or WORKSPACE_DEFAULT).strip()
