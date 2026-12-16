@@ -8,8 +8,9 @@ never saw send_person, and no model asks for a group whose tools it has never
 seen. "Tell Priya X" had no path in any turn: refused in the worker, invisible
 in the front (main 12-16).
 
-The measurement that settled it: the five people tools are 2782 bytes of a
-17221-byte front schema, 16% more on every front call.
+The measurement that settled it, taken on what a turn receives rather than on
+the catalogue: the five people tools are 2782 bytes on a schema that was 7469,
+so 10251 and 37% more on every front call.
 """
 
 import asyncio

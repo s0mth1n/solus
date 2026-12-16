@@ -1180,10 +1180,13 @@ def front_default_toolsets() -> set:
     ("sending to another person is his call and his tap"), so "tell Priya X"
     had no path at all.
 
-    The price, measured rather than estimated: the five people tools are 2782
-    bytes of a 17221-byte front schema, 16% more on every front call. That is
-    the cost of the only send path that exists, and it is smaller than the
-    cost of a turn that answers "I told Priya" having never been able to."""
+    The price, measured on what a turn actually receives rather than on the
+    catalogue: 2782 bytes on a schema that was 7469, so 10251 and 37% more on
+    every front call. (17221 is the unfiltered FRONT_TOOLS list of 42 tools,
+    which no turn is ever sent; a figure divided by it reads as 16% and
+    flatters the trade by more than half.) 37% is the cost of the only send
+    path that exists, and it is smaller than the cost of a turn that answers
+    "I told Priya" having never been able to."""
     return set(TOOLSETS) - {"settings", "admin"}
 
 
