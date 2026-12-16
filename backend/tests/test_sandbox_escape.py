@@ -275,3 +275,28 @@ def test_the_note_is_on_every_run_that_has_no_proc(monkeypatch, tmp_path):
         with tempfile.TemporaryFile("w+") as f:
             rc, note = shellrun.run("true", str(tmp_path), 20, f, sandbox=True)
         assert "no /proc inside" in note, note
+
+
+def test_the_probe_leaves_no_canary_behind_on_any_path(monkeypatch, tmp_path):
+    """The canary lives outside the sandbox by design, so nothing else will
+    ever clean it up. Eight of them were found in the service's own directory
+    on his box, and the next person to find one reads it as evidence."""
+    import glob
+
+    def fake(argv, cwd, canary, inside, timeout):
+        assert os.path.exists(canary), "the canary must exist during the run"
+        return 1, "bwrap: No permissions to creating new namespace", \
+               False, "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    for _ in range(3):
+        ok, _why, _d, _np = sandbox.probe(str(ws), "/bin/bwrap",
+                                          use_cache=False)
+        assert ok is False
+    assert glob.glob(str(home / "solus-probe-outside-*")) == []
+    assert glob.glob(str(tmp_path / "solus-probe-outside-*")) == []

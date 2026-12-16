@@ -264,6 +264,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     if use_cache and key in _PROBE:
         return _PROBE[key]
     result = (False, "probe_failed", "", False)
+    canary = ""
     try:
         with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
             root = os.path.realpath(d)
@@ -371,6 +372,17 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                               False)
     except (OSError, ValueError) as e:
         result = (False, "probe_failed", f"{type(e).__name__}: {e}", False)
+    finally:
+        # THE CANARY GOES ON EVERY PATH (main 12-16), the failures included: a
+        # probe that leaves solus-probe-outside-<pid> in the service's own
+        # directory litters it, and the next person to find one will read it
+        # as evidence of something. It sits outside the sandbox by design, so
+        # nothing else will ever clean it up.
+        if canary:
+            try:
+                os.unlink(canary)
+            except OSError:
+                pass
     if use_cache:
         _PROBE[key] = result
     return result
