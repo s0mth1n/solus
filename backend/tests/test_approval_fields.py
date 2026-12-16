@@ -136,7 +136,12 @@ def test_session_and_always_fall_back_to_once_without_a_key(tmp_path):
         r = a._app_approval(card_id(a, 3), True, choice="always")
         await t
         return r
-    assert run(go()) == {"choice": "once"}
+    # THE ANSWER SAYS IT WAS NOT REMEMBERED (12-16): it used to return a bare
+    # {"choice": "once"}, so the app showed a standing rule was applied when
+    # nothing was recorded. The pin moves with the line and keeps its
+    # strength: once is still what is applied, and nothing is kept.
+    assert run(go()) == {"choice": "once", "remembered": False,
+                         "why": "there is no exact key for it"}
     assert a._session_allow() == set()
 
 
