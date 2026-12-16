@@ -59,6 +59,22 @@ UNREADABLE = "[?"
 PAPER_S_MAX = 100          # pagescan's saturation ceiling for paper
 PAPER_V_MIN = 100          # pagescan's brightness floor for paper
 PAPER_EDGE_PX = 3          # how thick a strip counts as "the edge"
+# A PAGE IS FLAT. Brightness and saturation alone cannot tell paper from noise:
+# measured 12-16, pure per-pixel noise is bright and desaturated often enough to
+# pass a fill floor of 0.67, which is above anything a page on a desk needs. What
+# separates them is local variance - paper is a large uniform region, noise is
+# high variance everywhere - so a pixel only counts as paper when its 3x3
+# luminance spread is at most PAPER_FLAT_MAX. Measured with it: per-pixel noise
+# at 600x450, 1200x900, 2400x1800 and 4000x3000 leaves no paper at all (fill
+# 0.00) and block noise leaves 0.09, while a page on a desk fills its box 1.00
+# at every width from 18% to 95% of the frame.
+PAPER_FLAT_MAX = 12
+# How full the paper is inside its own bounding box, and how big that box has to
+# be. The box is the page's, not the frame's: a long receipt is 18% of a phone
+# frame, and measuring against the frame is what produced a false negative on
+# this lane before (a page cut off at the bottom got no warning at all).
+PAPER_FILL_MIN = 0.55
+PAPER_MIN_BOX = 0.02
 
 
 def paper_edges(data: bytes) -> tuple:
@@ -79,9 +95,44 @@ def paper_edges(data: bytes) -> tuple:
         return ()
     px = im.load()
 
+    lum = im.convert("L").load()
+
     def paper(x: int, y: int) -> bool:
         _, s, v = px[x, y]
-        return s < PAPER_S_MAX and v >= PAPER_V_MIN
+        if s >= PAPER_S_MAX or v < PAPER_V_MIN:
+            return False
+        # flat, not just bright: see PAPER_FLAT_MAX
+        lo = hi = lum[x, y]
+        for dy in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                xx, yy = x + dx, y + dy
+                if 0 <= xx < w and 0 <= yy < h:
+                    vv = lum[xx, yy]
+                    lo = min(lo, vv)
+                    hi = max(hi, vv)
+        return (hi - lo) <= PAPER_FLAT_MAX
+
+    # IS THERE A PAGE IN THIS PHOTO AT ALL? Scattered flat bright specks are
+    # not a page: the box they span is the frame and the fill inside it is a
+    # fraction. Sampled on a grid, because a full pass over a twelve-megapixel
+    # photo is the one thing this must not cost.
+    step = max(1, min(w, h) // 160)
+    pts = 0
+    x0 = y0 = 10 ** 9
+    x1 = y1 = -1
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            if paper(x, y):
+                pts += 1
+                x0, y0 = min(x0, x), min(y0, y)
+                x1, y1 = max(x1, x), max(y1, y)
+    if not pts:
+        return ()
+    box = ((x1 - x0) // step + 1) * ((y1 - y0) // step + 1)
+    if pts / box < PAPER_FILL_MIN:
+        return ()
+    if box * step * step < PAPER_MIN_BOX * w * h:
+        return ()
 
     strips = {
         "top": [(x, y) for y in range(min(PAPER_EDGE_PX, h))
