@@ -1,0 +1,227 @@
+"""One authenticated POST /hook, ported from Hermes' webhook adapter.
+
+The order is the whole of it, and it is Hermes' order (gateway/platforms/
+webhook.py at e84079c3, _handle_webhook and _read_authenticated_body):
+path, then method, then the body cap checked before reading and again after
+reading, then the signature, then the rate limit, then the delivery id,
+then dispatch, and only then is the delivery recorded.
+
+Two consequences that are the reason for that order rather than any other:
+a bad signature never consumes the rate limit, so a stranger cannot spend
+the budget that the real sender needs; and a delivery is acknowledged only
+after the work is committed, so a provider retries instead of the event
+vanishing. Their test for the first ("invalid signature does not consume
+rate limit") came with the port.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import time
+from collections import deque
+
+HOOK_MAX_BODY = 256 * 1024     # a hook payload is small; a big one is a lie
+HOOK_RATE = 30                 # deliveries per window
+HOOK_RATE_WINDOW = 60.0
+HOOK_SEEN_TTL = 24 * 3600      # a provider may redeliver for a day
+MAX_HEADER = 32 * 1024
+
+REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
+           405: "Method Not Allowed", 413: "Payload Too Large",
+           429: "Too Many Requests", 503: "Service Unavailable"}
+
+
+class Refused(Exception):
+    """The work could not be committed: answer 503 so the sender retries."""
+
+
+def signature_ok(body: bytes, header: str, secret: str) -> bool:
+    """Hermes' rule: the signature covers the raw bytes, and a missing or
+    blank secret refuses rather than accepting anything."""
+    if not secret or not isinstance(secret, str) or not header:
+        return False
+    want = "sha256=" + hmac.new(secret.encode("utf-8"), body or b"",
+                                hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, str(header).strip().lower())
+
+
+def delivery_id(body: bytes) -> str:
+    """A digest of the signed bytes, never a header id: a header can be
+    replayed or omitted, a digest of the signed body cannot (12-16)."""
+    return "sha256:" + hashlib.sha256(body or b"").hexdigest()
+
+
+class HookServer:
+    """One endpoint, one secret, one store."""
+
+    def __init__(self, secret: str, on_event, store=None,
+                 host: str = "127.0.0.1", port: int = 0, path: str = "/hook",
+                 rate: int = HOOK_RATE):
+        self.secret = secret
+        self.on_event = on_event
+        self.store = store
+        self.host = host
+        self.port = int(port)
+        self.path = path or "/hook"
+        self.rate = int(rate)
+        self._server = None
+        self._hits: deque = deque()
+        self._seen: dict = self._load_seen()
+
+    # ---- dedupe ----
+
+    def _load_seen(self) -> dict:
+        if not self.store:
+            return {}
+        try:
+            raw = json.loads(self.store.kv_get("hook_seen", "{}") or "{}")
+        except Exception:              # noqa: BLE001
+            return {}
+        now = time.time()
+        return {k: float(v) for k, v in raw.items()
+                if isinstance(v, (int, float)) and now - float(v) < HOOK_SEEN_TTL}
+
+    def _save_seen(self) -> None:
+        if not self.store:
+            return
+        try:
+            self.store.kv_set("hook_seen", json.dumps(self._seen))
+        except Exception:              # noqa: BLE001
+            pass
+
+    def seen(self, did: str) -> bool:
+        return did in self._seen
+
+    def record(self, did: str) -> None:
+        self._seen[did] = time.time()
+        if len(self._seen) > 2000:
+            for k in sorted(self._seen, key=self._seen.get)[:len(self._seen) - 2000]:
+                self._seen.pop(k, None)
+        self._save_seen()
+
+    # ---- rate limit ----
+
+    def rate_ok(self, now: float | None = None) -> bool:
+        now = time.time() if now is None else now
+        while self._hits and now - self._hits[0] > HOOK_RATE_WINDOW:
+            self._hits.popleft()
+        if len(self._hits) >= self.rate:
+            return False
+        self._hits.append(now)
+        return True
+
+    # ---- server ----
+
+    async def start(self) -> None:
+        self._server = await asyncio.start_server(
+            self._client_cb, self.host, self.port)
+        self.port = self._server.sockets[0].getsockname()[1]
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            try:
+                await self._server.wait_closed()
+            except Exception:          # noqa: BLE001
+                pass
+            self._server = None
+
+    async def _client_cb(self, reader, writer) -> None:
+        try:
+            status, body = await self._handle(reader)
+            await self._send(writer, status, body)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        except Exception as e:         # noqa: BLE001
+            print(f"[hook] error: {type(e).__name__}: {str(e)[:120]}",
+                  flush=True)
+            try:
+                await self._send(writer, 503, b"retry")
+            except Exception:          # noqa: BLE001
+                pass
+        finally:
+            try:
+                writer.close()
+            except Exception:          # noqa: BLE001
+                pass
+
+    async def _handle(self, reader) -> tuple:
+        method, target, headers, rest = await self._read_head(reader)
+        if target.split("?", 1)[0].rstrip("/") != self.path.rstrip("/"):
+            return 404, b"not found"
+        if method != "POST":
+            return 405, b"method not allowed"
+        # the cap is checked before reading, and again after: a lying
+        # Content-Length must not make us buffer an unbounded body (12-16)
+        try:
+            declared = int(headers.get("content-length", "0") or 0)
+        except ValueError:
+            return 400, b"bad content-length"
+        if declared < 0 or declared > HOOK_MAX_BODY:
+            return 413, b"payload too large"
+        body = rest
+        if declared > len(body):
+            body += await reader.readexactly(declared - len(body))
+        body = body[:declared]
+        if len(body) > HOOK_MAX_BODY:
+            return 413, b"payload too large"
+        # auth before the rate limit: a bad signature never spends the
+        # budget the real sender needs (Hermes' ordering)
+        if not signature_ok(body, headers.get("x-hook-signature", ""),
+                            self.secret):
+            return 403, b"bad signature"
+        if not self.rate_ok():
+            return 429, b"rate limit exceeded"
+        try:
+            payload = json.loads(body.decode("utf-8") or "{}")
+        except (ValueError, UnicodeDecodeError):
+            return 400, b"bad json"
+        did = delivery_id(body)
+        if self.seen(did):
+            # 200, not an error: the provider stops retrying a delivery we
+            # already committed (12-16)
+            return 200, json.dumps({"status": "duplicate",
+                                    "delivery_id": did}).encode()
+        try:
+            await self.on_event(payload)
+        except Refused:
+            # nothing was committed, so nothing is recorded: the sender must
+            # retry this same delivery (12-16)
+            return 503, b"retry"
+        except Exception as e:         # noqa: BLE001
+            print(f"[hook] handler failed: {type(e).__name__}: "
+                  f"{str(e)[:120]}", flush=True)
+            return 503, b"retry"
+        self.record(did)
+        return 200, json.dumps({"status": "ok", "delivery_id": did}).encode()
+
+    async def _read_head(self, reader) -> tuple:
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = await reader.read(4096)
+            if not chunk:
+                raise ConnectionError("closed")
+            head += chunk
+            if b"\r\n\r\n" not in head and len(head) > MAX_HEADER:
+                raise ConnectionError("headers too large")
+        raw, _, rest = head.partition(b"\r\n\r\n")
+        lines = raw.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) != 3:
+            raise ConnectionError("bad request line")
+        headers = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        return parts[0].upper(), parts[1], headers, rest
+
+    async def _send(self, writer, status: int, data: bytes) -> None:
+        head = (f"HTTP/1.1 {status} {REASONS.get(status, 'Error')}\r\n"
+                f"Content-Type: application/json\r\n"
+                f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n")
+        writer.write(head.encode() + data)
+        await writer.drain()
