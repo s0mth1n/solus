@@ -1603,6 +1603,19 @@ class _Merged(dict):
         return super().__getitem__(k)
 
 
+def gap_note(gap: dict) -> str:
+    """The audit line for a stated value that never landed: how many, never
+    which. The values were the leak - one of them was two four-digit groups of
+    a card number he typed (main 12-16) - and his own message row already
+    holds what he wrote, so the count is the whole of what this row needs."""
+    return f"missing={len(gap.get('missing') or [])}"
+
+
+def gap_fields(gap: dict) -> dict:
+    """The trace fields for the same event, on the same rule."""
+    return {"missing_count": len(gap.get("missing") or [])}
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -1835,6 +1848,7 @@ class Store:
         open), so it is a small local writer, not a dependency on agent.py.
         A trace never breaks the thing it traces."""
         import json as _json
+        from .redact import scrub_log_obj
         path = os.path.join(self.data_dir, "log.jsonl")
         try:
             try:
@@ -1842,9 +1856,12 @@ class Store:
                     os.replace(path, path + ".1")
             except OSError:
                 pass
+            # the same boundary the agent's trace uses: this writer had none,
+            # so a store-side line held whatever it was handed (main 12-16)
+            body, _n = scrub_log_obj({"ts": time.time(), "event": event,
+                                      **fields})
             with open(path, "a", encoding="utf-8") as f:
-                f.write(_json.dumps({"ts": time.time(), "event": event,
-                                     **fields})[:1400] + "\n")
+                f.write(_json.dumps(body)[:1400] + "\n")
         except OSError:
             pass
 
