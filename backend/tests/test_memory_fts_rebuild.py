@@ -47,3 +47,32 @@ def test_a_store_opened_on_drift_repairs_it(tmp_path):
     assert any("balcony" in ln
                for ln in st2.recall("balcony", now=1e9)), \
         "the repaired row is still unreachable"
+
+
+def test_the_check_leaves_no_write_transaction_open(tmp_path):
+    """The check is an INSERT, so it opens a write transaction. Left open,
+    that holds the database's write lock for the life of the connection:
+    the next writer on any other connection - a second Store, a worker
+    subprocess, solus-ctl - waits busy_timeout and then fails "database is
+    locked", and a wal_checkpoint cannot run either.
+
+    Found by the two reds at cc06d04a (test_fixes.py:
+    test_forget_in_chat_actually_deletes_and_dont_forget_does_not and
+    test_summary_survives_restart_and_old_messages_pruned), both of which
+    open a second app on the same data dir; measured there, the first
+    Store's connection sat `in_transaction` after boot because the boot
+    check had run on a database that had memory rows."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "the balcony plant needs water", source="chat")
+    st.db.close()
+    st2 = Store(str(tmp_path))          # boot: rows exist, so the check runs
+    assert not st2.db._raw.in_transaction, \
+        "the boot check left a write transaction open"
+    assert st2.document_fts_intact()
+    assert not st2.db._raw.in_transaction, \
+        "the document check left a write transaction open"
+    # the consequence, measured rather than inferred: a second connection
+    # writes without waiting out a busy timeout
+    other = Store(str(tmp_path))
+    other.db.execute("DELETE FROM session_trash WHERE deleted < 0")
+    other.db.commit()
