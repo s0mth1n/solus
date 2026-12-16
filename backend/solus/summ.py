@@ -16,7 +16,20 @@ PROMPT = (
     "word for word. Keep decisions, preferences and what was done. Write "
     "only what actually happened in the messages. Do not add next steps, "
     "to-dos, plans or pending items; do not guess. Plain text, no "
-    "markdown, under 250 words.")
+    "markdown, under 250 words.\n"
+    # HIS UNCERTAINTY IS PART OF WHAT HE SAID (measured 12-16: a fold turned
+    # "i think mom's flight might be friday, not sure yet" into "Mom's
+    # flight is Friday 6pm", a maybe into a fact). A summary that drops a
+    # hedge is not shorter, it is wrong.
+    "Keep his uncertainty: if he said might, maybe, I think, probably, "
+    "perhaps or not sure, the claim keeps that word and is not written as "
+    "fact. Keep a negation attached to what it forbids (do not book the "
+    "6am one) and a condition attached to what it qualifies (only if it is "
+    "under 4000), rather than folding either into the fact.\n"
+    # the same shape compact.py already asks a worker's summary for, so the
+    # two summaries of one conversation agree about how doubt is written
+    "End with one line: Unverified: every claim not confirmed by a "
+    "message, as \"UNVERIFIED: <claim> - <basis>\", or None.")
 
 _TOKEN = re.compile(r"(?<![\w])(?=[\w\-./:@]*\d)[\w\-./:@]{4,40}(?![\w])")
 _PLAN_HEAD = re.compile(
@@ -54,6 +67,26 @@ def enforce_verbatim(new: str, sources: list, cap: int = 12) -> str:
     if not missing:
         return have
     return have.rstrip() + "\nKept exactly: " + ", ".join(missing[-cap:])
+
+
+_UNVERIFIED_HEAD = re.compile(r"^\s*(?:#{1,6}\s*)?unverified\s*[:\-]\s*", re.I)
+
+
+def normalise_unverified(text: str) -> str:
+    """One spelling for the doubt line.
+
+    The prompt names it twice - "End with one line: Unverified:" and the
+    shape "UNVERIFIED: <claim> - <basis>" - and a model may follow either,
+    so the fold and the worker's compaction could write the same line in two
+    cases and neither would recognise the other's. Anything that reads or
+    compares these lines needs one spelling, so it is fixed on the way in."""
+    out = []
+    for ln in str(text or "").splitlines():
+        m = _UNVERIFIED_HEAD.match(ln)
+        if m:
+            ln = "UNVERIFIED: " + ln[m.end():]
+        out.append(ln)
+    return "\n".join(out)
 
 
 def strip_plans(text: str) -> str:
