@@ -670,8 +670,16 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "list_schedules", "manage_schedule",
                "memory_update", "device_status"}
 
-# ungrouped tools that stay available even under a pin
-UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak"}
+# ungrouped tools that stay available even under a pin. request_secret
+# belongs here rather than in a group: it is how a lane asks the owner for a
+# secret he would otherwise paste into the chat, so it must be reachable
+# wherever a tool can run. Left out of this set it was advertised in the
+# front's schema and impossible to call there (12-16): the front always runs
+# with the default groups, no group contains it, and the refusal pointed at
+# `use_toolsets` - advice that cannot work, because no group has it either.
+# speak is here for the same reason (solus/voice-replies, 12-16).
+UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
+                "request_secret"}
 
 _GROUPED: set | None = None
 
@@ -6345,9 +6353,12 @@ async def _request_secret(args, ctx, app):
     try:
         await app.request_secret_link(name, list(hosts), why)
     except _cns.ConsentError as e:
-        return f"error: {e}"
+        return (f"error: {e}. Tell him plainly that nothing was sent and "
+                "what would make it possible; never say a link is on its "
+                "way.")
     except Exception as e:                 # noqa: BLE001 - say it plainly
-        return f"error: could not send the link ({str(e)[:120]})"
+        return (f"error: could not send the link ({str(e)[:120]}). Tell him "
+                "plainly that nothing was sent.")
     return (f"asked the owner for {name} with a one-time link (sent to him). "
             f"You never see the value. When he saves it, write "
             f"{{{{secret:{name}}}}} where the value belongs; it is filled in "
