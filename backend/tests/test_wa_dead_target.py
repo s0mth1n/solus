@@ -126,14 +126,19 @@ def test_the_code_is_what_says_permanent():
     got = wa._graph_err(R({"error": {"code": 131026,
                                      "message": "Message Undeliverable"}}))
     assert "[131026]" in got and "Undeliverable" in got, got
-    assert wa.classify_send_error(got) == "dead"
-    assert wa.classify_send_error(DEAD) == "dead"
-    assert wa.classify_send_error(RATE) == "transient"
-    assert wa.classify_send_error("graph 503: [2] Service unavailable") \
+    # the classifier returns (kind, stated wait) so the door keeps the
+    # window the platform named; these assert the kind, and the window
+    # where one is stated (12-17)
+    assert wa.classify_send_error(got)[0] == "dead"
+    assert wa.classify_send_error(DEAD)[0] == "dead"
+    assert wa.classify_send_error(RATE)[0] == "flood"
+    assert wa.classify_send_error(RATE)[1] == 0.0        # no window named
+    assert wa.classify_send_error("graph 503: [2] Service unavailable")[0] \
         == "transient"
+    assert wa.classify_send_error("[130429] retry after 90") == ("flood", 90.0)
     # the window closed, or the type is wrong: not a number that went away
     assert wa.classify_send_error("graph 400: [131047] Re-engagement "
-                                  "message") != "dead"
+                                  "message")[0] != "dead"
     assert wa.classify_send_error("graph 400: [131051] Unsupported message "
-                                  "type") != "dead"
-    assert wa.classify_send_error("boom") == "unknown"
+                                  "type")[0] != "dead"
+    assert wa.classify_send_error("boom") == ("unknown", 0.0)
