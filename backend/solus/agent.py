@@ -8175,6 +8175,9 @@ class Solus:
             return res
         from . import tools as _tools
         ctx = _tools.ToolContext(self.cfg, self.store)
+        # the piece runs against the task it was handed back for: a tool that
+        # records something task-scoped (need_access) needs to know which
+        ctx.task_id = tid
         said = []
         for it in items:
             name = it.get("name") or ""
@@ -26248,6 +26251,14 @@ class Solus:
             # answer from it instead of from a group table that says "every
             # group on" (row 37, 12-16). Built once: a worker has no tool
             # that widens its own groups, so the set cannot grow mid-run
+            # IS_WORKER COMES FIRST (12-17): filter_tools drops every
+            # WORKER_ONLY tool when is_worker is false, and this set is what
+            # the dispatcher answers from. Built before the flag was set, the
+            # catalog was missing need_access - the one tool a blocked worker
+            # has for saying what it needs - so the call was refused as "not
+            # a tool a worker can use" by the very run that was allowed to
+            # use it.
+            ctx.is_worker = True
             try:
                 ctx.offered = {t["function"]["name"] for t in
                                tools.filter_tools(tools.worker_catalog(
@@ -26259,7 +26270,6 @@ class Solus:
             ctx.media_asked = bool(tools.MEDIA_ASK.search(
                 f"{title} {brief}"))
             ctx.rec_asked = bool(tools.REC_ASK.search(f"{title} {brief}"))
-            ctx.is_worker = True
             _ask_now = _owner_ask(self.store, task_id, title, brief)
             ctx.owner_ask = _ask_now
             ctx.ask_only = _asks_only(_ask_now)
@@ -28432,15 +28442,10 @@ class Solus:
         if bad:
             return bad
         if name == "need_access":
-            label = str(args.get("label", ""))[:120]
-            self.store.access_missing(
-                task_id, str(args.get("kind", ""))[:20], label,
-                str(args.get("scope", ""))[:200],
-                str(args.get("why", ""))[:300])
-            self.trace("access_missing", id=task_id, label=label[:60])
-            return ("noted - the owner is being asked for exactly that. "
-                    "End your report with STATUS: BLOCKED and one line on "
-                    "what is already done and waiting.")
+            # one implementation, in tools: the same function the hand-back
+            # runs when a front turn has to record the declaration (12-17)
+            from . import tools as _tools
+            return await _tools._need_access(args, ctx, self, task_id)
         if getattr(ctx, "ask_only", False) and _is_mutation(name, args):
             # REG-245: a question asks what happened or why. Nothing may be
             # written on a question, whatever the model decided to do: the

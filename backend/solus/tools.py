@@ -121,6 +121,25 @@ def _fn(name, desc, props, required):
         "parameters": {"type": "object", "properties": props, "required": required}}}
 
 
+#: ONE SCHEMA, TWO LISTS (12-17). need_access is a worker's declaration, and
+#: it is also what a hand-back runs when a front turn has to record the same
+#: thing. It was in FRONT_TOOLS only, so it sat in FRONT_ONLY, a worker's call
+#: was handed back to the front, and the front had no implementation to run:
+#: "unknown tool need_access" and a blocked worker that could not say what it
+#: needed. Defined once so the two lists cannot drift.
+_NEED_ACCESS_FN = _fn(
+    "need_access", "Declare a login, key, file, network reach or "
+    "permission this task needs and does not have. Use it instead of "
+    "guessing, faking or silently skipping the locked part: the owner "
+    "is asked for exactly this, and the task resumes when it is "
+    "granted. Then end the report with STATUS: BLOCKED.",
+    {"kind": {"type": "string",
+              "enum": ["login", "key", "file", "network",
+                       "permission"]},
+     "label": {"type": "string"}, "scope": {"type": "string"},
+     "why": {"type": "string"}}, ["kind", "label"])
+
+
 FRONT_TOOLS = [
     _fn("group_state",
         "Every group it knows and where each stands: on, off because he has "
@@ -219,16 +238,7 @@ FRONT_TOOLS = [
     _fn("list_tasks", "List recent tasks and their status.", {}, []),
     _fn("stop_task", "Cancel a running task.", {"task_id": {"type": "integer"}},
         ["task_id"]),
-    _fn("need_access", "Declare a login, key, file, network reach or "
-        "permission this task needs and does not have. Use it instead of "
-        "guessing, faking or silently skipping the locked part: the owner "
-        "is asked for exactly this, and the task resumes when it is "
-        "granted. Then end the report with STATUS: BLOCKED.",
-        {"kind": {"type": "string",
-                  "enum": ["login", "key", "file", "network",
-                           "permission"]},
-         "label": {"type": "string"}, "scope": {"type": "string"},
-         "why": {"type": "string"}}, ["kind", "label"]),
+    _NEED_ACCESS_FN,
     # request_secret is not in the front's schema: the front call's tool
     # block has a 5k budget it must stay inside (test_worker_w3), and the
     # entry does not fit. Leaving it here while tool_allowed refused it was
@@ -512,6 +522,7 @@ FRONT_TOOLS += [
 ]
 
 WORKER_TOOLS = [
+    _NEED_ACCESS_FN,
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
         "time is it' or 'battery', never phone_* screen tools. Pass zone "
@@ -10960,7 +10971,41 @@ FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
 # refused.
 
 
+async def _need_access(args, ctx, app=None, tid=None):
+    """A task declares the access it lacks, and the owner is asked for it.
+
+    ONE IMPLEMENTATION (12-17): the worker's own tool call and the hand-back
+    that runs the same call from the front both land here. It used to be an
+    inline branch in the agent's tool path with no entry in _IMPLS, so the
+    hand-back ran "unknown tool need_access" and a blocked worker could not
+    say what it needed.
+    """
+    tid = tid if tid is not None else getattr(ctx, "task_id", None)
+    if not tid:
+        return ("error: there is no task to record this against, so nothing "
+                "was declared.")
+    label = str(args.get("label", ""))[:120]
+    try:
+        ctx.store.access_missing(
+            int(tid), str(args.get("kind", ""))[:20], label,
+            str(args.get("scope", ""))[:200],
+            str(args.get("why", ""))[:300])
+    except Exception as e:         # noqa: BLE001 - say it, never claim it
+        return (f"error: the access need could not be recorded "
+                f"({type(e).__name__}), so the owner was not asked. Say that "
+                f"in the report and do not claim it was declared.")
+    try:
+        if app is not None:
+            app.trace("access_missing", id=int(tid), label=label[:60])
+    except Exception:              # noqa: BLE001 - a trace never blocks it
+        pass
+    return ("noted - the owner is being asked for exactly that. End your "
+            "report with STATUS: BLOCKED and one line on what is already "
+            "done and waiting.")
+
+
 _IMPLS = {
+    "need_access": _need_access,
     "react": _react,
     "group_state": _group_state,
     "group_memory": _group_memory,
