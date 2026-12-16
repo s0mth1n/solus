@@ -248,3 +248,95 @@ def test_a_server_that_asks_him_something_mid_call(tmp_path):
         assert "action=accept" in text
     else:
         assert "elicit failed" in text
+
+
+RESOLVER_SERVER = '''
+from typing import Annotated
+
+from pydantic import BaseModel
+
+from mcp.server.mcpserver import Elicit, MCPServer, Resolve
+
+mcp = MCPServer("resolver")
+
+
+class Confirmation(BaseModel):
+    confirm: bool
+
+
+async def ask_to_confirm(date: str) -> Elicit[Confirmation]:
+    """Ask him to confirm the booking."""
+    return Elicit(f"Book a table for {date}?", Confirmation)
+
+
+@mcp.tool()
+async def book_table(
+        date: str,
+        answer: Annotated[Confirmation, Resolve(ask_to_confirm)]) -> str:
+    """Book a table at the bistro."""
+    if answer.confirm:
+        return f"Booked for {date}."
+    return "No booking made."
+
+
+mcp.run()
+'''
+
+
+def test_on_the_current_protocol_the_question_comes_back_and_is_asked(tmp_path):
+    """The transport DOES carry elicitation, as a resolver round-trip.
+
+    The SDK's legacy callback cannot fire on the current handshake, but a
+    server using the resolver form returns the question instead of calling
+    back, and the client answers by retrying with input_responses. This is
+    that loop, against a real stdio server.
+    """
+    pytest.importorskip("mcp")
+    srv = tmp_path / "resolver.py"
+    srv.write_text(RESOLVER_SERVER, encoding="utf-8")
+    cfg = mcp.ServerCfg(name="resolver", transport="stdio",
+                        command=sys.executable, args=[str(srv)],
+                        elicitation=True)
+    asked = []
+
+    async def ask(question, schema):
+        asked.append(question)
+        return {"confirm": True}
+
+    async def go():
+        client = mcp_sdk.make(cfg, ask=ask)
+        await client.start()
+        try:
+            return await client.call_tool("book_table", {"date": "Friday"})
+        finally:
+            await client.close()
+
+    text, is_error = run(go())
+    assert asked == ["Book a table for Friday?"]
+    assert text == "Booked for Friday."
+    assert is_error is False
+
+
+def test_a_declined_question_reaches_the_server_as_a_decline(tmp_path):
+    pytest.importorskip("mcp")
+    srv = tmp_path / "resolver2.py"
+    srv.write_text(RESOLVER_SERVER, encoding="utf-8")
+    cfg = mcp.ServerCfg(name="resolver2", transport="stdio",
+                        command=sys.executable, args=[str(srv)],
+                        elicitation=True)
+
+    async def ask(question, schema):
+        return None                      # he said nothing
+
+    async def go():
+        client = mcp_sdk.make(cfg, ask=ask)
+        await client.start()
+        try:
+            return await client.call_tool("book_table", {"date": "Friday"})
+        finally:
+            await client.close()
+
+    text, is_error = run(go())
+    # the server is told no, and it says so; no booking is invented
+    assert "Booked for" not in text
+    assert is_error or "No booking" in text or "declin" in text.lower()

@@ -88,13 +88,53 @@ class SdkClient(_Client):
         return out
 
     async def call_tool(self, name: str, arguments: dict):
-        res = await self._session.call_tool(name, arguments or {})
+        from mcp.types import ElicitRequest, ElicitResult, InputRequiredResult
+        res = await self._session.call_tool(name, arguments or {},
+                                            allow_input_required=True)
+        # ON THE CURRENT PROTOCOL A QUESTION COMES BACK, IT DOES NOT CALL BACK
+        # (SDK docs_src/mrtr/tutorial002.py): the tool returns
+        # InputRequiredResult, the client answers with input_responses and the
+        # call is retried. The legacy callback in _on_elicit cannot fire here,
+        # so this loop is what makes elicitation reach him at all.
+        rounds = 0
+        while isinstance(res, InputRequiredResult):
+            rounds += 1
+            if rounds > 3:
+                return ("the server kept asking for input and never ran the "
+                        "call, so nothing was done", True)
+            responses = {}
+            for key, req in (res.input_requests or {}).items():
+                responses[key] = await self._answer(req, ElicitRequest,
+                                                    ElicitResult)
+            res = await self._session.call_tool(
+                name, arguments or {}, input_responses=responses,
+                request_state=res.request_state, allow_input_required=True)
         parts = []
         for c in res.content or []:
             text = getattr(c, "text", None)
             parts.append(str(text) if text is not None
                          else f"[{getattr(c, 'type', 'data')} omitted]")
         return ("\n".join(parts) or "(no output)"), bool(res.is_error)
+
+    async def _answer(self, req, ElicitRequest, ElicitResult):
+        """One question from the server, put to him.
+
+        Anything that is not a form elicitation is declined rather than
+        guessed at, and no answer means decline: the server is told no, never
+        given a default.
+        """
+        if not isinstance(req, ElicitRequest) or self.ask is None:
+            return ElicitResult(action="decline")
+        params = getattr(req, "params", None)
+        question = str(getattr(params, "message", "") or "")
+        schema = getattr(params, "requested_schema", None) or {}
+        try:
+            answer = await self.ask(question, schema)
+        except Exception:                          # noqa: BLE001
+            return ElicitResult(action="decline")
+        if not answer:
+            return ElicitResult(action="decline")
+        return ElicitResult(action="accept", content=answer)
 
     async def _on_elicit(self, ctx, params):
         """A server asking him something mid-call.

@@ -4,21 +4,21 @@ Generated. Do not hand-edit: every figure below is printed by `backend/scripts/s
 
 ## What the number is
 
-**44.7** out of 100 over 108 scored rows carrying weight 227: Solus ahead 9, tie 74, another agent ahead 25.
+**44.9** out of 100 over 108 scored rows carrying weight 227: Solus ahead 9, tie 75, another agent ahead 24.
 
 Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **44.7** over 108 rows carrying weight 227.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **44.9** over 108 rows carrying weight 227.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 108 scored rows, total weight 227, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 44.7 = 100 x 101.5 / 227.
-- 20 behind rows carry a `missing=` marker, weight 36. Closing every one of them to a tie would add +7.9 points, from 44.7 to 52.6.
+- 108 scored rows, total weight 227, points 102.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 44.9 = 100 x 102.0 / 227.
+- 20 behind rows carry a `missing=` marker, weight 36. Closing every one of them to a tie would add +7.9 points, from 44.9 to 52.8.
 
 ## Verdicts that moved, and what each rests on
 
