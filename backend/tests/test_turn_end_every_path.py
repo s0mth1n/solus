@@ -23,7 +23,7 @@ recovery line for a model that was not back.
 
 import time
 
-from test_core import make_app
+from test_core import make_app, run
 
 
 def _events(app):
@@ -60,3 +60,39 @@ def test_a_turn_whose_task_is_still_running_stays_open(tmp_path):
         srv.stop()
     assert "turn_end" in seen, seen
     assert 88 not in app._open_turns
+
+
+def test_a_real_delegate_turn_ends_when_its_task_ends_blocked(tmp_path):
+    """The live shape, as far as a test can cheaply take it.
+
+    The front model really calls the delegate tool, so _end_turn really runs
+    with that task open and really defers: the assertion that the origin is held
+    in _open_turns after the turn is the evidence that the deferral happened,
+    and without it the rest of this test would pass for the wrong reason.
+
+    What is scripted rather than driven: the task is finished blocked by calling
+    task_finish directly, because making a worker model declare itself blocked
+    is a different fixture about the worker's own judgement. The blocked status
+    is not the variable under test - a finish that does not pass through the
+    fold path is, whatever the status says.
+    """
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {"title": "Obsidian vs Notion",
+                                           "brief": "compare them"})]},
+        {"content": "On it."}]}
+    app, srv = make_app(tmp_path, script)
+    seen = _events(app)
+    try:
+        run(app.handle({"text": "compare obsidian and notion, pdf please",
+                            "message_id": 11}))
+        tasks = app.store.tasks()
+        assert tasks, "the delegate tool made no task"
+        tid = tasks[0]["id"]
+        assert 11 in app._open_turns, (
+            "the turn did not defer, so this test would prove nothing")
+        assert "turn_end" not in seen, "the turn ended while its task was open"
+        app.store.task_finish(tid, "blocked", "needs a card", [])
+    finally:
+        srv.stop()
+    assert "turn_end" in seen, seen
+    assert 11 not in app._open_turns, "the turn is still held open"
