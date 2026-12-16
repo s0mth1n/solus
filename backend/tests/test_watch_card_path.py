@@ -11,6 +11,7 @@ pattern, action and topic share no word with what he says falls through it.
 This walks the path a person walks: create with the card approved, read what
 he is told, take the id out of it, stop by that id.
 """
+import asyncio
 import os
 import re
 import sys
@@ -94,5 +95,74 @@ def test_the_words_path_finds_a_card_created_watch(tmp_path):
                            ctx, app=app))
         assert out.startswith("watch stopped"), out
         assert app.store.watch_list() == []
+    finally:
+        srv.stop()
+
+
+async def _drive(app, ctx, answer):
+    """One event loop, the whole route: ask, wait for the card, tap it, let
+    the call finish. Split across loops the parked ask is cancelled and its
+    card closed, which is not the path a person walks."""
+    task = asyncio.create_task(run_tool(
+        "watch", {"url": "https://example.com/p?x=1", "mode": "changed",
+                  "action": "run the task and tell him",
+                  "every_minutes": 60}, ctx, app=app))
+    rid = None
+    for _ in range(300):
+        # mid lands right after the card is sent; the tap needs it
+        for k, pend in list(app.pending_approvals.items()):
+            if pend.get("mid"):
+                rid = k
+                break
+        if rid is not None:
+            break
+        await asyncio.sleep(0.02)
+    assert rid is not None, "no card was raised"
+    armed_before = list(app.store.watch_list())
+    mid = app.pending_approvals[rid]["mid"]
+    await app._callback({"callback_id": "c1",
+                         "data": answer.format(rid=rid), "message_id": mid})
+    out = await asyncio.wait_for(task, timeout=20)
+    edits = [str(t) for k, t in app.tg.sent if k == "edit"]
+    return {"out": out, "armed_before": armed_before, "edits": edits,
+            "watches": app.store.watch_list()}
+
+
+def test_the_real_tap_sets_the_watch_and_the_reply_names_the_id(tmp_path):
+    """THE ROUTE THAT ACTUALLY RUNS (main 12-17). Every other test here stubs
+    _ask_request, so the callback, the card's edit and the id he reads were
+    covered by nothing - which is how the '#' scrub survived in the first
+    place. This taps the card for real and takes the id off the reply."""
+    app, srv = _app(tmp_path)
+    try:
+        ctx = ToolContext(app.cfg, app.store)
+        got = run(_drive(app, ctx, "ap:{rid}"))
+        # a card is a question, not a watch: nothing is armed until he taps
+        assert got["armed_before"] == []
+        assert got["out"].startswith("watch set (id "), got["out"]
+        assert len(got["watches"]) == 1, got["watches"]
+        wid = got["watches"][0]["id"]
+        # the reply to his tap names the handle he needs, and it survives
+        # the outgoing guard: the '#1' shape was what hid it the first time
+        named = [t for t in got["edits"] if f"Watch id {wid}" in t]
+        assert named, got["edits"]
+        seen, _changed = outgoing.apply(named[-1])
+        assert f"Watch id {wid}" in seen, seen
+        # and that id is the id the stop takes
+        stopped = run(run_tool("watch_stop", {"watch_id": wid}, ctx, app=app))
+        assert stopped.startswith("watch stopped"), stopped
+        assert app.store.watch_list() == []
+    finally:
+        srv.stop()
+
+
+def test_a_denied_card_leaves_no_watch_behind(tmp_path):
+    """The other answer to the same card: nothing armed, nothing to stop."""
+    app, srv = _app(tmp_path)
+    try:
+        ctx = ToolContext(app.cfg, app.store)
+        got = run(_drive(app, ctx, "deny:{rid}"))
+        assert got["out"].startswith("denied"), got["out"]
+        assert got["watches"] == []
     finally:
         srv.stop()

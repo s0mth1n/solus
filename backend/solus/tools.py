@@ -10399,6 +10399,7 @@ async def _watch_add(args, ctx, app):
                 "e.g. https://example.com/page")
 
     action = (args.get("action") or "").strip() or None
+    card: dict = {}
     if action and app is not None:
         # an action starts a task unattended: the owner signs off on the
         # exact words before the watch is armed, whoever asked for it
@@ -10406,7 +10407,7 @@ async def _watch_add(args, ctx, app):
         try:
             granted = await app._ask_request(
                 f"when {url} fires, run a task: {action[:200]}\n"
-                + REDUCED_NOTE)
+                + REDUCED_NOTE, card_out=card)
         except ApprovalTooLong:
             # not the owner's refusal: the card could not fit one message
             return ("error: the watch action is too long to approve in "
@@ -10420,6 +10421,13 @@ async def _watch_add(args, ctx, app):
         fire_each=bool(args.get("fire_each")),
         kind="topic" if mode == "topic" else "url",
         topic=topic or None)
+    if card and app is not None:
+        # THE ID GOES WHERE HE IS LOOKING (main 12-17): the card he tapped
+        # is the thing that armed this watch, so the handle belongs on that
+        # reply, not only in a line the model may or may not pass on.
+        await app._card_append(
+            card, f"Watch id {wid} is running. Ask me to stop watch {wid} "
+                  "to end it.")
     if mode == "topic":
         # the first check IS the baseline: nothing to say about a search he
         # has not seen yet
