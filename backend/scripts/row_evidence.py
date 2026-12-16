@@ -146,6 +146,9 @@ def show(rec: dict) -> None:
         if p.get("result") == "vacuous":
             print("             THIS TEST CANNOT FAIL on the row's own code, "
                   "so it is not evidence for the row")
+        elif p.get("result") == "ambiguous":
+            print("             THE LITERAL IS NOT UNIQUE in its file, so a "
+                  "red cannot be traced to the line the row means")
         elif p.get("result") == "red-baseline":
             print("             the named test already fails here, so it "
                   "proves nothing about this row")
@@ -203,10 +206,13 @@ def main() -> int:
     bad = [r["row"] for r in recs if r.get("problem")]
     vac = [r["row"] for r in recs if (r.get("proof") or {}).get("result")
            == "vacuous"]
+    amb = [r["row"] for r in recs if (r.get("proof") or {}).get("result")
+           == "ambiguous"]
     if not a.json:
         print("=" * 72)
         print("no file, no test or a broken marker: %s" % (", ".join(bad) or "none"))
         print("a test that cannot red: %s" % (", ".join(vac) or "none"))
+        print("a literal that is not unique in its file: %s" % (", ".join(amb) or "none"))
     return 0
 
 
