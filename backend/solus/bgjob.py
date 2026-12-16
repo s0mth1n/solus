@@ -99,7 +99,11 @@ def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
 def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
           net: bool = False, require: bool = False, mem_mb: int = 2048,
           nproc: int = 512) -> dict:
-    """Start the command detached. Returns its record.
+    """Start the command detached. Returns its record, or {"refused": ...}.
+
+    A refusal is not a record: when require is set and this box cannot prove a
+    sandbox, nothing is started and the dict carries the sentence to say
+    instead. The caller must check for it before reading any field.
 
     The command string is the caller's, already checked against the deny list
     and the path rules; this function only decides HOW it runs.
@@ -118,8 +122,15 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     wrapped = (f"# {token}\n{command}\n"
                f"printf '%s' $? > {shlex.quote(exit_path)}\n")
     shell = shellrun.scrub_env().get("SHELL") or "/bin/sh"
+    # ONE READ OF THE STATE, USED FOR BOTH DECISIONS (main 12-16).
+    # bwrap_available() is itself sandbox_state() == "passed", so asking it and
+    # then asking the state again produced two answers that could not differ,
+    # and the branch written for the case where they did was dead code nobody
+    # could reach without lying to one of them.
+    _st = shellrun.sandbox_state()
+    _proven = _st.get("state") == "passed"
     argv = []
-    if sandbox and shellrun.bwrap_available():
+    if sandbox and _proven:
         argv = shellrun.bwrap_argv(wrapped, cwd, shell, net)
     if not argv:
         argv = [shell, "-c", wrapped]
@@ -134,16 +145,21 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # like one that did not. The state is asked once, here, because the box can
     # change between the job and the question about it.
     _confined = bool(argv and argv[0].endswith("bwrap"))
-    if not _confined:
-        _why = "off" if not sandbox else (shellrun.sandbox_kind()
-                                          or "could_not_run")
-    elif shellrun.sandbox_state().get("state") != "passed":
-        # the launcher is there and cannot prove it works: bwrap will fail and
-        # the command will not run at all, so this must never read as confined
-        _confined = False
-        _why = shellrun.sandbox_kind() or "could_not_run"
-    else:
-        _why = ""
+    _raw = str(_st.get("reason") or "")
+    _why = "" if _confined else (
+        "off" if not sandbox else (_raw or shellrun.sandbox_kind()
+                                   or "could_not_run"))
+    if require and not _confined:
+        # SHELL_SANDBOX_REQUIRED HOLDS FOR A JOB TOO (main 12-16). The
+        # parameter was taken and never read, so a setting he made refused a
+        # command in the turn and let a background job run with my own access.
+        # A job has no card to approve, so the refusal is the whole answer.
+        return {"refused": ("I didn't start that: this box runs commands only "
+                            "inside the sandbox, and a background job cannot "
+                            "be shown on a card first. "
+                            + _cap(_WHY_ONLY.get(
+                                _why, _WHY_ONLY["could_not_run"]))
+                            + ". Nothing was started.")}
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
                  "started": time.time(), "status": "starting",
@@ -254,16 +270,67 @@ def listing(data_dir: str) -> list:
     return [dict(v) for v in _read_registry(data_dir).values()]
 
 
-_UNCONFINED = {
-    "missing": ("Ran without the sandbox: there is no sandbox program on this "
-                "box for it to run in, so the command had my own access."),
-    "could_not_run": ("Ran without the sandbox: the sandbox could not start "
-                      "on this box, so the command had my own access."),
-    "ran": ("Ran without the sandbox: the sandbox started and did not hold "
-            "the command, so it had my own access."),
-    "off": ("Ran without the sandbox: the sandbox is off for this box, so the "
-            "command had my own access."),
+# ONE SENTENCE PER REASON, NOT ONE PER BUCKET (main 12-16). sandbox_kind()
+# folds four probe outcomes into "ran", and the bucket's sentence claimed the
+# sandbox started and did not hold the command. Two of those four mean the
+# opposite - the boundary held and a write did not land - and one means it
+# never started. On his box the verdict is probe_no_write, so the bucket
+# sentence told him the sandbox leaked when nothing had measured a leak. The
+# reasons are the ones doctor.py already names.
+# THE REASON, ALONE, AND THE SENTENCE THAT USES IT (main 12-16). The clause is
+# shared so the note and the refusal cannot drift: a refusal that reused the
+# note's sentence told him the job "ran without the sandbox ... so this job did
+# not run confined" and then that nothing was started, which contradicts
+# itself. doctor.py already names these reasons; this is the same vocabulary
+# with one clause each.
+_WHY_ONLY = {
+    "off": "the sandbox is off for this box",
+    "launcher_missing": "there is no sandbox program on this box",
+    "path_unavailable": "the sandbox program it was pointed at is not there",
+    "platform_unsupported": "this platform has no sandbox for it to run in",
+    "not_executable": "the sandbox program is there and cannot be run",
+    "path_not_absolute": "the sandbox path it was given is not a full path",
+    "probe_no_write": "the sandbox cannot write its own scratch folder inside "
+                      "itself",
+    "probe_workspace_unwritable": "your folder is not writable by the user a "
+                                  "command runs as",
+    "probe_no_proc_failed": "this host will not mount the /proc the sandbox "
+                            "needs",
+    "probe_leaked": "the sandbox started and did not hold the command",
+    "probe_self_contradiction": "the sandbox's own test contradicted itself, "
+                                "so nothing is known about confinement here",
+    "probe_could_not_run": "the sandbox's own test could not run on this box, "
+                           "so nothing is known about confinement here",
+    "probe_timeout": "the sandbox did not answer in time",
+    "probe_failed": "the sandbox could not be started",
+    "probe_launcher_failed": "the sandbox cannot start on this host",
+    # the bucket names still answer, for a stored value
+    "missing": "there is no sandbox program on this box",
+    "could_not_run": "the sandbox could not be shown to work on this box",
+    "ran": "the sandbox's own test did not pass on this box",
 }
+
+# TWO CLAUSES ARE COMPLETE SENTENCES ON THEIR OWN (main 12-16). Appending
+# ", so the command had my own access" to "so nothing is known about
+# confinement here" asserts the access right after admitting the confinement is
+# unknown: say what is known and stop.
+_STANDS_ALONE = ("probe_self_contradiction", "probe_could_not_run")
+
+_UNCONFINED = {
+    k: (f"Ran without the sandbox: {v}." if k in _STANDS_ALONE
+        else f"Ran without the sandbox: {v}, so the command had my own access.")
+    for k, v in _WHY_ONLY.items()
+}
+
+
+def _cap(clause: str) -> str:
+    """First letter up, the rest untouched.
+
+    str.capitalize() lowercases everything after the first character, so the
+    first clause that names a program or an env var would reach him mangled:
+    "NIM" became "nim" in the gate's demo (main 12-16).
+    """
+    return clause[:1].upper() + clause[1:]
 
 
 def render(res: dict) -> str:
