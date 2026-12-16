@@ -28480,7 +28480,8 @@ def _light_claim(text: str) -> bool:
     t = text or ""
     return bool(_claims_action_done(t) or _any_action_claim(t)
                 or _REMINDER_CLAIM.search(t) or _SCHED_CLAIM.search(t)
-                or _LIGHT_SCHEDULED.search(t) or _LIGHT_SAVED.search(t))
+                or _LIGHT_SCHEDULED.search(t) or _LIGHT_SAVED.search(t)
+                or _INTENT_CLAIM.search(t))
 
 
 def _claim_class(sentence: str) -> str:
@@ -32350,6 +32351,66 @@ _REASON_WORDS = re.compile(
 
 _TOOL_WORK_WORDS = None
 
+#: THE VERBS OF INTENT (12-17). This is a list, and it cannot be derived: a
+#: tool's name gives the noun of the work (reminder, weather, invoice) and
+#: not the verb a person uses for it (cancel, move, pay), and the verbs for
+#: one tool are open-ended. A list is the thing that failed all night, so it
+#: is not asked to carry the rule on its own: the verb must OPEN the ask and
+#: take an object the assistant can act on. That is what keeps "I moved last
+#: week", "he paid me back" and "book club was fun" out - the first two have
+#: a subject, and the third is a noun followed by another noun.
+_INTENT_BASE = (
+    r"(?:cancel|move|reschedule|shift|pay|book|email|mail|set|make|create|"
+    r"delete|remove|turn (?:off|on)|switch (?:off|on)|pause|resume|mute|"
+    r"unmute|remind|schedule|send|save|note|remember|forget|add|draft|"
+    r"write|summari[sz]e|translate|convert|search|find|look up|call|text|"
+    r"message|reply|forward|buy|order|renew|submit|file|upload|download|"
+    r"open|close|lock|unlock|print|scan|play|stop|start|restart|check|"
+    r"list|show|clear|archive|block|unblock|chase|follow up)")
+#: the past forms a reply uses that the stem does not produce: a claim is
+#: nearly always past tense ("Moved it", "Paid the bill"), and a verb test
+#: that only knows the base form misses every one of them
+_INTENT_IRREGULAR = (
+    r"(?:paid|sent|made|bought|wrote|written|found|kept|told|got|did|had|"
+    r"took|given|left|put|ran|cut|booked|emailed|mailed|moved|scheduled|"
+    r"reminded|deleted|removed|saved|noted|added|drafted|opened|closed|"
+    r"locked|printed|scanned|started|stopped|cleared|archived|blocked|"
+    r"renewed|submitted|uploaded|downloaded|converted|translated|checked|"
+    r"listed|shown|booked|cancelled|canceled|rescheduled|shifted|paused|"
+    r"resumed|muted|unmuted|switched|turned)")
+_INTENT_VERB = (
+    r"(?:" + _INTENT_BASE + r"(?:s|es|ed|d|ing|led|ling)?|"
+    + _INTENT_IRREGULAR + r")")
+_INTENT_OBJECT = (
+    r"(?:my|the|a|an|it|that|this|them|him|her|me|us|some|those|these|"
+    r"our|your|\d)")
+_INTENT_ASK = re.compile(
+    rf"(?i)^\s*(?:please\s+|pls\s+|can you\s+|could you\s+|would you\s+)?"
+    rf"{_INTENT_VERB}\b(?:\s+{_INTENT_OBJECT}\b|\s*$)")
+#: "who is Priya" asks his people record; "who is the president" is a
+#: question no tool answers, and the capitalised name is what tells them
+#: apart
+#: the case flag is scoped to the question words: a whole-pattern (?i)
+#: makes [A-Z] match anything, which is how "who is the president" tripped
+_WHO_IS = re.compile(r"(?i:^\s*who(?:'s| is| are)\s+)[A-Z]")
+
+#: THE SAME VOCABULARY ON THE ANSWER SIDE (12-17), with one difference of
+#: shape rather than of words: an ask naming the work is the work, so the ask
+#: side fires on the noun alone; a reply can mention the weather or the
+#: reminder without claiming anything, so the answer side needs the
+#: completion shape - the verb in first person or opening the sentence, and
+#: an object the assistant could have acted on. That is what keeps "I moved
+#: last week" (a time, not an object), "he paid me back" and "she set the
+#: table" (a third-person subject) and "book club was fun" (a noun followed
+#: by a noun) from re-running a chat reply.
+_INTENT_CLAIM = re.compile(
+    rf"(?i)(?:^\s*|\bi(?:'ve| have)?\s+(?:just\s+)?)"
+    rf"{_INTENT_VERB}\b\s+{_INTENT_OBJECT}\b")
+
+#: three-letter nouns no ask shares with a tool name: the four-letter floor
+#: that keeps "the" and "you" out would drop them
+_TOOL_WORK_SHORT = frozenset({"pdf", "tts", "asr"})
+
 
 def _names_tool_work(text: str) -> bool:
     """Whether an ask names a tool's own work (12-17).
@@ -32370,7 +32431,12 @@ def _names_tool_work(text: str) -> bool:
             w for n in names for w in re.split(r"[^a-z]+", n.lower())
             if len(w) >= 4)
     words = set(re.split(r"[^a-z]+", (text or "").lower()))
-    return bool(words & _TOOL_WORK_WORDS)
+    if words & _TOOL_WORK_SHORT:
+        return True
+    if words & _TOOL_WORK_WORDS:
+        return True
+    # the verb of intent, and the one question that names a tool's record
+    return bool(_INTENT_ASK.search(text or "") or _WHO_IS.search(text or ""))
 
 
 def _effort_tier(content) -> str:
