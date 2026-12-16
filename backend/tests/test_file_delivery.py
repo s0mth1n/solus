@@ -208,10 +208,15 @@ def test_an_oversized_file_says_the_size_and_the_cap(tmp_path):
         fh.truncate(51 * 1024 * 1024)
     run(a._deliver_files([str(big)], None, title="Pi digits"))
     assert tg.docs == []                     # never counted as delivered
-    (msg,) = sent
-    assert "51MB" in msg and "50MB" in msg
-    assert "smaller version" in msg
-    assert str(tmp_path) not in msg
+    # the first line names the file, its size and the cap; the second says
+    # what to do about it. A stand-in with no data folder has nowhere to put
+    # a part, so it gets the "ask for a smaller version" answer rather than
+    # a split (12-16)
+    msg = sent[0]
+    assert "51MB" in msg and "50MB" in msg, msg
+    assert "single file" in msg, msg
+    assert any("smaller version" in m for m in sent), sent
+    assert str(tmp_path) not in " ".join(sent)
 
 
 # ---------- 5. failure: the channel refuses the send ----------
