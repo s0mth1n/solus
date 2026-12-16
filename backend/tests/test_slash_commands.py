@@ -31,6 +31,29 @@ def _replies(app):
     return [b for k, b in app.tg.sent if k == "text"]
 
 
+def _untouched(app, before, said):
+    """The chat's own content is exactly what it was, and no compression ran.
+
+    IT DOES NOT PIN THE ROW COUNT (12-16). Since f7c29335 ("Every user-facing
+    send leaves a row") the refusal itself is stored: it is a line he was
+    shown, and nothing could otherwise answer what he was told. These three
+    tests went red on that count alone, which pinned the length of the send
+    path rather than the thing their names promise. What is asserted here is
+    the promise: every message that was in the chat is still there, in order;
+    nothing was summarised, dropped or archived; and the only row a failed
+    /compress may add is the sentence it sent him.
+    """
+    after = [r["content"] for r in app.store.history(CHAT_SESSION, 400)]
+    assert after[:len(before)] == before, "the chat's own messages changed"
+    extra = after[len(before):]
+    assert len(extra) <= 1, extra
+    if extra:
+        assert extra[0] in said, (extra, said)
+    arch = app.store.db.execute(
+        "SELECT COUNT(*) FROM history_archive").fetchone()[0]
+    assert arch == 0, arch
+
+
 def test_a_short_chat_is_left_alone_and_says_so(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
@@ -41,7 +64,7 @@ def test_a_short_chat_is_left_alone_and_says_so(tmp_path, monkeypatch):
         said = _replies(app)
         assert any("Nothing worth compressing yet" in t for t in said), said
         # and nothing was touched
-        assert len(app.store.history(CHAT_SESSION, 100)) == 2
+        _untouched(app, ["hi", "hello"], said)
     finally:
         srv.stop()
 
@@ -95,10 +118,13 @@ def test_a_summary_that_does_not_come_back_leaves_the_chat_alone(tmp_path,
             return "too short"
 
         monkeypatch.setattr(type(app), "_summarize_light", _bad)
+        before = [r["content"]
+                  for r in app.store.history(CHAT_SESSION, 400)]
+        assert len(before) == 30
         run(app.handle({"text": "/compress", "message_id": 1}))
         said = _replies(app)
         assert any("could not compress it" in t for t in said), said
-        assert len(app.store.history(CHAT_SESSION, 400)) == 30
+        _untouched(app, before, said)
     finally:
         srv.stop()
 
@@ -108,10 +134,13 @@ def test_an_unknown_context_window_is_not_guessed_at(tmp_path, monkeypatch):
     try:
         _fill(app)
         monkeypatch.setattr(type(app), "_context_window", lambda self: 0)
+        before = [r["content"]
+                  for r in app.store.history(CHAT_SESSION, 400)]
+        assert len(before) == 30
         run(app.handle({"text": "/compress", "message_id": 1}))
         said = _replies(app)
         assert any("don't know how big the context is" in t for t in said), said
-        assert len(app.store.history(CHAT_SESSION, 400)) == 30
+        _untouched(app, before, said)
     finally:
         srv.stop()
 

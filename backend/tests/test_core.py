@@ -1604,12 +1604,37 @@ def test_session_archive_survives_new(tmp_path):
 
 
 def test_new_is_a_boundary_marker_not_a_reset(tmp_path):
-    """/new keeps the whole thread; it only drops a divider row."""
+    """/new keeps the whole thread; it only drops a divider row.
+
+    IT DOES NOT PIN THE ROW COUNT (12-16). Every user-facing send leaves a row
+    since f7c29335 ("Every user-facing send leaves a row"), so the line /new
+    itself sends him is stored too - which is the point of that commit: his box
+    had sent a line that no table held. A count pins the send path's length
+    instead of the intent, and it went red the moment a line was added. What
+    the name promises is asserted instead: nothing before the boundary is
+    cleared, in order, and the divider and its line are recorded.
+    """
     app, srv = make_app(tmp_path, [])
     app.store.add_message("chat", "user", "compare bitwarden and vaultwarden")
     app.store.add_message("chat", "assistant", "vaultwarden")
     run(app._command("/new", {"message_id": 1}))
-    assert len(app.store.history("chat", 10)) == 2
+    contents = [r["content"] for r in app.store.history("chat", 10)]
+    # not a reset: the whole thread is still there, in order
+    assert contents[:2] == ["compare bitwarden and vaultwarden", "vaultwarden"]
+    # THE COUNT IS STILL BOUNDED, and only by the one row /new sends. "any(...)"
+    # is not enough: a /new that wrote its line five times passes a search for
+    # the line, and that is the defect the old == 2 was catching. Gate 5 broke
+    # it that way and this assertion did not move.
+    #
+    # The bound has one limit worth knowing before you try to break it again:
+    # five IDENTICAL copies collapse to a single row, because add_message drops
+    # an identical assistant line written seconds before. So the five-copy
+    # break only shows here if the copies differ - otherwise it passes, and
+    # that is not this assertion failing, it is the store doing its job. What
+    # this pins is a command that writes more than one row; the identical case
+    # is covered by the dedupe.
+    assert contents[2:] == ["New topic. It is the same chat, and everything "
+                            "before it is still remembered."], contents
     assert any("same chat" in b for k, b in app.tg.sent if k == "text")
     srv.stop()
 
