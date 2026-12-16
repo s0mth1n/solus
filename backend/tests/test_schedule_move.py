@@ -148,3 +148,22 @@ def test_the_real_sentence_moves_the_job_end_to_end(tmp_path):
     row = app.store.schedule_get(sid)
     assert datetime.fromtimestamp(row["next_due"], IST) == \
         datetime(2026, 12, 17, 7, 0, tzinfo=IST), row
+
+
+def test_the_move_reads_the_app_clock_not_the_wall_clock(tmp_path):
+    """_parse_when defaults to time.time(), so an edit used to resolve
+    against the process clock while every other schedule path hands in the
+    app's clock. Fixed by passing now=app._local_now(): here the app's clock
+    is a day far from the real one, and "today at 5pm" is judged on the
+    app's day, where 5pm has gone - the wall clock would call it future and
+    move the job.
+
+    The far date is what makes this hour-proof: no real hour makes the two
+    clocks agree about "today"."""
+    a, st, sid = _setup(tmp_path)
+    a._local_now = lambda ts=None: datetime(2030, 1, 15, 18, 0, tzinfo=IST)
+    before = st.schedule_get(sid)["next_due"]
+    out = _move(a, st, action="move", query="water filter",
+                when="today at 5pm")
+    assert out == "error: 5pm today has passed - did you mean tomorrow?", out
+    assert st.schedule_get(sid)["next_due"] == before

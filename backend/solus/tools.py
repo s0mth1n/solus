@@ -9395,7 +9395,7 @@ def _sched_resolve(store, query: str):
     return (top[0] if len(top) == 1 else None), top
 
 
-def _schedule_move(args, ctx, name: str, row) -> str:
+def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     """Move a job to a new time, with the SAME refusals a create gives.
 
     An edit that fails quietly is worse than a refusal: he asked for a
@@ -9410,8 +9410,20 @@ def _schedule_move(args, ctx, name: str, row) -> str:
         return ("error: no new time given - ask him when it should run "
                 "instead, don't pick one.")
     tz = getattr(ctx.cfg, "timezone", None)
+    # THE APP'S CLOCK, NOT THE WALL CLOCK (12-17). _parse_when defaults to
+    # time.time(), so an edit resolved against the process clock while every
+    # other schedule path hands in the app's: "today at 5pm" was refused or
+    # accepted by what time the box thought it was, not what the app did.
+    # schedule_from_text passes now=self._local_now().timestamp() for the
+    # same reason.
+    now = None
     try:
-        parsed = _parse_when(when, tz)
+        if app is not None:
+            now = app._local_now().timestamp()
+    except Exception:       # noqa: BLE001 - a clock that cannot be read
+        now = None          # is the wall clock, which is what we had
+    try:
+        parsed = _parse_when(when, tz, now=now)
     except _WhenError as e:
         return f"error: {e}"
     if parsed is None:
@@ -9481,7 +9493,7 @@ async def _manage_schedule(args, ctx, app):
             return ("error: 20 active jobs is the cap; pause or delete one "
                     "before resuming this one")
     if action == "move":
-        return _schedule_move(args, ctx, name, row)
+        return _schedule_move(args, ctx, name, row, app=app)
     if action == "pause" and not row["active"]:
         return f"{name} is already paused; nothing changed."
     if action == "resume" and row["active"]:
