@@ -153,32 +153,61 @@ The keys are read from the environment by name and never printed.
 
 ## Measured against the real keys (2026-12-16)
 
-Four NIM keys, `nvidia/nemotron-3.5-lightning-30b-a3b`, paced through
-`scripts/key_smoke.py`:
+Four NIM keys, `nvidia/nemotron-3.5-lightning-30b-a3b`, all four usable from
+the sandbox.
 
-| | |
-| --- | --- |
-| keys / declared accounts | 4 / 4 (grouping not yet measured, so the conservative cap applied) |
-| probe | 33 models known per key |
-| requested | 36 at a 40 rpm target |
-| served | 36 (0 refused, 0 failed) |
-| requests per minute achieved | **41.0** against a 40 target |
-| upstream 429s | **0** |
-| spread | k1 15, k2 12, k3 10, k4 0 (the pool cap was reached before k4 was needed) |
-| latency | p50 0.21 s, max 1.85 s |
-| HTTP surface | one normal completion 200, one streaming completion 200 (1101 bytes of SSE) |
+### What the discovery found
 
-Two operational numbers worth knowing:
+`discover_accounts` ran in **16.0 s** and spent **80 tiny requests**: each of
+the four keys answered normally while the previous one was being throttled,
+so the four keys are **four separate budgets**, not one shared account and not
+two. Measured ceiling: **30 rpm per account** on the day, not the published
+40.
 
-* With the grouping unmeasured the pool caps itself at one account's ceiling
-  (40 rpm total), which is what the run above shows: it cannot overrun, and
-  it leaves capacity unused until the grouping is measured. That is the
-  intended trade.
-* `python3 -m solus.gateway --config config.yaml --discover` costs about one
-  ceiling of tiny requests per unknown account plus one cooldown between
-  accounts. For four keys that is over two minutes: it did not finish inside
-  a 110-second window, so run it on its own with a generous timeout. It then
-  writes `<data_dir>/gateway_accounts.json` and every later start reuses it.
+How it knows, and why the answer is sequenced rather than clustered: a key is
+exhausted until the vendor throttles it (that account is now cooling), then
+every other key is asked once. A key that 429s while it cools is on the same
+account; a key that answers is not. Keys that 429 in the same second look
+identical whether they share an account or are two accounts that saturated
+together, and believing the wrong one means overrunning a shared account, so
+the gateway never clusters. When it cannot measure - a key that never limits,
+a probe that errors - it reports **uncertain** and keeps the conservative
+one-account cap instead of guessing.
+
+Two operational facts worth knowing:
+
+* The vendor sends **no `Retry-After`** and no rate headers on its 429, so the
+  account cooldown falls back to a minute and the learned pace is what keeps
+  the pool clean (a 429 halves the account's learned rpm; ten successes ease
+  it back up).
+* Four requests in flight trip a 429 after 16 requests on a key that serves
+  28 sequentially, so the discovery probes **sequentially**: a concurrency
+  limit read as an account ceiling would under-pace the pool.
+
+### Paced runs
+
+| | run 1: grouping unmeasured | run 2: grouping measured |
+| --- | --- | --- |
+| grouping | unknown, so the one-account cap applied | measured: 4 accounts, 30 rpm each |
+| requested at target | 36 at 40 rpm | 70 at 75 rpm |
+| served | 36 (0 refused, 0 failed) | **70 (0 refused, 0 failed)** |
+| requests per minute achieved | 41.0 against 40 | **75.7 against 75** |
+| upstream 429s | 0 | **0** |
+| spread per key | k1 15, k2 12, k3 10, k4 0 | **k1 18, k2 18, k3 18, k4 18** |
+| latency | p50 0.21 s, max 1.85 s | p50 0.21 s, max 0.82 s |
+| HTTP surface | completion 200, SSE 200 | completion 200, SSE 200 |
+
+The second run is the point of the gateway: 75.7 requests a minute with no
+429s and an even spread, where a single account would have been the ceiling at
+30-40. The first run shows the conservative cap doing its job instead of
+overrunning an account it could not measure.
+
+A third run at 75 rpm immediately after the discovery achieved only 22.8 rpm
+and refused 49 of 70 requests, because the discovery itself had just spent one
+ceiling per account: every key was still inside its own minute. That is the
+mechanism working (49 honest waits, 4 upstream 429s, no invented numbers), but
+it is not a capacity measurement. **Leave a minute between `--discover` and a
+paced run.**
 
 ## Tests
 

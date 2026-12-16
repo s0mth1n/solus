@@ -27,12 +27,12 @@ What is measured here, not assumed:
 """
 import asyncio
 import json
+import os
 import time
 
 import httpx
 import pytest
 
-from solus import gateway as gwmod
 from solus.config import Config, Provider
 from solus.gateway import Busy, Gateway, KeyGateway, UnknownModel
 
@@ -256,27 +256,32 @@ def test_an_unmeasured_grouping_caps_the_whole_pool(tmp_path, monkeypatch):
 def test_discovery_finds_the_keys_that_share_an_account(
         tmp_path, monkeypatch):
     """The vendor exposes no account id and no rate headers, so the grouping
-    is measured: exhaust one key, then ask each other key once. A key that
-    429s while the first is cooling is on the same account."""
-    monkeypatch.setattr(gwmod, "DISCOVER_COOLDOWN", (0.0, 0.0))
-    gw = _gw(tmp_path, monkeypatch, n=3, known=False)
-    served = {}
+    is measured: exhaust one key until it is throttled, then ask each other
+    key once. A key that 429s while that account is cooling is on it; a key
+    that answers is on a different, healthy account. The next lead comes
+    from the keys that answered, so nothing ever waits out a cooldown."""
+    gw = _gw(tmp_path, monkeypatch, n=4, known=False)
+    acct = {"k1.local": "a", "k2.local": "a", "k3.local": "b",
+            "k4.local": "b"}
+    counts = {"a": 0, "b": 0}
 
     async def handler(request):
-        host = request.url.host
-        # k1 and k2 are ONE account with a 2 rpm ceiling; k3 has its own
-        acct = "a" if host in ("k1.local", "k2.local") else "b"
-        served[acct] = served.get(acct, 0) + 1
-        if served[acct] > 2:
+        a = acct[request.url.host]
+        counts[a] += 1
+        if counts[a] > 3:                 # each account's ceiling is 3
             return httpx.Response(429, headers={"Retry-After": "60"},
                                   json={"error": "rate"})
         return _ok()
     gw._client = _transport(handler)
 
+    t0 = time.time()
     found = asyncio.run(gw.discover_accounts(persist=True))
+    took = time.time() - t0
     groups = sorted(sorted(g) for g in found["groups"])
-    assert groups == [["K_1", "K_2"], ["K_3"]], found
+    assert groups == [["K_1", "K_2"], ["K_3", "K_4"]], found
     assert found["known"] is True, found
+    assert found["ceiling"] == 3, found
+    assert took < 5, took                  # no cooldown is waited out
     assert gw.account_of(gw.cfg.providers[0]) == gw.account_of(
         gw.cfg.providers[1])
     assert gw.account_of(gw.cfg.providers[2]) != gw.account_of(
@@ -285,6 +290,48 @@ def test_discovery_finds_the_keys_that_share_an_account(
     cache = open(gw._cache_path(), encoding="utf-8").read()
     assert "K_1" in cache and SECRET not in cache
     assert gw.load_grouping() is True      # a restart reuses it, no burst
+
+
+def test_discovery_says_uncertain_when_nothing_is_throttled(
+        tmp_path, monkeypatch):
+    """Two accounts can saturate in the same second, and a clustering
+    discovery would then call them one account. The sequenced probe cannot
+    make that mistake, and when it cannot measure at all it says so: an
+    uncertain grouping keeps the conservative cap instead of guessing."""
+    gw = _gw(tmp_path, monkeypatch, n=3, known=False)
+
+    async def handler(request):
+        return _ok()                       # never throttles
+    gw._client = _transport(handler)
+
+    found = asyncio.run(gw.discover_accounts(persist=True))
+    assert found["known"] is False, found
+    assert found["uncertain"], found
+    assert "uncertain" in found["note"], found
+    assert gw._grouping_known is False
+    assert gw._pool_cap == gw._declared_rpm()   # the cap is still on
+    assert not os.path.exists(gw._cache_path())  # nothing wrong cached
+
+
+def test_discovery_says_uncertain_when_a_probe_errors(
+        tmp_path, monkeypatch):
+    gw = _gw(tmp_path, monkeypatch, n=2, known=False)
+    counts = {"n": 0}
+
+    async def handler(request):
+        if request.url.host == "k1.local":
+            counts["n"] += 1
+            if counts["n"] > 2:
+                return httpx.Response(429, headers={"Retry-After": "60"},
+                                      json={"error": "rate"})
+            return _ok()
+        return httpx.Response(503, json={"error": "busy"})
+    gw._client = _transport(handler)
+
+    found = asyncio.run(gw.discover_accounts(persist=True))
+    assert found["known"] is False, found
+    assert "K_2" in found["uncertain"], found
+    assert gw._grouping_known is False
 
 
 def test_a_key_that_cannot_call_a_model_is_not_capacity_for_it(

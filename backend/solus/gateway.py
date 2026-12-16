@@ -65,7 +65,6 @@ PACE_UP = 1.25                     # a success streak eases it back up
 PACE_UP_STREAK = 10
 PACE_CUT_GAP_S = 30.0              # at most one cut per window
 DISCOVER_BURST = 60                # most tiny requests one discovery may spend
-DISCOVER_COOLDOWN = (5.0, 65.0)    # wait between measuring two accounts
 _MISS_WORDS = ("not found", "no such model", "unknown model", "not available",
                "does not exist", "not supported", "permission", "access")
 
@@ -423,66 +422,99 @@ class KeyGateway(LLM):
         except (httpx.HTTPError, asyncio.TimeoutError):
             return None
 
-    async def discover_accounts(self, persist: bool = True) -> dict:
-        """Measure which keys share one budget.
+    async def _exhaust(self, p, cap: int, concurrency: int = 1) -> tuple:
+        """Send tiny requests at ONE key until it 429s or `cap` were served.
+
+        Sequential by default: a burst of parallel calls can hit a
+        concurrency limiter rather than the account's rate (measured live
+        12-16: four in flight tripped a 429 after 16 requests on a key that
+        served 28 sequentially), and a concurrency 429 would be read as the
+        account's ceiling. The whole measurement is one ceiling of tiny
+        calls, once, then cached. Returns (served, retry_after, hit,
+        saw_error).
+        """
+        served, ra, saw_error = 0, 0.0, False
+        while served < cap:
+            batch = min(concurrency, cap - served)
+            rs = await asyncio.gather(*[self._tiny(p) for _ in range(batch)])
+            for r in rs:
+                if r is None:
+                    saw_error = True
+                elif r.status_code == 429:
+                    ra = max(ra, _retry_after_secs(r))
+                    return served, ra, True, saw_error
+                elif r.status_code < 400:
+                    served += 1
+                else:
+                    saw_error = True
+        return served, ra, False, saw_error
+
+    async def discover_accounts(self, persist: bool = True,
+                                concurrency: int = 1) -> dict:
+        """Measure which keys share one budget, decisively.
 
         The vendor exposes no account id and no rate headers, and every key
         gets the same model catalogue, so the only honest signal is
-        behaviour: exhaust one key until it 429s, then ask every other key
-        once. A key that 429s while the first is cooling is on the same
-        account; a key that answers is not.
+        behaviour - and the signal has to be SEQUENCED, not clustered. Keys
+        that 429 in the same second look identical whether they share one
+        account or are two accounts that both saturated, and believing the
+        wrong one means overrunning a shared account again.
 
-        Costs about one ceiling of tiny requests per unknown account, once;
-        the result is cached by key set (env var names only, never values).
+        So: exhaust one key until the vendor throttles it (that account is
+        now cooling), then ask every other key ONCE. A key that 429s while
+        it is cooling is on the same account; a key that answers is not. The
+        next lead is taken from the keys that answered, whose accounts are
+        healthy, so no cooldown is ever waited out and the whole measurement
+        is a couple of seconds of tiny calls.
+
+        It answers honestly: a key that never 429s, or a probe that errors,
+        makes the grouping UNCERTAIN, and an uncertain grouping keeps the
+        pool's conservative one-account cap rather than guessing.
         """
         keys = [p for p in self.cfg.providers if p.api_key() or p.keyless]
         if len(keys) < 2:
+            self._measured = True
             self._grouping_known = True
             self._grouping_note = "single key: one account"
             self._sync_unknown_cap()
-            return {"groups": [[p.api_key_env for p in keys]], "ceiling": None}
+            return {"groups": [[p.api_key_env for p in keys]],
+                    "ceiling": None, "known": True,
+                    "note": self._grouping_note, "uncertain": []}
+        cap = self._declared_rpm() + 6
         groups: list = []
+        uncertain: list = []
         ceiling = None
-        inconclusive = False
+        requests = 0
         remaining = list(keys)
         while remaining:
             lead = remaining[0]
-            served = 0
-            ra = 0.0
-            hit = False
-            for _ in range(DISCOVER_BURST):
-                r = await self._tiny(lead)
-                if r is None:
-                    break
-                if r.status_code == 429:
-                    hit = True
-                    ra = _retry_after_secs(r)
-                    break
-                if r.status_code >= 400:
-                    break
-                served += 1
+            served, _ra, hit, err = await self._exhaust(lead, cap, concurrency)
+            requests += served
             if not hit:
-                # cannot measure this key: it stays its own account and the
-                # pool keeps its conservative cap
-                inconclusive = True
                 groups.append([lead.api_key_env])
-                remaining = [p for p in remaining if p is not lead]
+                uncertain.append(lead.api_key_env)
+                remaining = remaining[1:]
                 continue
-            ceiling = served or ceiling
-            mates = [lead.api_key_env]
+            # the largest uncontaminated measurement: the probes spend
+            # part of the later accounts' budget before those accounts
+            # are exhausted, so a later group serves fewer before 429
+            ceiling = served if ceiling is None else max(ceiling, served)
+            mates, healthy = [lead], []
             for other in remaining[1:]:
-                rr = await self._tiny(other)
-                if rr is not None and rr.status_code == 429:
-                    mates.append(other.api_key_env)
-            groups.append(mates)
-            envs = set(mates)
-            remaining = [p for p in remaining if p.api_key_env not in envs]
-            if remaining:
-                # let the exhausted account's window pass before measuring
-                # the next one, or its cooling keys answer for the wrong
-                # reason
-                lo, hi = DISCOVER_COOLDOWN
-                await asyncio.sleep(min(max(ra or 60.0, lo), hi))
+                r = await self._tiny(other)
+                requests += 1
+                if r is None:
+                    groups.append([other.api_key_env])
+                    uncertain.append(other.api_key_env)
+                elif r.status_code == 429:
+                    mates.append(other)      # cooling with the lead: one account
+                elif r.status_code < 400:
+                    healthy.append(other)    # a different, healthy account
+                else:
+                    groups.append([other.api_key_env])
+                    uncertain.append(other.api_key_env)
+            groups.append([p.api_key_env for p in mates])
+            remaining = healthy
         env_to_name = {p.api_key_env: p.name for p in self.cfg.providers}
         self._acct_of = {}
         self._accts = {}
@@ -492,22 +524,28 @@ class KeyGateway(LLM):
                 name = env_to_name.get(env)
                 if name:
                     self._acct_of[name] = label
-            acc = _Account(label, int(ceiling or self._declared_rpm()),
+            acc = _Account(label, int(min(ceiling or self._declared_rpm(),
+                                          self._declared_rpm())),
                            self._declared_rpd())
             acc.measured = bool(ceiling)
             self._accts[label] = acc
         self._measured = True
-        self._grouping_known = not inconclusive and bool(ceiling)
-        self._grouping_note = (
-            f"measured {int(ceiling)} rpm/account across "
-            f"{len(groups)} account(s)" if self._grouping_known
-            else "inconclusive: keys treated as separate, pool capped at "
-                 f"{self._declared_rpm()} rpm total")
+        self._grouping_known = not uncertain and bool(ceiling)
+        if self._grouping_known:
+            self._grouping_note = (
+                f"measured {int(ceiling)} rpm/account across "
+                f"{len(groups)} account(s)")
+        else:
+            self._grouping_note = (
+                "uncertain: " + ", ".join(uncertain) + " could not be "
+                "measured; pool capped at "
+                f"{self._declared_rpm()} rpm total")
         self._sync_unknown_cap()
         if persist and self._grouping_known:
             self.save_grouping()
         return {"groups": groups, "ceiling": ceiling,
-                "known": self._grouping_known, "note": self._grouping_note}
+                "known": self._grouping_known, "note": self._grouping_note,
+                "uncertain": uncertain, "requests_spent": requests}
 
     # ---- selection ----
 

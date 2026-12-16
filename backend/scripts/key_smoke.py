@@ -60,6 +60,8 @@ async def run(args) -> dict:
     gw = KeyGateway(cfg)
     out = {"model": args.model, "keys": len(cfg.providers),
            "accounts": len({p.account or p.name for p in cfg.providers})}
+    loaded = gw.load_grouping()      # a measured grouping, if one is cached
+    out["grouping_loaded"] = loaded
     probe = await gw.probe_models()
     out["probe"] = {k: (len(v) if v else None) for k, v in probe.items()}
     if not any(v for v in probe.values()):
