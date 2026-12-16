@@ -786,6 +786,10 @@ WORKER_TOOLS = [
         ["title", "kind"]),
     _fn("file_done", "Mark a file you produced for delivery to the owner.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("send_download", "Hand a file the browser downloaded to the owner. "
+        "Name it exactly as browser_downloads listed it; the copy lands in "
+        "his folder and goes to him with this turn's files.",
+        {"name": {"type": "string"}}, ["name"]),
     _fn("plan_update", "Declare the plan for a multi-step task (steps, "
         "3-6 short strings) or tick finished steps (done, 1-based indices).",
         {"steps": {"type": "array", "items": {"type": "string"}},
@@ -1124,7 +1128,7 @@ TOOLSETS = {
               "write_file",
               "list_files", "project_map",
               "pdf", "image_generate", "restore_file", "file_done",
-              "verify_code"},
+              "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "verify"},
     "memory": {"remember", "recall", "people_audit", "recall_why",
@@ -1214,8 +1218,8 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # with the default groups, no group contains it, and the refusal pointed at
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
-UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
-                "request_secret", "project_score"}
+UNGROUPED_OK = {"use_toolsets", "file_done", "send_download",
+                "device_status", "speak", "request_secret", "project_score"}
 
 _GROUPED: set | None = None
 
@@ -1274,7 +1278,8 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done"}
+READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done",
+                 "send_download"}
 # a worker names the access it lacks; the front never does (keeps the
 # front schema lean)
 WORKER_ONLY = {"need_access"}
@@ -8123,6 +8128,50 @@ def _drawn_columns(body: str) -> list[str]:
     return []
 
 
+def _send_download(args, ctx, app):
+    """A download reaches him: copied into his folder, then delivered.
+
+    THE DOWNLOAD FOLDER IS THE DAEMON'S, HIS FOLDER IS SHARED (main 12-16).
+    Chromium writes into data_dir/downloads at 0700 owned by the daemon, and
+    the delivery path refuses anything outside the workspace - so a download
+    could be listed and never handed over. The copy is the crossing: it lands
+    in his folder as a file the shell side can read too (0660, the group that
+    crosses the boundary), and the original stays where the browser put it.
+    """
+    import shutil
+    from . import shellrun as _sr
+    name = os.path.basename(str(args.get("name") or "").strip())
+    if not name:
+        return ("error: name the file browser_downloads listed, and I'll "
+                "hand it to you")
+    src = os.path.join(os.path.abspath(ctx.cfg.data_dir), "downloads", name)
+    if name.lower().endswith((".crdownload", ".tmp")):
+        return (f"error: {name} is still coming in, so I won't hand over "
+                "half a file. Ask me again when it has finished.")
+    if not os.path.isfile(src):
+        return (f"error: no download called {name}. browser_downloads lists "
+                "what is there.")
+    dest_dir = os.path.join(_sr.workspace_root(), "Downloads")
+    try:
+        os.makedirs(dest_dir, exist_ok=True)
+        _sr.make_scratch(dest_dir)
+        dest = os.path.join(dest_dir, name)
+        shutil.copyfile(src, dest)
+        os.chmod(dest, 0o660)
+        _name = _sr.shell_user()
+        if _name:
+            try:
+                import grp
+                os.chown(dest, -1, grp.getgrnam(_name).gr_gid)
+            except (KeyError, OSError):
+                pass
+    except OSError as e:
+        return f"error: I couldn't copy {name} into your folder ({e})."
+    if dest not in ctx.files:
+        ctx.files.append(dest)
+    return f"{name} is in your folder and goes to you with this turn's files."
+
+
 def _file_done(args, ctx, app):
     _raw = str(args["path"] or "")
     if _raw.startswith("/"):
@@ -9914,6 +9963,7 @@ _IMPLS = {
     "pdf": _pdf,
     "restore_file": _restore_file,
     "file_done": _file_done,
+    "send_download": _send_download,
     "set_reminder": _set_reminder,
     "speak": _speak,
     "history_search": _history_search,
