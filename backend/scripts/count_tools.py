@@ -27,8 +27,11 @@ from solus import phone, tools  # noqa: E402
 
 # Nine names are dispatched by the turn loop in solus/agent.py rather than by
 # run_tool, because they act on the turn itself (spawn a worker, read its
-# status, update the plan). Listed here so the check below can tell "handled
-# somewhere" from "offered with nothing behind it" instead of assuming.
+# status, update the plan). This set is a CLAIM, and the check below verifies
+# it: every name here must appear in agent.py's own dispatch, parsed the way
+# phone.py's _dispatch is. need_access was exempted here while the front had
+# nothing to run for it, which is how a blocked worker could not hand back
+# and the count script still said the tree was clean (row 12-17).
 _TURN_LOOP = {
     "delegate_task", "delegate_group", "list_tasks", "task_status",
     "stop_task", "need_access", "note_task", "plan_update", "verify",
@@ -73,7 +76,43 @@ def _phone_dispatch_names(path=None) -> set[str]:
     return found
 
 
-def unhandled_names(distinct, impls, phone_names, turn_loop=None) -> list[str]:
+def _turn_loop_dispatch_names(path=None) -> set[str]:
+    """The names solus/agent.py's own tool dispatchers answer.
+
+    Read from the source, not assumed from _TURN_LOOP: the turn-loop tools are
+    dispatched by an if-chain inside the agent's front and worker tool
+    handlers, so a name can be exempted here while nothing answers it. That is
+    exactly what happened to need_access, and a list of promises cannot notice
+    it. Parsing the chain is the same treatment phone.py's _dispatch gets.
+    """
+    src_path = path or (Path(__file__).resolve().parents[1] / "solus" / "agent.py")
+    tree = ast.parse(Path(src_path).read_text(encoding="utf-8"))
+    handlers = {"_front_tool_inner", "_worker_tool_inner", "_worker_tool"}
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                or node.name not in handlers:
+            continue
+        for sub in ast.walk(node):
+            if not isinstance(sub, ast.Compare) or len(sub.comparators) != 1:
+                continue
+            left, right = sub.left, sub.comparators[0]
+            if not (isinstance(left, ast.Name) and left.id == "name"):
+                continue
+            # name == "x"
+            if isinstance(right, ast.Constant) and isinstance(right.value, str):
+                found.add(right.value)
+            # name in ("a", "b")
+            elif isinstance(right, (ast.Tuple, ast.List)):
+                for elt in right.elts:
+                    if isinstance(elt, ast.Constant) \
+                            and isinstance(elt.value, str):
+                        found.add(elt.value)
+    return found
+
+
+def unhandled_names(distinct, impls, phone_names, turn_loop=None,
+                    turn_dispatch=None) -> list[str]:
     """Offered names with nothing behind them.
 
     A phone tool is handled when solus/phone.py's _dispatch answers it, not
@@ -84,8 +123,19 @@ def unhandled_names(distinct, impls, phone_names, turn_loop=None) -> list[str]:
     """
     turn_loop = _TURN_LOOP if turn_loop is None else turn_loop
     phone_handled = set(phone_names) & _phone_dispatch_names()
-    return [n for n in distinct
-            if n not in impls and n not in phone_handled and n not in turn_loop]
+    # A TURN-LOOP NAME IS HANDLED WHEN agent.py ANSWERS IT, not because it is
+    # on the list: the list says where the handler should be, the parse says
+    # whether it is there.
+    turn_dispatch = (_turn_loop_dispatch_names()
+                     if turn_dispatch is None else turn_dispatch)
+    turn_handled = set(turn_loop) & set(turn_dispatch)
+    # and a name still on the list with nothing behind it is unhandled in its
+    # own right, so losing a handler reds here instead of going quiet
+    promised_without_a_handler = sorted(set(turn_loop) - set(turn_dispatch))
+    return sorted({n for n in distinct
+                   if n not in impls and n not in phone_handled
+                   and n not in turn_handled}
+                  | {n for n in promised_without_a_handler if n in distinct})
 
 
 def main() -> int:
@@ -107,8 +157,14 @@ def main() -> int:
     print("worker turn (worker + google): %d" % len(set(worker)))
     print("distinct tools: %d" % len(distinct))
     print("with a handler in _IMPLS: %d" % len(impls & set(distinct)))
+    turn_dispatch = _turn_loop_dispatch_names()
     print("dispatched by the turn loop (agent.py): %d"
           % len(_TURN_LOOP & set(distinct)))
+    print("turn-loop names with a handler in agent.py: %d of %d%s"
+          % (len(_TURN_LOOP & turn_dispatch), len(_TURN_LOOP),
+             "" if _TURN_LOOP <= turn_dispatch else
+             " (missing: " + ", ".join(sorted(_TURN_LOOP - turn_dispatch))
+             + ")"))
     print("phone tools declared by solus/phone.py: %d" % len(phone_names))
     print("phone names _dispatch answers: %d" % len(_phone_dispatch_names()))
     print("unhandled: %d%s" % (len(unhandled),

@@ -80,3 +80,32 @@ def test_a_front_tool_exempted_as_turn_loop_still_needs_an_impl():
     assert not missing, (
         "worker-only, offered to the front, and nothing for run_tool to "
         "call: " + ", ".join(missing))
+
+
+def test_a_turn_loop_name_whose_handler_is_gone_is_unhandled(tmp_path):
+    """THE EXEMPTION IS NOW CHECKED (row 12-17). Every _TURN_LOOP name is a
+    promise that agent.py's dispatch answers it; need_access was exempted
+    while the front had nothing to run, and a list of promises could not
+    notice. Parse agent.py, take one front-offered-only handler out of the
+    source, and the name has to come back unhandled."""
+    ct = _load()
+    from pathlib import Path
+    src = (Path(ct.__file__).resolve().parents[1] / "solus" / "agent.py")
+    real = ct._turn_loop_dispatch_names(src)
+    # a front-offered-only name: no _IMPLS entry, answered by the turn loop
+    victim = "note_task"
+    assert victim in real
+    text = src.read_text(encoding="utf-8")
+    assert f'name == "{victim}"' in text
+    # the handler is gone, the name is still on the list and still offered
+    broken = tmp_path / "agent.py"
+    broken.write_text(text.replace(f'name == "{victim}"',
+                                   f'name == "{victim}_REMOVED"'),
+                      encoding="utf-8")
+    dispatch = ct._turn_loop_dispatch_names(broken)
+    assert victim not in dispatch
+    assert ct.unhandled_names([victim], set(), set(),
+                              turn_dispatch=dispatch) == [victim]
+    # and the real tree is clean under the same check
+    assert ct.unhandled_names([victim], set(), set(),
+                              turn_dispatch=real) == []
