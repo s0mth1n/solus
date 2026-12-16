@@ -2104,7 +2104,32 @@ class AppAPI:
         t = asyncio.ensure_future(self._deliver(item))
         ds = self.__dict__.setdefault("_deliveries", set())
         ds.add(t)
-        t.add_done_callback(ds.discard)
+        # A DELIVERY THAT DIES IS SAID (main 12-17): discarding the reference
+        # was the whole callback, so a per-item delivery that raised ended
+        # with nothing in the log - the same silent-stop shape as a loop
+        # whose task ends, one item smaller.
+        t.add_done_callback(self._delivery_done)
+
+    def _delivery_done(self, task) -> None:
+        """Drop the reference, and say if the delivery broke."""
+        try:
+            self.__dict__.get("_deliveries", set()).discard(task)
+        except Exception:       # noqa: BLE001
+            pass
+        if task.cancelled():
+            return
+        try:
+            exc = task.exception()
+        except Exception:       # noqa: BLE001 - a cancelled task lands here
+            return
+        if exc is None:
+            return
+        try:
+            self.store._log_line(
+                "app_delivery_died",
+                err=f"{type(exc).__name__}: {exc}"[:200])
+        except Exception:       # noqa: BLE001 - a log never breaks a send
+            pass
 
     def _mark_pending(self, msg_id: int, text: str) -> None:
         """Write the message into the pending list BEFORE telling the app
