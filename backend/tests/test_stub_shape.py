@@ -10,9 +10,22 @@ into the attribute it is missing.
 
 This walks the test tree for hand-built stubs that are passed as the
 first argument to a method of a real class, and asserts each one provides
-every attribute that method reads on itself. It is a shape check, not a
-behaviour check: it fails when the object and its stand-in drift apart,
-which is what nobody could see before.
+every attribute that method reads on itself, plus - one hop - every
+attribute read by a method it calls on itself that the stub does not
+define itself. It is a shape check, not a behaviour check: it fails when
+the object and its stand-in drift apart, which is what nobody could see
+before.
+
+Two limits, said plainly so nobody reads it as complete coverage:
+
+- one hop, not a call graph. A method two calls deep is not walked, so a
+  drift that only shows up there is still invisible.
+- it compares attribute NAMES, not what they return. A stub that provides
+  a method returning the wrong shape is not this check's business.
+
+The case that motivated it, test_rows.py's _Agent, is a direct read: the
+guard calls self._local_now() in its own body, so the direct scan catches
+it. The hop exists for the next one, which will not be direct.
 """
 import ast
 import pathlib
@@ -23,7 +36,12 @@ TESTS = ROOT / "tests"
 
 
 def _real_methods():
-    """method name -> {attribute names it reads on its first parameter}."""
+    """method name -> (attributes read on self, methods called on self).
+
+    Only direct reads: the one-hop expansion happens per stub in
+    _needed(), because a stub that defines a method itself does not run
+    the real one and must not inherit its requirements.
+    """
     out = {}
     for path in sorted(SRC.glob("*.py")):
         try:
@@ -36,14 +54,36 @@ def _real_methods():
                     continue
                 if not fn.args.args or fn.args.args[0].arg != "self":
                     continue
-                reads = set()
+                reads, calls = set(), set()
                 for n in ast.walk(fn):
-                    if isinstance(n, ast.Attribute) \
-                            and isinstance(n.value, ast.Name) \
-                            and n.value.id == "self":
-                        reads.add(n.attr)
-                out.setdefault(fn.name, set()).update(reads)
+                    if not isinstance(n, ast.Attribute) \
+                            or not isinstance(n.value, ast.Name) \
+                            or n.value.id != "self":
+                        continue
+                    reads.add(n.attr)
+                    if isinstance(n.ctx, ast.Load) and any(
+                            isinstance(c, ast.Call) and c.func is n
+                            for c in ast.walk(fn)):
+                        calls.add(n.attr)
+                got = out.setdefault(fn.name, (set(), set()))
+                got[0].update(reads)
+                got[1].update(calls)
     return out
+
+
+def _needed(real, entry, attrs):
+    """What a stub standing in for entry() must provide: the method's own
+    reads, plus one hop into any method it calls that the stub does not
+    define itself (a stub's own version is the one that runs)."""
+    if entry not in real:
+        return set()
+    reads, calls = real[entry]
+    need = set(reads)
+    for m in calls:
+        if m in attrs or m not in real:
+            continue
+        need |= real[m][0]
+    return need
 
 
 def _stub_attrs(cls):
@@ -100,7 +140,7 @@ def _gaps():
                     callee = ast.unparse(n.func).split(".")[-1]
                     if callee not in real:
                         continue
-                    missing = sorted(real[callee] - attrs)
+                    missing = sorted(_needed(real, callee, attrs) - attrs)
                     if missing:
                         gaps.append(
                             f"{path.name}:{cls.lineno} {name} stands in for "
