@@ -29,7 +29,8 @@ def _ids(rows):
 
 def test_every_question_points_at_a_fact_that_is_there():
     facts = {f["id"] for f in SPEC["facts"]}
-    assert [c["id"] for c in SPEC["cases"] if c.get("expect") not in facts] == []
+    assert [c["id"] for c in SPEC["cases"]
+            if not ev._expected(c).issubset(facts)] == []
     # and a control is a question with NO answer in the fixture, on purpose
     assert all(not c.get("expect") for c in SPEC["controls"]), SPEC["controls"]
 
@@ -43,7 +44,7 @@ def test_the_set_has_no_duplicate_ids_or_questions():
     # every fact is either the answer to a question or marked as context (a
     # distractor the store holds on purpose): a fact that is neither is dead
     # weight, and a distractor that is not marked would look like one
-    used = {c["expect"] for c in SPEC["cases"]}
+    used = {e for c in SPEC["cases"] for e in ev._expected(c)}
     context = {f["id"] for f in SPEC["facts"] if f.get("context")}
     facts = {f["id"] for f in SPEC["facts"]}
     assert facts <= used | context, facts - used - context

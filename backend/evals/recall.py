@@ -47,6 +47,13 @@ SET_PATH = os.path.join(_HERE, "recall_queries.json")
 BASELINE_PATH = os.path.join(_HERE, "recall_baseline.json")
 
 
+def _expected(case: dict) -> set:
+    """The facts a question accepts as its answer: one id, or several when the
+    store holds the same fact in more than one wording."""
+    expect = case.get("expect")
+    return {expect} if isinstance(expect, str) else set(expect or ())
+
+
 def load_set(path: str = SET_PATH) -> dict:
     with open(path, encoding="utf-8") as fh:
         return json.load(fh)
@@ -56,10 +63,21 @@ def _norm(s) -> str:
     return " ".join(re.findall(r"\w+", str(s or "").lower()))
 
 
+# A STOPWORD IS NOT A MATCH (main 12-18): "the" appearing in both the question
+# and the line does not make the line an answer, and counting it as one hid a
+# semantic probe behind a shared article. The stopwords are recall's own.
+_EXTRA_STOP = frozenset("the and for but not you your his her its our their "
+                        "who what when where why how did does was were are".split())
+
+
 def _words(s) -> set:
-    """The words that make a question a question: over two letters, which is
-    the same line recall draws on its own query (store.recall)."""
-    return {w for w in re.findall(r"\w+", str(s or "").lower()) if len(w) > 2}
+    """The words that make a question a question: over two letters, minus the
+    words that make everything match - recall's own stop list plus the
+    question words every sentence has."""
+    from solus.store import Store
+    stop = set(Store._QUERY_STOP) | _EXTRA_STOP
+    return {w for w in re.findall(r"\w+", str(s or "").lower())
+            if len(w) > 2 and w not in stop}
 
 
 def build_store(spec: dict):
@@ -97,14 +115,18 @@ def score(store, spec: dict, now: float) -> list:
     rows = []
     for case in list(spec["cases"]) + list(spec.get("controls", ())):
         expect = case.get("expect")
-        want = _norm(facts[expect]["text"]) if expect else ""
+        # ONE FACT IN TWO WORDINGS: `expect` is one id or a list, and a line
+        # that carries any of them is the answer
+        expects = [expect] if isinstance(expect, str) else list(expect or [])
+        wants = [_norm(facts[e]["text"]) for e in expects if e in facts]
+        want = wants[0] if wants else ""
         lines = [str(x) for x in store.recall(case["query"], now=now)]
         pos = None
         padding = []
         near = 0
         for i, line in enumerate(lines, 1):
             norm = _norm(line)
-            if want and want in norm:
+            if any(w and w in norm for w in wants):
                 if pos is None:
                     pos = i
                 continue
@@ -114,11 +136,12 @@ def score(store, spec: dict, now: float) -> list:
                 padding.append(line)
         rows.append({
             "id": case["id"], "shape": case.get("shape", "control"),
-            "query": case["query"], "expect": expect, "control": not expect,
+            "query": case["query"], "expect": expect, "control": not expects,
             "pos": pos, "returned": len(lines), "padding": padding,
             "near": near,
-            "no_shared_word": bool(want) and not (_words(facts[expect]["text"])
-                                                  & _words(case["query"])),
+            "no_shared_word": bool(wants) and all(
+                not (_words(facts[e]["text"]) & _words(case["query"]))
+                for e in expects if e in facts),
         })
     return rows
 
@@ -249,7 +272,8 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     spec = load_set(a.set)
     facts = {f["id"] for f in spec["facts"]}
-    broken = [c["id"] for c in spec["cases"] if c.get("expect") not in facts]
+    broken = [c["id"] for c in spec["cases"]
+              if not _expected(c).issubset(facts)]
     if broken:
         print("the set is broken - these questions point at a fact that is "
               "not in the fixture: " + ", ".join(broken))
