@@ -190,3 +190,51 @@ def test_a_failed_read_says_so_and_promises_no_file(tmp_path):
         assert not [b for k, b in _sent(app) if k == "doc"]
     finally:
         srv.stop()
+
+
+TIME_WORDS = re.compile(r"(?i)\b(in a few|in a moment|in a bit|minutes?|"
+                        r"seconds?|soon|shortly)\b")
+
+
+def _failure_reply(app, monkeypatch=None):
+    import httpx
+    import json as _json
+    app.llm._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(500, text="boom")))
+    assert run(_deliver_and_wait(app, [_photo_update()],
+                                 {"p1": _bill_bytes()})), "no reply"
+    return [b for k, b in _sent(app) if k == "text"][-1]
+
+
+def test_the_failed_read_promises_no_time(tmp_path):
+    """Path, not string (12-16): a provider failure on this lane must not tell
+    him when to come back."""
+    import json as _json
+    app, srv = _wired(tmp_path, {"front": [{"content": _json.dumps(PAGE)}]})
+    try:
+        reply = _failure_reply(app)
+        assert not TIME_WORDS.search(reply), reply
+        assert "not your photo" in reply.lower(), reply
+    finally:
+        srv.stop()
+
+
+def test_no_vision_provider_asks_for_the_text_and_promises_no_time(tmp_path):
+    """The other branch of the same failure: nothing here can see."""
+    import json as _json
+    from solus.llm import NoVisionProvider
+    app, srv = _wired(tmp_path, {"front": [{"content": _json.dumps(PAGE)}]})
+
+    async def _no_eyes(*a, **k):
+        raise NoVisionProvider()
+
+    app.llm.chat = _no_eyes
+    try:
+        assert run(_deliver_and_wait(app, [_photo_update()],
+                                     {"p1": _bill_bytes()})), "no reply"
+        reply = [b for k, b in _sent(app) if k == "text"][-1]
+        assert not TIME_WORDS.search(reply), reply
+        assert "paste the text" in reply.lower(), reply
+    finally:
+        srv.stop()
