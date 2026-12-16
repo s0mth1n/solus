@@ -189,12 +189,26 @@ def answer(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
 
 # ---------- the guard ----------
 #
-# A score is a number he will quote back a week later, so a reply does not get
-# to state one that no run produced. Shapes: "43 out of 100", "43.0/100".
+# A score is a number he will quote back a week later, so a reply - or a
+# worker's report, which is where a stale figure would otherwise be repeated -
+# does not get to state one that no run produced. The counts that travel with
+# it are checked the same way, because "43 out of 100" with the wrong row
+# count behind it is just as wrong as the wrong score.
+#
+# Nothing here invents a figure. When there is no run and no dated record, the
+# answer is that the score could not be checked, not a number.
 
 _FIGURE = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d+)?)(\s*(?:/\s*100\b|out of 100\b))",
                      re.I)
-_DATE_ANY = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+_ROWS_CLAIM = re.compile(r"(?<![\d.])(\d{1,4})\s+(?:of|out of)\s+(\d{1,4})\s+rows",
+                         re.I)
+_WEIGHT_CLAIM = re.compile(r"(?i)\bweight\s+(\d{1,4})\b")
+_UNVER_CLAIM = re.compile(r"(?i)(?<![\d.])(\d{1,4})\s+(?:of them\s+)?(?:are\s+)?"
+                          r"unverifiable")
+# the counts only count as score counts when the text is talking about the
+# score: "3 of 5 rows have prices" is a spreadsheet, not the matrix
+_SCOREY = re.compile(r"(?i)\b(score|scores|scored|audit|matrix|comparison|"
+                     r"unverifiable|weight)\b")
 
 _FRESH: dict = {}
 
@@ -210,7 +224,7 @@ def _key(store) -> str | None:
 
 
 def note(store, fresh) -> None:
-    """Record that a run happened, for the reply guard in the same run."""
+    """Record that a run happened, for the guard in the same run."""
     k = _key(store)
     if k and fresh:
         _FRESH[k] = dict(fresh)
@@ -221,43 +235,122 @@ def fresh_run(store):
     return _FRESH.get(k) if k else None
 
 
-def guard(reply: str, fresh=None, old=None) -> str:
-    """Correct a reply that states a score no run produced."""
-    if not reply:
-        return reply
-    hits = list(_FIGURE.finditer(reply))
-    if not hits:
-        return reply
-    nums = [float(m.group(1)) for m in hits]
-    fresh_score = fresh.get("score") if fresh and fresh.get("ok") else None
-    old_score = old.get("score") if old and old.get("date") else None
+def _has_claim(text: str) -> bool:
+    if _FIGURE.search(text):
+        return True
+    return bool(_SCOREY.search(text)
+                and (_ROWS_CLAIM.search(text) or _WEIGHT_CLAIM.search(text)
+                     or _UNVER_CLAIM.search(text)))
 
-    if fresh_score is not None and all(abs(n - fresh_score) < 0.05
-                                       for n in nums):
-        return reply                    # this turn's run produced it
-    if old_score is not None and all(abs(n - old_score) < 0.05 for n in nums):
-        if old["date"] in reply:
-            return reply                # it already says which audit
-        return (reply.rstrip() + f" That is the figure from the audit dated "
-                f"{old['date']}; it has not been re-run since, so it is not "
+
+def guard(text: str, fresh=None, old=None) -> str:
+    """Correct a text that states a score, or counts behind one, that no run
+    produced. A figure a run did produce - this turn's, or the dated record -
+    is left as it is."""
+    if not text or not _has_claim(text):
+        return text
+    fresh_ok = fresh if (fresh and fresh.get("ok")) else None
+    dated = old if (old and old.get("date") and old.get("score") is not None) \
+        else None
+    if not fresh_ok and not dated:
+        return _refuse(text)
+
+    changed = []
+
+    def _fig(m):
+        want = fresh_ok["score"] if fresh_ok else dated["score"]
+        if abs(float(m.group(1)) - float(want)) < 0.05:
+            return m.group(0)
+        changed.append("figure")
+        return f"{_num(want)}{m.group(2)}"
+
+    out = _FIGURE.sub(_fig, text)
+
+    if _SCOREY.search(text):
+        def _rows(m):
+            if fresh_ok:
+                new = f"{fresh_ok['scored']} of {fresh_ok['rows']} rows"
+            elif dated.get("scored") is not None:
+                new = f"{dated['scored']} rows"
+            else:
+                new = "a row count I cannot check"
+            if new != m.group(0):
+                changed.append("rows")
+            return new
+
+        def _weight(m):
+            if fresh_ok:
+                new = f"weight {fresh_ok['weight']}"
+            elif dated.get("weight") is not None:
+                new = f"weight {dated['weight']}"
+            else:
+                new = "a weight I cannot check"
+            if new != m.group(0):
+                changed.append("weight")
+            return new
+
+        def _unver(m):
+            if fresh_ok:
+                new = f"{fresh_ok['unverified']} unverifiable"
+                if new != m.group(0):
+                    changed.append("unverifiable")
+                return new
+            # the stored record carries the score, the rows scored and the
+            # weight - never the row total or how many name nothing checkable
+            changed.append("unverifiable")
+            return "an unverifiable count the stored audit does not record"
+
+        out = _ROWS_CLAIM.sub(_rows, out)
+        out = _WEIGHT_CLAIM.sub(_weight, out)
+        out = _UNVER_CLAIM.sub(_unver, out)
+
+    if fresh_ok:
+        if changed:
+            out = out.rstrip() + (f" Those are the numbers from a run of the "
+                                  f"audit at {fresh_ok['at']}.")
+        return out
+    if dated["date"] in out and not changed:
+        return out
+    if changed:
+        note = (f" The number I gave first was not from a run; "
+                f"{_num(dated['score'])} out of 100 is from the audit dated "
+                f"{dated['date']}, and it has not been re-run, so it is not "
                 f"fresh.")
-
-    # a figure no run produced: swap in the one a run did, or refuse it
-    if fresh_score is not None:
-        good, when, kind = fresh_score, "a run just now", "just now"
-    elif old_score is not None:
-        good, when, kind = old_score, f"the audit dated {old['date']}", "dated"
     else:
-        return (_FIGURE.sub("no figure I can stand behind", reply).rstrip()
-                + " The audit has not run and no dated figure exists to "
-                  "quote, so there is no score to give.")
-    fixed = _FIGURE.sub(lambda m: f"{_num(good)}{m.group(2)}", reply)
-    return (fixed.rstrip() + f" The number I gave first was not from a run; "
-            f"{_num(good)} out of 100 is from {when}.")
+        note = (f" That is the figure from the audit dated {dated['date']}; it "
+                f"has not been re-run since, so it is not fresh.")
+    if any(c in changed for c in ("rows", "weight", "unverifiable")):
+        note += (" The stored audit records the score, the rows scored and the "
+                 "weight; it does not record the row total or the unverifiable "
+                 "count.")
+    return out.rstrip() + note
+
+
+_SENT = re.compile(r"(?<=[.!?])\s+")
+
+
+def _refuse(text: str) -> str:
+    """Nothing to stand on: the sentences carrying the claim go, and the
+    answer says why. A number is not invented to fill the hole."""
+    kept = [x for x in _SENT.split(text) if x.strip() and not _has_claim(x)]
+    line = ("The score could not be checked: the audit has not run and no "
+            "dated figure exists to quote, so there is no score to give.")
+    out = " ".join(x.strip() for x in kept).strip()
+    return f"{out} {line}" if out else line
 
 
 def guard_reply(reply: str, store=None, repo=None) -> str:
     """`guard`, with the run and the document found for itself."""
-    if not reply or not _FIGURE.search(reply):
+    if not reply or not _has_claim(reply):
         return reply
     return guard(reply, fresh_run(store), stored(repo))
+
+
+def guard_report(text: str, store=None, repo=None) -> str:
+    """A worker's report before it reaches him.
+
+    A delegated task cannot see the front's run, so a figure it repeats is
+    usually the stored one, and a figure it works out for itself is one nobody
+    produced. Either way it is corrected here rather than delivered as fact.
+    """
+    return guard_reply(text, store, repo)

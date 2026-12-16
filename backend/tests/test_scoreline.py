@@ -13,6 +13,7 @@ import pytest
 
 from solus import scoreline, tools
 from test_core import make_app, run
+from test_never_silent import _drive, _quiet_front, _texts
 
 
 _AUDIT = {"audited": {"score": 41.0, "scored": 100, "weight": 210,
@@ -209,3 +210,71 @@ def test_the_run_fails_and_he_is_told_the_number_is_stale(tmp_path,
     assert texts, "no reply"
     assert "2026-12-16" in texts[-1], texts[-1]
     assert "not fresh" in texts[-1], texts[-1]
+
+
+# ---------- a delegated report ----------
+
+_STALE_REPORT = ("The project scores 52 out of 100: 120 of 130 rows scored, "
+                 "weight 240, 12 unverifiable.")
+
+
+def test_a_report_with_a_stale_figure_and_counts_is_corrected():
+    old = {"score": 43.0, "date": "2026-12-16", "scored": 108, "weight": 227}
+    out = scoreline.guard(_STALE_REPORT, None, old)
+    assert "52" not in out and "240" not in out and "120 of 130" not in out
+    assert "43.0 out of 100" in out
+    assert "108 rows scored" in out and "weight 227" in out
+    # the count the stored record does not carry is named, not invented
+    assert "12 unverifiable" not in out
+    assert "or the unverifiable count" in out
+    assert "not fresh" in out and "2026-12-16" in out
+
+
+def test_a_report_with_a_fresh_run_uses_that_runs_counts():
+    fresh = {"ok": True, "score": 43.0, "scored": 108, "rows": 129,
+             "unverified": 67, "weight": 227, "at": "2026-12-16 12:41"}
+    out = scoreline.guard(_STALE_REPORT, fresh, None)
+    assert "43.0 out of 100" in out and "108 of 129 rows" in out
+    assert "weight 227" in out and "67 unverifiable" in out
+    assert "a run of the audit at 2026-12-16 12:41" in out
+    assert "not fresh" not in out
+
+
+def test_a_report_with_nothing_behind_it_states_no_numbers(tmp_path):
+    root = fake_tree(tmp_path, matrix="no figure in this file\n")
+    out = scoreline.guard_report(_STALE_REPORT, None, root)
+    assert "52" not in out and "240" not in out and "12" not in out
+    assert "could not be checked" in out and "no score to give" in out
+
+
+def test_a_report_about_a_spreadsheet_is_not_touched():
+    text = "The sheet has 3 of 5 rows filled and the rest are blank."
+    assert scoreline.guard(text, None, None) == text
+
+
+def test_the_guard_never_invents_a_figure_when_there_is_nothing():
+    out = scoreline.guard("We score 71 out of 100 on tool breadth.",
+                          None, None)
+    assert "71" not in out
+    assert "could not be checked" in out
+
+
+def test_a_worker_reporting_a_stale_score_is_delivered_corrected(tmp_path):
+    """Input: a delegated ask whose worker reports the score from the
+    document it read. Pass: the line he reads carries the dated figure, the
+    rows scored and the weight the stored audit records, and says it is not
+    fresh - and none of the worker's own numbers survive."""
+    script = {"front": _quiet_front(),
+              "worker": [{"content": _STALE_REPORT + "\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    try:
+        _drive(app, "research how the project scores and report "
+                   "back to me")
+        texts = _texts(app)
+        last = texts[-1]
+        assert "52" not in last and "240" not in last, last
+        assert "43.0 out of 100" in last, last
+        assert "108 rows scored" in last and "weight 227" in last, last
+        assert "2026-12-16" in last and "not fresh" in last, last
+    finally:
+        srv.stop()

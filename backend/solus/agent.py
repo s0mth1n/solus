@@ -4958,6 +4958,14 @@ class Solus:
             if _routed != res["text"]:
                 self.trace("grant_route_named", id=tid)
                 res = dict(res, text=_routed)
+            # a report is where a stale score would otherwise be repeated:
+            # a delegated task cannot see this session's run, so a figure it
+            # states is the dated one or nothing
+            from . import scoreline as _scoreline
+            _scored = _scoreline.guard_report(res["text"], self.store)
+            if _scored != res["text"]:
+                self.trace("score_guard_report", id=tid)
+                res = dict(res, text=_scored)
         if tid:
             self.trace("deliver_step", id=tid, step="payload",
                        keys=sorted(str(k) for k in res.keys())[:12],
