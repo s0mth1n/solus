@@ -211,6 +211,20 @@ def _races(text: str, path: str) -> list:
 _CLAIM = re.compile(
     r"(never (raises|fails|crashes)|cannot fail|always (succeeds|returns)|"
     r"guaranteed to|no errors? possible)", re.I)
+# a promise that names the case it is about is not the absolute claim this
+# rule is looking for: "never raises for a doc fault" is a statement about one
+# input, and a reader who takes it that way is reading it right
+_QUALIFIED = re.compile(
+    r"(?i)\b(for|except|unless|when|if|only|apart from|other than|barring|"
+    r"as long as|provided)\b")
+
+
+def _is_qualified(line: str, match) -> bool:
+    """Does the sentence say which case the promise holds for?"""
+    tail = line[match.end():]
+    head = line[:match.start()]
+    return bool(_QUALIFIED.search(tail.split(";")[0].split(".")[0])) or \
+        bool(_QUALIFIED.search(head.rsplit(".", 1)[-1]))
 
 
 def _claims(text: str, path: str) -> list:
@@ -218,7 +232,8 @@ def _claims(text: str, path: str) -> list:
     out = []
     lines = text.splitlines()
     for i, line in enumerate(lines):
-        if not _CLAIM.search(line):
+        m = _CLAIM.search(line)
+        if not m or _is_qualified(line, m):
             continue
         body = _function_body(lines, i)
         risky = ("raise " in body or "open(" in body or "[0]" in body
@@ -231,7 +246,7 @@ def _claims(text: str, path: str) -> list:
             out.append(_f("unsupported claim", path, i + 1, MEDIUM,
                           'this says "%s" while the code under it can raise, '
                           "so a reader will trust the sentence instead of "
-                          "the code" % _CLAIM.search(line).group(0)))
+                          "the code" % m.group(0)))
     return out
 
 

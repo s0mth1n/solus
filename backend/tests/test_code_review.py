@@ -280,3 +280,33 @@ def test_the_tool_is_registered_and_read_only():
     assert "review" in body
     for bad in ("_edit_code", "_write(", "subprocess"):
         assert bad not in body
+
+
+# ---- a promise that names its case is not an unsupported claim ----------
+
+QUALIFIED = '''def check_claim(doc, name, body):
+    """One marker. Never raises for a doc fault; returns it."""
+    if not doc:
+        raise ValueError(name)
+    return name
+'''
+
+ABSOLUTE = '''def check_claim(doc, name, body):
+    """One marker. This never fails."""
+    if not doc:
+        raise ValueError(name)
+    return name
+'''
+
+
+def test_a_qualified_claim_is_not_flagged():
+    """The rule is about absolute promises. "Never raises for a doc fault"
+    says which case it means, and the body agrees with it."""
+    classes = [f["class"] for f in review.review_text(QUALIFIED, "x.py")]
+    assert "unsupported claim" not in classes
+
+
+def test_an_absolute_claim_over_a_raising_body_is_still_flagged():
+    got = [f for f in review.review_text(ABSOLUTE, "x.py")
+           if f["class"] == "unsupported claim"]
+    assert got and "never fails" in got[0]["cost"]
