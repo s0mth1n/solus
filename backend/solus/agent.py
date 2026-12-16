@@ -27293,6 +27293,34 @@ _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
 _TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
 
 
+_RECURRENCE_TURN = re.compile(
+    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
+    r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
+    r"sunday))\b")
+
+
+def _recurrence_from_turn(turn: str):
+    """'every day at 12:30am' from a message that says it, or None.
+
+    THE SCHEDULE LANE OWNS A PHRASE THAT NAMES A CADENCE AND A TIME. The
+    reminder lane owns the object and the intent, and it used to rewrite
+    the time into a bare "at 12:30am" - so "every day at 12:30 am remind
+    me to check the box" became a single reminder at lunchtime, and the
+    cadence he said was gone (12-17). If his words carry a recurrence, they
+    are handed to _parse_when whole.
+    """
+    t = (turn or "").lower()
+    m = _RECURRENCE_TURN.search(t)
+    if not m:
+        return None
+    clock = re.search(r"\b(?:at\s+)?(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b",
+                      t[m.end():])
+    if not clock:
+        return None
+    word = " ".join(m.group(1).split())
+    return f"{word} at {clock.group(1).replace(' ', '')}"
+
+
 def _when_from_turn(turn: str):
     """The clock phrase he actually wrote, for _parse_when: 'tomorrow
     9am', 'friday 8:30pm', 'at 6pm'. None when he gave a relative offset,
@@ -27579,12 +27607,13 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # to fall through to the error, and the model's retry then picked
     # the error's 'daily' example: a one-off ask became a daily cron
     # (captest12, parent dogfood 12-09)
-    m = re.match(r"(?:at\s+)?(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?$", w)
-    if m and (m.group(2) or m.group(3)):
-        hh = int(m.group(1)) % 24
-        if m.group(3) == "pm" and hh < 12:
-            hh += 12
-        mm = int(m.group(2) or 0)
+    m = re.match(r"(?:at\s+)?(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)$", w)
+    if m and re.search(r"[:.h]|am|pm", w):
+        # _clock_to_hm, not a hand-rolled copy: the copy handled "pm" and
+        # not "am" and never the 12 o'clock edge, so "at 12:30 am" was
+        # 12:30 - noon - and his "every day at 12:30 am" reminder landed at
+        # lunchtime (12-17)
+        hh, mm = _clock_to_hm(m.group(1))
         due = _mk(0, hh, mm)
         if due <= _now:
             due = _mk(1, hh, mm)
@@ -27604,9 +27633,12 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             raise _WhenError(
                 f"{hh}pm today has passed - did you mean tomorrow?")
         return None
-    m = re.match(r"daily\s+(\d{1,2})[:.h](\d{2})?", w)
+    m = re.match(r"daily\s+(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)", w)
     if m:
-        hh, mm = int(m.group(1)), int(m.group(2) or 0)
+        # through _clock_to_hm: this branch read the digits itself, so
+        # "daily 12:30 am" was 12:30 - noon - and "daily 7:30 pm" was
+        # 07:30 (12-17)
+        hh, mm = _clock_to_hm(m.group(1))
         due = _mk(0, hh, mm)
         if due <= _now:
             due = _mk(1, hh, mm)
