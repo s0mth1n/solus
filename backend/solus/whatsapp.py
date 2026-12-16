@@ -928,8 +928,12 @@ class WhatsApp:
             return None                  # already says this: nothing to send
         if verbatim:
             return await self._send_text(text)
-        if old and text.startswith(old):
-            tail = text[len(old):].strip(" \t-\u2013\u2014:.,")
+        head, _, gained = text.partition(" - ")
+        if old and gained and old.startswith(head):
+            # the line that closed is the first sentence of what he read:
+            # "Researching that now" closes the receipt that goes on to say
+            # when the result will come (12-16)
+            tail = gained.strip(" \t-\u2013\u2014:.,")
             if not tail:
                 return None              # the edit changed nothing to say
             line = tail[0].upper() + tail[1:]
