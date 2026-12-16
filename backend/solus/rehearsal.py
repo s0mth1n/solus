@@ -440,3 +440,256 @@ def main(fast_venv: bool = False, keep: bool = False) -> int:
         return 0
     print(f"\nrehearsal FAILED: {passed}/{total} checks passed")
     return 1
+
+
+# --------------------------------------------------------------- upgrading
+def _git(cwd: str, *args: str, env: dict | None = None) -> tuple:
+    return _run(["git", "-C", cwd] + list(args), env or dict(os.environ),
+                timeout=120)
+
+
+def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
+                    env: dict) -> tuple:
+    """A bare origin with two revisions of the real code on it.
+
+    `rehearsal-old` is a revision that is really there, so the first install is
+    a real install of real code. `rehearsal-new` is this checkout plus one
+    release commit (VERSION and its CHANGELOG entry), because what an upgrade
+    has to say is what a release says, and the repo carries one release so far.
+    """
+    bare = os.path.join(tmp, "origin.git")
+    rc, out = _run(["git", "clone", "--bare", "--quiet", src, bare], env)
+    if rc != 0:
+        raise RuntimeError("could not make the origin: " + out[-400:])
+    _git(bare, "branch", "rehearsal-old", old_rev)
+    work = os.path.join(tmp, "work")
+    _run(["git", "clone", "--quiet", bare, work], env)
+    _git(work, "checkout", "--quiet", "--detach", new_rev)
+    with open(os.path.join(work, "VERSION"), "w") as f:
+        f.write("1.1.0\n")
+    changelog = os.path.join(work, "CHANGELOG.md")
+    body = open(changelog).read() if os.path.exists(changelog) else "# What changed\n"
+    head, _, rest = body.partition("\n## ")
+    entry = ("\n## 1.1.0 - " + time.strftime("%Y-%m-%d") + "\n\n"
+             "**What changed**\n\n"
+             "- The deploy rehearses itself: install, first answer, a restart,\n"
+             "  and a shell that runs as its own user.\n")
+    with open(changelog, "w") as f:
+        f.write(head + entry + ("\n## " + rest if rest else ""))
+    for f in ("VERSION", "CHANGELOG.md"):
+        _git(work, "add", f)
+    rc, out = _run(["git", "-C", work, "-c", "user.name=Rehearsal",
+                    "-c", "user.email=rehearsal@example.invalid", "commit",
+                    "-qm", "release: 1.1.0"], env)
+    if rc != 0:
+        raise RuntimeError("could not make the release commit: " + out[-400:])
+    _git(work, "push", "--quiet", "origin", "HEAD:refs/heads/rehearsal-new")
+    return bare, "rehearsal-old", "rehearsal-new"
+
+
+def _count(datadir: str, sql: str) -> int:
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return 0
+    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+    try:
+        return int(conn.execute(sql).fetchone()[0])
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
+
+
+def _schema(datadir: str) -> int:
+    path = os.path.join(datadir, "solus.db")
+    if not os.path.exists(path):
+        return 0
+    conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+    try:
+        return int(conn.execute("PRAGMA user_version").fetchone()[0])
+    except sqlite3.Error:
+        return 0
+    finally:
+        conn.close()
+
+
+def _version_of(py: str, prefix: str, env: dict) -> str:
+    rc, out = _run([py, "-m", "solus", "--version"], env,
+                   cwd=os.path.join(prefix, "backend"), timeout=120)
+    return (out.strip().splitlines() or ["?"])[0]
+
+
+def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
+                          timeout: float = 600.0) -> dict:
+    """Install the old revision, use it, upgrade to the new one, and check
+    that his data, his config and his pairing are all still there."""
+    rep = _Report()
+    src, branch, head, dirty = _source()
+    old_rev = "64f80c7"
+    tg = smoke.TelegramStub(initial=False)
+    model = smoke.ModelStub()
+    tmp = tempfile.mkdtemp(prefix="solus-upgrade-")
+    root = os.path.join(tmp, "root")
+    os.makedirs(root)
+    prefix = os.path.join(root, "opt/solus")
+    etc = os.path.join(root, "etc/solus")
+    data = os.path.join(root, "var/lib/solus")
+    datadir = os.path.join(data, "data")
+    cfg = os.path.join(etc, "config.yaml")
+    cfg_stub = os.path.join(etc, "config.rehearsal.yaml")
+    py = os.path.join(prefix, "venv", "bin", "python")
+    procs: list = []
+    try:
+        rep.say(f"source: {src}")
+        rep.say(f"        upgrading from {old_rev} to {head[:7]} ({branch})"
+                + (", working tree dirty" if dirty else ""))
+        env = dict(os.environ)
+        env.update({
+            "SOLUS_ROOT": root, "SOLUS_NO_SYSTEMD": "1",
+            "SOLUS_TG_TOKEN": FAKE_TOKEN,
+            "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
+            "NVIDIA_API_KEY": REHEARSAL_KEY,
+            "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+        })
+        if fast_venv:
+            env["SOLUS_TEST_FAST"] = "1"
+
+        rep.step(1, 6, "an origin with the old revision and the new one")
+        bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        rep.check("two real revisions on one origin", True,
+                  f"{old_b} {old_rev} -> {new_b} {head[:7]} + a release commit")
+
+        rep.step(2, 6, "install the old revision and use it")
+        env1 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b)
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       env1, timeout=timeout)
+        rep.check("the old revision installed and came up", rc == 0
+                  and "solus up" in out, f"exit {rc}")
+        h = _health(py, cfg, prefix, env)
+        rep.check("health ok before the upgrade", h.get("ok") is True,
+                  "; ".join(h.get("problems") or []) or "status ok")
+        _stop_pid(datadir)
+        ok = _stub_config(cfg, cfg_stub, model.url)
+        rep.check("the old revision answers a message", ok, cfg_stub)
+        child = dict(env, SOLUS_TG_API=tg.url)
+        log1 = os.path.join(tmp, "old.log")
+        proc = _start(py, prefix, cfg_stub, child, log1)
+        procs.append(proc)
+        up = _wait_for(log1, "solus up", proc, time.time() + 90)
+        n_sent = len(tg.sent)
+        tg.push(OWNER_ID, "remember this: the code word is otter")
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        rep.check("the old revision answered, so there is data to lose",
+                  up and reply is not None, (reply or "")[:80])
+        # the pairing, made through the real code rather than written by hand
+        from .pairing import Pairing
+        pair_path = os.path.join(datadir, "telegram_pairing.json")
+        pairing = Pairing(pair_path)
+        code = pairing.request(OWNER_ID, "the owner")
+        approved = pairing.approve(code) if code else False
+        pairing = Pairing(pair_path)
+        rep.check("a pairing exists before the upgrade",
+                  bool(approved) and OWNER_ID in pairing.approved(),
+                  f"approved {sorted(pairing.approved())}")
+        _stop(proc)
+        procs.clear()
+
+        rep.step(3, 6, "what he has before the upgrade")
+        before = {
+            "config": open(cfg, "rb").read(),
+            "pairing": open(pair_path, "rb").read(),
+            "approved": sorted(pairing.approved()),
+            "messages": _count(datadir, "SELECT count(*) FROM messages"),
+            "memory": _count(datadir, "SELECT count(*) FROM memory"),
+            "kv": _count(datadir, "SELECT count(*) FROM kv"),
+            "schema": _schema(datadir),
+            "version": _version_of(py, prefix, env),
+        }
+        rep.say(f"        {before['messages']} messages, {before['memory']} "
+                f"memory rows, {before['kv']} kv rows, schema "
+                f"{before['schema']}, {before['version']}")
+
+        rep.step(4, 6, "the upgrade: the same command, the new revision")
+        env2 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b)
+        rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
+                       env2, timeout=timeout)
+        rep.check("the upgrade finished", rc == 0, f"exit {rc}")
+        rep.check("it fetched the new revision rather than recloning",
+                  "updating the existing checkout" in out)
+        rep.check("it ran the migration preflight on a copy",
+                  "upgrade preflight" in out)
+        rep.check("it recorded what it replaced",
+                  os.path.exists(os.path.join(datadir, ".previous-version")))
+        ver = _version_of(py, prefix, env)
+        rep.check("the new revision is what is installed", "1.1.0" in ver,
+                  ver)
+
+        rep.step(5, 6, "his data, his config and his pairing are still there")
+        after = {
+            "config": open(cfg, "rb").read(),
+            "pairing": open(pair_path, "rb").read(),
+            "approved": sorted(Pairing(pair_path).approved()),
+            "messages": _count(datadir, "SELECT count(*) FROM messages"),
+            "memory": _count(datadir, "SELECT count(*) FROM memory"),
+            "kv": _count(datadir, "SELECT count(*) FROM kv"),
+            "schema": _schema(datadir),
+        }
+        rep.check("the config was not touched", after["config"] == before["config"])
+        rep.check("the pairing file was not touched",
+                  after["pairing"] == before["pairing"])
+        rep.check("he is still paired", after["approved"] == before["approved"],
+                  str(after["approved"]))
+        rep.check("every message is still there",
+                  after["messages"] >= before["messages"],
+                  f"{before['messages']} -> {after['messages']}")
+        rep.check("his memory is still there",
+                  after["memory"] >= before["memory"],
+                  f"{before['memory']} -> {after['memory']}")
+        rep.check("the store still opens and the schema did not go backwards",
+                  after["schema"] >= before["schema"],
+                  f"{before['schema']} -> {after['schema']}")
+
+        rep.step(6, 6, "it says what changed, and it still answers")
+        rc, out = _run([py, "-m", "solus", "--whats-new", cfg_stub], child,
+                       cwd=os.path.join(prefix, "backend"), timeout=120)
+        rep.check("whats-new names the new version", "1.1.0" in out,
+                  out.strip().splitlines()[0][:120] if out.strip() else "")
+        rep.check("whats-new says what changed",
+                  "rehearses itself" in out or "What changed" in out,
+                  "the 1.1.0 entry" if "rehearses itself" in out else out[-160:])
+        _stop_pid(datadir)
+        log2 = os.path.join(tmp, "new.log")
+        proc = _start(py, prefix, cfg_stub, child, log2)
+        procs.append(proc)
+        up = _wait_for(log2, "solus up", proc, time.time() + 90)
+        n_sent = len(tg.sent)
+        tg.push(OWNER_ID, "what was the code word?")
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        rep.check("it answers after the upgrade", up and reply is not None,
+                  (reply or "")[:80])
+        rep.check("health ok after the upgrade",
+                  _health(py, cfg_stub, prefix, child).get("ok") is True)
+    finally:
+        for proc in procs:
+            _stop(proc)
+        _stop_pid(datadir) if os.path.isdir(datadir) else None
+        tg.stop()
+        model.stop()
+        if keep:
+            rep.say(f"kept: {tmp}")
+        else:
+            shutil.rmtree(tmp, ignore_errors=True)
+    ok = all(rep.checks.values())
+    return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
+
+
+def main_upgrade(fast_venv: bool = False, keep: bool = False) -> int:
+    result = run_upgrade_rehearsal(fast_venv=fast_venv, keep=keep)
+    passed = sum(1 for v in result["checks"].values() if v)
+    total = len(result["checks"])
+    if result["ok"]:
+        print(f"\nupgrade rehearsal passed: {passed}/{total} checks, install "
+              "-> use it -> upgrade -> data, config, pairing, answers")
+        return 0
+    print(f"\nupgrade rehearsal FAILED: {passed}/{total} checks passed")
+    return 1

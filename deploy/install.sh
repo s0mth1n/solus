@@ -297,6 +297,29 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   install -d -m 2770 -o "$USER_NAME" -g "$SHELL_USER" "$SHELL_WORK"
   usermod -aG "$SHELL_USER" "$USER_NAME" 2>/dev/null \
     && printf '  %s may write %s too\n' "$USER_NAME" "$SHELL_WORK"
+  # a folder he set himself gets the same treatment, never a move: shared with
+  # the shell user's group and setgid, or said plainly if that cannot be done
+  his_folder=""
+  if [ -f "$ETC/solus.env" ]; then
+    his_folder=$(sed -n 's/^SOLUS_WORKSPACE_ROOT=//p' "$ETC/solus.env" 2>/dev/null | tail -1)
+  fi
+  if [ -n "$his_folder" ] && [ "$his_folder" != "$SHELL_WORK" ]; then
+    if [ -d "$his_folder" ]; then
+      if chgrp "$SHELL_USER" "$his_folder" 2>/dev/null \
+          && chmod g+ws "$his_folder" 2>/dev/null; then
+        printf '  his folder %s is shared with %s (group, setgid): a command\n' \
+          "$his_folder" "$SHELL_USER"
+        printf '  can write there and he is not moved off it\n'
+      else
+        printf '  could not share %s with %s: it is not owned by %s, or it is\n' \
+          "$his_folder" "$SHELL_USER" "$USER_NAME"
+        printf '  on another filesystem. His setting is left alone, and a shell\n'
+        printf '  command will not be able to write there.\n'
+      fi
+    else
+      printf '  his folder %s does not exist yet; nothing to share\n' "$his_folder"
+    fi
+  fi
 fi
 
 # --------------------------------------------------------------- 4. the code
@@ -605,6 +628,17 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
         --check "$ETC/config.yaml" ); then
     printf '\ninstall: the preflight failed (above). Nothing was started.\n'
     exit 1
+  fi
+  # systemctl restart stops the old one first; do the same, or the new
+  # process refuses to start on a lock the old one still holds
+  old_pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || true)
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+    printf '  stopping the running instance (pid %s) first\n' "$old_pid"
+    kill -TERM "$old_pid" 2>/dev/null || true
+    for _ in $(seq 1 60); do
+      kill -0 "$old_pid" 2>/dev/null || break
+      sleep 0.5
+    done
   fi
   printf '  preflight ok; starting it the way the unit does\n'
   startlog="$DATA/install-start.log"

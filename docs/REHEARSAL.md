@@ -97,8 +97,31 @@ only ever decides where one model call goes.
   are not rehearsed. The transcript prints the head it is rehearsing and says
   when the working tree is dirty.
 
+## The upgrade rehearsal
+
+```sh
+cd backend && python3 -m solus --rehearse-upgrade
+```
+
+Same idea, for the other path onto his box. It makes a bare origin carrying
+two real revisions, installs the older one, uses it (a message in, an answer
+out, and a pairing made through the pairing code rather than written by hand),
+then runs the same install command with the newer revision. It checks that the
+installer fetched rather than recloned, ran the migration preflight on a copy,
+recorded what it replaced, and that afterwards the config is byte-identical,
+the pairing file is byte-identical and he is still paired, every message and
+every memory row is still there, the schema did not go backwards, `--whats-new`
+names the new version and says what changed, and it still answers.
+
+The new side carries one release commit (VERSION `1.1.0` and its changelog
+entry), because what an upgrade has to say is what a release says, and the repo
+carries one release so far. The code on both sides is real.
+
 ## In the suite
 
 `tests/test_deploy_rehearsal.py` runs the whole rehearsal with `--fast-venv`,
 and a planted failure: with no bot token the preflight must refuse and nothing
 may start, which is what `ExecStartPre` does on the VPS.
+`tests/test_upgrade_rehearsal.py` runs the upgrade rehearsal, and checks that
+the old side really is an older revision, because an upgrade from the new
+revision to itself would prove nothing.

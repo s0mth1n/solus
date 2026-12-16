@@ -65,6 +65,11 @@ def collect(cfg_path: str) -> dict:
         # user says so here rather than leaving him to find out.
         ident = shellrun.shell_identity(cfg.data_dir, cfg_path)
         line = f"shell: runs as {ident['effective']}"
+        if not shellrun.workspace_ready():
+            # the default folder is an Android path: a Linux box that was never
+            # given one has nowhere a command may write, and that must be said
+            line += (f" (no workspace folder: {shellrun.workspace_root()} is "
+                     "not there, so a command has nowhere to write)")
         if ident["runs_as_shell_user"]:
             return {"ok": True, "line": line}
         return {"ok": False, "line": line + "; " + ident["why"]}

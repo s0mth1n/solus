@@ -57,6 +57,16 @@ did not happen: `(NOT the shell user solus-shell is not on this box)`.
 BAD is the honest answer on a box that has not been through the installer, and
 it is the line to look at before trusting anything else about confinement.
 
+## The folder it works in
+
+`WORKSPACE_DEFAULT` in `shellrun.py` is `/storage/emulated/0/Solus`, an Android
+path: that is where his folder is on a phone, and on a Linux box it does not
+exist and is not writable. A box that was never given a folder therefore has
+nowhere a shell command may write, and the report says so
+(`no workspace folder: /storage/emulated/0/Solus is not there`). The installer
+sets `SOLUS_WORKSPACE_ROOT=/var/lib/solus-work` for exactly this reason, and
+shares a folder he set himself instead of moving him off it.
+
 ## What is not covered
 
 - **A real permission denial, in this repo's tests.** Creating a user and

@@ -10,7 +10,8 @@ build's migrations would run on the live database, --migrate to bring the data
 dir up to this build now, --version for what this build is,
 --whats-new for what changed since he last asked,
 --smoke for the end-to-end deploy path, --rehearse for the whole deploy on a
-box that has never had Solus (install, first answer, restart)."""
+box that has never had Solus (install, first answer, restart), and
+--rehearse-upgrade for an existing install upgraded to this build."""
 
 from __future__ import annotations
 
@@ -365,6 +366,13 @@ if __name__ == "__main__":
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
+    if "--rehearse-upgrade" in sys.argv:
+        # an existing install upgraded to this build: his data, config and
+        # pairing kept, and the new version says what changed
+        from . import rehearsal as rehearsal_mod
+        sys.exit(rehearsal_mod.main_upgrade(
+            fast_venv="--fast-venv" in sys.argv,
+            keep="--keep" in sys.argv))
     if "--rehearse" in sys.argv:
         # the whole deploy on a box that has never had it: install.sh for
         # real, into an empty root, then first answer and a restart
