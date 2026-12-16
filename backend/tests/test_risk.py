@@ -558,7 +558,7 @@ def test_a_literal_substitution_resolves_to_what_it_prints():
 
 # ---------- row 48: the gate has to be on the front door too ----------
 
-def _front_shell(tmp_path, command, grant=None):
+def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     """Run one shell call through the FRONT turn, with the executor replaced.
 
     Nothing may run here: the point is whether the command reaches the runner
@@ -582,7 +582,7 @@ def _front_shell(tmp_path, command, grant=None):
         # values made every approved command die on an unpack error and the
         # test read that as "it ran"
         seen.append(a[0] if a else k.get("cmd"))
-        return (0, "")
+        return runner
     app.cfg.shell_sandbox = False
     # the patch is put back: this module attribute is the runner every other
     # test in the process uses, and leaving it replaced made six sandbox
@@ -666,6 +666,23 @@ def test_the_front_turn_runs_a_high_command_once_he_says_yes(tmp_path):
     assert seen == ["chmod 777 out.txt"], seen
     assert [a["tier"] for a in asks] == [risk.HIGH], asks
     assert not out.startswith("denied"), out[:200]
+
+
+def test_the_front_turn_passes_the_runners_answer_through(tmp_path):
+    """The fake's shape is part of the test, so it cannot drift back.
+
+    A fake returning three values made every approved command die on an unpack
+    error inside the shell tool, and the test read the crash as "it ran". This
+    asserts the answer carries what the runner actually returned: put the
+    three-value fake back and the turn answers with an error instead, so this
+    goes red.
+    """
+    out, seen, asks = _front_shell(tmp_path, "ls -la",
+                                   runner=(7, "note from the runner"))
+    assert seen == ["ls -la"], seen
+    assert asks == [], asks
+    assert "exit 7" in out, out[:200]
+    assert "note from the runner" in out, out[:200]
 
 
 def test_the_front_turn_runs_a_plain_read_without_a_card(tmp_path):
