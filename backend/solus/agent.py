@@ -9788,6 +9788,50 @@ class Solus:
             finally:
                 await self.tg.typing_stop()
 
+    _DAY_ASK = re.compile(
+        r"(?i)^\s*(?:can|could|would|will|shall|should|may|might|do|does|"
+        r"did|are|is|am|was|were|have|has|had|please|pls|plz)\b")
+    _DAY_INSTRUCTION = re.compile(
+        r"(?i)^\s*(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|but|"
+        r"also|then|now|just)[\s,]+)*(?:please\s+)?(?:email|mail|message|"
+        r"text|ping|call|phone|ring|send|pay|book|reserve|buy|order|cancel|"
+        r"remind|tell|ask|draft|write|arrange|schedule|set\s+up|move|"
+        r"change|reschedule|postpone|bring|take|get|pick|drop|check|"
+        r"confirm|let|make|put|add|update|fix)\b")
+    _SUBJECT_BAD = re.compile(
+        r"(?i)\bthat\b|"
+        r"\b(?:is|are|was|were|am|be|been|being|will|would|can|could|"
+        r"should|must|shall|may|have|has|had|do|does|did)\b"
+        r"(?!\s+\w+ing\b)|"
+        r"\b(?:what|who|when|where|why|how|which)\b")
+    _SUBJECT_TAIL_BAD = re.compile(
+        r"(?i)\b(?:to|for|at|on|in|with|about|of|from|by|into|onto|"
+        r"the|a|an)\s*$")
+
+    @classmethod
+    def _day_fact_refuse(cls, text: str) -> bool:
+        """An ask or an instruction that happens to name a day is not a
+        fact: it must not be stored, and it must not be answered with a
+        note about something he did not say (main 12-16)."""
+        q = (text or "").strip()
+        if not q:
+            return True
+        if q.endswith("?"):
+            return True
+        return bool(cls._DAY_ASK.match(q) or cls._DAY_INSTRUCTION.match(q))
+
+    @classmethod
+    def _subject_refuses(cls, subject: str) -> bool:
+        """A subject the composer cannot turn into a proper sentence is
+        refused: storing "the flight is to Delhi is on Friday" is worse
+        than storing nothing (main 12-16)."""
+        sub = (subject or "").strip()
+        if not sub or len(sub.split()) > 12:
+            return True
+        if cls._SUBJECT_BAD.search(sub):
+            return True
+        return bool(cls._SUBJECT_TAIL_BAD.search(sub))
+
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
@@ -9807,6 +9851,12 @@ class Solus:
         and two statements that never landed)."""
         q = (text or "").strip()
         self._day_note = ""
+        if self._day_fact_refuse(q):
+            # an ask or an instruction naming a day: the model answers it,
+            # nothing is stored as a fact
+            self.trace("day_fact_refused", why="ask_or_instruction",
+                       text=q[:60])
+            return None
         if re.search(r"(?i)\bevery\b|\beach\b", q):
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
@@ -9841,6 +9891,10 @@ class Solus:
         # electrician is coming at 4pm is on Saturday" both read as
         # nonsense and both reached him. His own verb is kept and only the
         # day is appended.
+        if self._subject_refuses(subject):
+            # the composer cannot build a proper sentence from this subject
+            self.trace("day_fact_refused", why="subject", text=subject[:60])
+            return None
         _has_verb = bool(re.search(
             r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
             r"leaves?|flies|flying|lands?)\b", subject))
