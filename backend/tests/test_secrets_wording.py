@@ -14,7 +14,7 @@ from solus import secrets
 
 def test_the_refusal_names_the_channels_and_not_a_card():
     with pytest.raises(secrets.SecretError) as e:
-        secrets.add("short", "abc", ["example.com"])
+        secrets.save("short", "abc", ["example.com"])
     text = str(e.value)
     assert "at least" in text, text
     assert "Telegram" in text or "WhatsApp" in text, text

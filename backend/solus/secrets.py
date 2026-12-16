@@ -262,8 +262,8 @@ def save(name: str, value: str, hosts: list) -> None:
     if len(value) < REDACT_MIN:
         raise SecretError(
             f"a secret value must be at least {REDACT_MIN} characters: "
-            "below that it is not registered for masking, so it would reach "
-            "a reply or an approval card unredacted")
+            "below that it is not registered for masking, so it is not "
+            "covered where it appears in Telegram or WhatsApp output")
     store = dict(_load())
     store[name] = {"value": value, "hosts": hosts}
     # ONE PLACE, AT THE WRITE (main 12-16): nothing is stored without being
