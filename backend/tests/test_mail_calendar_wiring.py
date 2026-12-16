@@ -21,6 +21,19 @@ def run(c):
     return asyncio.run(c)
 
 
+@pytest.fixture(autouse=True)
+def _connected(tmp_path):
+    """The tools check the credential before they call Google
+    (gauth.require), so the wiring tests start from a connected account and
+    fake the call itself."""
+    secrets.configure(str(tmp_path))
+    for name in gauth.NAMES:
+        secrets.save(name, "v", ["oauth2.googleapis.com"])
+    gauth.reset()
+    yield
+    gauth.reset()
+
+
 @pytest.fixture
 def ctx(tmp_path):
     # every Google tool now checks the credential before any call
@@ -191,7 +204,7 @@ def test_the_consequential_set_covers_sends_and_writes(tmp_path):
 # ---------- the no-mailbox refusal ----------
 
 def test_a_mail_ask_is_refused_while_google_is_not_connected(tmp_path):
-    secrets.configure(str(tmp_path))
+    secrets.configure(str(tmp_path / "empty"))
     assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice")
     for name in gauth.NAMES:
         secrets.save(name, "v", ["oauth2.googleapis.com"])
