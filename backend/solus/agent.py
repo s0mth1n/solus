@@ -4652,12 +4652,30 @@ class Solus:
                        skips=rep["summary"].get("skip", 0))
             sig = "|".join(sorted(c["id"] for c in bad))
             if bad and self.store.kv_get("doctor_fails") != sig:
-                self.store.kv_set("doctor_fails", sig)
-                lines = "\n".join(f"- {c['message']} {c['fix']}".strip()
-                                   for c in bad[:3])
-                if await self._say("A self-check failed at boot:\n" + lines):
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           "A self-check failed at boot.")
+                # A NOTICE WITH NOTHING IN IT IS NOT SENT (main 12-16): the
+                # header is only ever the first line of a body, so if the
+                # body is empty there is nothing to say and saying "a check
+                # failed" without the check is worse than the warning it
+                # carried.
+                lines = "\n".join(
+                    f"- {c['message']} {c['fix']}".strip()
+                    for c in bad[:3]
+                    if (c.get("message") or c.get("fix")))
+                if not lines.strip():
+                    self.trace("doctor_notice_empty",
+                               fails=len(bad), ids=sig[:120])
+                    self.store.kv_set("doctor_fails", sig)
+                else:
+                    self.store.kv_set("doctor_fails", sig)
+                    # ONE NOTICE, ONE ROW (main 12-16): this call site used to
+                    # write a second row of its own, after the funnel had
+                    # already recorded the exact words that went out - and
+                    # its copy was the header with the body cut off, so the
+                    # app's history (rebuilt from these rows) showed the
+                    # notice twice, the second time saying only that a check
+                    # had failed. The funnel is the only writer now.
+                    await self._say("A self-check failed at boot:\n" + lines,
+                                    proactive=True)
             elif not bad and self.store.kv_get("doctor_fails"):
                 self.store.kv_set("doctor_fails", "")
         except Exception as e:      # noqa: BLE001 - never breaks a boot
@@ -18542,6 +18560,13 @@ class Solus:
         reminder, a watchdog: it goes to every allowed account that has a
         chat instead of to whichever chat happened to be last (main 12-16)."""
         text = self._with_read_note(text, reply_to)
+        if not str(text or "").strip() and not kw.get("buttons"):
+            # AN EMPTY NOTICE IS NEVER SENT (main 12-16): a text with no
+            # words in it says something is wrong and refuses to say what,
+            # and it is worse than the warning it was carrying. A card is
+            # not empty when its buttons are the message.
+            self.trace("empty_send_refused", where=str(kw.get("where") or "")[:40])
+            return 0
         try:
             # REG-624: an answer for a message the front turn never saw was
             # answered by another route, and that route is where a fact can
