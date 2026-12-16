@@ -227,6 +227,10 @@ class Config:
     jobs_poll_s: int = 60          # the one scheduler poll loop's cadence
     shell_timeout: int = 120
     shell_sandbox: bool = True         # bubblewrap when the host allows it
+    # ROW 49, NOT WIRED: refuse what a shell command may not do on a box with
+    # no sandbox and no drop. Default False and nothing sets it, so every path
+    # behaves as it did; solus/unconfined.py holds the rule and its tests.
+    unconfined_refuse: bool = False
     # ONE SWITCH (main 12-16): the sandbox is required when the environment
     # says so, and the environment is what systemd loads and what the installer
     # writes. The YAML key is read only as a fallback for a box with no env.
@@ -680,6 +684,7 @@ def load(path: str) -> Config:
         probe_min_rate=float(memsec.get("probe_min_rate", 0.6)),
         shell_timeout=int(limits.get("shell_timeout", 120)),
         shell_sandbox=bool(limits.get("shell_sandbox", True)),
+        unconfined_refuse=bool(limits.get("unconfined_refuse", False)),
         shell_sandbox_required=bool(limits.get("shell_sandbox_required", False)),
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),
