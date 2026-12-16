@@ -38,6 +38,14 @@ PLATFORMS: dict[str, tuple] = {
         ("account", "Account number", True, False),
         ("http_url", "signal-cli URL", True, False),
         ("allowed_numbers", "Allowed numbers", True, False)]),
+    "matrix": ("Matrix", False, [
+        ("homeserver", "Homeserver URL", True, False),
+        ("access_token", "Access token", True, True),
+        ("room_id", "Room ID", True, False),
+        ("allowed_user_ids", "Allowed user IDs", False, False)]),
+    "teams": ("Microsoft Teams", False, [
+        ("webhook_url", "Webhook URL", True, True),
+        ("allowed_user_ids", "Allowed user IDs", False, False)]),
     "email": ("Email", False, [
         ("address", "Address", True, False),
         ("password", "App password", True, True),
@@ -151,6 +159,15 @@ class Messaging:
                 400, "still needed: " + ", ".join(view["missing"]))
         self._save(d)
         return view
+
+    def values(self, pid: str) -> dict:
+        """The stored fields for one platform, secrets included.
+
+        Callers that send need the token; the API never returns it. Nothing
+        here logs the result.
+        """
+        cur = self._load().get(pid) or {}
+        return dict(cur.get("fields") or {})
 
     def secret(self, pid: str, key: str) -> str:
         """For a gateway that runs here. Never for an API response."""

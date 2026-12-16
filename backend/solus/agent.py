@@ -2323,6 +2323,7 @@ class Solus:
         ("/project", "/project [new <name>|<name>|<name> add <text>]",
          "Projects, and the todos filed under them", True),
         ("/why", "/why", "Why the last message went out, from the record", True),
+        ("/score", "/score", "The audited and published figure, from the board", True),
         ("/docs", "/docs [words]", "Files he sent, and what they say", False),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
@@ -3614,8 +3615,13 @@ class Solus:
         if job["cron"]:
             from . import cron as cronmod
             try:
+                # HIS ZONE, NOT THE BOX'S (main 12-16): a "0 7 * * *" job is
+                # 07:00 for him. Without the zone the slot was computed in
+                # whatever zone the host runs, so on a UTC box every cron job
+                # fired at the box's hour - 12:30 his time for a 7am job.
                 slot = cronmod.cron_next(
-                    job["cron"], after=last if last is not None else now)
+                    job["cron"], after=last if last is not None else now,
+                    tz=getattr(self.cfg, "timezone", "") or None)
             except ValueError:
                 return False
             if last is None or slot > now:
@@ -12944,6 +12950,27 @@ class Solus:
         except Exception:       # noqa: BLE001
             pass
 
+    def _sweep_open_turns(self) -> None:
+        """Close every held turn whose work is finished, whoever finished it.
+
+        The hook that closes a turn is a Python attribute on the store object,
+        so it fires only when the finish happens in this process. A job that
+        runs as its own process (workerd) finishes its task in the child, and
+        the parent never hears: the entry sits in _open_turns and the turn is
+        never announced as over (main 12-16, msg 144 - the key mismatch was one
+        cause of that, this is the other, and a sweep would have caught both).
+
+        This asks the rows instead of trusting the notification: an origin with
+        no open task has nothing left to wait for. Cheap - one query per held
+        turn, and the dict is almost always empty."""
+        for key in list(getattr(self, "_open_turns", {}) or {}):
+            try:
+                if self.store.open_tasks_of(key):
+                    continue
+            except Exception:      # noqa: BLE001 - a sweep never breaks a turn
+                continue
+            self._close_turn_if_done(key)
+
     def _close_turn_if_done(self, origin) -> None:
         key = self._origin_key(origin)
         t0 = getattr(self, "_open_turns", {}).get(key)
@@ -14172,6 +14199,30 @@ class Solus:
         self.trace("workspace_ask", target=target[:120])
         return True
 
+    def _corrections_line(self) -> str:
+        """What he has changed his mind about, in the words he would read.
+
+        The store holds every replaced pair; this is the sentence that hands
+        them back as a list rather than one line at a time."""
+        try:
+            pairs = self.store.corrections(limit=6)
+        except Exception as e:  # noqa: BLE001
+            self.trace("corrections_failed", err=str(e)[:120])
+            pairs = []
+        if not pairs:
+            return ("Nothing yet - you have not corrected me on anything "
+                    "I kept.")
+        lines = []
+        for c in pairs:
+            when = ""
+            if c.get("now_ts"):
+                when = " (" + time.strftime(
+                    "%d %b", time.localtime(float(c["now_ts"]))) + ")"
+            lines.append(f"- now: {c['now']}{when}; before: {c['was']}")
+        head = ("One thing you have changed, newest first:" if len(lines) == 1
+                else f"{len(lines)} things you have changed, newest first:")
+        return head + "\n" + "\n".join(lines)
+
     async def _keep_from_plain_command(self, text: str, item: dict) -> bool:
         """A keep said as a command: pin the subject and answer honestly,
         including when there was nothing to pin."""
@@ -14218,6 +14269,18 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _CORRECTIONS_ASK.search(text):
+            # "where have I corrected you" is a question about the store, and
+            # the store can answer it: every replaced pair it holds, newest
+            # first, rather than a worker or a model guess.
+            mid = item.get("message_id")
+            out = self._corrections_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="corrections")
+            self.trace("corrections_plain", text=text[:40])
             return True
         if isinstance(text, str) and _PIN_CUE.search(text):
             # "don't ever forget the gate code" is a keep, and it was being
@@ -15839,6 +15902,15 @@ class Solus:
             await self._say(
                 "Stopped: " + "; ".join(names) + "." if n and names
                 else f"Stopped {n} task(s)." if n else "Nothing is running.")
+            return True
+        if cmd == "/score":
+            # THE NUMBER COMES FROM THE BOARD, EVERY TIME (main 12-16): the
+            # published figure is arithmetic over docs/COMPARISON.md as it is
+            # on disk, the audited one from the last audit artifact, and a
+            # stale audit is named rather than printed as tonight's. If the
+            # board cannot be read the reply holds no number at all.
+            from . import scoreboard as _score
+            await self._say(_score.answer(self.store, self.cfg.data_dir))
             return True
         if cmd == "/why":
             # the newest line, for when he did not reply to it. A reply to a
@@ -23767,6 +23839,10 @@ class Solus:
             elif kind in ("crash", "exit"):
                 self.trace("worker_proc_" + kind, id=task_id,
                            **{k: v for k, v in evt.items() if k != "kind"})
+                # THE CHILD FINISHED THE TASK, NOT US (main 12-16): the store
+                # hook lives on this process's store object, so a finish in the
+                # child never calls it. The rows are the truth.
+                self._sweep_open_turns()
             elif kind is None and evt.get("event"):
                 # the child's own trace lines land on the same stdout:
                 # keep them (prefixed) or a subprocess job is a black box
@@ -23999,6 +24075,10 @@ class Solus:
                                  else 0) or 0)
             except Exception:
                 ctx.depth = 0
+            # below the ceiling this run may start a child of its own; at
+            # the ceiling the dispatcher refuses and says why (row 37)
+            ctx.can_delegate = int(getattr(ctx, "depth", 0) or 0) \
+                < MAX_TASK_DEPTH
             # the brief alone: on title+brief the doubled ask puts a name
             # like "BRAVO-TWO" right before the brief's "a file" and reads
             # as a multi-file ask (live twojobs 12-09 run 7)
@@ -26021,6 +26101,40 @@ class Solus:
         return ("denied: the owner did not approve an action that rests on "
                 "an unconfirmed fact." + self._deny_why(task_id))
 
+    async def _delegate_from_worker(self, args: dict, ctx,
+                                    task_id: int, depth: int) -> str:
+        """A worker starting a child: the same delegate(), with the tree
+        recorded so the child's end reaches this run as a note.
+
+        The parent does not wait. It gets the child's line on its next step
+        (store.child_end_note through task_finish), which is what keeps a
+        nested run from blocking on its own child."""
+        title = " ".join(str(args.get("title") or "").split())[:80]
+        brief = str(args.get("brief") or "").strip()
+        if not title or not brief:
+            return ("error: a child task needs a title and a brief. Nothing "
+                    "was started.")
+        parent = self.store.task_get(task_id)
+        origin = (parent["origin_msg"] if parent is not None
+                  and "origin_msg" in parent.keys() else None)
+        try:
+            child = await self.delegate(
+                title, brief, origin=origin, depth=depth + 1,
+                parent_task_id=task_id,
+                toolsets=args.get("toolsets") or None,
+                model=args.get("model") or None)
+        except Exception as e:      # noqa: BLE001 - a worker never dies here
+            self.trace("worker_delegate_failed", err=str(e)[:120])
+            return f"error: the child task could not be started ({e})."
+        if not child or child <= 0:
+            return ("not started: that piece is already running as another "
+                    "task, or it was refused. Carry on with your own tools.")
+        self.trace("worker_delegated", parent=task_id, child=child,
+                   depth=depth + 1)
+        return (f"started child task #{child} ('{title}'). It runs now and "
+                "its result comes back to you as a note on your next step; "
+                "do the rest of your piece meanwhile.")
+
     async def _worker_tool_inner(self, call: dict, ctx: tools.ToolContext,
                                  task_id: int) -> str:
         name = call["function"]["name"]
@@ -26029,10 +26143,13 @@ class Solus:
         except json.JSONDecodeError:
             return "error: bad arguments"
         if name in ("delegate_task", "delegate_group"):
-            # checked before the group gate, which answers "use use_toolsets"
-            # - advice that cannot work here, because no group holds these
-            # for a worker (row 37, 12-16)
-            return _depth_refusal(int(getattr(ctx, "depth", 0) or 0))
+            # a worker below the ceiling starts a child of its own (row 37:
+            # the tree is real, not just accounted for); at the ceiling the
+            # refusal says so rather than "unknown tool"
+            _d = int(getattr(ctx, "depth", 0) or 0)
+            if name == "delegate_group" or _d >= MAX_TASK_DEPTH:
+                return _depth_refusal(_d)
+            return await self._delegate_from_worker(args, ctx, task_id, _d)
         if not tools.tool_allowed(name, ctx):
             if getattr(ctx, "offered", None) is not None \
                     and name not in ctx.offered:
@@ -35232,6 +35349,13 @@ def _pin_split(text: str) -> tuple:
     if len(tail.split()) < 2:
         return q, ""
     return head, tail
+
+
+_CORRECTIONS_ASK = re.compile(
+    r"(?i)\b(?:where|what)\s+(?:have|did|do)\s+i\s+"
+    r"(?:correct|corrected|change|changed)\b"
+    r"|\bwhat\s+have\s+i\s+changed\s+my\s+mind\s+about\b"
+    r"|\bwhere\s+have\s+you\s+had\s+to\s+correct\s+me\b")
 
 
 def _pin_topic(text: str) -> str:

@@ -328,6 +328,17 @@ FRONT_TOOLS = [
         "for voice ('say it', 'read that out', 'in voice'). Never for a "
         "normal reply, and never for what a report or a page says.",
         {"text": {"type": "string"}}, ["text"]),
+    _fn("documents",
+        "Ask his documents a question: searches every file he has given me "
+        "(pdf, docx, xlsx, pptx, csv, text) and returns the passages that "
+        "answer it, each with its file and page. Pass claims - the sentences "
+        "you are about to say - to be told which of them a passage actually "
+        "backs. A claim that comes back not grounded is not in his files, so "
+        "it must not be said. Use this before answering anything about his "
+        "files.",
+        {"question": {"type": "string"},
+         "claims": {"type": "array", "items": {"type": "string"}}},
+        ["question"]),
     _fn("web_search", "Quick fact lookup. For deep research, delegate instead. "
         "Set engine when the owner names one.",
         {"query": {"type": "string"}, "engine": {"type": "string"}},
@@ -747,6 +758,17 @@ WORKER_TOOLS = [
         "(pdf, docx, xlsx, pptx, csv, txt...); a /sdcard path works when "
         "all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
+    _fn("documents",
+        "Ask his documents a question: searches every file he has given me "
+        "(pdf, docx, xlsx, pptx, csv, text) and returns the passages that "
+        "answer it, each with its file and page. Pass claims - the sentences "
+        "you are about to say - to be told which of them a passage actually "
+        "backs. A claim that comes back not grounded is not in his files, so "
+        "it must not be said. Use this before answering anything about his "
+        "files.",
+        {"question": {"type": "string"},
+         "claims": {"type": "array", "items": {"type": "string"}}},
+        ["question"]),
     _fn("read_receipt",
         "Read a photo or scan of a receipt, invoice or bill: the vendor, the "
         "date, the total, the currency and the lines that make up the total, "
@@ -959,15 +981,26 @@ REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
                    "memory_update", "skill_save", "skill_manage"}
 
 
+_DELEGATE_TASK = next(t for t in FRONT_TOOLS
+                      if t["function"]["name"] == "delegate_task")
+
+
 def worker_catalog(ctx, extra: list) -> list:
     """The schema list a worker sees: scheduled jobs the owner didn't
     mark run a reduced set (no shell, no state writes, no phone/browser
-    or MCP extras)."""
+    or MCP extras).
+
+    A worker below the depth ceiling is offered delegate_task, so it can
+    split a piece and collect the result (row 37). The depth check in the
+    dispatcher still answers the ceiling with a refusal that says why."""
     if getattr(ctx, "scheduled_reduced", False):
         return filter_tools([t for t in WORKER_TOOLS
                              if t["function"]["name"] not in REDUCED_BLOCKED],
                             ctx)
-    return filter_tools(WORKER_TOOLS + (extra or []), ctx)
+    base = WORKER_TOOLS + (extra or [])
+    if getattr(ctx, "can_delegate", False):
+        base = base + [_DELEGATE_TASK]
+    return filter_tools(base, ctx)
 
 
 # His mail, calendar, Drive and Docs. Reads are free tools; a send or an
@@ -1220,7 +1253,7 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "read_receipt",
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
-              "list_files", "search_files", "project_map",
+              "list_files", "search_files", "documents", "project_map",
               "pdf", "image_generate", "restore_file", "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
@@ -3995,6 +4028,28 @@ def _list_shared(base: str) -> str:
         rows.append(f"{e.name} ({kind}, modified {when})")
     head = f"{len(rows)} entries in {base}"
     return head + "\n" + "\n".join(rows[:300]) if rows else "empty"
+
+
+def _documents(args, ctx, app):
+    """Answer about his documents, with the file and page behind every claim.
+
+    Without claims it returns the passages that answer the question. With
+    claims - the sentences the caller is about to say - each one comes back
+    grounded, with the file and page, or refused with the closest passage and
+    why it was not enough. The refusal is the point: a citation that can be
+    fabricated is worse than none, because it looks checked.
+    """
+    from . import docanswer
+    store = getattr(ctx, "store", None) if ctx is not None else None
+    if store is None:
+        return "error: there is no document index here to search"
+    q = " ".join(str(args.get("question") or "").split())
+    claims = args.get("claims") or []
+    if isinstance(claims, str):
+        claims = [claims]
+    claims = [str(c).strip() for c in claims if str(c).strip()]
+    got = docanswer.answer(store, q, claims or None)
+    return docanswer.said(got)
 
 
 def _search_files(args, ctx, app):
@@ -10176,6 +10231,15 @@ def scan_skills(ctx):
             elif _skill_off(ctx, name):
                 continue
             else:
+                # THE LINTER RUNS AT LOAD TOO (main 12-17): a skill already on
+                # disk that arrived before the check existed must not be
+                # offered. It is reported broken with the reason, so the
+                # catalog never hides one.
+                from . import skilllint
+                _why = skilllint.why_broken(name, meta["description"], _body)
+                if _why:
+                    broken.append((name, _why))
+                    continue
                 good.append((name, meta["description"], tag, p))
     return good, broken
 
@@ -10200,6 +10264,10 @@ def _skill_read(args, ctx, app):
                 meta, body, err = parse_skill(f.read(), n)
             if err:
                 return f"skill {n} is broken: {err}"
+            from . import skilllint
+            _why = skilllint.why_broken(n, meta.get("description", ""), body)
+            if _why:
+                return f"skill {n} is broken: {_why}"
             if _skill_off(ctx, n):
                 return f"skill {n} is turned off by the owner"
             body = body[:6000]
@@ -10526,6 +10594,7 @@ _IMPLS = {
     "expense_total": _expense_total,
     "receipt_currency": _receipt_currency,
     "write_file": _write_file,
+    "documents": _documents,
     "list_files": _list_files,
     "search_files": _search_files,
     "project_map": _project_map,

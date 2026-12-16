@@ -10,12 +10,14 @@ runs the skill; the draft sits in data/skills/drafts until approved."""
 
 import asyncio
 import ipaddress
+import os
 import socket
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from . import curator, netpolicy
+from . import curator
+from . import skilllint, netpolicy
 from .tools import parse_skill
 
 MAX_BYTES = 20_000
@@ -196,11 +198,45 @@ def _validate(text: str, name: str = ""):
     sname = (name or meta.get("name", "")).strip().lower().replace("_", "-")
     desc = curator._clean_desc(meta.get("description", ""))
     curator._check(sname, desc, body)           # size and secret checks
+    # THE LINTER, BEFORE ANY PACK IS LOADABLE (main 12-17): a guide can talk
+    # the agent into piping a download into a shell or wiping a root, and the
+    # text reads like instructions rather than code, so nothing else looks.
+    _bad_lint = skilllint.why_broken(sname, desc, body)
+    if _bad_lint:
+        raise _bad(_bad_lint)
     why = curator.injection_reason(sname + "\n" + desc + "\n" + body)
     if why:
         raise _bad("refused: the text looks like it tries to instruct the "
                    f"agent ({why})")
     return sname, desc, body, meta.get("tag_list", [])
+
+
+def _existing_bodies(data_dir: str) -> list:
+    """[(name, body), ...] over every pack the agent can load: the bundled
+    skills, the approved ones and the drafts. Dedupe is across packs because
+    the same guide in two of them is the case that rots."""
+    out = []
+    bundled = os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "skills")
+    for d in (curator.approved_dir(data_dir), curator.drafts_dir(data_dir),
+              bundled):
+        if not os.path.isdir(d):
+            continue
+        for name in curator._names(d):
+            sk = curator._read(d, name)
+            if sk:
+                out.append((name, sk.get("body") or ""))
+        for name in sorted(os.listdir(d)):            # name/SKILL.md packs
+            p = os.path.join(d, name, "SKILL.md")
+            if os.path.isfile(p):
+                try:
+                    with open(p, encoding="utf-8") as f:
+                        _m, _b, _e = parse_skill(f.read(), name)
+                except OSError:
+                    continue
+                if not _e:
+                    out.append((name, _b))
+    return out
 
 
 def _tags(foreign: list) -> str:
@@ -226,6 +262,9 @@ async def import_skill(data_dir: str, url: str, name: str = "",
         raise _bad("a skill with that name already exists", 409)
     if len(curator._names(dd)) >= curator.MAX_DRAFTS:
         raise _bad("too many drafts; delete or approve some first", 409)
+    _twin = skilllint.duplicate_of(body, _existing_bodies(data_dir))
+    if _twin:
+        raise _bad("that guide is already here as " + _twin, 409)
     host, path = check_url(url)
     origin = f"{host}{urlsplit(url).path}"[:200]
     curator._write(f"{dd}/{sname}.md", sname, desc, _tags(foreign),

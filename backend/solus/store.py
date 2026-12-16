@@ -155,7 +155,11 @@ def child_end_note(task_id: int, title: str, status: str,
     """
     what = " ".join((title or "").split())[:80] or "(no title)"
     if status == "done":
-        return f"#{task_id} '{what}' finished."
+        # the result travels with it: a parent that has to go and look the
+        # child up cannot use it mid-run (row 37, nested delegation)
+        done = " ".join((result or "").split())[:400]
+        return (f"#{task_id} '{what}' finished." +
+                (f" Result: {done}" if done else ""))
     if status in ("cancelled", "interrupted"):
         return (f"#{task_id} '{what}' was KILLED ({status}), not finished: its "
                 "work is NOT done and nothing from it can be relied on.")
@@ -5817,6 +5821,54 @@ class Store:
             if t and t not in out:
                 out.append(t)
         return out
+
+    def corrections(self, limit: int = 8) -> list:
+        """What he has changed his mind about, newest first.
+
+        Two kinds of pair count, because the store holds corrections two
+        ways: rows it retired at write time (superseded_by names the row that
+        replaced them) and pairs the recall pass recognises as two values for
+        one subject, which is how a plain restatement lands - "the gate code
+        is 4417" then "the gate code is 4418" leaves both rows live and the
+        answer serves the newer one. He has only ever seen these one at a
+        time; this is the set, so "where have I corrected you" can be
+        answered rather than guessed at."""
+        out = []
+        try:
+            rows = self.db.execute(
+                "SELECT old.text AS was, old.ts AS was_ts, "
+                "new.text AS now, new.ts AS now_ts "
+                "FROM memory old JOIN memory new "
+                "ON new.id = old.superseded_by "
+                "WHERE old.superseded_by IS NOT NULL "
+                "AND old.superseded_by != 0 "
+                "ORDER BY new.ts DESC, new.id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+            out.extend({"was": r["was"], "now": r["now"],
+                        "was_ts": r["was_ts"], "now_ts": r["now_ts"]}
+                       for r in rows)
+        except sqlite3.OperationalError:
+            pass
+        try:
+            live = self.db.execute(
+                "SELECT id, text, status, ts, trust FROM memory WHERE "
+                "superseded_by IS NULL ORDER BY ts DESC, id DESC LIMIT 200"
+            ).fetchall()
+            for _loser, pair in self._conflicts(live).items():
+                win, old_row = pair[0], pair[1]
+                out.append({"was": str(old_row[1]), "now": str(win[1]),
+                            "was_ts": _recall_ts(old_row),
+                            "now_ts": _recall_ts(win)})
+        except Exception:                              # noqa: BLE001
+            pass
+        seen, uniq = set(), []
+        for c in sorted(out, key=lambda c: (c["now_ts"] or 0), reverse=True):
+            key = (c["was"], c["now"])
+            if key in seen:
+                continue
+            seen.add(key)
+            uniq.append(c)
+        return uniq[:int(limit)]
 
     def pin_subject(self, topic: str, pinned: bool = True) -> dict:
         """Keep everything he has said about one subject, or let it go.
