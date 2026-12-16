@@ -639,6 +639,18 @@ if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ] \
   printf '  runs as %s, the user that holds the keys. Install util-linux.\n' \
     "$USER_NAME"
 fi
+if [ "$SHELL_OK" != "1" ] && [ -z "$ROOT" ]; then
+  # THE FOLDER IS MADE WHETHER OR NOT THE SHELL USER CHECK PASSED (main
+  # 12-16). It was created inside that branch, so on a box where the check
+  # failed the env file named a path that did not exist: ensure_workspace()
+  # then tried to makedirs it as the app user, could not create under
+  # root-owned /var/lib, returned "", and every shell command was refused -
+  # the same symptom as before, on a new path.
+  install -d -m 2770 -o "$USER_NAME" -g "$USER_NAME" "$SHELL_WORK" \
+    && record "$SHELL_WORK" \
+    && printf '  %s made for the shell (the shell user is not in use yet)\n' \
+      "$SHELL_WORK"
+fi
 if [ "$SHELL_OK" = "1" ] && [ -z "$ROOT" ]; then
   # the folder a command may write in: his user owns it, the shell user's
   # group writes it (setgid so new files keep the group), and neither group

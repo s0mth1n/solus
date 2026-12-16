@@ -20814,6 +20814,12 @@ class Solus:
                 _fsc = ""
             from . import shellrun as _srF
             if _srF.wants_network(_fsc):
+                # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
+                # (main 12-16): one helper, so the front turn and the task
+                # path cannot drift apart about it.
+                _no_card = _network_without_a_sandbox(_fsc)
+                if _no_card:
+                    return _no_card
                 try:
                     _fgranted = await self._ask_approval(
                         self._new_request_id(), _fsc, "", kind="command",
@@ -24985,6 +24991,14 @@ class Solus:
             # always carded, the card says so, no standing rule covers it, and
             # even then it runs confined: the network, never the keys.
             _net = _sr5.wants_network(cmd)
+            _no_card = _network_without_a_sandbox(cmd)
+            if _no_card:
+                # THE QUESTION BELONGS WHERE THE CARD IS BUILT (main 12-16):
+                # asking it in _shell only covered the no-card path, because
+                # an approved card sets ctx.network_ok and _shell never looks
+                # again. No sandbox, no card, no network.
+                _note_not_run(self, ctx, cmd, "refused: no sandbox")
+                return _no_card
             if _net:
                 _skip_card = False
             if not _skip_card and (prot or _net
@@ -28575,6 +28589,31 @@ def _duplicate_cells(text: str) -> list[str]:
                 break
             seen[c] = i
     return out
+
+
+def _network_without_a_sandbox(cmd: str) -> str:
+    """The sentence for a network command that cannot be carded here, or "".
+
+    A NETWORK COMMAND IS CARDED AND CONFINED (main 12-16). On a box that
+    cannot prove its sandbox there is nothing to confine it to, so the card
+    would be the only guard and the command would run against the host's own
+    network. The question belongs where the card is built, not where the
+    command runs: an approved card sets ctx.network_ok and the run path never
+    looks again.
+    """
+    from . import shellrun as _sr
+    try:
+        if not _sr.wants_network(cmd):
+            return ""
+        if not _sr.network_needs_a_sandbox():
+            return ""
+    except Exception:      # noqa: BLE001 - unmeasurable is not a pass
+        pass
+    return ("I didn't run that: it needs the network, and this box cannot "
+            "prove its sandbox, so a network command is refused rather than "
+            "run against the host's own network. Nothing was run and nothing "
+            "was changed. Use a tool that has a network path, such as "
+            "web_fetch.")
 
 
 def _body_is_empty(title: str, body: str, tid=None, store=None) -> str:

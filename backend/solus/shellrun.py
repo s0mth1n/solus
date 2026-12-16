@@ -199,13 +199,24 @@ WORKSPACE_DEFAULT = WORKSPACE_DEFAULT_HOST
 
 
 def _is_android() -> bool:
-    """Whether this is an Android device, by the platform's own markers."""
-    if os.environ.get("ANDROID_ROOT"):
-        return True
-    try:
-        return os.path.exists("/system/build.prop")
-    except OSError:
+    """Whether this is an Android device, by the platform's own markers.
+
+    ANDROID_ROOT alone is not one (main 12-16): it is a plain environment
+    variable, and a Linux host that happens to export it would be handed the
+    phone's shared-storage path - the dangerous direction, since that path is
+    what the app cannot write. Android also has the platform's own files, so
+    the check asks for one of those.
+    """
+    if not os.environ.get("ANDROID_ROOT"):
         return False
+    for marker in ("/system/build.prop", "/system/bin/app_process",
+                   "/system/bin/sh"):
+        try:
+            if os.path.exists(marker):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def _this_user() -> str:
