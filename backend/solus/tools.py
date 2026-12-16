@@ -6095,17 +6095,40 @@ def _rows_repair_allowed(ctx) -> bool:
     document: the trace said what was wrong, the tool was already locked,
     and the worker had no way to act on it (live 12-10)."""
     tid = getattr(ctx, "task_id", "")
+    key = f"rows_repair:{tid}"
     try:
-        used = int(ctx.store.kv_get(f"rows_repair:{tid}") or 0)
-    except Exception:
-        used = 0
+        used = int(ctx.store.kv_get(key) or 0)
+    except Exception as e:                # noqa: BLE001
+        # A COUNTER THAT CANNOT BE READ IS NOT ZERO (main 12-16). Reading it
+        # as 0 is how the one-repair limit quietly stopped existing: every
+        # call looked like the first one. The repair is refused and the trace
+        # names the half that failed, so the run says why instead of the
+        # worker wondering why the tool locked on its second try.
+        _trace_repair_refused(ctx, "unreadable", e)
+        return False
     if used >= 1:
         return False
     try:
-        ctx.store.kv_set(f"rows_repair:{tid}", "1")
-    except Exception:
-        pass
+        ctx.store.kv_set(key, "1")
+    except Exception as e:                # noqa: BLE001
+        # AND A COUNTER THAT CANNOT BE WRITTEN IS NOT A REPAIR GRANTED: the
+        # attempt would not be recorded, so the next call would read 0 and
+        # hand out another one - the limit would never hold. Deny, and say
+        # which write failed.
+        _trace_repair_refused(ctx, "unwritable", e)
+        return False
     return True
+
+
+def _trace_repair_refused(ctx, half: str, err: BaseException) -> None:
+    """Why the one repair was not granted, on the record the run is read
+    from. A refusal that traces nothing is indistinguishable from the limit
+    having been used, and the two want different fixes."""
+    try:
+        ctx.trace("rows_repair_refused", half=half,
+                  error=type(err).__name__)
+    except Exception:                     # noqa: BLE001
+        pass
 
 
 _PAGE_EXCERPT_CHARS = 900
