@@ -200,3 +200,101 @@ def test_the_tool_vocabulary_does_not_swallow_ordinary_chat():
     for ask in ["how are you", "thanks", "what time is it",
                 "I am tired today", "what do you think about the new phone"]:
         assert not _names_tool_work(ask), ask
+
+
+#: tool work named in the work's words, which no tool NAME contains
+INTENT_ASKS = [
+    "cancel my 5pm", "move it to Thursday", "pay the electricity bill",
+    "book a table", "email him", "set an alarm", "make me a pdf",
+    "turn off the lights", "who is Priya", "summarise this page",
+    "please cancel it", "can you move it to Thursday",
+]
+
+#: the everyday sentences a verb arm must not fire on: a subject in front of
+#: the verb, or the verb used as a noun
+CHAT_SENTENCES = [
+    "I moved last week", "he paid me back", "book club was fun",
+    "the book was good", "paid leave starts Monday", "cancel culture is odd",
+    "how are you", "thanks", "what time is it", "I am tired today",
+    "who is the president",
+]
+
+
+def test_an_ask_named_in_the_works_words_is_tool_work():
+    """The registry vocabulary knows the nouns a tool is named after. It does
+    not know the verbs of intent - "cancel", "move", "pay" - because a tool
+    is named for the thing and a person asks with the action."""
+    missed = [a for a in INTENT_ASKS if not _names_tool_work(a)]
+    assert not missed, missed
+
+
+def test_a_verb_arm_does_not_fire_on_everyday_sentences():
+    """A verb list that fires on chat makes every turn slow, which he would
+    feel. Position and object shape are what keep it out: the verb must open
+    the ask and take an object the assistant can act on."""
+    tripped = [a for a in CHAT_SENTENCES if _names_tool_work(a)]
+    assert not tripped, tripped
+
+
+def test_the_three_letter_nouns_are_kept():
+    """The four-letter floor that keeps "the" and "you" out would drop these,
+    and no ask shares them with a tool name."""
+    for a in ["make me a pdf", "read that aloud with tts", "transcribe with asr"]:
+        assert _names_tool_work(a), a
+
+
+def test_a_move_ask_does_not_reach_the_fast_model(tmp_path):
+    """Driven end to end: the gate measured this one going light, and the
+    light answer "Moved it to Thursday" passes the backstop."""
+    app, srv = _app(tmp_path, [{"content": "ok"}])
+    events = _drive(app, srv, "move it to Thursday")
+    names = [e for e, _f in events]
+    assert "light_turn_needs_tools" in names, names
+    turns = [f for e, f in events if e == "llm_turn"]
+    assert turns and all(f.get("light") is False for f in turns), turns
+
+
+#: the answers the gate measured passing the backstop, all of them a past
+#: tense the stem does not produce
+INTENT_CLAIMS = [
+    "Moved it to Thursday", "I moved it to Thursday",
+    "Paid the electricity bill", "I have paid the bill",
+    "Cancelled the 5pm one", "Booked a table for two",
+    "Emailed him the invoice", "Set the reminder for 8pm", "I've sent it",
+]
+
+#: chat replies that mention the same words and claim nothing: a third-person
+#: subject, a time instead of an object, or the verb used as a noun
+CHAT_REPLIES = [
+    "I moved last week", "he paid me back", "book club was fun",
+    "she set the table", "the weather is nice today", "how are you",
+    "thanks", "I am tired today", "what time is it", "Pretty good. You?",
+]
+
+
+def test_the_answer_side_uses_the_same_vocabulary():
+    """One vocabulary, two uses: the ask side fires on the noun alone (an ask
+    naming the work is the work), the answer side needs the completion shape
+    (a reply can mention the weather without claiming anything)."""
+    missed = [t for t in INTENT_CLAIMS if not _light_claim(t)]
+    assert not missed, missed
+
+
+def test_a_chat_reply_does_not_claim_an_action():
+    tripped = [t for t in CHAT_REPLIES if _light_claim(t)]
+    assert not tripped, tripped
+
+
+def test_a_chat_ask_does_not_claim_an_action():
+    """The answer side is clean on all of them. The ask side is clean too,
+    except one named trade below."""
+    tripped = [t for t in CHAT_REPLIES if _names_tool_work(t)]
+    assert tripped == ["the weather is nice today"], tripped
+
+
+def test_the_named_trade_on_the_ask_side():
+    """An ask that contains a registry word is tool work - that is the rule
+    that cannot be defeated by phrasing. "the weather is nice today" is the
+    price of it: one slower turn on a remark about the weather, never a
+    wrong answer. Named here so it is a decision rather than a surprise."""
+    assert _names_tool_work("the weather is nice today")
