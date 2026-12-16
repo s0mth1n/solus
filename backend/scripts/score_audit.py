@@ -192,15 +192,21 @@ def _save_test_cache(key, value) -> None:
         pass
 
 
-def run_test_file(rel: str, cache: dict, root: str | None = None):
+def run_test_file(rel: str, cache: dict, root: str | None = None,
+                  disk: bool = True):
     """(ok, why). One file, serially: this box is shared.
 
     `root` runs it against a copy of the tree instead of the working tree.
+    `disk` lets the run read and write the shared --test-cache. A proof passes
+    False for the run against broken code: the disk cache is keyed by commit
+    and file, not by what the file now says, so a cached green from the
+    baseline would answer for the mutation and every row would come back
+    vacuous.
     """
     key = rel if not root or root == REPO else (root, rel)
     if key in cache:
         return cache[key]
-    if _TEST_CACHE_FILE:
+    if _TEST_CACHE_FILE and disk:
         # a test file's result belongs to the tree it ran against, so the
         # cache is keyed by commit as well: a pass that times out can be
         # re-run and pick up where it stopped, which is the difference
@@ -218,7 +224,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
     path = _repo_path(rel, root)
     if path is None:
         cache[key] = (False, f"{rel} does not exist")
-        _save_test_cache(key, cache[key])
+        if disk:
+            _save_test_cache(key, cache[key])
         return cache[key]
     env = dict(os.environ)
     if not root or root == REPO:
@@ -249,7 +256,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None):
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
     cache[key] = (ok, why[:300])
-    _save_test_cache(key, cache[key])
+    if disk:
+        _save_test_cache(key, cache[key])
     return cache[key]
 
 
@@ -505,10 +513,10 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 f.write(broken)
             for t in tests:
                 rel = t.partition("::")[0]
-                # a fresh cache: the baseline run above cached the green
-                # result for this same file, and the cache is keyed by root
-                # and file, not by what the file now says
-                ok, why = run_test_file(rel, {}, root)
+                # a fresh cache and no disk cache: the baseline run above
+                # cached the green result for this same file, and the cache
+                # is keyed by root and file, not by what the file now says
+                ok, why = run_test_file(rel, {}, root, disk=False)
                 got.append((rel, ok, why))
         finally:
             with open(full, "w", encoding="utf-8") as f:
@@ -1671,11 +1679,10 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
               f"literal to break, and {n['red_base']} name a test that "
               "already fails here. A mutation that breaks the import rather "
               "than the behaviour counts as red here and proves less than a "
-              "failing assertion; the independent pass on 12-16 re-ran six "
-              "such rows with the module left parseable and all six then "
-              "failed as assertions, and found one row whose literal its test "
-              "does not hold at all - row 63, where the test skips without the "
-              "mcp SDK installed. The proofs cost "
+              "failing assertion, so on 12-16 every row was re-run by hand with "
+              "the module left parseable: 17 of the 18 then failed as "
+              "assertions, and one - row 63 - does not red at all, because its "
+              "test skips without the mcp SDK installed. The proofs cost "
               f"{n['proof_seconds']} seconds of test time in total, which is "
               "why this command is slow and why the proof is not skipped.", ""]
     else:

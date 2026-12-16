@@ -598,3 +598,21 @@ def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
     b = A.audit_row("mcp.py holds the client. It also has "
                     "nosuchmodule_xyz.py inside.", {}, False)
     assert b["state"] == "missing", b
+
+
+def test_a_proof_never_reads_the_shared_test_cache():
+    """The proof run against broken code must not consult --test-cache.
+
+    The cache is keyed by commit and file, not by what the file now says, so
+    a green baseline cached from the same commit answers for the mutation and
+    every row comes back vacuous. Measured on 12-16: with the shared cache
+    set, all 18 proof rows read "vacuous"; without it, all 18 red.
+    """
+    import inspect
+    src = inspect.getsource(A.prove_row)
+    assert "disk=False" in src, (
+        "prove_row runs its mutated test with the shared cache enabled: a "
+        "cached green baseline will answer for the mutation")
+    sig = inspect.signature(A.run_test_file)
+    assert "disk" in sig.parameters, (
+        "run_test_file lost the switch that keeps a proof off the disk cache")

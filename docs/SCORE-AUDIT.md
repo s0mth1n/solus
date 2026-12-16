@@ -2,7 +2,7 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `6a659048fcce5c7d3d8cb4ee412d801cbed59740`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `8e415583f7a646b9ed7be48f43148b69dd862045`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
 
 ## What the number is
 
@@ -37,7 +37,7 @@ When the audited number and the published number disagree, that is a finding and
 
 35 rows carry a claim marker; 18 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 18 of the 18 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion; the independent pass on 12-16 re-ran six such rows with the module left parseable and all six then failed as assertions, and found one row whose literal its test does not hold at all - row 63, where the test skips without the mcp SDK installed. The proofs cost 196.5 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 18 of the 18 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion, so on 12-16 every row was re-run by hand with the module left parseable: 17 of the 18 then failed as assertions, and one - row 63 - does not red at all, because its test skips without the mcp SDK installed. The proofs cost 192.3 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
