@@ -188,3 +188,31 @@ def test_a_booking_ask_with_no_place_still_asks(tmp_path):
     srv.stop()
     sent = " ".join(_texts(app))
     assert "Which place do you mean" in sent, sent
+
+
+# ---------- the plan statement gate ----------
+
+def test_a_departure_with_no_flight_named_is_not_a_flight_row(tmp_path):
+    """"we leave on friday" was recorded as "the flight is on friday" - a
+    plane he never named, and the row then answers his later questions with
+    it. The row says the departure, which stays true for a plane, a train or
+    a car; the flight row is kept for when he says flight."""
+    app, srv = _app(tmp_path, "ok")
+    _send(app, "we leave on friday")
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    srv.stop()
+    joined = " | ".join(rows).lower()
+    assert "friday" in joined, rows
+    assert "flight" not in joined, rows
+
+
+def test_a_flight_statement_still_records_the_flight(tmp_path):
+    app, srv = _app(tmp_path, "ok")
+    _send(app, "he flies to delhi on monday")
+    rows = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory WHERE superseded_by IS NULL").fetchall()]
+    srv.stop()
+    joined = " | ".join(rows).lower()
+    assert "delhi flight" in joined, rows
+    assert "monday" in joined, rows
