@@ -88,6 +88,28 @@ Logs go to the journal, which rotates itself. `logrotate` also covers
 kept, compressed, `copytruncate` so the running process keeps its handle.
 Nothing grows without bound.
 
+## The operator command
+
+`solus-ctl` is written by the installer and works from anywhere on the box.
+Every mode it has:
+
+| mode | what it does |
+| --- | --- |
+| `health` | is it up, can the store open, is a channel reachable, which providers have keys |
+| `check` | the preflight systemd runs before every start: does the config load |
+| `report` | the whole box on one screen: health, disk, memory, backup, budget |
+| `budget` | what the stores hold against their bounds, and what the process is using |
+| `version` | the release number and the build hash |
+| `whats-new` | what changed since he last asked |
+| `backups` | does the newest backup actually restore, and what is in it |
+| `smoke` | the deploy path end to end with a fake token and a mocked model |
+| `logs` | follow the journal |
+| `restart`, `start`, `stop`, `status` | the systemd unit |
+
+A mode the installer does not write is a bug in this table, and a mode this
+table does not list is a bug in the doc: `tests/test_ctl_modes.py` reads both
+and fails if they disagree.
+
 ## 3. Health
 
 ```sh

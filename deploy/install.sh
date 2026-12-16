@@ -467,7 +467,7 @@ case "${1:-health}" in
   smoke)   shift 0; as_solus --smoke ;;
   logs)    exec journalctl -u solus -f --no-pager ;;
   restart|start|stop|status) exec systemctl "$1" solus ;;
-  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|logs|restart|status" >&2; exit 2 ;;
+  *) echo "usage: solus-ctl health|check|report|budget|version|whats-new|backups|smoke|logs|restart|start|stop|status" >&2; exit 2 ;;
 esac
 SH
   chmod 0755 "$BIN_DIR/solus-ctl"
