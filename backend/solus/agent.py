@@ -11561,7 +11561,7 @@ class Solus:
                     # process last saw (main 12-16)
                     await self._say(_gate.get("line") or "",
                                     chat_id=item.get("chat_id"),
-                                    owner_only=True)
+                                    owner_only=True, record=False)
                 except Exception as e:      # noqa: BLE001
                     self.trace("group_refusal_failed", err=str(e)[:120])
                 return
@@ -19243,6 +19243,14 @@ class Solus:
         # had its chat overridden by the group this turn came from
         # (main 12-16)
         _owner_only = bool(owner_only or kw.pop("owner_only", False))
+        # NOT EVERY LINE THAT LEAVES BELONGS IN HIS LOG (main 12-16). The
+        # funnel records every send, which is right for a reply to him and
+        # wrong for a refusal to a stranger in a group: that row landed in
+        # CHAT_SESSION, so a stranger's message reached the conversation the
+        # model reads back to him. record=False says this line is not part of
+        # his conversation. Popped from kw for the same reason owner_only is:
+        # the transport does not take it.
+        _record = bool(kw.pop("record", True))
         if not _owner_only:
             try:
                 from . import groups as _grp
@@ -19253,7 +19261,7 @@ class Solus:
                 # the group this turn came from, never his DM
                 kw["chat_id"] = _g.get("chat_id")
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
-        if _went:
+        if _went and _record:
             self._record_said(text, card=bool(kw.get("buttons")))
         return _went
 
