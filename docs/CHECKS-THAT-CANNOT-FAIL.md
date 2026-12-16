@@ -95,6 +95,94 @@ These are the rules worth applying by hand, in the order they paid off today.
    it. A skip around the work turns a failure into a non-event.
 5. **A count must be able to move.** Ask what would have to change for the
    number to change. If the answer is "nothing", the number is decoration.
+6. **Every mechanism a fix introduces gets one test that calls it directly.**
+   Ask of the outcome test: if the function I just changed returned its input,
+   would this still pass? If yes, it is not the test for that change. The
+   evidence for this one is below.
+7. **Redundancy is good for him and bad for the evidence.** Where two guards
+   refuse the same thing, the tests pass through whichever door is still open,
+   so removing one leaves greens that look like coverage. The repair is the
+   same as rule 6: one test that calls the guard directly. Measured below.
+
+## A mechanism can die and the green stays green
+
+Measured 12-16 with a mutation sample from the gate, not with a red.
+
+`store._fact_key` was made to `return ""` for every fact, so every fact keyed
+to the empty string. The write-side dedupe does not treat an empty key as a
+match. These five outcome tests - the ones meant to pin that mechanism - all
+still passed:
+
+- `tests/test_note_label.py::test_two_notes_with_letter_labels_stay_two_facts`
+- `tests/test_fact_dedupe.py::test_tool_and_chat_paths_make_one_row`
+- `tests/test_fact_dedupe.py::test_owner_explicit_save_of_personal_code`
+- `tests/test_fact_dedupe.py::test_auto_remember_scopes_secret_sentence`
+- `tests/test_note_label.py::test_a_real_cue_word_is_still_stripped`
+
+The suite is not blind, and this is the part worth reading carefully: the
+same mutation turns **twelve other existing tests red** - `test_note_label.py`
+1 of 3, `test_fact_dedupe.py` 11 of 27 - and the direct file below goes 2
+failed, 4 passed. So the finding is narrower than "nothing catches it": five
+tests that were supposed to pin the mechanism did not, twelve others did, and
+only the direct tests say the mechanism itself moved rather than an outcome
+somewhere downstream of it. A doc that claimed the suite was blind would send
+the next reader looking for a hole that is not there.
+
+The same sample made `agent._strip_imperative` return its input, and the same
+five passed for a second reason: with nothing stripped both notes keep their
+labels and stay two facts. Right outcome, wrong reason. (Making the store's
+own `strip_imperative` dead does fail `test_a_real_cue_word_is_still_stripped`
+- that one mechanism is covered at the layer it lives in. The agent wrapper
+above it is not.)
+
+This is the shape the scan above cannot see. Every one of those tests asserts
+what the owner sees, one layer above the fix, which is the right thing to
+assert and not enough: an outcome can stay correct while the mechanism that
+produces it is gone. Tonight produced eleven defects that a dead mechanism
+could have hidden behind exactly this kind of green.
+
+The repair is not more outcome tests. It is one direct test per mechanism.
+Six live in `tests/test_mechanisms_direct.py`; these four are the ones that go
+red on the two mutations above:
+
+- `tests/test_mechanisms_direct.py::test_the_key_of_two_notes_that_differ_by_a_label_is_two_keys`
+- `tests/test_mechanisms_direct.py::test_the_key_of_a_real_fact_is_not_empty`
+- `tests/test_mechanisms_direct.py::test_a_real_cue_is_stripped_from_the_front`
+- `tests/test_mechanisms_direct.py::test_the_agent_path_uses_the_store_strip`
+
+Each calls the mechanism and asserts its output. They are small and they test
+an internal, which the style of this suite otherwise avoids. They are also the
+only tests in it that fail when the mechanism dies, which is the whole point:
+with `_fact_key` returning "", two of them fail; with the agent wrapper dead,
+one of them fails.
+
+That is rule 6 of the checklist above, and it is the one rule here that the
+scan cannot reach: no syntax makes an outcome test wrong, it is only aimed one
+layer too high.
+
+### The same shape when the fix is redundant
+
+Measured the same way on 12-16, on `llm._finite_secs`: injecting
+`return float(raw)` ahead of its nan/inf guard leaves **five of the seven**
+tests in `tests/test_retry_after_finite.py` green - 2 failed, 5 passed.
+
+The two that go red are the ones that call `_retry_after_secs` and assert the
+number it hands back. The other five pass through a second door that is still
+open: `llm.finite_wait`, the sleep boundary, and the timer test refuse nan
+independently and are tested at their own layer, so they keep passing while
+the guard under test is gone. Five greens, one dead guard.
+
+Redundancy is right for him - two guards on the same failure is how a NaN
+timer stops being able to hang the process - and it is bad for the evidence,
+because the suite cannot tell which door it went through. Where the fix is a
+single guard in one function the tests are properly pinned: the display
+sanitiser, the silent-task handler and the store cancel guard all go red when
+their guard is removed.
+
+So rule 7 is rule 6 applied to a fix with a twin: one test that calls the
+guard directly, not more tests of the outcome. The five that survive are not
+waste - they prove the second door holds - but none of them is evidence about
+the first.
 
 ## What this scan cannot see
 
