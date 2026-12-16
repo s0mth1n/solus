@@ -98,7 +98,14 @@ def test_a_group_fact_is_not_used_to_answer_a_private_question(tmp_path):
         return await tools.run_tool("recall", {"query": "court 3"}, ctx, app)
     got = _run(go())                      # his own chat: no group set
     assert "court 3" not in got
-    assert "no memory found" in got
+    # the answer is the miss line, not the group's fact. The pin moved with
+    # the wording (recall: nothing remembered says so, 9dd3e2ad): a blank
+    # memory block let the answer fill the gap with general knowledge that
+    # then looked like something he had told me, so the miss is now one
+    # plain line saying so. "no memory found" was the bare tool phrase it
+    # replaced, and this test was the last place still asking for it.
+    assert got.startswith("- nothing remembered about that"), got
+    assert "I have nothing of yours on it" in got, got
     srv.stop()
 
 
