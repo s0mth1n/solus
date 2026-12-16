@@ -48,23 +48,19 @@ def test_the_chain_shows_the_live_row_and_what_it_replaced(tmp_path):
     assert "before that" in out and "the shoot is on Friday" in out, out
 
 
-def test_the_rule_is_shown_when_the_audit_has_one(tmp_path):
-    """The day path writes this audit row (12-16). On a tree without that
-    branch the store holds the chain but not the reason, so the row is
-    written here: the test is that the reason is rendered when it exists,
-    not that some other branch produced it."""
+def test_the_rule_comes_from_the_real_correction_path(tmp_path):
+    """The day path writes the audit row itself (12-16, in main), so this
+    drives the real correction and reads the rule the app wrote. Writing the
+    audit row here instead would pin a case production already satisfies and
+    would not notice if the real path stopped writing it."""
     app, srv = _app(tmp_path)
     _send(app, ["the shoot is on friday", "actually the shoot is on saturday"])
-    old_id = app.store.db.execute(
-        "SELECT id, superseded_by FROM memory WHERE superseded_by IS NOT NULL"
-    ).fetchone()
-    assert old_id, "nothing was retired, so there is no chain to explain"
-    app.store.audit_add("model", "day_fact_replaced_same",
-                        "old=%d new=%d" % (old_id["id"],
-                                           old_id["superseded_by"]))
     out = _history(app, "shoot")
+    wrote = [r["action"] for r in app.store.db.execute(
+        "SELECT action FROM audit ORDER BY id")]
     srv.stop()
     assert "day_fact_replaced_same" in out, out
+    assert "day_fact_replaced_same" in wrote, wrote
 
 
 def test_two_corrections_show_as_a_chain_newest_first(tmp_path):
