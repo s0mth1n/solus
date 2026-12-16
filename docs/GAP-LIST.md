@@ -33,7 +33,11 @@ Two gaps the day-fact pass turned up that no matrix row covers. They are hand-ad
 | D1 | A clock time with no weekday is not stored | 2 | C | S | +0.00 | `solus/agent.py::_day_fact_time_only` | `solus/agent.py`, `solus/store.py` | "the flight from pune is at 6pm" (no weekday) stores "the flight from pune is at 6pm"; today it stores nothing and the model answers; a chat test |
 | D2 | A correction with no cue is not caught when it names more | 1 | C | S | +0.00 | `solus/agent.py::_CORRECTION_CUE` | `solus/agent.py` | "dinner with sam and priya is on saturday, not friday" retires the friday row; today both rows stay live because the trailing negation is not a cue; a chat test |
 
+| D3 | A named branch is not checked against main | 2 | D+C | S | +0.00 | `backend/scripts/score_audit.py::named_branch_landed` | `backend/scripts/score_audit.py` | a row whose branch has already landed on main leaves the merge queue; today the list sends a lane to read a branch whose work is on main (recall fusion, 12-16: `origin/fix/recall-content-magnitude` named, its relevance/recency/trust fusion already in `_rank_recall`); a script test with two branches, one landed and one not |
+
 D1: the day composer only runs on a sentence carrying a weekday, so a time on its own is dropped. The row that exists without it is the one he trusts, which is why it is worth a row of its own rather than a note.
+
+D3: the audit already finds branches that name a row (`exact` and `candidate` in `score_audit.py`) and already reports a named branch whose `missing=` token is absent. What it does not ask is whether that branch's work is on main, so a merged row stays in the queue and the next lane reads work that has landed. That happened twice in the context lane on 12-16.
 
 D2: the composer lets a correction cue replace a row whose subject is shorter or fuller than the new one, but the cue list is words at the start of the sentence ("actually", "move", "instead of"). A negation at the end ("..., not friday") says the same thing and is not on the list. Widening the list on instinct is what this row is for instead.
 
@@ -47,6 +51,8 @@ These rows carry a `missing=` marker and a branch already does the work. They ar
 | 78 Document RAG / knowledge base | 1 | `origin/solus/search-index` (also: `solus/search-index`) | `solus/unified-search` | `solus/index.py::` |
 | 92 WhatsApp | 3 | `origin/solus/cite-range` (also: `origin/solus/link-handling`, `origin/solus/long-read`, `origin/solus/message-shape`, `origin/solus/multi-hop`, `origin/solus/newline-integrity`, `origin/solus/one-conversation`, `origin/solus/recommend`, `origin/solus/search-quality`, `origin/solus/table-attribution`, `origin/solus/whatsapp`) | `origin/solus/long-read` | `solus/whatsapp.py::` |
 | 125 Telegram and WhatsApp in one chat agent | 3 | `origin/solus/cite-range` (also: `origin/solus/link-handling`, `origin/solus/long-read`, `origin/solus/message-shape`, `origin/solus/multi-hop`, `origin/solus/newline-integrity`, `origin/solus/one-conversation`, `origin/solus/recommend`, `origin/solus/search-quality`, `origin/solus/table-attribution`, `origin/solus/whatsapp`) | `origin/solus/long-read` | `solus/whatsapp.py::` |
+
+Row 18 note: the fused share of 0.15 in `solus/recall-rrf` (reciprocal rank fusion across the recall lanes) is a judgement, not a measured weight. It is enough to decide a near tie between a row both lanes found and a row one lane found, and small enough not to overturn a clear match. The semantic lane cannot run on the box this was built on (`_vec_ready()` is False: no sqlite-vec, no embedding model), so a lane with a live corpus and the extension loaded should tune it before it is treated as settled.
 
 ## Blocked on something only he can give
 
