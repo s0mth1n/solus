@@ -1498,6 +1498,18 @@ class Store:
         except sqlite3.Error as e:
             # a broken index never blocks a boot, and it is never silent
             self._log_line("memory_rebuild_skipped", err=str(e)[:160])
+        # the document index has its own sources, so it is asked separately:
+        # chunks without an index is a document that was seen and reads as
+        # never seen (12-16)
+        try:
+            has_chunks = self.db.execute(
+                "SELECT 1 FROM document_chunks LIMIT 1").fetchone()
+            has_index = self.db.execute(
+                "SELECT 1 FROM document_fts LIMIT 1").fetchone()
+            if has_chunks and not has_index:
+                self.rebuild_document_fts()
+        except sqlite3.Error:
+            pass
 
     def _restore_backup(self, path: str) -> str:
         """Survey 15 recovery: after a damaged solus.db is set aside, copy
@@ -3440,6 +3452,14 @@ class Store:
         """Replace a document's chunks in the index. One document, whole: a
         re-send replaces what was there rather than doubling it."""
         import time as _time
+        # an external-content FTS5 table has to be told what is going, row by
+        # row, or the index keeps entries for chunks that no longer exist
+        for r in self.db.execute(
+                "SELECT id, text FROM document_chunks WHERE document = ?",
+                (document,)).fetchall():
+            self.db.execute(
+                "INSERT INTO document_fts(document_fts, rowid, text) "
+                "VALUES ('delete', ?, ?)", (r["id"], r["text"]))
         self.db.execute("DELETE FROM document_chunks WHERE document = ?",
                         (document,))
         n = 0
@@ -3497,6 +3517,17 @@ class Store:
             "INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
         n = self.db.execute(
             "SELECT count(*) c FROM memory").fetchone()["c"]
+
+    def rebuild_document_fts(self) -> int:
+        """Re-derive the document index from document_chunks, which is the
+        record; the FTS table is what is derived from it."""
+        # the external-content table re-derives itself from document_chunks
+        # with its own rebuild command; deleting rows from it by hand leaves
+        # it malformed
+        self.db.execute(
+            "INSERT INTO document_fts(document_fts) VALUES('rebuild')")
+        n = self.db.execute(
+            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
         self.db.commit()
         return n
 
@@ -3504,7 +3535,11 @@ class Store:
         """Drop and re-derive the whole index from its sources. Runs when
         the index is empty (fresh or upgraded database) and on demand."""
         self.db.execute("DELETE FROM vault_fts")
-        n = 0
+        # the document index is derived too, and it used to have no rebuild
+        # path at all: the chunks survived a rebuild while the index they are
+        # searched through did not, so a document that was indexed read as one
+        # that was never seen (12-16)
+        n = self.rebuild_document_fts()
         for r in self.db.execute(
                 "SELECT id, text FROM memory WHERE superseded_by IS NULL"
                 ).fetchall():

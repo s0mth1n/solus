@@ -254,3 +254,70 @@ def test_docs_backfill_walks_his_existing_folder(tmp_path):
     assert "indexed 1 files" in said, said
     assert "MB" in said, said
     assert "old-invoice.pdf page 1" in found, found
+
+
+def test_a_rebuild_does_not_lose_the_documents(tmp_path):
+    """The chunks are the record and the index is derived from them: a rebuild
+    that drops the index has to put the documents back, or a document that was
+    indexed reads as one that was never seen."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute("DROP TABLE document_fts")
+        app.store.db.execute(
+            "CREATE VIRTUAL TABLE document_fts USING fts5(text, "
+            "content='document_chunks', content_rowid='id', "
+            "tokenize='porter')")
+        app.store.db.commit()
+        assert app.store.search_documents("freight") == []
+        n = app.store.rebuild_vault_fts()
+        hits = app.store.search_documents("freight")
+    finally:
+        srv.stop()
+    assert n >= 1, n
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+
+
+def test_a_store_that_opens_with_chunks_and_no_index_rebuilds_it(tmp_path):
+    """The boot path: chunks present, index gone - which is what an upgrade or
+    a deleted index looks like - and search works after the open."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute("DROP TABLE document_fts")
+        app.store.db.execute(
+            "CREATE VIRTUAL TABLE document_fts USING fts5(text, "
+            "content='document_chunks', content_rowid='id', "
+            "tokenize='porter')")
+        app.store.db.commit()
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        hits = st.search_documents("freight")
+    finally:
+        st.close()
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+
+
+def test_a_listing_that_is_cut_says_how_many_it_left_out(tmp_path):
+    """list_files was silently capped at 100 once; the same defect with a
+    different name is a /docs listing that stops at ten and says nothing."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        for i in range(12):
+            app.store.index_chunks(f"doc{i}.txt", f"/doc{i}.txt",
+                                   [{"text": f"note {i} about freight",
+                                     "page": 1, "idx": 0}])
+        run(app.handle({"text": "/docs", "message_id": 1}))
+        listed = [b for k, b in app.tg.sent if k == "text"][-1]
+        run(app.handle({"text": "/docs freight", "message_id": 2}))
+        found = [b for k, b in app.tg.sent if k == "text"][-1]
+    finally:
+        srv.stop()
+    assert "And 2 more" in listed, listed
+    assert "more match" in found, found
