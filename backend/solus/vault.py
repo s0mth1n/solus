@@ -227,7 +227,10 @@ def route(store, kind: str, text: str, ts: float | None = None) -> tuple:
         return "preferences", "general", "Preferences"
     if kind == "project":
         return "projects", "general", "Projects"
-    month = time.strftime("%Y-%m", time.localtime(ts or time.time()))
+    # HIS MONTH (main 12-16): the page a fact lands on was chosen by the
+    # box's calendar, so at 03:00 his time a note went to yesterday's page
+    from .dates import owner_day
+    month = owner_day(ts or time.time())[:7]
     return "timeline", month, month
 
 
@@ -237,7 +240,8 @@ def append_fact(store, kind: str, text: str, src: int | None = None,
     Returns the page slug written, or '' when the fact was already
     there or the write kept conflicting."""
     vkind, slug, title = route(store, kind, text, ts)
-    day = time.strftime("%Y-%m-%d", time.localtime(ts or time.time()))
+    from .dates import owner_day
+    day = owner_day(ts or time.time())
     norm = " ".join((text or "").split()).strip()
     if not norm:
         return ""

@@ -8018,9 +8018,10 @@ class Store:
 
     def daily_notes_recent(self) -> list:
         """Today's and yesterday's notes, oldest first."""
-        days = [time.strftime("%Y-%m-%d"),
-                time.strftime("%Y-%m-%d", time.localtime(
-                    time.time() - 86400))]
+        # HIS DAYS (main 12-16): "today and yesterday" read the box's
+        # calendar, so near midnight his time he read the wrong day's notes
+        from .dates import owner_day
+        days = [owner_day(), owner_day(time.time() - 86400)]
         rows = self.db.execute(
             "SELECT day, text FROM daily_notes WHERE day IN (?,?) "
             "ORDER BY id", days).fetchall()

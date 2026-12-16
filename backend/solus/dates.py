@@ -10,6 +10,60 @@ from datetime import date, datetime, timedelta
 from . import quiet as _quiet
 
 
+_ZONE = ""
+
+
+def set_zone(tz: str) -> None:
+    """The owner's zone, for the modules that hold no cfg of their own.
+
+    Set once at boot from cfg.timezone. Every day key these modules build goes
+    through it, so a module cannot quietly read the box's clock because
+    threading a parameter was more work."""
+    global _ZONE
+    _ZONE = str(tz or "")
+
+
+def zone() -> str:
+    """The owner's zone as configured, or "" when the box has none set."""
+    return _ZONE
+
+
+def fmt_in(tz: str, ts: float, fmt: str) -> str:
+    """A timestamp formatted in his zone. One place that turns a zone name
+    into a strftime, so no caller has to remember which clock it reads."""
+    import time as _t
+    from zoneinfo import ZoneInfo
+    try:
+        z = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        if str(tz or "").strip():
+            raise
+        z = None
+    return datetime.fromtimestamp(
+        _t.time() if ts is None else float(ts), z).strftime(fmt)
+
+
+def hour_in(tz: str, ts: float | None = None) -> int:
+    """The hour of the day in his zone. The date lives here, so the hour does
+    too; quiet.py has the same helper for the three paths that needed it
+    first, and the two are the same three lines."""
+    import time as _t
+    from zoneinfo import ZoneInfo
+    try:
+        z = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        if str(tz or "").strip():
+            raise
+        z = None
+    return datetime.fromtimestamp(
+        _t.time() if ts is None else float(ts), z).hour
+
+
+def owner_day(ts: float | None = None) -> str:
+    """His calendar day, from the zone set at boot."""
+    return day_in(_ZONE, ts)
+
+
 def day_in(tz: str, ts: float | None = None) -> str:
     """The calendar day in his zone, as YYYY-MM-DD.
 
@@ -20,10 +74,16 @@ def day_in(tz: str, ts: float | None = None) -> str:
     """
     import time as _t
     ts = _t.time() if ts is None else float(ts)
+    from zoneinfo import ZoneInfo
     try:
-        from zoneinfo import ZoneInfo
         zone = ZoneInfo(str(tz)) if tz else None
-    except Exception:          # noqa: BLE001 - an unknown zone is the box's
+    except Exception:
+        # AN UNPARSEABLE ZONE IS A CONFIG ERROR, NOT A REASON TO GUESS (main
+        # 12-16): an empty zone means the box is all there is, and that is
+        # documented; a zone that was SET and cannot be read would silently
+        # move his day, so it refuses rather than guessing.
+        if str(tz or "").strip():
+            raise
         zone = None
     return datetime.fromtimestamp(ts, zone).strftime("%Y-%m-%d")
 

@@ -1766,15 +1766,17 @@ class LLM:
         "out until about 18:30" on a daily window can mean tomorrow, and a
         sentence that leaves the day out is the same defect as the constant:
         our number read as theirs (main 12-16)."""
-        now = time.localtime()
-        then = time.localtime(until)
-        clock = time.strftime("%H:%M", then)
-        if time.strftime("%Y-%m-%d", then) == time.strftime("%Y-%m-%d", now):
+        # HIS CLOCK (main 12-16): "tomorrow at 09:00" was computed in the
+        # box's zone, so the sentence could name the wrong day as well as the
+        # wrong hour.
+        from .dates import day_in, fmt_in, zone
+        tz = zone()
+        clock = fmt_in(tz, until, "%H:%M")
+        if day_in(tz, until) == day_in(tz, time.time()):
             return "about " + clock
-        tomorrow = time.localtime(time.time() + 86400)
-        if time.strftime("%Y-%m-%d", then) == time.strftime("%Y-%m-%d", tomorrow):
+        if day_in(tz, until) == day_in(tz, time.time() + 86400):
             return "about " + clock + " tomorrow"
-        return time.strftime("about %H:%M on %d %b", then)
+        return "about " + clock + " on " + fmt_in(tz, until, "%d %b")
 
     def _count_429(self, p: Provider, retry_after: float = 0.0) -> None:
         """A key that is rate limited over and over is set aside for as long
