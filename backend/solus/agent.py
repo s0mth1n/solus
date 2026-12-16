@@ -5080,6 +5080,28 @@ class Solus:
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
 
+    def prune_line(self) -> str:
+        """The last retention prune, said against when it should have run.
+
+        The nightly job recorded the date it ran and nothing read it, so the
+        only way to answer "did last night's prune happen" was to open the
+        store - and its failure mode is silent: the store grows and no line
+        says why. A date on its own does not answer it either, so the line
+        compares it with the schedule."""
+        last = str(self.store.kv_get("last_prune", "") or "").strip()
+        if not last:
+            return "prune: no run recorded"
+        try:
+            ran = time.strptime(last, "%Y-%m-%d")
+            days = int((time.mktime(self._local_now().timetuple())
+                        - time.mktime(ran)) // 86400)
+        except (ValueError, TypeError, OverflowError):
+            return f"prune: last run unreadable ({last[:20]})"
+        if days <= 1:
+            return f"prune: last ran {last}"
+        return (f"prune: last ran {last} ({days} days ago - the nightly "
+                "prune has not run since)")
+
     def brief_time(self) -> tuple[int, int]:
         """The brief time in force: the store's value, else the config's.
 
@@ -14201,6 +14223,10 @@ class Solus:
                 from . import doctor as _doc
                 lines.append(_doc.poller_line(_doc.poller_state(self)))
             except Exception:  # noqa: BLE001
+                pass
+            try:
+                lines.append(self.prune_line())
+            except Exception:      # noqa: BLE001 - status never dies on a line
                 pass
             if self.paused:
                 note = self.pause_note()
