@@ -1082,9 +1082,24 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     out = os.path.abspath(out)
     moved = []
 
+    def _passes_through(p: str) -> bool:
+        """Is this path under a pass-through root?
+
+        A PATH BOUNDARY, NOT A PREFIX (12-17). `p.startswith(_SAFE_READ)`
+        treated /etcX and /tmpfoo as inside /etc and /tmp: they were left
+        unrewritten, landed on the read-only sandbox root, and the command
+        failed with "Read-only file system" instead of the note that says the
+        write went to the scratch. The tuple holds directories, so the match
+        is the root itself or a child of it.
+        """
+        for root in _SAFE_READ:
+            if p == root or p.startswith(root + "/"):
+                return True
+        return False
+
     def _sub(m):
         p = m.group(0)
-        if p.startswith(_SAFE_READ) or p == out \
+        if _passes_through(p) or p == out \
                 or p.startswith(out + os.sep):
             return p
         # NOTHING ABOUT HIS FOLDER IS REWRITTEN (main 12-12). Rerouting

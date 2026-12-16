@@ -112,6 +112,14 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
             "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
     if not net:
         argv.append("--unshare-net")
+    # THE /TMP TMPFS GOES FIRST (12-17). It used to be appended with /dev
+    # after every bind, so a bind whose path lived under /tmp - an interpreter
+    # prefix, a ro_root, an extra rw root - was covered by the fresh tmpfs and
+    # the path was simply not there inside: present in the argv, absent in the
+    # namespace. Measured on a probe: /proc/self/mounts listed the prefix bind
+    # at /tmp/venv and `ls /tmp/venv` said "No such file or directory". Every
+    # bind below now lands on top of the tmpfs instead of under it.
+    argv += ["--tmpfs", "/tmp"]
     argv += ["--ro-bind", "/usr", "/usr"]
     for p in ("/bin", "/sbin", "/lib", "/lib64", "/etc/alternatives",
               "/etc/ssl", "/etc/pki", "/etc/resolv.conf", "/etc/hosts",
@@ -129,12 +137,12 @@ def build_argv(command: str, workspace: str, cwd: str, *, launcher: str,
     # the namespace and the binds and gives the command no /proc at all, which
     # is strictly safer than the host's; the run's note says so, every time.
     argv += ["--proc", "/proc"] if proc else []
-    argv += ["--dev", "/dev", "--tmpfs", "/tmp"]
+    argv += ["--dev", "/dev"]
     ws = os.path.abspath(workspace)
     if os.path.isdir(ws):
         # read-write at BOTH spellings: the path his file manager shows him
-        # and the fixed mount. AFTER the /tmp tmpfs, so a workspace that
-        # happens to live under /tmp is not hidden by it.
+        # and the fixed mount. After the /tmp tmpfs (which is now first), so a
+        # workspace that happens to live under /tmp is not hidden by it.
         argv += ["--bind", ws, ws]
         if ws != "/workspace":
             argv += ["--bind", ws, "/workspace"]
