@@ -121,7 +121,11 @@ def inspect(name: str, args, cfg=None) -> str | None:
     for path, value in _strings(args):
         if not value:
             continue
-        held_text, held = hold_placeholders(value)
+        # the second value hold_placeholders returns was never read: the
+        # destination check and the credential scrub both run on held_text,
+        # and a placeholder is a name the store swaps in later, so nothing
+        # here needs to know whether one was present (main 12-16)
+        held_text = hold_placeholders(value)[0]
         why = _destination(held_text)
         if why:
             return (f"refused: {name} would send to a destination the "
