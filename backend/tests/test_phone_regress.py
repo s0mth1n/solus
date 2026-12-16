@@ -709,6 +709,9 @@ def test_code_built_list_is_delivered_whole(tmp_path):
                                 list_reliable=True)
     text = _list_reply(ctx, "list the files in /sdcard/Download")
     app, srv = make_app(tmp_path, [])
+    # quiet hours off: a run between 23 and 7 holds the report instead of
+    # sending it, and this asserts what was sent.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     _record(app)
 
     async def go():
