@@ -31,6 +31,8 @@ import itertools
 import json
 import os
 import re
+import shlex
+import shutil
 import signal
 import socket
 from dataclasses import dataclass, field
@@ -174,6 +176,12 @@ def parse_config(data):
             if bad:
                 problems.extend(bad)
                 continue
+            why = _spawn_problem(c.command)
+            if why:
+                # refused here rather than spawned and failed: the failure
+                # at spawn names an exception, not the config that is wrong
+                problems.append(f"server {name}: {why}")
+                continue
         if tr == "stdio" and not c.command:
             problems.append(f"server {name}: stdio needs a command")
         elif tr == "http" and not c.url.startswith(("http://", "https://")):
@@ -183,6 +191,43 @@ def parse_config(data):
         else:
             servers.append(c)
     return servers, problems
+
+
+def _spawn_problem(command: str) -> str:
+    """Why this command cannot be run as a program, or "" when it can.
+
+    A stdio server is spawned with create_subprocess_exec: argv[0] is one
+    program, never a command line. A config that puts "npx -y x" in command
+    is accepted today and fails at spawn with "cannot start server:
+    FileNotFoundError", which reads as the server's fault when the fault is
+    the config (row 63: the thing that runs is not the thing that was
+    configured, and the failure is attributed to someone else).
+
+    A file that exists is taken at its word, so a program whose own name
+    contains a space is legal: the space is in the file name, not between
+    two commands. The shapes are told apart in this order because a command
+    line can contain a slash ("npx -y @acme/server") and would otherwise be
+    reported as a missing file.
+    """
+    text = str(command or "").strip()
+    if not text:
+        return "stdio needs a command"
+    if os.path.exists(text):
+        if not os.access(text, os.X_OK):
+            return f"{text!r} is not executable"
+        return ""
+    try:
+        words = shlex.split(text, posix=(os.name != "nt"))
+    except ValueError:
+        words = text.split()
+    if len(words) > 1 and not shutil.which(text):
+        return (f"{text!r} is a command line, not a program: put the program "
+                "in command and the rest in args")
+    if shutil.which(text):
+        return ""
+    if os.sep in text or "/" in text:
+        return f"there is no file at {text!r}"
+    return f"there is no program called {text!r} on PATH"
 
 
 # ------------------------------------------------------------ transports
@@ -270,7 +315,11 @@ class StdioClient(_Client):
             # close() can take down whatever it spawned in turn
             self._pgid = self.proc.pid
         except (OSError, ValueError) as e:
-            raise McpError(f"cannot start server: {type(e).__name__}") from e
+            # name what was tried and what the OS said: a config that cannot
+            # start must never read as the server's own fault (row 63)
+            why = getattr(e, "strerror", None) or str(e) or type(e).__name__
+            raise McpError(f"cannot start server {self.cfg.command!r}: "
+                           f"{why}") from e
 
     async def _send(self, msg):
         if self.proc is None or self.proc.returncode is not None:
