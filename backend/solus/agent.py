@@ -10232,7 +10232,7 @@ class Solus:
                 new = (out.get("content") or "").strip()
             except Exception as e:
                 self.trace("roll_summary_llm_failed", error=str(e)[:120])
-            new = summ.strip_plans(new)
+            new = summ.normalise_unverified(summ.strip_plans(new))
             if len(new) < 40 or is_void_text(new):
                 # the cap applies to what is STORED, not to one branch that
                 # produces it: the digest could hand back a previous
