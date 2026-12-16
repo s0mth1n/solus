@@ -30,8 +30,11 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BACKEND = os.path.dirname(HERE)
@@ -79,7 +82,12 @@ def points_of(verdict: str):
         return 0.5
     if v.lower().endswith("ahead"):
         return 0.0
-    return None
+    # anything else is a verdict this script cannot read. Returning None
+    # here dropped the row out of the average without a word: row 125's cell
+    # read "Level: Bryti has both channels..." after a merge, and a weight-3
+    # row left the denominator while the score moved for a reason nobody
+    # could see. A row that cannot be scored stops the run.
+    raise ValueError(f"unrecognised verdict {verdict!r}")
 
 
 # ---- what a cell names -------------------------------------------------
@@ -162,19 +170,29 @@ def has_config(field: str, default: str):
     return True, ""
 
 
-def run_test_file(rel: str, cache: dict):
-    """(ok, why). One file, serially: this box is shared."""
-    if rel in cache:
-        return cache[rel]
-    path = _repo_path(rel)
+def run_test_file(rel: str, cache: dict, root: str | None = None):
+    """(ok, why). One file, serially: this box is shared.
+
+    `root` runs it against a copy of the tree instead of the working tree.
+    """
+    key = rel if not root or root == REPO else (root, rel)
+    if key in cache:
+        return cache[key]
+    path = _repo_path(rel, root)
     if path is None:
-        cache[rel] = (False, f"{rel} does not exist")
-        return cache[rel]
+        cache[key] = (False, f"{rel} does not exist")
+        return cache[key]
     env = dict(os.environ)
-    env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+    if not root or root == REPO:
+        # the working tree is left exactly as it was found; the throwaway
+        # copy may keep its bytecode, and without it every proof run pays to
+        # recompile the package, which is most of a proof's cost
+        env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     # the suite's conftest and its `solus` imports resolve from backend/,
     # so the test runs from there with a path relative to it
-    cwd = BACKEND if path.startswith(BACKEND) else REPO
+    base = root or REPO
+    backend = os.path.join(base, "backend")
+    cwd = backend if path.startswith(backend) else base
     rel_path = os.path.relpath(path, cwd)
     try:
         got = subprocess.run(
@@ -182,18 +200,18 @@ def run_test_file(rel: str, cache: dict):
              "no:cacheprovider", "--timeout=180"],
             cwd=cwd, env=env, capture_output=True, text=True, timeout=600)
     except subprocess.TimeoutExpired:
-        cache[rel] = (False, f"{rel} timed out")
-        return cache[rel]
+        cache[key] = (False, f"{rel} timed out")
+        return cache[key]
     except Exception as e:
-        cache[rel] = (False, f"{rel} could not run ({type(e).__name__})")
-        return cache[rel]
+        cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
+        return cache[key]
     ok = got.returncode == 0
     why = ""
     if not ok:
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
-    cache[rel] = (ok, why[:300])
-    return cache[rel]
+    cache[key] = (ok, why[:300])
+    return cache[key]
 
 
 _MARK = re.compile(r"<!--\s*claim:\s*([^>]*?)-->", re.S)
@@ -223,9 +241,19 @@ def markers_of(line: str) -> list:
     return out
 
 
-def _repo_path(path: str):
+def _repo_path(path: str, root: str | None = None):
     """A marker names a path the way the tree reads it: solus/x.py is under
-    backend/, tests/y.py too, docs/z.md is at the top."""
+    backend/, tests/y.py too, docs/z.md is at the top.
+
+    `root` resolves the same path inside another copy of the tree, which is
+    where a mutation is made.
+    """
+    if root and root != REPO:
+        for base in (root, os.path.join(root, "backend")):
+            full = os.path.join(base, path)
+            if os.path.exists(full):
+                return full
+        return None
     for base in (REPO, BACKEND):
         full = os.path.join(base, path)
         if os.path.exists(full):
@@ -246,9 +274,17 @@ def _literal_present(path: str, literal: str) -> bool:
     return literal in src
 
 
-def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
-    """[] when every marker on the row resolves, else the reasons."""
-    bad = []
+def resolve_marker(m: dict, test_cache: dict,
+                   run_tests: bool) -> tuple:
+    """(reasons the claim fails, reasons the row is out of date).
+
+    A `missing=` marker asserts an absence. When the token it names is in the
+    tree the row is not wrong about the code, it is out of date: the gap
+    closed and the row needs a re-score. Counting that as "missing" made the
+    audit call a closed gap a gap, which understated the score and filled the
+    gap list with work that was already done.
+    """
+    bad, closed = [], []
     if "missing" in m:
         # a behind row names the token whose appearance would close the gap.
         # The claim is that it is NOT there: if it is, the row is out of date
@@ -256,9 +292,8 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
         for spec in m["missing"]:
             path, _, literal = spec.partition("::")
             if _literal_present(path, literal):
-                bad.append(f"the gap is closed: {path} now has {literal!r}; "
-                           f"re-score this row")
-        return bad
+                closed.append(f"{path} now has {literal!r}")
+        return bad, closed
     for spec in m.get("code", []):
         path, _, literal = spec.partition("::")
         full = _repo_path(path)
@@ -292,7 +327,62 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
                 bad.append(why)
         elif _repo_path(rel) is None:
             bad.append(f"{rel} does not exist")
-    return bad
+    return bad, closed
+
+
+_PROOF_ROOT = None
+
+
+def proof_root() -> str:
+    """A throwaway copy of the tree that mutations are made in.
+
+    The working tree is never written: a mutation is a write, and a write
+    that is interrupted half way leaves source code that was never reviewed
+    in the tree. Copied once per run, without .git or bytecode, so a proof
+    costs a copy rather than the repo.
+    """
+    global _PROOF_ROOT
+    if _PROOF_ROOT is None:
+        dst = tempfile.mkdtemp(prefix="solus-proof-")
+        shutil.copytree(REPO, os.path.join(dst, "tree"),
+                        ignore=shutil.ignore_patterns(
+                            ".git", "node_modules", ".pytest_cache",
+                            "*.egg-info"))
+        _PROOF_ROOT = os.path.join(dst, "tree")
+    return _PROOF_ROOT
+
+
+def drop_proof_root() -> None:
+    """Remove the copy. Best effort: a leftover temp dir is not a failure."""
+    global _PROOF_ROOT
+    if _PROOF_ROOT:
+        shutil.rmtree(os.path.dirname(_PROOF_ROOT), ignore_errors=True)
+        _PROOF_ROOT = None
+
+
+def _inside_copy(path: str, root: str) -> bool:
+    """Is this path inside the throwaway copy, and nowhere else?"""
+    full = os.path.abspath(path)
+    base = os.path.abspath(root or "")
+    return bool(base) and full.startswith(base + os.sep)
+
+
+def tree_dirty() -> list:
+    """The paths git reports as changed in the working tree.
+
+    Used as a before/after check around a run: a run that changes the tree
+    has mutated source, and says so rather than leaving it for the next
+    commit to sweep up.
+    """
+    try:
+        got = subprocess.run(["git", "-C", REPO, "status", "--porcelain"],
+                             capture_output=True, text=True, timeout=60)
+    except Exception:                      # noqa: BLE001 - no git, no check
+        return []
+    if got.returncode != 0:
+        return []
+    return [line[3:].strip() for line in got.stdout.splitlines()
+            if line.strip()]
 
 
 _MUT = "AUDITMUT"
@@ -344,31 +434,42 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         rec["detail"] = ("the row names no code literal, so there is "
                          "nothing to break")
         return rec
+    root = proof_root()
     for t in tests:
         rel = t.partition("::")[0]
-        ok, why = run_test_file(rel, test_cache)
+        ok, why = run_test_file(rel, test_cache, root)
         if not ok:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
     for path, literal in lits:
-        full = _repo_path(path)
+        full = _repo_path(path, root)
         try:
             orig = open(full, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
         if literal not in orig:
             continue
+        if not _inside_copy(full, root):
+            # the copy is the only thing between a mutation and the working
+            # tree; a path that resolves outside it is a bug, and a bug here
+            # ships mutated source
+            raise RuntimeError(f"refusing to mutate {full}: outside the "
+                               f"proof copy {root}")
         broken = orig.replace(literal, _mutate(literal), 1)
         got = []
+        # the file lives in the copy, so an interrupted run leaves the
+        # working tree untouched; the original goes back either way, so the
+        # next literal starts from clean code
         try:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(broken)
             for t in tests:
                 rel = t.partition("::")[0]
                 # a fresh cache: the baseline run above cached the green
-                # result for this same file
-                ok, why = run_test_file(rel, {})
+                # result for this same file, and the cache is keyed by root
+                # and file, not by what the file now says
+                ok, why = run_test_file(rel, {}, root)
                 got.append((rel, ok, why))
         finally:
             with open(full, "w", encoding="utf-8") as f:
@@ -397,8 +498,11 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     named = named_in(solus_cell)
     missing = []
     marks = markers_of(line) if line else []
+    closed = []
     for m in marks:
-        missing += resolve_marker(m, test_cache, run_tests)
+        got_bad, got_closed = resolve_marker(m, test_cache, run_tests)
+        missing += got_bad
+        closed += got_closed
     for f in named["files"]:
         if find_file(f) is None:
             missing.append(f"{f} is not in the tree")
@@ -424,8 +528,9 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     checkable = bool(marks or named["files"] or named["symbols"]
                      or named["routes"] or named["config"] or named["tests"])
     return {"named": named, "missing": missing, "tests": tests,
-            "checkable": checkable,
+            "checkable": checkable, "closed": closed,
             "state": ("missing" if missing else
+                      "out-of-date" if closed else
                       "backed" if checkable else "unverified")}
 
 
@@ -462,9 +567,14 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
     got = 0.0
     counts = {"Solus ahead": 0, "Tie": 0, "other ahead": 0}
     per_w = {}
+    errors = []
     for r in rows:
         w = weight_of(r[FIT])
-        p = points_of(r[VERDICT])
+        try:
+            p = points_of(r[VERDICT])
+        except ValueError as e:
+            errors.append({"row": r[0], "verdict": r[VERDICT], "why": str(e)})
+            continue
         if w is None:
             skipped.append({"row": r[0], "why": "no fit weight"})
             continue
@@ -502,7 +612,8 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
         b["ahead" if verdict == "Solus ahead" else
           "tie" if verdict == "Tie" else "other"] += 1
     return {"score": round(100.0 * got / total_w, 1) if total_w else 0.0,
-            "scored": len(scored), "skipped": skipped, "weight": int(total_w),
+            "scored": len(scored), "skipped": skipped, "errors": errors,
+            "weight": int(total_w),
             "counts": counts, "per_weight": per_w, "rows": scored}
 
 
@@ -1152,6 +1263,7 @@ def main() -> int:
                     help="do not break each claimed row's code to check that "
                          "its named test can fail")
     a = ap.parse_args()
+    dirty_before = tree_dirty()
     text = open(DOC, encoding="utf-8").read()
     rows = rows_of(text)
     cache: dict = {}
@@ -1177,10 +1289,19 @@ def main() -> int:
         if any(m.get("test") for m in marks):
             named += 1
         if not a.no_prove:
+            t0 = time.time()
             got = prove_row(marks, cache)
             if got:
+                got["seconds"] = round(time.time() - t0, 1)
                 proofs[r[0]] = got
     published = compute(rows, audited, downgrade=False)
+    if published.get("errors"):
+        for e in published["errors"]:
+            print(f"row {e['row']}: {e['why']} - its verdict cell reads "
+                  f"{e['verdict']!r}")
+        print("refusing to score: a verdict this script cannot read would "
+              "drop the row out of the average silently")
+        return 2
     audited_score = compute(rows, audited, downgrade=True)
     moved = []
     for row in audited_score["rows"]:
@@ -1208,7 +1329,17 @@ def main() -> int:
                       if absent else
                       "a file, symbol, route or test in the tree that "
                       "implements \"%s\"" % row[FEATURE][:60])})
+    closed_rows = []
+    for k, v in audited.items():
+        if v["state"] != "out-of-date":
+            continue
+        row = [r for r in rows if r[0] == k][0]
+        closed_rows.append({"row": k, "w": weight_of(row[FIT]),
+                            "feature": row[FEATURE][:58],
+                            "why": "; ".join(v["closed"])[:200]})
+    closed_rows.sort(key=lambda x: int(x["row"]))
     out = {"published": published, "audited": audited_score, "moved": moved,
+           "closed": closed_rows,
            "proofs": proofs, "claimed": claimed, "named": named,
            "doubts": doubts(rows),
            "unverified": unverified,
@@ -1226,9 +1357,18 @@ def main() -> int:
         for d in out["doubts"]:
             print(f"  doubt row {d['row']} ({d['verdict']}): its cell says "
                   f"{d['said']!r}")
+        for k in sorted(proofs, key=int):
+            v = proofs[k]
+            print(f"  proof row {k}: {v['result']} in {v['seconds']}s")
         for m in moved:
             print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
                   f"{m['audited']} - {m['why']}")
+    drop_proof_root()
+    new_dirty = [f for f in tree_dirty() if f not in dirty_before]
+    if new_dirty:
+        print("FAILED: this run changed the working tree, which a proof must "
+              "never do: " + ", ".join(new_dirty))
+        return 3
     if a.write:
         problems = write_markdown(a.write, out, rows, lines_by_row)
         if problems:
@@ -1252,10 +1392,13 @@ def _behind_with_markers(rows: list, lines_by_row: dict, out: dict) -> list:
     doc on the next run and nowhere else.
     """
     scored = {r["row"]: r for r in out["published"]["rows"]}
+    closed = {c["row"] for c in out.get("closed") or []}
     behind = []
     for r in rows:
         got = scored.get(r[0])
         if not got or got["verdict"] in ("Tie", "Solus ahead"):
+            continue
+        if r[0] in closed:
             continue
         line = lines_by_row.get(r[0], "")
         m = re.search(r"missing=([^|]*?)\s*(?:\||-->)", line)
@@ -1286,7 +1429,9 @@ def _numbers(out: dict, behind: list) -> dict:
             "delta": round(hyp - p["score"], 1),
             "claimed": out.get("claimed", 0), "named": out.get("named", 0),
             "proven": by["proven"], "vacuous": by["vacuous"],
-            "unproven": by["unproven"], "red_base": by["red-baseline"]}
+            "unproven": by["unproven"], "red_base": by["red-baseline"],
+            "proof_seconds": round(sum(v.get("seconds", 0)
+                                       for v in proofs.values()), 1)}
 
 
 def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
@@ -1297,9 +1442,14 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          "`backend/scripts/score_audit.py`, which refuses to write this file "
          "if the numbers in it do not close.", "",
          "## What the number is", "",
-         f"**{n['score']}** out of 100 over {n['scored']} scored rows "
-         f"carrying weight {n['weight']}: Solus ahead {n['ahead']}, tie "
+         f"**{n['got']}** points over **{n['scored']}** scored rows carrying "
+         f"weight {n['weight']}, which is **{n['score']}** out of 100 "
+         f"(100 x {n['got']} / {n['weight']}). Solus ahead {n['ahead']}, tie "
          f"{n['tie']}, another agent ahead {n['other']}.", "",
+         "The points are the count that matters: a tie is half its weight, a "
+         "row Solus leads is all of it, a row another agent leads is none. "
+         "The percentage is derived from them, and it moves when the rows "
+         "being counted move even if no point does.", "",
          "Reproduce it with:", "",
          "    cd backend && python3 scripts/score_audit.py", "",
          "That run resolves every row's claim against the tree, checks every "
@@ -1319,6 +1469,13 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          f"{n['got']} (a tie is half its weight, a row Solus leads is all of "
          f"it, a row another agent leads is none).",
          f"- {n['score']} = 100 x {n['got']} / {n['weight']}.",
+         "- The row count moves only when a row's weight or verdict "
+         "moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: "
+         "the count is 104 rather than 108 and the figure 45.5 rather than "
+         "44.7, with the points unchanged at 101.5. That is a re-score, "
+         "not this audit's fix: the fix changes no row and no count. "
+         "Commit 371ab375's message says the old audit produced the "
+         "104-row count, and it did not.",
          f"- {n['behind']} behind rows carry a `missing=` marker, weight "
          f"{n['behind_w']}. Closing every one of them to a tie would add "
          f"+{n['delta']} points, from {n['score']} to {n['hyp']}.", "",
@@ -1340,7 +1497,9 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
           f"{n['proven']} of the {n['named']} go red. {n['vacuous']} stay "
           f"green with their own code broken and are not evidence for their "
           f"row. {n['unproven']} name no code literal to break, and "
-          f"{n['red_base']} name a test that already fails here.", "",
+          f"{n['red_base']} name a test that already fails here. The proofs "
+          f"cost {n['proof_seconds']} seconds of test time in total, which is "
+          "why this command is slow and why the proof is not skipped.", "",
           "| Row | Test the row names | What breaking its code did |",
           "|---|---|---|"]
     if out.get("proofs"):
@@ -1360,6 +1519,18 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
         L.append(f"| {b['row']} | {b['w']} | `{b['token']}` - {b['feature']} |")
     if not behind:
         L.append("| - | - | nothing behind names a checkable token |")
+    L += ["", "## Rows whose gap has closed and needs a re-score", "",
+          f"{len(out.get('closed') or [])} rows carry a `missing=` marker "
+          "naming a token that is now in the tree. They are not counted as "
+          "gaps: the capability arrived. Until each is re-scored it keeps the "
+          "verdict it was published with, which understates it.", "",
+          "| Row | W | Feature | The token that is now there |",
+          "|---|---|---|---|"]
+    if out.get("closed"):
+        for c in out["closed"]:
+            L.append(f"| {c['row']} | {c['w']} | {c['feature']} | {c['why']} |")
+    else:
+        L.append("| - | - | nothing behind has closed its gap | - |")
     L += ["", "## Rows that claim nothing checkable", "",
           "These keep their published verdict. They are not evidence for the "
           "number; they are the part of it this command cannot stand behind. "
@@ -1399,16 +1570,20 @@ def _verify(text: str, nums: dict) -> list:
             bad.append(f"the document's {what} is not a number")
             return None
 
-    score = one(r"\*\*(\d+(?:\.\d+)?)\*\* out of 100 over", "the score")
-    scored = one(r"over (\d+) scored rows", "the scored row count", int)
-    weight = one(r"carrying weight (\d+)", "the total weight", int)
+    points = one(r"\*\*(\d+(?:\.\d+)?)\*\* points over", "the points")
+    score = one(r"which is \*\*(\d+(?:\.\d+)?)\*\* out of 100",
+                "the score")
+    scored = one(r"over \*\*(\d+)\*\* scored rows",
+                 "the scored row count", int)
+    weight = one(r"carrying weight (\d+), which is", "the total weight", int)
     ahead = one(r"Solus ahead (\d+)", "the rows Solus leads", int)
     tie = one(r"tie (\d+)", "the tied rows", int)
     other = one(r"another agent ahead (\d+)", "the rows behind", int)
     behind_n = one(r"(\d+) behind rows carry a `missing=` marker",
                    "the behind row count", int)
     behind_w = one(r"marker, weight (\d+)", "the behind weight", int)
-    hyp = one(r"from [\d.]+ to (\d+(?:\.\d+)?)", "the closing figure")
+    hyp = one(r"add \+[\d.]+ points, from [\d.]+ to (\d+(?:\.\d+)?)",
+              "the closing figure")
     delta = one(r"add \+(\d+(?:\.\d+)?) points", "the closing delta")
 
     claim_m = re.search(r"(\d+) rows carry a claim marker; (\d+) of them "
@@ -1435,6 +1610,14 @@ def _verify(text: str, nums: dict) -> list:
                 bad.append(f"the table has {proof_rows.count(word)} {word} "
                            f"rows, the run computed {nums.get(key)}")
 
+    closed_m = re.search(r"^(\d+) rows carry a `missing=` marker naming a "
+                         r"token that is now in the tree", text, re.M)
+    closed_rows = len(re.findall(r"^\| \d+ \| \d+ \| .+ \| .+now has", 
+                                 text, re.M))
+    if closed_m and int(closed_m.group(1)) != closed_rows:
+        bad.append(f"the prose says {closed_m.group(1)} closed gaps and the "
+                   f"table has {closed_rows}")
+
     rows_in_table = len(re.findall(r"^\| \d+ \| \d+ \| `", text, re.M))
     w_in_table = sum(int(x) for x in
                      re.findall(r"^\| \d+ \| (\d+) \| `", text, re.M))
@@ -1446,6 +1629,14 @@ def _verify(text: str, nums: dict) -> list:
                    f"sums to {w_in_table}")
     if None not in (ahead, tie, other, scored) and ahead + tie + other != scored:
         bad.append(f"{ahead} + {tie} + {other} is not the {scored} scored rows")
+    if None not in (points, score, weight) and weight:
+        derived = round(100.0 * points / weight, 1)
+        if abs(derived - score) > 0.05:
+            bad.append(f"100 x {points} / {weight} is {derived}, the document "
+                       f"says {score}")
+        if nums.get("got") is not None and abs(points - nums["got"]) > 0.001:
+            bad.append(f"the document says {points} points, the run computed "
+                       f"{nums['got']}")
     if None not in (score, weight, hyp, delta, behind_w):
         want = round(score + 0.5 * behind_w / weight * 100.0, 1)
         if abs(want - hyp) > 0.05:

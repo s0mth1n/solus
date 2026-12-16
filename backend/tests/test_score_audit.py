@@ -13,7 +13,13 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
+import pytest
+
 import score_audit as A
+
+# the audit copies the tree and runs real test files: a slow machine must
+# not manufacture a red, so the whole file gets headroom rather than a cap
+pytestmark = pytest.mark.timeout(300)
 
 
 def test_a_cell_names_its_artefacts():
@@ -99,6 +105,9 @@ def test_a_claim_marker_is_the_rows_own_evidence():
     assert a["state"] == "backed", a
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_every_artefact_a_marker_names_is_kept_and_checked():
     """A row may name three files and two tests. Keeping only the last one
     checked one of them and quietly dropped the rest, which is how a row
@@ -118,6 +127,9 @@ def test_every_artefact_a_marker_names_is_kept_and_checked():
     assert any("test_nothing_xyz.py" in m for m in a["missing"]), a["missing"]
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     """The proof is a mutation: break the literal the row names and the
     named test has to go red. A test that stays green with its own subject
@@ -130,6 +142,9 @@ def test_a_green_test_that_ignores_the_rows_code_is_called_vacuous():
     assert "test_risk.py" in got["detail"]
 
 
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
 def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     line = ('| 48 | x | y | peers | Unknown | Tie | 2 useful. | n | D '
             '<!--claim: row_48 | code=solus/risk.py::_INTERP | '
@@ -137,6 +152,76 @@ def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "proven", got
     assert "test_risk.py" in got["detail"]
+
+
+def test_a_closed_gap_is_out_of_date_and_not_missing():
+    """A `missing=` marker asserts an absence. Once the token is in the tree
+    the row is out of date, not wrong, and it must not be counted as a gap:
+    that read a closed gap as an open one and understated the score."""
+    line = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
+            '<!--claim: row_92 | missing=solus/llm.py::def chat --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "out-of-date", a
+    assert a["missing"] == [], a["missing"]
+    assert a["closed"] and "llm.py" in a["closed"][0]
+    # a gap that is still open is the row being right about the absence
+    line2 = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
+             '<!--claim: row_92 | missing=solus/nothing_xyz.py::nope --> |')
+    b = A.audit_row("y", {}, False, line2)
+    assert b["state"] == "backed", b
+    assert b["closed"] == []
+
+
+# a proof copies the tree and runs a test file twice, which is
+# slow on purpose: the budget here is headroom, not a cap
+@pytest.mark.timeout(300)
+def _tracked_sources(repo):
+    """Every python file a proof could touch, by path, as bytes."""
+    got = {}
+    for base in ("backend/solus", "backend/scripts", "backend/tests"):
+        for dirpath, _dirs, files in os.walk(os.path.join(repo, base)):
+            for name in files:
+                if name.endswith(".py"):
+                    full = os.path.join(dirpath, name)
+                    with open(full, "rb") as f:
+                        got[full] = f.read()
+    return got
+
+
+def test_a_killed_audit_leaves_every_source_file_byte_identical():
+    """A proof breaks source code on purpose. The real tree must never be
+    that code: a run killed with SIGKILL cannot run a finally, and every
+    harness that caps a slow test will eventually send one. So the audit
+    mutates a copy, and this reads every source file back to prove it.
+
+    Byte comparison rather than git status, so it holds in a throwaway
+    worktree, and over the whole tree rather than one file, because the run
+    walks every row's literals: the failure this catches put _INTERPAUDITMUT
+    and schedule_runsAUDITMUT on main twice.
+    """
+    import os
+    import subprocess
+    import sys
+    import time
+
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    before = _tracked_sources(repo)
+    p = subprocess.Popen([sys.executable, "scripts/score_audit.py"],
+                         cwd=os.path.join(repo, "backend"),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        # long enough to be inside a proof on any machine, short enough not
+        # to wait for the whole run
+        time.sleep(20)
+        p.kill()                      # SIGKILL: no finally, no atexit
+    finally:
+        p.wait(timeout=60)
+    after = _tracked_sources(repo)
+    changed = sorted(set(before) ^ set(after)) + \
+        sorted(k for k in before if k in after and before[k] != after[k])
+    assert not changed, ("a killed audit changed source in the working tree: "
+                         + ", ".join(os.path.basename(c) for c in changed))
 
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():
@@ -169,19 +254,38 @@ def test_every_row_claimed_ahead_carries_its_own_marker():
             A.cells(lines[rid])[2], {}, False, lines[rid])["state"] == "backed"
 
 
-def test_a_missing_marker_asserts_absence_and_fails_when_the_gap_closes():
+def test_an_unrecognised_verdict_stops_the_run():
+    """A verdict this script cannot read used to be a silent skip, and a
+    skipped row leaves the average: row 125's cell read "Level: ..." after a
+    merge and a weight-3 row vanished from the count. It is an error now."""
+    line = ('| 125 | x | y | peers | Unknown | Level: both have it | '
+            '3 core. | n | D |')
+    rows = A.rows_of(line)
+    assert rows, "the fixture line did not parse as a row"
+    out = A.compute(rows, {"125": {"state": "backed"}}, downgrade=False)
+    assert out["errors"], out
+    assert out["errors"][0]["row"] == "125"
+    assert "Level" in out["errors"][0]["verdict"]
+
+
+def test_a_missing_marker_asserts_absence_and_goes_out_of_date_when_closed():
     """A behind row names the token whose appearance would close it. If the
-    token is there, the row is out of date and the audit says so."""
+    token is there the row is out of date, not missing: the capability
+    arrived and the row needs a re-score, and counting it as missing put a
+    closed gap back in the gap list and understated the score."""
+    # a file that is genuinely absent: whatsapp.py used to be the example
+    # here and stopped being absent on 12-16, which is this test's own point
     gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
             '3 core. | note | D <!--claim: row_92 | '
-            'missing=solus/whatsapp.py:: --> |')
+            'missing=solus/nothing_xyz.py:: --> |')
     assert A.audit_row("no adapter", {}, False, gone)["state"] == "backed"
     closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
               '3 core. | note | D <!--claim: row_48 | '
               'missing=solus/risk.py::_INTERP --> |')
     a = A.audit_row("x", {}, False, closed)
-    assert a["state"] == "missing"
-    assert any("gap is closed" in m for m in a["missing"])
+    assert a["state"] == "out-of-date"
+    assert a["missing"] == []
+    assert any("risk.py" in c for c in a["closed"])
 
 
 def test_every_behind_row_is_in_the_gap_list_with_a_record():
