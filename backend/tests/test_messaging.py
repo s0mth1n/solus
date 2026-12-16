@@ -36,7 +36,10 @@ def test_six_platforms_secrets_are_write_only(tmp_path):
         return o
     o = run(go())
     ids = [p["id"] for p in o[0][1]["platforms"]]
-    assert ids == ["telegram", "whatsapp", "discord", "slack", "signal", "email"]
+    # matrix and teams joined the list with row 93: both send outbound through
+    # solus/channels.py, neither runs a gateway, so both stay runtime False
+    assert ids == ["telegram", "whatsapp", "discord", "slack", "signal",
+                   "matrix", "teams", "email"]
     assert o[1][0] == 400                          # enabling needs every required field
     assert o[2][0] == 400                          # non numeric ids refused
     assert o[3][0] == 200 and o[3][1]["status"] == "off"
