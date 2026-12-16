@@ -19,6 +19,7 @@ import threading
 import time
 import contextvars
 from collections import Counter
+from . import dates as _ds
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
@@ -2279,8 +2280,7 @@ class Store:
             line = " ".join(content.split())
             if line and not line.startswith("/"):
                 return line[:60]
-        day = time.strftime("%Y-%m-%d",
-                            time.localtime(first_ts or time.time()))
+        day = _ds.owner_str(first_ts or time.time(), "%Y-%m-%d")
         return f"Chat {day}"
 
     def _session_meta(self, key: str, rows, title=None,
@@ -4915,7 +4915,7 @@ class Store:
         for r in rows:
             t = neutralize_boundaries(r[1])
             if dated and r["ts"]:
-                t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
+                t += " [" + _ds.owner_str(r["ts"], "%Y-%m-%d") + "]"
             if r[2] == "tentative":
                 t += " (tentative)"
             try:
@@ -4938,8 +4938,7 @@ class Store:
             if _recall_id(r) in _replaced_on:
                 _when = _replaced_on[_recall_id(r)]
                 t += (" (this replaced the other value"
-                      + (" he has, from " + time.strftime(
-                          "%Y-%m-%d", time.localtime(_when))
+                      + (" he has, from " + _ds.owner_str(_when, "%Y-%m-%d")
                          if _when else "") + ")")
             _folded = r.get("folded") if hasattr(r, "get") else None
             if _folded and _folded > 1:
@@ -5069,8 +5068,7 @@ class Store:
                      "trust": row["trust"] if row else None}) if d else ""),
                 "from_message": (meta.get(d["id"], (0, None, None))[2]
                                  if d else None),
-                "when": (time.strftime("%Y-%m-%d %H:%M",
-                                       time.localtime(row["ts"]))
+                "when": (_ds.owner_str(row["ts"], "%Y-%m-%d %H:%M")
                          if row and row["ts"] else None),
                 "status": (row["status"] if row else None),
             })
@@ -5092,8 +5090,7 @@ class Store:
                       "score": round(d["score"], 3),
                       "why_lost": _lost_why(d, top, words),
                       "matched": _hits(d["row"]["text"]),
-                      "when": (time.strftime("%Y-%m-%d",
-                                             time.localtime(d["row"]["ts"]))
+                      "when": (_ds.owner_str(d["row"]["ts"], "%Y-%m-%d")
                                if d["row"]["ts"] else None)}
         elif len(picked) > 1 and picked[0]["score"] is not None:
             d0 = _detail_for(picked[1]["line"])
@@ -5123,12 +5120,10 @@ class Store:
             w, l = c["winner"], c["loser"]
             conflicts.append({
                 "kept": neutralize_boundaries(str(w[1])),
-                "kept_when": (time.strftime("%Y-%m-%d",
-                                            time.localtime(_recall_ts(w)))
+                "kept_when": (_ds.owner_str(_recall_ts(w), "%Y-%m-%d")
                               if _recall_ts(w) else None),
                 "older": neutralize_boundaries(str(l[1])),
-                "older_when": (time.strftime("%Y-%m-%d",
-                                             time.localtime(_recall_ts(l)))
+                "older_when": (_ds.owner_str(_recall_ts(l), "%Y-%m-%d")
                                if _recall_ts(l) else None),
                 "why": c["why"]})
         out = {"query": query, "lines": lines, "picked": picked,
@@ -5203,8 +5198,7 @@ class Store:
         for _hits, r in scored[:int(limit)]:
             t = neutralize_boundaries(r["text"])
             if r["valid_to"]:
-                t += " [earlier value, until " + time.strftime(
-                    "%Y-%m-%d", time.localtime(r["valid_to"])) + "]"
+                t += " [earlier value, until " + _ds.owner_str(r["valid_to"], "%Y-%m-%d") + "]"
             else:
                 t += " [earlier value, replaced]"
             out.append(t)
@@ -6687,11 +6681,9 @@ class Store:
             meta = []
             if r["source"]:
                 meta.append(f"source: {r['source']}")
-            meta.append("created: " + time.strftime(
-                "%Y-%m-%d", time.localtime(r["ts"])))
+            meta.append("created: " + _ds.owner_str(r["ts"], "%Y-%m-%d"))
             if r["last_used"]:
-                meta.append("last used: " + time.strftime(
-                    "%Y-%m-%d", time.localtime(r["last_used"])))
+                meta.append("last used: " + _ds.owner_str(r["last_used"], "%Y-%m-%d"))
             if r["pinned"]:
                 meta.append("pinned")
             if r["status"] == "tentative":
@@ -7684,7 +7676,7 @@ class Store:
             params).fetchall()
         out = []
         for r in rows:
-            day = time.strftime("%Y-%m-%d", time.localtime(r["ts"]))
+            day = _ds.owner_str(r["ts"], "%Y-%m-%d")
             text = r["content"] if isinstance(r["content"], str) else ""
             quote = neutralize_boundaries(self.redact_text(text[:300]))
             if include_metadata:
@@ -7710,7 +7702,7 @@ class Store:
             if n:
                 scored.append((n, e.get("ts", 0), t))
         for n, ts, t in sorted(scored, reverse=True)[:3]:
-            day = time.strftime("%Y-%m-%d", time.localtime(ts))
+            day = _ds.owner_str(ts, "%Y-%m-%d")
             quote = self.redact_text(t[:600])
             if include_metadata:
                 out.append({"source": "archived note", "session": "chat",

@@ -57,6 +57,7 @@ _SECRET_IS = re.compile(
 _GROUPED_NUM = re.compile(r"\b(?:\d[ -]?){12,19}\b")
 
 from .words import words
+from . import dates as _ds
 
 
 def _words(e: BaseException) -> str:
@@ -1946,8 +1947,7 @@ def _commitment(args, ctx, app):
         if not rows:
             return "No open promises."
         return "\n".join(
-            f"- {r['text']}" + (" (due " + time.strftime(
-                "%a %d %b %H:%M", time.localtime(r["due"])) + ")"
+            f"- {r['text']}" + (" (due " + _ds.owner_str(r["due"], "%a %d %b %H:%M") + ")"
                 if r["due"] else "") for r in rows)
     if op == "add":
         text = str(args.get("text") or "").strip()
@@ -7458,7 +7458,7 @@ _CHECKPOINT_CAP_BYTES = 20 * 1024 * 1024
 
 def _when(ts) -> str:
     try:
-        return time.strftime("%H:%M on %-d %b", time.localtime(int(ts)))
+        return _ds.owner_str(int(ts), "%H:%M on %-d %b")
     except (TypeError, ValueError, OSError):
         return str(ts)
 
@@ -9086,8 +9086,7 @@ async def _person(args, ctx, app):
             if got.get("same"):
                 return "Already set: " + line + " Nothing changed."
             if got.get("replaced"):
-                moved_from = time.strftime(
-                    "%a %d %b", time.localtime(float(got["replaced"])))
+                moved_from = _ds.owner_str(float(got["replaced"]), "%a %d %b")
                 return "Moved: " + line + f" It was {moved_from}."
             return "Follow-up set: " + line
         # No day, or more than one: his words are kept and no day is guessed.
@@ -9097,8 +9096,9 @@ async def _person(args, ctx, app):
         if got.get("error"):
             return "error: " + got["error"]
         if named:
-            seen = ", ".join(time.strftime("%a %d %b", time.localtime(
-                _dt.datetime.combine(d, _dt.time(9, 0)).timestamp()))
+            seen = ", ".join(_ds.owner_str(
+                _dt.datetime.combine(d, _dt.time(9, 0)).timestamp(),
+                "%a %d %b")
                 for d in named[:3])
             return (f"Follow-up noted, no day set: {got['person']} - "
                     f"{got['text']}. I read more than one day in that - "
@@ -9928,7 +9928,7 @@ def _device_status(args, ctx, app):
 def _run_line(x: dict) -> str:
     """One recorded fire: when it started, how it ended, why not, and
     what it said - the answer to "did my morning check run?"."""
-    when = time.strftime("%a %d %b %H:%M", time.localtime(x["ts"]))
+    when = _ds.owner_str(x["ts"], "%a %d %b %H:%M")
     line = f"{when} {x['status']}"
     if x.get("ms"):
         line += f" ({x['ms'] // 1000}s)"

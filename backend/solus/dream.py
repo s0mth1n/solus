@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 import time
+from . import dates as _ds
 
 KV_DAY = "dream_last_day"
 KV_CURSOR = "dream_cursor"      # highest daily_notes.id already reviewed
@@ -378,12 +379,11 @@ def recovery_note(store, now: float | None = None) -> str:
                      f"({int((now - t['created']) / 60)}m so far)")
     for r in store.reminders_upcoming(3):
         parts.append("- reminder "
-                     + time.strftime("%a %H:%M", time.localtime(r["due"]))
+                     + _ds.owner_str(r["due"], "%a %H:%M")
                      + f": {r['text']}")
     try:
         for c in store.commitments("open", 5):
-            due = (" (due " + time.strftime("%a %H:%M",
-                   time.localtime(c["due"])) + ")") if c["due"] else ""
+            due = (" (due " + _ds.owner_str(c["due"], "%a %H:%M") + ")") if c["due"] else ""
             parts.append(f"- promised: {c['text']}{due}")
     except Exception:
         pass
