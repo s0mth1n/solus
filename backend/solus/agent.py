@@ -26991,7 +26991,7 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             else:
                 dows = str(_WEEKDAYS[word])
             expr = f"{mm} {hh} * * {dows}"
-            return None, cron_next(expr, tz=tz), expr
+            return None, cron_next(expr, _now, tz=tz), expr
     # 'every day at 8am', 'daily 8am', 'everyday 20:30': a daily cron
     # (the model's natural phrasing for "remind me every day at 8am" used
     # to read as no time at all, dogfood 12-09)
@@ -27000,14 +27000,14 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         hm = _clock_to_hm(m.group(1))
         if hm:
             expr = f"{hm[1]} {hm[0]} * * *"
-            return None, cron_next(expr, tz=tz), expr
+            return None, cron_next(expr, _now, tz=tz), expr
     # a raw cron expression passes straight through: five fields, or one of
     # the aliases (@daily, @hourly), which the box accepts when croniter is
     # installed. What counts as valid is croniter's answer, not ours.
     if len(w.split()) == 5 or (len(w.split()) == 1 and w.startswith("@")):
         if parse_cron_checked(w):
             try:
-                return None, cron_next(w, tz=tz), w
+                return None, cron_next(w, _now, tz=tz), w
             except (ValueError, KeyError):
                 pass
     m = re.match(r"in\s+(\d+)\s*(minute|min|hour|day)s?", w)
