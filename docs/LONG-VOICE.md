@@ -70,3 +70,46 @@ short piece produced the invented sentence again.
   a minute and join the transcripts (proven to help, 81%, needs an audio
   splitter on the box - ffmpeg, or Ogg page splitting in pure Python), or
   refuse a note past the length that is known to arrive whole and say so.
+
+## The split, on the same note
+
+`asr.transcribe_note` now cuts a note over `SPLIT_AFTER` (120 s) into equal
+pieces of about a minute (`split_ogg`: ffmpeg's segment muxer with no
+re-encode, or a pure-Python Ogg page splitter on a host with no ffmpeg - the
+two produced pieces within 2% of each other's size on this note, 5 pieces
+each), transcribes each, and joins them in order without repeating the words
+at a seam (`join_seams`, which only drops a run of two or more words that
+appears on both sides of a cut).
+
+| | one upload | in 5 x 54 s pieces |
+|---|---|---|
+| Devanagari characters | 1624-2139 | 2816-2877 |
+| characters per second of speech | 6.0-7.9 | **10.4-10.7** (complete) |
+| distinctive words heard | 33-45 of 62 | **51 of 62** |
+| seconds | 3.2-4.0 | 6.6-8.4 |
+
+So the split recovers the transcript: the character rate is the complete rate
+again, where one upload had lost a quarter to a half of the words.
+
+## What the split does not fix, and one thing it costs
+
+**The invented sentence stays.** Every split run on this note ended with a
+sentence he never said ("Eksample, aaj office jaana, thoda late"), three of
+three. It is the final piece: transcribed alone, the last 30 s of the note
+ends with that sentence every time, character for character. Trimming the
+note's trailing silence (0.97 s of it, measured) did not remove it, and
+neither did cutting even pieces. One of three whole-file runs had it too, so
+splitting does not create it, it makes it reliable. This is a different class
+of defect from a missed word - a transcript that puts words in his mouth - and
+it needs its own fix (whisper's per-segment `no_speech_prob`/`avg_logprob`
+from `verbose_json` is the standard way to drop a segment the model was not
+confident in).
+
+**Five uploads are five requests.** On Groq's free tier the split multiplies
+the request count per note, and repeated measurements ran into 429s: one run
+heard 1 of 5 pieces, two heard none, and the retry policy gave up as designed.
+On the free tier a long note can therefore come back partial for a reason that
+has nothing to do with the audio. That is what the partial line is for - he is
+told how many parts were heard and asked for the important part in text - but
+a paid tier or a larger piece (90-120 s, which the character rate says still
+arrives whole) would make it rarer.

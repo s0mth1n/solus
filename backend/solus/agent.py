@@ -12818,6 +12818,13 @@ class Solus:
         if not text.strip():
             await self._say(_asr.plain(self._asr_reason or "empty"))
             return
+        # a long note goes up in pieces, and a piece can fail: say how much
+        # of it was heard rather than presenting the part as the whole note
+        # (docs/LONG-VOICE.md: past two minutes one upload silently carried
+        # 57-75% of the words)
+        partial = _asr.partial_line(getattr(self, "_asr_split", None))
+        if partial:
+            await self._say(partial)
         self._voice_in.add(item["message_id"])
         try:
             from . import tts as _tts
@@ -12971,12 +12978,13 @@ class Solus:
         (asr.py owns the retry policy and the size/duration caps)."""
         from . import asr as _asr
         mime = getattr(self, "_voice_mime", "") or "audio/ogg"
-        text, why = await _asr.transcribe(
+        text, why, info = await _asr.transcribe_note(
             ogg, self.cfg, filename="voice." + _asr.ext_for(mime),
             mime=mime,
             seconds=int(getattr(self, "_voice_seconds", 0) or 0),
             trace=self.trace)
         self._asr_reason = why
+        self._asr_split = info
         if why:
             self.trace("asr_no_text", reason=why)
         return text

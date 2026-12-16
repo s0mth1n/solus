@@ -422,6 +422,201 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
     return "", last
 
 
+# ------------------------------------------------------- long notes, split
+#
+# Past about two minutes one upload stops arriving whole: measured on a
+# 270 s Hinglish note, the transcript carried 10.6 Devanagari characters per
+# second of speech up to 120 s, then 6.0/6.6/7.9 at 270 s over three runs -
+# 57% to 75% of what was said, varying by run, with no sign to the reader that
+# anything was missing (docs/LONG-VOICE.md). So a long note goes up in pieces
+# and the answers are joined in order.
+SPLIT_AFTER = 120          # seconds; above this one upload loses words
+SPLIT_PIECE = 60           # seconds per piece: complete on its own, measured
+_SAMPLE_RATE = 48000       # Opus granule positions are 48 kHz samples
+_FRAGMENT = 4000           # bytes; about a second of speech at 32 kbps
+
+
+def _ffmpeg_pieces(data: bytes, piece: int) -> list:
+    """Cut with ffmpeg's segment muxer, no re-encode. [] when there is no
+    ffmpeg on the host (the product already needs one to encode a spoken
+    reply, so this adds no dependency it does not have)."""
+    import glob
+    import os
+    import shutil
+    import subprocess
+    import tempfile
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        return []
+    d = tempfile.mkdtemp(prefix="asr-split-")
+    src = os.path.join(d, "in.ogg")
+    try:
+        with open(src, "wb") as f:
+            f.write(data)
+        r = subprocess.run(
+            [exe, "-hide_banner", "-loglevel", "error", "-i", src,
+             "-f", "segment", "-segment_time", str(piece), "-c", "copy",
+             os.path.join(d, "p%03d.ogg")],
+            capture_output=True, timeout=60)
+        if r.returncode != 0:
+            return []
+        out = []
+        for path in sorted(glob.glob(os.path.join(d, "p*.ogg"))):
+            with open(path, "rb") as f:
+                blob = f.read()
+            if blob[:4] == b"OggS" and len(blob) > 200:
+                out.append(blob)
+        # the segmenter can end with a stub of a few dozen bytes: a fragment
+        # with no speech in it, and its own upload that the model fills in
+        while len(out) > 1 and len(out[-1]) < _FRAGMENT:
+            out.pop()
+        return out if len(out) > 1 else []
+    except Exception:
+        return []
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _ogg_pages(data: bytes) -> list:
+    """(start, end, granule) for every Ogg page: a page is 27 header bytes,
+    a segment count, that many segment lengths, then the payload."""
+    pages, i, n = [], 0, len(data)
+    while i + 27 <= n and data[i:i + 4] == b"OggS":
+        segs = data[i + 26]
+        if i + 27 + segs > n:
+            break
+        size = 27 + segs + sum(data[i + 27:i + 27 + segs])
+        granule = int.from_bytes(data[i + 6:i + 14], "little", signed=False)
+        if i + size > n:
+            break
+        pages.append((i, i + size, granule))
+        i += size
+    return pages
+
+
+def _page_pieces(data: bytes, piece: int) -> list:
+    """Cut at page boundaries in pure Python, for a host with no ffmpeg.
+    Every piece repeats the stream headers (the pages before the first one
+    that carries audio), so each is a stream the endpoint can decode."""
+    pages = _ogg_pages(data)
+    if len(pages) < 4:
+        return []
+    head_end = 0
+    for start, end, granule in pages:
+        if granule:
+            break
+        head_end = end
+    headers = data[:head_end]
+    audio = [p for p in pages if p[0] >= head_end]
+    if len(audio) < 2:
+        return []
+    step = piece * _SAMPLE_RATE
+    out, cur, boundary = [], [], audio[0][2] + step
+    for start, end, granule in audio:
+        cur.append((start, end))
+        if granule >= boundary:
+            out.append(headers + b"".join(data[a:b] for a, b in cur))
+            cur = []
+            boundary += step
+    if cur:
+        out.append(headers + b"".join(data[a:b] for a, b in cur))
+    while len(out) > 1 and len(out[-1]) < _FRAGMENT:
+        out.pop()          # a stub with no speech in it, not a piece
+    return out if len(out) > 1 else []
+
+
+def split_ogg(data: bytes, piece: int = SPLIT_PIECE) -> list:
+    """The note in pieces of about `piece` seconds, in order. [data] when it
+    cannot be cut, so a caller never loses the note to a splitter."""
+    pieces = _ffmpeg_pieces(data, piece) or _page_pieces(data, piece)
+    return pieces or [data]
+
+
+def join_seams(parts: list) -> str:
+    """The pieces as one transcript, in order, without saying the words at a
+    cut twice. A cut lands inside a sentence, so the end of one piece and the
+    start of the next often repeat a word or three; only a run that appears
+    at both sides of the seam is dropped, never a word said once."""
+    out = ""
+    for part in parts:
+        part = " ".join((part or "").split())
+        if not part:
+            continue
+        if not out:
+            out = part
+            continue
+        a, b = out.split(), part.split()
+        overlap = 0
+        # two words or more: a single repeated word is far more often the
+        # same word said twice than a seam, and dropping it would lose one
+        for k in range(min(6, len(a), len(b)), 1, -1):
+            if [w.lower() for w in a[-k:]] == [w.lower() for w in b[:k]]:
+                overlap = k
+                break
+        out = " ".join(a + b[overlap:])
+    return out
+
+
+async def transcribe_note(data: bytes, cfg, *, filename: str = "voice.ogg",
+                          mime: str = "", seconds: int = 0, trace=None,
+                          piece: int = SPLIT_PIECE,
+                          after: int = SPLIT_AFTER):
+    """(text, reason, info) for a voice note, splitting a long one.
+
+    info is {"split": bool, "pieces": n, "heard": k}: a caller can say how
+    much of the note was read instead of presenting a partial as the whole
+    thing. A piece that fails does not throw away the pieces that worked.
+    """
+    if not seconds or seconds <= after:
+        text, why = await transcribe(data, cfg, filename=filename, mime=mime,
+                                     seconds=seconds, trace=trace)
+        return text, why, {"split": False, "pieces": 1, "heard": 1 if text
+                           else 0}
+    # pieces of equal length rather than full ones and a short tail: a
+    # tail of a few seconds is its own upload, and a short last piece is
+    # where the model fills in words nobody said
+    import math
+    n = max(2, math.ceil(seconds / piece))
+    each = math.ceil(seconds / n)
+    parts = split_ogg(data, each)
+    if len(parts) < 2:
+        text, why = await transcribe(data, cfg, filename=filename, mime=mime,
+                                     seconds=seconds, trace=trace)
+        return text, why, {"split": False, "pieces": 1, "heard": 1 if text
+                           else 0}
+    _trace(trace, "asr_split", seconds=seconds, pieces=len(parts))
+    heard, texts, why = 0, [], None
+    for i, blob in enumerate(parts):
+        text, piece_why = await transcribe(
+            blob, cfg, filename=filename, mime=mime,
+            seconds=min(each, max(1, seconds - i * each)), trace=trace)
+        if text:
+            heard += 1
+            texts.append(text)
+        else:
+            why = why or piece_why
+            _trace(trace, "asr_piece_failed", piece=i + 1, reason=piece_why)
+    joined = join_seams(texts)
+    info = {"split": True, "pieces": len(parts), "heard": heard}
+    if not joined:
+        return "", (why or "no_speech"), info
+    return joined, None, info
+
+
+def partial_line(info: dict, piece: int = SPLIT_PIECE) -> str:
+    """What he is told when a long note was not read whole. Empty when it
+    was: a note that arrived complete needs no apology."""
+    if not info or not info.get("split"):
+        return ""
+    heard, pieces = int(info.get("heard") or 0), int(info.get("pieces") or 0)
+    if heard >= pieces:
+        return ""
+    minutes = max(1, round(heard * piece / 60))
+    return (f"I heard about {minutes} of the {pieces} parts of that note - "
+            f"{pieces - heard} did not come through. Send the important part "
+            "as text and I will work from that.")
+
+
 def _trace(trace, event: str, **kw) -> None:
     if not trace:
         return
