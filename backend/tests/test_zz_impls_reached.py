@@ -6,10 +6,12 @@ no path reached it, and nothing went red (12-17).
 
 The file name starts with zz so it runs after the rest of the suite in a
 normal serial run; the counter lives in conftest and records every call
-through solus.tools.run_tool. A test that imports run_tool directly with
-`from solus.tools import run_tool` bypasses the counter - if this ever reds
-on a tool you know is tested, look for that import before assuming the tool
-is unreached.
+through solus.tools.run_tool. The wrapper is installed in pytest_configure,
+which runs before collection, so a module that does `from solus.tools import
+run_tool` at import time binds the wrapper too - a direct import is counted,
+not a bypass. If this ever reds on a tool you know is tested, the cause is
+something else: a call made before conftest configured, or a test that
+patches run_tool itself.
 """
 
 import pytest
