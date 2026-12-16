@@ -225,7 +225,11 @@ def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
 
 
 def run_rehearsal(fast_venv: bool = False, keep: bool = False,
-                  timeout: float = 600.0) -> dict:
+                  timeout: float = 600.0, soak: float = 120.0,
+                  hang: float = 0.0) -> dict:
+    """soak: seconds of uptime the service must still be answering after.
+    hang: 0 (the default) makes the stub's next poll accept the connection
+    and never answer at all; a number makes it silent that long instead."""
     rep = _Report()
     src, branch, head, dirty = _source()
     tg = smoke.TelegramStub(initial=False)
@@ -271,7 +275,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             env["SOLUS_TEST_FAST"] = "1"
 
         # ---------------------------------------------------- 1. the install
-        rep.step(1, 6, "install from nothing")
+        rep.step(1, 7, "install from nothing")
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env, timeout=timeout)
         rep.say(f"        install.sh exit {rc}")
@@ -289,7 +293,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   else "IT IS IN THE OUTPUT")
 
         # ------------------------------------------- 2. what it put where
-        rep.step(2, 6, "what it put where")
+        rep.step(2, 7, "what it put where")
         rep.check("code in the prefix", os.path.exists(
             os.path.join(prefix, "VERSION")), prefix)
         imp = _run([py, "-c", "import solus, yaml, httpx; print(solus.__file__)"],
@@ -325,7 +329,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             os.path.join(root, "etc/logrotate.d/solus")))
 
         # --------------------------------- 3. preflight, start, health
-        rep.step(3, 6, "preflight, start, health (what systemd runs)")
+        rep.step(3, 7, "preflight, start, health (what systemd runs)")
         h = _health(py, cfg, prefix, env)
         rep.check("health says the process is up", h.get("ok") is True,
                   "; ".join(h.get("problems") or []) or "status ok")
@@ -343,7 +347,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                 "the rehearsal can start it itself")
 
         # -------------------------------------------------- 4. first answer
-        rep.step(4, 6, "a message in, an answer out")
+        rep.step(4, 7, "a message in, an answer out")
         ok = _stub_config(cfg, cfg_stub, model.url)
         rep.check("the first answer runs against the model stub", ok,
                   "a copy of the installed config with provider 1 pointed at "
@@ -373,8 +377,51 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.check("the exchange is in the store", len(before) >= 2,
                   f"{len(before)} rows in messages")
 
-        # ------------------------------------------------------ 5. reboot
-        rep.step(5, 6, "a reboot: the process dies, the box comes back")
+        # ------------------------------------ 5. a hang, and the soak
+        rep.step(5, 7, "a poll that never answers, and two minutes of uptime")
+        n_sent = len(tg.sent)
+        tg.hang_next(hang)
+        tg.push(OWNER_ID, "still there?")
+        started = time.time()
+        # the deadline is longer than the client's own 45s read timeout: if
+        # that timeout is missing, nothing arrives and this fails
+        reply = _wait_reply(tg, proc, deadline=time.time() + (hang or 0) + 150,
+                            after=n_sent)
+        rep.check("a message pushed while a poll was hanging still gets an "
+                  "answer",
+                  reply is not None and smoke.REPLY.lower()[:20]
+                  in (reply or "").lower(),
+                  f"{time.time() - started:.0f}s, {(reply or '')[:80]}")
+        rep.check("the poll that hung was really served", tg.hangs >= 1,
+                  f"{tg.hangs} hung poll(s)")
+        h3 = _health(py, cfg_stub, prefix, child_env)
+        rep.check("health is up while the channel was hanging",
+                  h3.get("ok") is True,
+                  f"ok={h3.get('ok')} "
+                  f"err={str(h3.get('error') or '')[:80]}")
+        # THE SOAK: three deploys tonight started, looked healthy to systemd
+        # and to the health check, and then stopped answering. Nothing here
+        # asserted that a booted service is still answering a couple of
+        # minutes later, so they passed every check and failed on his box.
+        left = soak - (time.time() - started)
+        if left > 0:
+            rep.say(f"        waiting {left:.0f}s to reach {soak:.0f}s "
+                    "of uptime")
+            time.sleep(left)
+        n_sent = len(tg.sent)
+        tg.push(OWNER_ID, "still up?")
+        late = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        rep.check(f"still answering after {soak:.0f}s up",
+                  late is not None and smoke.REPLY.lower()[:20]
+                  in (late or "").lower(), (late or "")[:80])
+        rep.check("health is still up after the soak",
+                  _health(py, cfg_stub, prefix, child_env).get("ok") is True)
+        # the two messages above added rows, so the "nothing was lost" count
+        # below has to start from here, not from the first exchange
+        before = _messages(datadir)
+
+        # ------------------------------------------------------ 6. reboot
+        rep.step(6, 7, "a reboot: the process dies, the box comes back")
         _stop(proc)
         procs.clear()
         rep.say(f"        killed pid {first_pid} the way a reboot does")
@@ -388,8 +435,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   h2.get("ok") is True and new_pid and new_pid != first_pid,
                   f"pid {first_pid} -> {new_pid}")
 
-        # ---------------------------------------- 6. nothing was lost
-        rep.step(6, 6, "what it knew before the reboot, it still knows")
+        # ---------------------------------------- 7. nothing was lost
+        rep.step(7, 7, "what it knew before the reboot, it still knows")
         after = _messages(datadir)
         kept = any(smoke.REPLY[:20] in str(row[1]) for row in after)
         rep.check("the first answer survived the restart",
@@ -430,13 +477,16 @@ def _wait_reply(tg, proc, deadline: float, after: int = 0):
     return None
 
 
-def main(fast_venv: bool = False, keep: bool = False) -> int:
-    result = run_rehearsal(fast_venv=fast_venv, keep=keep)
+def main(fast_venv: bool = False, keep: bool = False, soak: float = 120.0,
+         hang: float = 0.0) -> int:
+    result = run_rehearsal(fast_venv=fast_venv, keep=keep, soak=soak,
+                           hang=hang)
     passed = sum(1 for v in result["checks"].values() if v)
     total = len(result["checks"])
     if result["ok"]:
         print(f"\nrehearsal passed: {passed}/{total} checks, deploy -> "
-              "first answer -> reboot -> still answered")
+              "first answer -> a hung poll -> two minutes up -> reboot -> "
+              "still answered")
         return 0
     print(f"\nrehearsal FAILED: {passed}/{total} checks passed")
     return 1

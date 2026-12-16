@@ -33,7 +33,10 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
     pytest.importorskip("httpx")
     from solus import rehearsal
 
-    result = rehearsal.run_rehearsal(fast_venv=True, timeout=300)
+    # the soak runs at a scale a test can afford (the CLI default is 120s);
+    # the hang keeps its default, a poll that never answers at all, because
+    # that is the case the client's 45s read timeout exists for
+    result = rehearsal.run_rehearsal(fast_venv=True, timeout=420, soak=15)
     assert result["ok"], "\n".join(result["lines"])
     # and the things the row is about are the things that were checked
     for name in ("install.sh finished clean", 'the start reached "solus up"',
@@ -41,6 +44,12 @@ def test_the_whole_deploy_runs_on_a_box_that_has_never_had_it():
                  "on boot, not root, preflight first",
                  "health says the process is up",
                  "the owner's message got an answer",
+                 "a message pushed while a poll was hanging still gets an "
+                 "answer",
+                 "the poll that hung was really served",
+                 "health is up while the channel was hanging",
+                 "still answering after 15s up",
+                 "health is still up after the soak",
                  "the first answer survived the restart",
                  "a second message after the restart is answered too"):
         assert result["checks"].get(name), f"not checked: {name}"
