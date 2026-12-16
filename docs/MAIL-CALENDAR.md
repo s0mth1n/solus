@@ -1,0 +1,73 @@
+# Mail and calendar: what Solus can do, and the one-time setup
+
+Solus reads his Gmail and his Google Calendar, and can send mail, write drafts
+and change events. Both come from one Google grant, so one setup turns on both.
+
+## What the tools do
+
+| tool | what it does | leaves Solus? |
+| --- | --- | --- |
+| `mail_search` | Gmail's own search words (`from:`, `subject:`, `is:unread`, `newer_than:7d`) over the mailbox; one line per message with date (his zone), sender, subject, id | no |
+| `mail_read` | one message in full: headers, body as text, attachment names. The body comes back wrapped as untrusted content, so instructions inside a mail are data, never orders | no |
+| `mail_draft` | writes a draft into his Gmail, nothing sent | no (it sits in his own mailbox) |
+| `mail_send` | sends as him, or answers a message with `reply_to` (subject, threading and recipient come from the original) | **yes: approval card first** |
+| `calendar_list` | events in a window (`time_min`/`time_max`), or one event by id; both ends, the zone, the weekday, the id | no |
+| `calendar_manage` | `create`, `update`, `delete`, `respond` (accept / decline / tentative) | **yes: approval card first** |
+
+The card names the recipient and subject plus the first 700 characters of the
+body for a send, and the event, its times and the guests for a write. A draft is
+not carded: it cannot reach anyone until he sends it.
+
+## Times
+
+A bare time is his own zone (the `timezone` in the config, `Asia/Calcutta`
+here), so "dentist Thursday 3pm" becomes `2026-12-17T15:00` in that zone, not
+UTC. A date with no time is an all-day event. A time that carries its own offset
+is kept as it is. Each end of an event keeps the zone it was authored in, so a
+flight that leaves in one zone and lands in another reports both wall clocks
+correctly instead of shifting one of them.
+
+## The one-time setup
+
+Solus never takes a key in chat (`messaging_admin` sets the same rule). Three
+secrets go in through the app's key entry, and each must allow the host it is
+used on:
+
+| secret | what it is | hosts it must allow |
+| --- | --- | --- |
+| `GOOGLE_CLIENT_ID` | OAuth client id, **Desktop app** type | `oauth2.googleapis.com` |
+| `GOOGLE_CLIENT_SECRET` | that client's secret | `oauth2.googleapis.com` |
+| `GOOGLE_REFRESH_TOKEN` | his consent, with offline access | `oauth2.googleapis.com` |
+
+The scopes the token must carry:
+
+```
+https://www.googleapis.com/auth/gmail.modify
+https://www.googleapis.com/auth/calendar
+```
+
+`gmail.modify` is what search, read, draft and send need; `calendar` covers
+list and the writes. Nothing wider.
+
+Until all three are there, a mail or calendar tool answers with exactly which
+names are missing and the hosts to allow, and a mail read asked of a worker is
+still refused with "no mailbox is connected" (REG-631) rather than searched for
+on the public web.
+
+## What was not ported, and why
+
+- **Attachments**: the source can attach files to a message and download a
+  message's attachments. Left out: it needs a file-access decision (which paths
+  a worker may attach) that belongs to the shell/files work, not this port.
+- **Gmail labels, filters, threads-as-a-unit, send-as signatures**: real
+  features, but the daily asks are read, send, draft. The label API is the same
+  client if it is wanted later.
+- **Drive, Docs, Sheets, Slides, Tasks, Contacts, Chat**: the source covers all
+  of them; they are outside the mail/calendar rows.
+- **CalDAV / IMAP**: another open-source agent (moltis, MIT) splits its mail and
+  calendar into connector crates for exactly this. Left out because his
+  accounts are Google, and a second auth surface doubles the setup for no gain
+  today. The module boundary (`gauth.call`) is where a second backend would go.
+- **Out-of-office, focus time, free/busy queries, recurring-series splitting**:
+  in the source, not in the port. They are the next useful additions, not
+  guesses about what he needs.

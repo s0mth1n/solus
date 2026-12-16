@@ -1,0 +1,185 @@
+"""Mail and calendar are wired the way the rest of the repo is: a schema in a
+named group, an entry in the registry, and a card before anything leaves.
+
+The Google calls are faked; what is checked is the wiring and the gate.
+"""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+from solus import agent as agent_mod
+from solus import gauth, secrets, tools
+from solus.store import Store
+from solus.tools import ToolContext, filter_tools, run_tool, tool_allowed
+
+Solus = agent_mod.Solus
+
+
+def run(c):
+    return asyncio.run(c)
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    return ToolContext(SimpleNamespace(data_dir=str(tmp_path), timezone="Asia/Calcutta"),
+                       Store(str(tmp_path)))
+
+
+@pytest.fixture
+def gcall(monkeypatch):
+    calls = []
+
+    async def fake(method, url, params=None, json=None, headers=None,
+                   expect=(200, 201, 204)):
+        calls.append((method, url, params, json))
+        if url.endswith("/messages"):
+            return {"messages": [{"id": "m1"}], "resultSizeEstimate": 1}
+        if "/messages/m1" in url:
+            return {"id": "m1", "threadId": "t1", "internalDate": "1734000000000",
+                    "payload": {"headers": [
+                        {"name": "From", "value": "Ana <a@x.com>"},
+                        {"name": "Subject", "value": "Invoice"}]}}
+        if url.endswith("/events"):
+            return {"items": [{"id": "e1", "summary": "Standup",
+                               "start": {"dateTime": "2026-12-17T09:30:00+05:30",
+                                         "timeZone": "Asia/Calcutta"},
+                               "end": {"dateTime": "2026-12-17T09:45:00+05:30",
+                                       "timeZone": "Asia/Calcutta"}}]}
+        return {"id": "sent-1"}
+    monkeypatch.setattr(gauth, "call", fake)
+    return calls
+
+
+# ---------- registry ----------
+
+def test_every_tool_has_a_schema_a_group_and_an_impl():
+    names = {t["function"]["name"] for t in tools.google_tools()}
+    assert names == {"mail_search", "mail_read", "mail_send", "mail_draft",
+                     "calendar_list", "calendar_manage"}
+    for name in names:
+        assert name in tools._IMPLS, name
+        assert tools._toolset_of(name) in ("mail", "calendar"), name
+        assert name in tools._REQUIRED
+
+
+def test_run_tool_dispatches_to_the_mail_module(ctx, gcall):
+    out = run(run_tool("mail_search", {"query": "in:inbox"}, ctx))
+    assert "1 message for \"in:inbox\"" in out
+    assert gcall[0][1].endswith("/users/me/messages")
+
+
+def test_run_tool_teaches_a_missing_required_argument(ctx):
+    out = run(run_tool("mail_search", {}, ctx))
+    assert "missing one required argument: query" in out
+
+
+def test_the_groups_gate_the_tools(ctx):
+    ctx.enabled_toolsets = {"files"}
+    assert not tool_allowed("mail_search", ctx)
+    assert not tool_allowed("calendar_list", ctx)
+    ctx.enabled_toolsets = {"mail"}
+    assert tool_allowed("mail_search", ctx)
+    assert not tool_allowed("calendar_list", ctx)
+    listed = {t["function"]["name"]
+              for t in filter_tools(tools.google_tools(), ctx)}
+    assert listed == {"mail_search", "mail_read", "mail_send", "mail_draft"}
+
+
+def test_a_mail_turn_is_recognised():
+    assert Solus and agent_mod._google_ask("check my gmail for the invoice")
+    assert agent_mod._google_ask("any mail from Ana?")
+    assert agent_mod._google_ask("what is on my calendar tomorrow")
+    assert agent_mod._google_ask("move the dentist appointment")
+    assert not agent_mod._google_ask("what is the weather")
+
+
+# ---------- the card ----------
+
+class Gate:
+    """The bits of Solus the gate touches, and nothing else."""
+
+    def __init__(self, grant=True, mode="smart"):
+        self.cfg = SimpleNamespace(approval_mode=mode, data_dir="/tmp")
+        self.grant = grant
+        self.asked = []
+        self.traced = []
+
+    async def _ask_approval(self, task_id, text, key="", **kw):
+        self.asked.append(text)
+        return self.grant
+
+    def trace(self, event, **kw):
+        self.traced.append((event, kw))
+
+    def _deny_why(self, task_id):
+        return ""
+
+
+def gate(name, args, grant=True, mode="smart"):
+    g = Gate(grant=grant, mode=mode)
+    out = run(Solus._google_gate(g, name, args, 7))
+    return out, g
+
+
+def test_a_send_is_shown_with_the_recipient_subject_and_body():
+    out, g = gate("mail_send", {"to": "ana@example.com", "subject": "Invoice",
+                                "body": "Here it is."})
+    assert out == ""
+    assert len(g.asked) == 1
+    card = g.asked[0]
+    assert "ana@example.com" in card and "Invoice" in card
+    assert "Here it is." in card
+
+
+def test_a_denied_send_does_not_go():
+    out, g = gate("mail_send", {"to": "ana@example.com", "subject": "x",
+                                "body": "y"}, grant=False)
+    assert out.startswith("denied:")
+    assert "nothing was sent" in out
+
+
+def test_a_draft_is_not_carded():
+    out, g = gate("mail_draft", {"to": "ana@example.com", "subject": "x",
+                                 "body": "y"})
+    assert out == "" and g.asked == []
+
+
+def test_each_calendar_write_is_named_on_the_card():
+    out, g = gate("calendar_manage", {"action": "delete", "event_id": "e1"})
+    assert out == "" and "e1" in g.asked[0]
+    out, g = gate("calendar_manage", {"action": "respond", "event_id": "e9",
+                                      "response": "declined"})
+    assert "e9" in g.asked[0] and "declined" in g.asked[0]
+    out, g = gate("calendar_manage", {"action": "create", "summary": "Dentist",
+                                      "start": "2026-12-17T15:00",
+                                      "end": "2026-12-17T16:00",
+                                      "attendees": ["ana@x.com"]})
+    assert "Dentist" in g.asked[0] and "ana@x.com" in g.asked[0]
+
+
+def test_nothing_is_asked_when_approvals_are_off():
+    out, g = gate("mail_send", {"to": "a@b.com", "subject": "x", "body": "y"},
+                  mode="off")
+    assert out == "" and g.asked == []
+
+
+def test_the_consequential_set_covers_sends_and_writes(tmp_path):
+    fake = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)), mcp=None,
+                           _CONSEQUENTIAL_PHONE=())
+    assert Solus._is_consequential(fake, "mail_send", {})
+    assert Solus._is_consequential(fake, "calendar_manage",
+                                   {"action": "create"})
+    assert not Solus._is_consequential(fake, "mail_search", {})
+    assert not Solus._is_consequential(fake, "calendar_list", {})
+
+
+# ---------- the no-mailbox refusal ----------
+
+def test_a_mail_ask_is_refused_while_google_is_not_connected(tmp_path):
+    secrets.configure(str(tmp_path))
+    assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice")
+    for name in gauth.NAMES:
+        secrets.save(name, "v", ["oauth2.googleapis.com"])
+    assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice") is None
