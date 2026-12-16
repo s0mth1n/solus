@@ -84,15 +84,17 @@ def looks_secret(text: str) -> bool:
 
 
 def redact_secrets(text: str) -> str:
-    """Mask likely secrets in tool output before it reaches the model or logs
-    (idea: picoclaw's sensitive-data filtering). A {{secret:NAME}}
-    placeholder is not a secret: it is the only way the model can name one,
-    so it is held aside and put back unchanged."""
-    from .redact import hold_placeholders, release_placeholders
-    text, held = hold_placeholders(text)
-    for pat in SECRET_PATTERNS:
-        text = pat.sub(lambda m: m.group(0)[:12] + "[redacted]", text)
-    return release_placeholders(text, held)
+    """Mask credentials in tool output before it reaches the model or logs.
+
+    One shared set with the log and error paths (redact.redact_credentials):
+    API keys, labelled values, connection strings with a password, database
+    URLs, authorization headers and a partial key long enough to be
+    dangerous, so the same value is hidden whichever path it leaves by. A
+    {{secret:NAME}} placeholder is not a secret: it is the only way the model
+    can name one, so redact_credentials holds it aside and puts it back
+    unchanged."""
+    from .redact import redact_credentials
+    return redact_credentials(text)
 
 
 # ---------- schemas ----------
@@ -899,7 +901,7 @@ def _null_numeric(args) -> list:
     return out
 
 
-def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
+def _tool_refusal_text(name: str, args, exc: Exception, ctx) -> str:
     """A tool that raises has not refused: it has taken away the worker's
     ability to correct itself. AR26 hit an int() on a null three times and
     read "error: TypeError: int() argument must be ..." each time, which
@@ -948,6 +950,17 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
             "usual cause - and send the call again.")
 
 
+def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
+    """A tool that raised, said plainly - with the error body scrubbed.
+
+    An error body is one of the three ways a value leaves (a log line, an
+    error body, a tool result), and it was the one path with no scrub on it:
+    a failed request that echoes the URL it used handed the password in that
+    URL straight back to the model."""
+    from .redact import redact_credentials
+    return redact_credentials(_tool_refusal_text(name, args, exc, ctx))
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
@@ -985,6 +998,28 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                 "added - nothing else needs to change.")
     if ctx is not None and getattr(ctx, "app", None) is None:
         ctx.app = app          # tool traces forward to the app, not nowhere
+    # BEFORE ANY TOOL RUNS (12-16): a place no tool may touch is refused with
+    # its reason, and an outbound call that would carry a credential or reach
+    # a destination the network policy refuses is refused rather than sent.
+    # Both run here, at the one point every tool call passes through, so a
+    # new tool inherits them without remembering to.
+    if ctx is not None:
+        from . import deny as _deny, egress as _egress
+        _cfg = getattr(ctx, "cfg", None)
+        why = _deny.check_call(name, args, _cfg)
+        if why:
+            try:
+                ctx.trace("tool_path_denied", tool=name)
+            except Exception:
+                pass
+            return why
+        why = _egress.inspect(name, args, _cfg)
+        if why:
+            try:
+                ctx.trace("tool_egress_refused", tool=name)
+            except Exception:
+                pass
+            return why
     try:
         out = fn(args, ctx, app)
         if asyncio.iscoroutine(out):

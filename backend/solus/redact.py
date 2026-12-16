@@ -205,6 +205,7 @@ def redact(text: str) -> str:
         return "[redacted]"
     for p in _PATTERNS:
         text = p.sub(_sub, text)
+    text = _scrub_credential_classes(text)
     return release_placeholders(text, _held)
 
 
@@ -221,6 +222,134 @@ _KEY_SHAPES = [
     re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"),
     re.compile(r"\b(?:sk|pk|nvapi|xox[baprs]|AIza)[A-Za-z0-9_-]{15,}\b"),
 ]
+
+# ---- credential classes (12-16): hidden on every path a value leaves by ---
+# A log line, an error body and a tool result are three ways the same value
+# leaves, and each was scrubbed by a different caller with a different set.
+# These are the shared classes: a credential is hidden whatever carried it.
+# Sources and licences are in NOTICE and docs/PROVENANCE.md.
+_CRED_CLASSES = [
+    # a connection string with the password in the userinfo:
+    # scheme://user:pass@host. Shape from Yelp/detect-secrets
+    # (detect_secrets/plugins/basic_auth.py, Apache-2.0).
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s@\"':{}]+:)"
+               r"([^/\s@\"'{}]{1,})(?=@)"),
+    # a database URL whose password rides in the query string
+    re.compile(r"(?i)(\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?"
+               r"|redis|rediss|mssql|sqlserver|oracle|clickhouse|amqps?"
+               r"|jdbc:[a-z0-9]+)://[^\s\"'<>]*?[?&](?:password|passwd|pwd)=)"
+               r"[^&\s\"'<>]+"),
+    # AccountKey= in an Azure storage connection string (invariant,
+    # analyzer/runtime/utils/secrets.py, Apache-2.0)
+    re.compile(r"(?i)(\bAccountKey=)[A-Za-z0-9+/=]{8,}"),
+    # an Authorization or proxy-authorization header, any scheme and any
+    # value length (sentry-python scrubber.py scrubs these by header name)
+    re.compile(r"(?i)(\b(?:proxy-)?authorization\s*[:=]\s*"
+               r"(?:basic|bearer|digest|token|apikey|hmac)?\s*)"
+               r"(?!(?:basic|bearer|token|digest|apikey|hmac)\b)"
+               r"(?!\[redacted)[A-Za-z0-9._~+/=:-]{4,}"),
+    # the other header names sentry's DEFAULT_DENYLIST hides
+    re.compile(r"(?i)(\b(?:x-api-key|x-auth-token|x-amz-security-token"
+               r"|x-goog-api-key|api-key|x-csrf-token|x-xsrf-token)\s*[:=]\s*)"
+               r"(?!\[redacted)[^\s\"',;]+"),
+    # a labelled value short of a full key: token=ab12cd34ef,
+    # client_secret: ... (gitleaks generic-api-key shape, MIT). The value
+    # has to look like a key fragment: a digit, both cases, and none of the
+    # punctuation a line of code has (a label followed by an expression -
+    # token = unquote(parts[2]) - is code being read, not a key; and
+    # TOKEN=tok-from-env-777 is a marker, not a fragment)
+    re.compile(r"(?i)(?<![.\w])(\b(?:api[_-]?key|apikey|access[_-]?key"
+               r"|secret[_-]?key|client[_-]?secret|auth[_-]?token"
+               r"|access[_-]?token|refresh[_-]?token|private[_-]?key"
+               r"|credential|token|secret|passwd|password|pwd)\b\s*[:=]\s*"
+               r"[\"']?)(?=[A-Za-z0-9_\-+/=.~:]*\d)"
+               r"(?=[A-Za-z0-9_\-+/=.~:]*(?-i:[A-Z]))"
+               r"(?=[A-Za-z0-9_\-+/=.~:]*(?-i:[a-z]))"
+               r"[A-Za-z0-9_\-+/=.~:]{8,}"),
+    # a password is a credential whatever its length and shape: it is the
+    # one labelled value that needs no digit, no case and no length
+    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b\s*[:=]\s*"
+               r"[\"']?)(?!\[redacted)[^\s\"',;]{1,}"),
+    # a key cut short for display, or a prefix whose tail is gone:
+    # sk-or-v1-ab12cd34..., ghp_ab12cd34****, nvapi-9f8e7d6c
+    re.compile(r"(?<![A-Za-z0-9_])(?:sk-ant-|sk-or-v1-|sk-proj-|sk-|hf_"
+               r"|gh[pousr]_|github_pat_|glpat-|nvapi-|gsk_|xox[baprs]-"
+               r"|AIza|AKIA|ASIA|npm_|SG\.|ya29\.|dop_v1_|xapp-)"
+               r"[A-Za-z0-9_-]{6,}"),
+]
+
+
+# an unbroken run long enough to be a credential with no label and no known
+# prefix. Shannon entropy over the run decides, with detect-secrets'
+# Base64HighEntropyString threshold (high_entropy_strings.py, Apache-2.0).
+_ENTROPY_RUN = re.compile(
+    r"(?<![A-Za-z0-9_/.:=+-])([A-Za-z0-9_+-]{24,})(?![A-Za-z0-9_+=.-])")
+ENTROPY_LIMIT = 4.5
+
+
+def shannon_entropy(data: str) -> float:
+    """Bits per character (detect-secrets high_entropy_strings.py,
+    Apache-2.0, after the dkbza.org scan)."""
+    if not data:
+        return 0.0
+    from math import log2
+    counts: dict[str, int] = {}
+    for ch in data:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(data)
+    return -sum((c / n) * log2(c / n) for c in counts.values())
+
+
+def _credential_run(run: str) -> bool:
+    """A bare run that is a credential on its own: mixed case, a digit, and
+    high entropy. A git SHA is 40 hex characters and stays readable, and so
+    does an upper-case id such as a ULID."""
+    if not any(c.islower() for c in run) or not any(c.isupper() for c in run):
+        return False
+    if not any(c.isdigit() for c in run):
+        return False
+    if re.fullmatch(r"[0-9a-fA-F]+", run):
+        return False
+    return shannon_entropy(run) > ENTROPY_LIMIT
+
+
+def _scrub_credential_classes(text: str) -> str:
+    def _sub(m: re.Match) -> str:
+        if m.lastindex:                      # keep the label, hide the value
+            return m.group(1) + "[redacted]"
+        return "[redacted]"
+    for p in _CRED_CLASSES:
+        text = p.sub(_sub, text)
+
+    def _run(m: re.Match) -> str:
+        return "[redacted]" if _credential_run(m.group(1)) else m.group(0)
+    return _ENTROPY_RUN.sub(_run, text)
+
+
+def redact_credentials(text: str) -> str:
+    """Hide credentials and nothing else: registered secrets, private-key
+    blocks, the store's own values, the credential classes above, SSNs and
+    card numbers.
+
+    This is the set the three sinks share (a log line, an error body, a tool
+    result). The prose patterns - pins, gate codes, query strings, "the
+    code is 48291" - stay in redact(): a gate code is a fact about a place,
+    not a credential, and hiding it makes the model blind to the one number
+    a message was about."""
+    if not text:
+        return text
+    text, _held = hold_placeholders(text)
+    for lit in sorted(_LITERALS, key=len, reverse=True):
+        if lit in text:
+            text = text.replace(lit, "[redacted]")
+    text = _redact_pem(text)
+    from . import secrets
+    text = secrets.scrub(text)
+    text = _scrub_credential_classes(text)
+    text = _SSN_RE.sub("[redacted]", text)
+    text = _scrub_cards(text)
+    return release_placeholders(text, _held)
+
 
 SECRET_MARKER = "[secret redacted]"
 
@@ -263,6 +392,7 @@ def redact_egress(text: str) -> str:
     text = secrets.scrub(text)
     for p in _KEY_SHAPES:
         text = p.sub("[redacted]", text)
+    text = _scrub_credential_classes(text)
     text = _SSN_RE.sub("[redacted]", text)
     return _scrub_cards(text)
 

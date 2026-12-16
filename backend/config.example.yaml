@@ -18,6 +18,12 @@ net:
   allow: []
   deny: []
 
+# Places no tool may touch, on top of the ones that always are (~/.ssh, this
+# app's data folder, its databases, its secrets store and key). Each entry is
+# a path; a tool call that names one is refused with the reason.
+paths:
+  deny: []
+
 # Secrets the model never sees: put them in data/secrets.json (chmod 600) as
 # {"NAME": {"value": "...", "hosts": ["example.com"]}}. The model writes
 # {{secret:NAME}} in browser_fill or browser_type; the value is filled in code,

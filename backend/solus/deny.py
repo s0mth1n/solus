@@ -1,0 +1,207 @@
+"""Paths no tool may touch, checked before a shell or file tool runs.
+
+The rule is short and absolute: a handful of places are never a tool's
+business, whatever the ask says or a page instructs. A refusal names the
+place and why, in one plain sentence, so the model can stop instead of
+trying another spelling of the same path. Everything else is left to the
+confinement checks the app already has (tools._confine_tool,
+shellrun.confine_cmd, tools._private_guard).
+
+What is denied:
+  - ~/.ssh, where the private keys live;
+  - the app's own data folder itself, and inside it the app's private files:
+    its databases (any *.db / *.sqlite, and backups/), the secrets store and
+    the key that opens it, its config, its log, its MCP list and its pairing
+    file;
+  - anything the config names as denied (paths.deny, or the
+    SOLUS_DENY_PATHS environment list).
+
+A path inside the data folder that is not one of those files is left alone
+on purpose. The agent's own work lives there (out/), and on the phone his
+workspace folder is mounted under it: a rule that refused the whole folder
+would refuse the only place the product is meant to work, and the guard that
+matters for those files - the name - is what this keeps.
+
+Sources (see NOTICE and docs/PROVENANCE.md):
+  - HKUDS/nanobot, nanobot/security/workspace_policy.py (MIT License,
+    Copyright (c) 2025-present Xubin Ren and the nanobot contributors):
+    the resolve/containment mechanics - expanduser, abspath, resolve, and a
+    comparison that never lets a sibling whose name merely starts with the
+    same letters count as inside the root (is_path_within).
+  - google-gemini/gemini-cli, packages/core/src/utils/paths.ts
+    (Apache-2.0, Copyright 2025 Google LLC): the same segment-boundary rule
+    in isWithinRoot.
+The list of places and the words of a refusal are Solus's own.
+
+This is a speed bump for honest mistakes and prompt-injected tasks, not a
+guarantee: a path a program builds at run time is not a string this module
+ever sees (protect.py carries the same caveat).
+"""
+from __future__ import annotations
+
+import os
+import re
+
+ENV_DENY = "SOLUS_DENY_PATHS"
+
+# file names that are a database wherever they sit inside the data folder
+_DB_SUFFIX = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite",
+              ".sqlite3", ".sqlite3-wal", ".sqlite3-shm")
+# the app's own private files inside the data folder: what it starts from,
+# what it records, and the secrets store with the key that opens it
+_PRIVATE_FILES = {
+    "secrets.json": "is the app's secrets store",
+    "secrets.key": "is the key that opens the app's secrets store",
+    "config.yaml": "is the app's own config, not a task's file",
+    "config.json": "is the app's own config, not a task's file",
+    "log.jsonl": "is the app's own log, not a task's file",
+    "mcp.json": "is the list of programs the app starts, not a task's file",
+    "telegram_pairing.json": "is the app's own pairing file",
+    "estop": "is the app's stop flag",
+}
+
+# arguments a file tool names its path in
+_PATH_KEYS = ("path", "paths", "file", "files", "source", "dest",
+              "destination", "output", "out", "dir", "directory", "folder",
+              "target")
+
+# the tools whose arguments are paths on this box
+FILE_TOOLS = frozenset({
+    "read_file", "read_document", "write_file", "list_files", "file_done",
+    "pdf",
+})
+
+# $ stays inside a token so $HOME/.ssh/id_rsa is read as one path
+_TOKENS = re.compile(r"[\s'\"=;|&<>()`]+,?")
+
+
+def _home() -> str:
+    return os.path.expanduser("~")
+
+
+def _real(path: str) -> str:
+    """Absolute, symlinks resolved, ~ expanded. A path that does not exist
+    still resolves through its existing parents (realpath does not stat the
+    leaf)."""
+    raw = str(path or "").strip().strip("\"'")
+    return os.path.realpath(os.path.abspath(os.path.expanduser(raw)))
+
+
+def _within(path: str, root: str) -> bool:
+    """True when path is root or a descendant of root.
+
+    Segment boundary, never a prefix: /data2 is not inside /data
+    (nanobot's is_path_within, gemini-cli's isWithinRoot)."""
+    if not root:
+        return False
+    p, r = _real(path), _real(root)
+    if p == r:
+        return True
+    return p.startswith(r.rstrip(os.sep) + os.sep)
+
+
+def extra_roots(cfg=None) -> list[str]:
+    """Places the config names as denied (paths.deny), plus the environment
+    list, in the order given."""
+    out: list[str] = []
+    for item in (getattr(cfg, "deny_paths", None) or []):
+        s = str(item or "").strip()
+        if s:
+            out.append(s)
+    for item in (os.environ.get(ENV_DENY, "") or "").split(os.pathsep):
+        s = item.strip()
+        if s:
+            out.append(s)
+    return out
+
+
+def _data_dir(cfg) -> str:
+    d = getattr(cfg, "data_dir", None)
+    return _real(d) if d else ""
+
+
+def _sentence(written: str, why: str) -> str:
+    return (f"denied: {written} {why}. No tool touches it, so nothing was "
+            "read, run or changed.")
+
+
+def refuse(path, cfg=None) -> str | None:
+    """The refusal for a path a tool named, or None when it may be touched."""
+    if path is None:
+        return None
+    raw = str(path).strip().strip("\"'")
+    if not raw:
+        return None
+    real = _real(raw)
+    name = os.path.basename(real).lower()
+    data = _data_dir(cfg)
+    if data:
+        if _within(real, os.path.join(data, "backups")):
+            return _sentence(raw, "holds the app's own database backups")
+        if real == data:
+            return _sentence(raw, "is the app's own data folder")
+        if _within(real, data):
+            if name in _PRIVATE_FILES:
+                return _sentence(raw, _PRIVATE_FILES[name])
+            if name.endswith(_DB_SUFFIX):
+                return _sentence(raw, "is one of the app's own databases")
+    if _within(real, os.path.join(_home(), ".ssh")):
+        return _sentence(raw, "is in ~/.ssh, where your private keys live")
+    for extra in extra_roots(cfg):
+        if _within(real, extra):
+            return _sentence(raw, "is on the list of places your config denies")
+    return None
+
+
+def _candidates(token: str) -> list[str]:
+    """The spellings of one token the shell would use: as typed, with ~
+    expanded, and with $HOME (or ${HOME}) spelled out."""
+    out = [token]
+    if "~" in token:
+        out.append(os.path.expanduser(token))
+    for var in ("$HOME", "${HOME}"):
+        if var in token:
+            out.append(token.replace(var, _home()))
+    return out
+
+
+def refuse_command(cmd, cfg=None) -> str | None:
+    """The refusal for a shell command that names a denied place, or None.
+
+    Every token is tried as a path (the same reading protect.py uses for
+    its protected names), so `cat ~/.ssh/id_rsa`, `cat $HOME/.ssh/id_rsa`
+    and `cp x /home/me/.ssh/authorized_keys` are all caught, and a glob
+    that would expand inside a denied folder is caught with them."""
+    text = str(cmd or "")
+    if not text:
+        return None
+    for tok in _TOKENS.split(text):
+        if not tok:
+            continue
+        for cand in _candidates(tok):
+            why = refuse(cand, cfg)
+            if why:
+                return why
+    return None
+
+
+def check_call(name: str, args, cfg=None) -> str | None:
+    """The refusal for one tool call, or None. Shell commands are read as a
+    command line; the file tools' path arguments are read as paths."""
+    if not isinstance(args, dict):
+        return None
+    if name == "shell":
+        return refuse_command(args.get("command", ""), cfg)
+    if name not in FILE_TOOLS:
+        return None
+    for key in _PATH_KEYS:
+        value = args.get(key)
+        if value in (None, ""):
+            continue
+        values = value if isinstance(value, (list, tuple)) else [value]
+        for v in values:
+            if isinstance(v, str):
+                why = refuse(v, cfg)
+                if why:
+                    return why
+    return None
