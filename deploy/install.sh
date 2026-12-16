@@ -256,15 +256,20 @@ mark_complete()   { mark "$COMPLETE"; }
 # operator is left guessing whether the box is half installed. Say which step,
 # say it did not finish, and say that running it again continues.
 unfinished() {
-  rc=$?
+  # CALLED BY THE TRAP, AND BY A BRANCH THAT WOULD OTHERWISE exit (main 12-16):
+  # `exit 1` does not run an ERR trap, so a step that checked a status itself
+  # and exited skipped this function entirely and none of these lines were
+  # printed. A caller passes its own status and its own failing command.
+  rc=${1:-$?}
+  _cmd=${2:-${BASH_COMMAND:-}}
   printf '\ninstall: it did NOT finish.\n' >&2
   printf '  It stopped at step %s (%s), exit code %s.\n' \
     "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" "$rc" >&2
   # WHAT ACTUALLY FAILED, not only where (main 12-16): a step that exits on a
   # pipeline's status prints nothing of its own, so the last command bash ran
   # is the only thing that says why.
-  if [ -n "${BASH_COMMAND:-}" ]; then
-    printf '  The command that failed: %s\n' "$(printf '%s' "$BASH_COMMAND" | cut -c1-200)" >&2
+  if [ -n "$_cmd" ]; then
+    printf '  The command that failed: %s\n' "$(printf '%s' "$_cmd" | cut -c1-200)" >&2
   fi
   printf '  Nothing after that step ran, so this box is not ready to use yet.\n' >&2
   printf '  Fix what is printed above, then run this same command again: the\n' >&2
@@ -903,10 +908,25 @@ else
   pip_install() {
     attempt=1
     while [ "$attempt" -le 3 ]; do
-      if run "$PREFIX/venv/bin/pip" install --quiet --retries 10 \
-          --timeout 120 -r "$1"; then
+      # PIP'S OWN WORDS DECIDE WHICH FAILURE THIS IS (main 12-16): the old
+      # code called every failure the network, so an index that answered and
+      # said it had no matching version was reported as a broken link, and the
+      # operator was sent to check DNS for a bad pin. Its output is kept and
+      # shown, so nothing is hidden from the person watching.
+      if _said=$(run "$PREFIX/venv/bin/pip" install --quiet --retries 10 \
+          --timeout 120 -r "$1" 2>&1); then
+        [ -n "$_said" ] && printf '%s\n' "$_said"
         return 0
       fi
+      printf '%s\n' "$_said"
+      case "$_said" in
+        *"Could not find a version"*|*"No matching distribution"*|*"from versions:"*)
+          printf '  pip reached the package index and it has nothing matching a\n'
+          printf '  requirement in %s. That is the requirement or the pin, not\n' "$1"
+          printf '  the link: the index answered. Fix it, then run this command\n'
+          printf '  again: it continues from this step.\n'
+          return 1 ;;
+      esac
       if [ "$attempt" -lt 3 ]; then
         printf '  the package index did not answer (attempt %s of 3); waiting %ss\n' \
           "$attempt" "$((attempt * 5))"
@@ -927,11 +947,20 @@ else
   # after three attempts and nothing looked at it, so the install carried on
   # with a python that could not import the app and failed three steps later
   # under a different name.
-  if ! pip_install "$PREFIX/backend/requirements.txt"; then
+  # THE TRAP MUST FIRE HERE (main 12-16): this branch used to print its own
+  # lines and `exit 1`, and exit does not run an ERR trap, so "install: it did
+  # NOT finish", the step and the re-run line were never printed on the one
+  # failure an operator is most likely to hit. The specific wording stays, and
+  # unfinished() says the rest.
+  _pip_rc=0
+  pip_install "$PREFIX/backend/requirements.txt" || _pip_rc=$?
+  if [ "$_pip_rc" -ne 0 ]; then
     printf '\ninstall: the python dependencies are not installed, so the app\n'
-    printf 'cannot run. Nothing after this step was done. Fix the link and run\n'
-    printf 'this same command again: it continues from here.\n'
-    exit 1
+    printf 'cannot run. Fix what is printed above and run this same command\n'
+    printf 'again: it continues from here.\n'
+    unfinished "$_pip_rc" \
+      "pip install -r $PREFIX/backend/requirements.txt"
+    exit "$_pip_rc"
   fi
 fi
 

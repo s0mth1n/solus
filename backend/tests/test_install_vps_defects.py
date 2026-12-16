@@ -208,6 +208,29 @@ PIP
     """))
 
 
+def _venv_shim_unreachable_pip(bin_dir):
+    """The venv builds, and pip cannot reach the index: no answer, so the
+    retry and the network sentence are the right ones."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          cat > "$3/bin/pip" <<'PIP'
+#!/bin/sh
+echo "WARNING: Retrying (Retry(total=4, connect=None, read=None)) after connection broken by 'NewConnectionError'" >&2
+echo "ERROR: Could not install packages due to an OSError: [Errno 101] Network is unreachable" >&2
+exit 1
+PIP
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
 def test_a_broken_download_is_retried_not_fatal():
     """A slow index is not a missing package: three attempts, a longer
     timeout, and a sentence that says which of the two it was."""
@@ -241,10 +264,36 @@ def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
     assert "did NOT finish" in out, out
     assert "step 5/9" in out and "python venv + dependencies" in out, out
     assert "run this same command again" in out, out
-    # and why pip failed, said as the network rather than a missing package
+    # and why pip failed, said as the package and not as the link: this index
+    # answered and had no matching version
+    flat = " ".join(out.split())
+    assert "the requirement or the pin, not the link" in flat, flat
+    assert "network, not a missing package" not in flat, flat
+    # the manifest does not read like a finished install
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    first = manifest.read_text().splitlines()[0]
+    assert first.startswith("# incomplete"), first
+
+
+def test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish(
+        tmp_path):
+    """The other branch of the same block: pip never reached the index. That is
+    the network, it is retried, and the trap still fires."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim_unreachable_pip(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "did NOT finish" in out, out
+    assert "step 5/9" in out and "python venv + dependencies" in out, out
     assert "network, not a missing package" in out, out
     assert "attempt 1 of 3" in out, out
-    # the manifest does not read like a finished install
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
