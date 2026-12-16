@@ -19139,7 +19139,11 @@ class Solus:
         row = self._verify_row(task_id)
         if not row:
             return ""
-        cmd = str(row["name"] or "").strip()
+        # THE SAME DEFECT AS THE CARD (main 12-16): this line quotes the
+        # command that actually ran, so a rendering that disagrees with it is
+        # consent-adjacent in the same way the card was. Display only.
+        from .carddisplay import sanitize_command_for_display as _display
+        cmd = _display(str(row["name"] or "").strip())
         return (f"Checked: `{cmd}` passed." if row["ok"]
                 else f"Checked: `{cmd}` failed.")
 
