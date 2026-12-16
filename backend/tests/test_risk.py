@@ -332,40 +332,48 @@ def test_click_then_type_then_enter_is_gated_on_the_new_page(tmp_path):
                                 app._browser_host, app._browser_rows_fresh)
 
 
-def test_ansi_c_quoting_is_decoded_before_scoring():
-    """$'\\x72\\x6d' is `rm`, and every scanner that does not decode it reads
-    `$` plus a quoted string and never sees the word. Measured MEDIUM on
-    f0c78bf. Shape from Hermes approval/detection/ansi_c.py."""
-    from solus import shellshape
-    assert shellshape.decode_ansi_c(r"$'\x72\x6d' -rf /x") == "'rm' -rf /x"
+def test_ansi_c_quoting_is_scored_as_the_word_it_spells():
+    """$'\x72\x6d' is `rm`. A scanner that does not decode ANSI-C quoting reads
+    `$` plus a quoted string and never sees the word. Through classify_shell,
+    so the assertion is about the tier and not about a new module existing."""
     assert tier(r"$'\x72\x6d' -rf /home/u/other") == risk.HIGH
-    # inside double quotes $' is a literal, and is left alone
-    assert shellshape.decode_ansi_c("echo \"$'x'\"") == "echo \"$'x'\""
 
 
 def test_a_heredoc_body_of_data_is_not_scored_as_commands():
     """`cat <<'EOF' ... EOF` hands the body to cat: it is data, and scoring it
     as commands carded an ordinary commit message. Masked only under Hermes'
-    conjunction (shell_heredoc.py), and `bash <<'EOF'` still runs its body."""
+    conjunction (shell_heredoc.py): every delimiter quoted, an exact terminator
+    line, the owning command a consumer that writes the body out, and nothing
+    after it but pipes into bare text filters."""
+    assert tier("cat <<'EOF'\nrm -rf /home/u/other\nEOF") == risk.MEDIUM
+
+
+def test_a_heredoc_a_shell_runs_is_still_code():
+    """The other half of the conjunction: `bash <<'EOF'` runs its body, so the
+    body must stay visible and score. If a future change masks every heredoc,
+    this goes red."""
+    assert tier("bash <<'EOF'\nrm -rf /home/u/other\nEOF") == risk.HIGH
+
+
+def test_a_heredoc_inside_a_substitution_stays_visible():
+    """Hermes' recursion rule (quoted_newlines.py): a body that is executable
+    must not be masked as data. Here the owner is cat but its stdout is piped
+    into sh, so the pipe is not a text filter and the body stays code; and a
+    shell-owned heredoc inside $( ) is code by definition."""
+    assert tier('echo "$(bash <<\'EOF\'\nrm -rf /home/u/other\nEOF\n)"') \
+        == risk.HIGH
+    assert tier('echo "$(cat <<\'EOF\' | sh\nrm -rf /home/u/other\nEOF\n)"') \
+        == risk.HIGH
+
+
+def test_the_projection_decodes_and_masks_where_it_is_provable():
+    """The module's own contract, kept beside the tier tests so a change to it
+    is visible even when a tier happens to stay the same."""
     from solus import shellshape
-    data = "cat <<'EOF'\nrm -rf /home/u/other\nEOF"
-    assert "rm -rf" not in shellshape.mask_heredoc_bodies(data)
-    assert tier(data) == risk.MEDIUM
-    ran = "bash <<'EOF'\nrm -rf /home/u/other\nEOF"
-    assert "rm -rf" in shellshape.mask_heredoc_bodies(ran)
-    assert tier(ran) == risk.HIGH
-    # a consumer that interprets its body is not masked, and neither is a
-    # heredoc whose owner is not a consumer at all
+    assert shellshape.decode_ansi_c(r"$'\x72\x6d' -rf /x") == "'rm' -rf /x"
+    # inside double quotes $' is a literal and is left alone
+    assert shellshape.decode_ansi_c("echo \"$'x'\"") == "echo \"$'x'\""
+    # a consumer that interprets its body is not masked
     for keep in ("python3 - <<'EOF'\nrm -rf /x\nEOF",
                  "git commit -F - <<'EOF'\nrm -rf /x\nEOF"):
         assert "rm -rf" in shellshape.mask_heredoc_bodies(keep), keep
-
-
-def test_a_substitution_inside_a_heredoc_stays_visible():
-    """Their quoted_newlines.py exists because masking an executable body as
-    data turned `$(grep x f\\nreboot)` into something no later stage could
-    tell from an operand. A heredoc inside a substitution is not masked, and
-    an unquoted delimiter expands, so its $(...) stays code."""
-    from solus import shellshape
-    nested = 'echo "$(cat <<\'EOF\'\n$(date)\nEOF\n)"'
-    assert "$(date)" in shellshape.mask_heredoc_bodies(nested), nested
