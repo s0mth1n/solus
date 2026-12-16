@@ -74,3 +74,29 @@ def test_a_correction_with_nothing_to_correct_says_so(tmp_path):
     assert len(live) == 1, live
     # "which of the two it used" includes the case where it used neither
     assert "new" in said[0].lower(), said[0]
+
+
+def test_an_interview_and_its_prep_are_two_things(tmp_path):
+    """Same first word, different thing. "my interview is with Acme" and "my
+    interview prep" share "interview" and nothing else that matters, so the
+    first-word rule retired a real fact (gate 7, 12-16)."""
+    app, srv = _app(tmp_path)
+    live, said = _send(app, ["my interview is with Acme on friday",
+                             "no, my interview prep is on friday"])
+    srv.stop()
+    assert len(live) == 2, live
+    assert any("Acme" in r for r in live), live
+    # and it says which of the two it used: a new row, not a replacement
+    assert "new row" in said[1].lower(), said[1]
+    assert "i had" not in said[1].lower(), said[1]
+
+
+def test_a_parcel_for_someone_and_a_parcel_pickup_are_two_things(tmp_path):
+    app, srv = _app(tmp_path)
+    live, said = _send(app, ["the parcel is for Ravi on friday",
+                             "no, the parcel pickup is on friday"])
+    srv.stop()
+    assert len(live) == 2, live
+    assert any("Ravi" in r for r in live), live
+    assert "new row" in said[1].lower(), said[1]
+    assert "i had" not in said[1].lower(), said[1]
