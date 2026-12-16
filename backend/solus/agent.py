@@ -4701,7 +4701,7 @@ class Solus:
         return True
 
     async def _autonomous_say(self, text: str, reply_to=None,
-                             kind: str = "") -> None:
+                             kind: str = ""):
         """A message Solus starts, sent now or held for the start of his day.
 
         Quiet hours exist because a 3am ping about a changed page is the
@@ -4718,10 +4718,10 @@ class Solus:
             if _quiet.in_window(hour, win) \
                     and (kind or "").lower() not in _quiet.NEVER_HELD:
                 text = f"{text}\n{_quiet.why_now(text, kind)}"
-            await self._say(text, reply_to=reply_to)
-            return
+            return await self._say(text, reply_to=reply_to)
         self.store.held_add(text, reply_to=reply_to, kind=kind)
         self.trace("quiet_held", kind=kind, chars=len(text or ""), hour=hour)
+        return None
 
     async def _flush_held(self) -> bool:
         """Send what was held overnight, once, in order, at the start of day."""
@@ -6333,11 +6333,17 @@ class Solus:
                            or str(res.get("status") or "") in
                            ("failed", "error"))
             if not await self._speak_reply(line, origin, files=files):
-                await self._autonomous_say(
+                # the mid comes back from the send: the fold of a later
+                # worker's result edits THIS message, and losing the id here
+                # meant a second worker's figure could never be added to the
+                # one already delivered (12-16: the merge dropped it and
+                # test_a_second_worker_finding_a_new_figure_is_added_not_lost
+                # caught it)
+                _mid = await self._autonomous_say(
                     line, reply_to=origin,
                     kind="failure" if _failed else "task")
-                _mid = None
             else:
+                # a voice note carried it: there is no text row to fold into
                 _mid = None
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
