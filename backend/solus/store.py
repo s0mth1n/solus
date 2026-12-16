@@ -1020,6 +1020,25 @@ def _value_tokens(words: list) -> set:
     return out
 
 
+# a word right after one of these is the VALUE of the thing the sentence is
+# about: "the password is hunter2", "my manager is asha". The same word
+# anywhere else names a thing: "plant asha needs water" is a plant, and a
+# different name is a different plant.
+_VALUE_CUE = frozenset({"is", "was", "are", "were", "be", "been", "being",
+                        "becomes", "became", "equals"})
+
+
+def _value_slot(text: str, tok: str) -> bool:
+    """Whether `tok` sits in a fact's value slot: it appears once in the
+    sentence, and the word before it is a copula. Declines when the sentence
+    does not say, which is the direction the pairing fails in on purpose."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if words.count(tok) != 1:
+        return False
+    i = words.index(tok)
+    return i > 0 and words[i - 1] in _VALUE_CUE
+
+
 def _singular(w: str) -> str:
     """A word with a plural's s off, so "costs" and "cost" are one noun."""
     w = (w or "").lower()
@@ -4430,13 +4449,27 @@ class Store:
             ent, vals = self._fact_shape(r)
             if ent and vals:
                 groups.setdefault(ent, []).append(r)
-        # THE SAME SENTENCE WITH ONE WORD CHANGED IS ONE SUBJECT: a password,
-        # a name, a bare time are values too, and _value_tokens only knows
-        # numbers and times. Rows not grouped above are paired here when
-        # they differ by exactly one token on each side.
+        # A WORD VALUE IN THE VALUE SLOT IS ONE SUBJECT: a password, a name,
+        # a bare time are values too, and _value_tokens only knows numbers
+        # and times. Rows not grouped above are paired here when they differ
+        # by exactly one token - but only when that token sits where a value
+        # sits: the word before it is a copula ("the password IS hunter2",
+        # "my manager IS asha").
+        #
+        # ONE TOKEN EACH SIDE WAS NOT ENOUGH (live 12-16): fifteen notes
+        # about fifteen different plants differ by exactly one token each,
+        # the name, so the whole set paired into one subject, one line was
+        # served, and it said the other fourteen were a value he replaced.
+        # They were not - asha's plant is not rahul's plant - and nothing in
+        # the answer said the rest existed. A word in front of a verb names
+        # a thing ("plant asha NEEDS water") and tells two facts apart; a
+        # word after a copula is the value of one thing. Where the shape is
+        # ambiguous this declines to pair: a missed pairing shows him two
+        # rows and he can see the history, a wrong pairing shows him one row
+        # and tells him a fact he does not have.
         _done = {_recall_id(r) for g in groups.values() for r in g}
-        toks = {_recall_id(r): set(_fact_key(str(r[1])).split())
-                for r in rows}
+        keys = {_recall_id(r): _fact_key(str(r[1])).split() for r in rows}
+        toks = {i: set(k) for i, k in keys.items()}
         for i, a in enumerate(rows):
             ia = _recall_id(a)
             if ia in _done:
@@ -4445,15 +4478,22 @@ class Store:
                 ib = _recall_id(b)
                 if ib in _done:
                     continue
-                ta, tb = toks[ia], toks[ib]
-                if len(ta) < 3 or len(tb) < 3:
+                ka, kb = keys[ia], keys[ib]
+                if len(ka) < 3 or len(ka) != len(kb):
                     continue
-                only_a, only_b = ta - tb, tb - ta
-                if len(only_a) == 1 and len(only_b) == 1:
-                    key = ("~pair", frozenset(ta & tb))
-                    groups.setdefault(key, []).append(a)
-                    groups.setdefault(key, []).append(b)
-                    _done |= {ia, ib}
+                diff = [j for j in range(len(ka)) if ka[j] != kb[j]]
+                if len(diff) != 1:
+                    continue
+                j = diff[0]
+                if j != len(ka) - 1:
+                    continue        # a word before the last names a thing
+                if not (_value_slot(str(a[1]), ka[j])
+                        and _value_slot(str(b[1]), kb[j])):
+                    continue
+                key = ("~pair", frozenset(toks[ia] & toks[ib]))
+                groups.setdefault(key, []).append(a)
+                groups.setdefault(key, []).append(b)
+                _done |= {ia, ib}
         # THE SAME THING SAID ANOTHER WAY IS STILL ONE SUBJECT (this row):
         # "mom's flight is now 9pm" and "mom's flight lands 6pm friday" are
         # one subject with two times, but their entity keys differ by the
