@@ -3542,9 +3542,19 @@ class Store:
         # entry without a row both move the count. It cannot tell a swap of
         # two (one missing and one orphan at once) from a clean index, which
         # is the trade for being able to run this at boot at all.
+        # A BLANK ROW IS NOT A MISSING ENTRY. vault_fts_add skips a row whose
+        # text is empty or whitespace, so a check that counted every row would
+        # call the index broken the moment he sends an empty line - and a
+        # rebuild would re-derive the same rows, skip them again, and leave the
+        # count disagreeing. Every boot would then rebuild and still be told it
+        # is broken. The count asks what the indexer asks: of the rows that
+        # have text, is one missing its entry?
+        blank = "char(9)||char(10)||char(11)||char(12)||char(13)||' '"
         pairs = (("memory", "SELECT count(*) c FROM memory "
-                  "WHERE superseded_by IS NULL"),
-                 ("message", "SELECT count(*) c FROM messages"))
+                  "WHERE superseded_by IS NULL "
+                  f"AND trim(text, {blank}) != ''"),
+                 ("message", "SELECT count(*) c FROM messages "
+                  f"WHERE trim(content, {blank}) != ''"))
         for source, expected_sql in pairs:
             try:
                 indexed = self.db.execute(

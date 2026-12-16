@@ -470,14 +470,19 @@ def test_the_vault_check_is_cheap_on_a_real_history(tmp_path):
 
 
 def test_a_message_with_no_text_does_not_make_the_index_unfixable(tmp_path):
-    """A rebuild that skips empty messages makes a check that counts them
-    unsatisfiable: every boot would rebuild and still be told it is broken."""
+    """The write path skips a message whose text is empty, so a check that
+    counted every row would call the index broken right after an empty line -
+    and a rebuild re-derives the same rows, skips them again, and leaves the
+    count disagreeing, so every boot would rebuild and still be told it is
+    broken. The count asks what the indexer asks: of the rows with text, is
+    one missing its entry? Asked here with no rebuild in between, which is the
+    state right after the write."""
     from solus.store import Store
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     try:
         app.store.add_message("main", "user", "a real message")
         app.store.add_message("main", "user", "")
-        app.store.rebuild_vault_fts()
+        app.store.add_message("main", "user", "   \n\t ")
         intact = app.store.vault_fts_intact()
         app.store.close()
     finally:
@@ -487,5 +492,5 @@ def test_a_message_with_no_text_does_not_make_the_index_unfixable(tmp_path):
         again = st.vault_fts_intact()
     finally:
         st.close()
-    assert intact is True, "an empty message made the index permanently broken"
+    assert intact is True, "an empty message made the index look broken"
     assert again is True
