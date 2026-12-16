@@ -3063,7 +3063,17 @@ class Solus:
         except Exception:
             return None
 
+    # THE TWO EVENTS THAT CARRY MODEL TEXT AS IT LANDS (main 12-16). The final
+    # reply passes the outgoing guards; a delta and a reasoning chunk did not,
+    # so a turn that quoted a tool result streamed a bidi override straight to
+    # the app and a stopped turn never reached the guarded copy. Escaped here,
+    # at the one place both kinds pass through, rather than at each caller.
+    _STREAMED_TEXT_EVENTS = ("delta", "reasoning")
+
     def _emit_app(self, type_: str, **kw) -> None:
+        if type_ in self._STREAMED_TEXT_EVENTS and isinstance(kw.get("text"), str):
+            from .carddisplay import escape_bidi as _shown
+            kw["text"] = _shown(kw["text"])
         if getattr(self, "appapi", None) is not None:
             try:
                 h = _TURN_HIST.get()
