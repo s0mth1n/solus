@@ -1280,6 +1280,57 @@ class Solus:
         interrupted = self.store.tasks_interrupted()
         self.trace("shutdown", interrupted=len(interrupted))
 
+    def install_task_dump(self) -> bool:
+        """SIGUSR1 logs every task on the running loop. True when armed.
+
+        A hang we cannot see inside is a hang we chase again next week.
+        py-spy shows threads and an idle epoll; it cannot show that the loop
+        has no timers because every loop task is gone (main 12-16). This is
+        one line of output per task - name, done, and the line it is parked
+        on - written through the trace, and it changes no state: a dump that
+        could disturb a healthy process would be worse than the blindness it
+        fixes."""
+        try:
+            import signal
+            loop = getattr(self, "_loop", None)
+            if loop is None or not loop.is_running():
+                return False
+            loop.add_signal_handler(signal.SIGUSR1, self.dump_tasks)
+            return True
+        except (AttributeError, ImportError, NotImplementedError,
+                RuntimeError, ValueError):
+            # no signals on this platform, or not the loop's thread: never a
+            # reason to fail a boot
+            return False
+
+    def dump_tasks(self) -> None:
+        """One trace line per task on the loop, plus the loop's own timers."""
+        loop = getattr(self, "_loop", None)
+        rows: list[str] = []
+        try:
+            tasks = asyncio.all_tasks(loop)
+        except Exception:       # noqa: BLE001 - a dump never raises
+            tasks = set()
+        for task in tasks:
+            try:
+                coro = task.get_coro()
+                name = getattr(coro, "__qualname__", None) or repr(coro)
+                frame = getattr(coro, "cr_frame", None)
+                where = (f"{frame.f_code.co_name}:{frame.f_lineno}"
+                         if frame is not None else "-")
+                state = ("done" if task.done() else
+                         "cancelled" if task.cancelled() else "waiting")
+                rows.append(f"{state} {name} @ {where}")
+            except Exception:   # noqa: BLE001
+                rows.append("unknown task")
+        try:
+            timers = len(getattr(loop, "_scheduled", []) or [])
+        except Exception:       # noqa: BLE001
+            timers = -1
+        self.trace("task_dump", n=len(tasks), timers=timers,
+                   stopping=bool(getattr(self, "_stopping", False)),
+                   tasks=rows[:80])
+
     async def run_forever(self) -> None:
         # the app API opens first: boot recovery and queued-turn replay may
         # wait on a provider, and the app must still be able to connect
@@ -1354,6 +1405,11 @@ class Solus:
             # guarded: a webhook that cannot bind says so once and leaves the
             # turn path alone (the same rule as the key gateway)
             loops.append(self.wa.serve_guarded(self))
+        # ARMED BEFORE THE LOOPS START (main 12-16): the dump has to be
+        # available on the process that wedges, so it is installed on the way
+        # in and never depends on a loop reaching a healthy state.
+        if self.install_task_dump():
+            self.trace("task_dump_armed")
         await asyncio.gather(*loops)
 
     async def _probe_model_caps(self) -> None:
