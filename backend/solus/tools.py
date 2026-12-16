@@ -410,7 +410,11 @@ FRONT_TOOLS = [
     _fn("list_schedules", "List scheduled jobs: id, cadence, next run, "
         "paused state, last status, and each job's last two runs (when it "
         "fired, how it ended, why not, what it said). This is the record "
-        "to answer 'did my morning check run?' - never guess.", {}, []),
+        "to answer 'did my morning check run?' - never guess. Pass day "
+        "('today', 'tomorrow', a weekday, or 2026-12-18) for 'what have I "
+        "got on tomorrow': it comes back as that day's jobs only, resolved "
+        "in his zone, so never filter the dates yourself.",
+        {"day": {"type": "string"}}, []),
     _fn("set_setting", "Change a setting in one sentence: quiet_hours, "
         "voice, model, cap, shell, browser, allowlist. undo reverts the "
         "last one.",
@@ -9930,11 +9934,109 @@ def _run_line(x: dict) -> str:
     return line
 
 
+def _day_window(args, cfg, now=None):
+    """(start, end, label) for the day he named, or (None, None, why-not).
+
+    'what have I got on tomorrow' is a question about one day, and the
+    answer used to be the whole list for the model to filter itself - with
+    dates rendered in his zone and up to twenty jobs, that is a
+    plausible-but-wrong answer waiting to happen. The day is resolved here,
+    in his zone, so the model is handed the day's jobs and nothing else."""
+    raw = str((args or {}).get("day") or "").strip().lower()
+    if not raw:
+        return None, None, ""
+    from datetime import date as _date, datetime, time as _time, timedelta
+    from zoneinfo import ZoneInfo
+    try:
+        zone = ZoneInfo(str(getattr(cfg, "timezone", "") or ""))
+    except Exception:              # noqa: BLE001 - an unknown zone is UTC
+        from datetime import timezone as _tz
+        zone = _tz.utc
+    # the app's clock, not the wall clock: the same rule as _parse_when,
+    # or "tomorrow" is tomorrow for the box and today for him (12-17)
+    today = (now if now is not None
+             else datetime.now(zone)).date()
+    d = None
+    m = re.match(r"(\d{4})-(\d{2})-(\d{2})$", raw)
+    if m:
+        try:
+            d = _date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            d = None
+    if d is None:
+        from . import dates
+        got = dates.resolve(raw, today)
+        if got:
+            d = got[0][1]
+    if d is None:
+        return None, None, (
+            f'could not read "{raw[:20]}" as a day. Use "today", '
+            '"tomorrow", a weekday name, or 2026-12-18.')
+    start = datetime.combine(d, _time(0, 0), tzinfo=zone)
+    return (start.timestamp(),
+            (start + timedelta(days=1)).timestamp(),
+            d.strftime("%a %d %b"))
+
+
+def _fires_in(row, start: float, end: float, tz) -> bool:
+    """True when this job has a fire inside [start, end).
+
+    A recurring job's NEXT fire can be before the window and still have one
+    inside it - a 6-hourly job due at 15:05 today also fires tomorrow - so
+    the cadence is walked forward, not just the next fire compared."""
+    due = float(row["next_due"])
+    if due >= end:
+        return False
+    if due >= start:
+        return True
+    if row["cron"]:
+        from .cron import cron_next
+        nxt = due
+        for _ in range(2000):
+            try:
+                nxt = cron_next(row["cron"], nxt, tz=tz)
+            except (ValueError, KeyError):
+                return False
+            if nxt >= end:
+                return False
+            if nxt >= start:
+                return True
+        return False
+    gap = row["every_seconds"]
+    if gap:
+        k = int((start - due) // gap) + 1
+        return due + k * gap < end
+    return False
+
+
 def _list_schedules(args, ctx, app):
     rows = ctx.store.schedules_all()
     if not rows:
         return "no scheduled jobs"
-    out = []
+    tz = getattr(ctx.cfg, "timezone", None)
+    try:
+        _now = app._local_now() if app is not None else None
+    except Exception:              # noqa: BLE001 - no app clock to ask
+        _now = None
+    start, end, label = _day_window(args, ctx.cfg, _now)
+    paused_note = ""
+    if start is not None:
+        live = [r for r in rows if r["active"]]
+        paused = [r for r in rows if not r["active"]
+                  and _fires_in(r, start, end, tz)]
+        rows = [r for r in live if _fires_in(r, start, end, tz)]
+        if not rows:
+            said = f"nothing scheduled on {label}"
+            if paused:
+                said += (f" ({len(paused)} paused job"
+                         f"{'s' if len(paused) > 1 else ''} would have run)")
+            return said
+        if paused:
+            paused_note = (f"\n({len(paused)} paused job"
+                           f"{'s' if len(paused) > 1 else ''} not counted)")
+    elif label:
+        return "error: " + label
+    out = [f"on {label}:"] if start is not None else []
     for r in rows:
         # named the way he talks about it, never a bare id (12-16)
         last = f", last {r['last_status']}" if r["last_status"] else ""
@@ -9948,7 +10050,7 @@ def _list_schedules(args, ctx, app):
                 out.append("   before that " + _run_line(runs[1]))
         else:
             out.append("   never run yet")
-    return "\n".join(out)
+    return "\n".join(out) + paused_note
 
 
 def _strict_id(v):
