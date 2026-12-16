@@ -137,7 +137,10 @@ def test_forget_removes_from_index_and_recall(tmp_path):
     assert st.forget("park road address") == 0
     assert st.forget("Park Road") == 1
     assert st.recall("Park Road") == []
-    assert st.recall("coffee", dated=False) == ["Owner likes filter coffee"]
+    # a line says where it came from now (solus/recall-source), and a row
+    # written straight into the store has no source to name
+    got = st.recall("coffee", dated=False)
+    assert len(got) == 1 and got[0].startswith("Owner likes filter coffee"), got
     st.remember("fact", "Owner lives at 9 Lake View Pune")
     assert st.recall("Lake View")
     st.close()
@@ -152,7 +155,8 @@ def test_remember_dedup_and_tentative_flag(tmp_path):
     st.remember("fact", "likes tea")
     st.remember("note", "Maybe moving to Goa", status="tentative")
     assert len(st.memory_dump()) == 2
-    assert st.recall("Goa", dated=False) == ["Maybe moving to Goa (tentative)"]
+    got = st.recall("Goa", dated=False)
+    assert len(got) == 1 and got[0].startswith("Maybe moving to Goa (tentative)"), got
 
 
 def test_set_reminder_coerces_none_strings(tmp_path):
