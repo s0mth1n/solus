@@ -9529,6 +9529,34 @@ class Solus:
         t = item.get("text") or ""
         self.trace("inbound", text=t[:60], cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"))
+        # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
+        # answered only when addressed, one refusal line to a stranger, and a
+        # silent return writes nothing at all: no row, no memory, no task.
+        if item.get("chat_type") in ("group", "supergroup") \
+                and not item.get("callback_id"):
+            from . import groups as _grp
+            _gate = _grp.gate(
+                self.store, item.get("chat_id"),
+                title=item.get("chat_title") or "",
+                sender_id=item.get("from_id"),
+                owner_id=getattr(getattr(self, "tg", None), "owner_id", None),
+                text=t, mentioned=bool(item.get("mentioned")),
+                reply_to_bot=bool(item.get("reply_to_bot")))
+            if _gate.get("mode") == "refuse":
+                self.trace("group_stranger_refused", chat=item.get("chat_id"))
+                try:
+                    await self.tg.send(_gate.get("line") or "",
+                                       chat_id=item.get("chat_id"))
+                except Exception as e:      # noqa: BLE001
+                    self.trace("group_refusal_failed", err=str(e)[:120])
+                return
+            if _gate.get("mode") != "answer":
+                self.trace("group_silent", chat=item.get("chat_id"),
+                           mode=_gate.get("mode"))
+                return
+            _grp.set_current(item.get("chat_id"), bool(_gate.get("owner")))
+            t = _grp.strip_address(t)
+            item["text"] = t
         try:
             # the boundary for "what was I handed since I last spoke" is the
             # last user row at the moment the turn opened: the ask this turn
@@ -11465,6 +11493,18 @@ class Solus:
 
     async def _callback(self, item: dict) -> None:
         data = item.get("data", "")
+        if item.get("chat_type") in ("group", "supergroup"):
+            owner = getattr(getattr(self, "tg", None), "owner_id", None)
+            if item.get("from_id") != owner:
+                try:
+                    await self.tg.answer_callback(
+                        item["callback_id"],
+                        "Only my owner can answer this card.")
+                except Exception:
+                    pass
+                self.trace("group_card_refused",
+                           chat=item.get("chat_id"))
+                return
         m = re.match(r"^(ap|deny):(\d+)(:always)?$", data)
         if not m:
             await self.tg.answer_callback(item["callback_id"])
@@ -12208,7 +12248,9 @@ class Solus:
         try:
             # inside the try: a cancel while the card is still being sent
             # must free the slot and close whatever reached the owner
-            mid = await self._say(text, buttons=btns)
+            # A CARD NEVER GOES TO A GROUP, and only he can answer it: a
+            # group turn's card lands in his DM (owner_only)
+            mid = await self._say(text, buttons=btns, owner_only=True)
             pend["mid"] = mid
             self._emit_app("approval", text=text, approval=card)
             # the card is the live state now: the originating message
@@ -15155,6 +15197,16 @@ class Solus:
             text = self._claim_guard(text, reply_to)
         except Exception as e:
             self.trace("claim_guard_failed", err=str(e)[:200])
+        _owner_only = kw.pop("owner_only", False)
+        if not _owner_only:
+            try:
+                from . import groups as _grp
+                _g = _grp.current()
+            except Exception:
+                _g = None
+            if _g:
+                # the group this turn came from, never his DM
+                kw["chat_id"] = _g.get("chat_id")
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
     @staticmethod

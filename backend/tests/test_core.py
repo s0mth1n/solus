@@ -117,10 +117,13 @@ class FakeTG:
         self.outbound = []      # (chat_id, text): a send to another person
         self.reacts = []        # (message_id, emoji)
         self.chat_id = 1
+        self.chat_targets = []  # where each text went (None: his own chat)
 
-    async def send(self, text, reply_to=None, buttons=None):
+    async def send(self, text, reply_to=None, buttons=None, chat_id=None):
+        """The real send grew a chat target for a group reply."""
         from solus.redact import redact_literals   # mirror Telegram.send
         self.sent.append(("text", redact_literals(text)))
+        self.chat_targets.append(chat_id)
         return len(self.sent)
 
     async def send_to(self, chat_id, text):

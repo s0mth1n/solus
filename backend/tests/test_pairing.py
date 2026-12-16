@@ -162,7 +162,14 @@ def test_owner_callback_still_passes():
         raise AssertionError(method)
     tg._post = post
     got = run(tg.poll())
-    assert got == [{"callback_id": "cb2", "data": "ap:3", "message_id": 5}]
+    # the sender and the room now ride along: the group gate needs both to
+    # refuse a stranger's tap and to keep his DM and a group apart
+    assert len(got) == 1
+    assert {k: got[0][k] for k in
+            ("callback_id", "data", "message_id")} == \
+        {"callback_id": "cb2", "data": "ap:3", "message_id": 5}
+    assert got[0]["from_id"] == 42
+    assert got[0]["chat_type"] == "private"
     assert answered == []                        # no refusal for the owner
     run(tg.close())
 
@@ -301,7 +308,12 @@ def test_group_observe_never_persisted_and_dm_unchanged(tmp_path):
         "from": {"id": 42, "first_name": "Boss"},
         "chat": {"id": 42, "type": "private"}}})
     got = run(tg.poll())
-    assert got == [{"text": "hello", "message_id": 3, "edited": False}]
+    assert len(got) == 1
+    assert {k: got[0][k] for k in ("text", "message_id", "edited")} == \
+        {"text": "hello", "message_id": 3, "edited": False}
+    # the room travels with every message now (the group gate reads it)
+    assert got[0]["chat_type"] == "private" and got[0]["chat_id"] == 42
+    assert got[0]["mentioned"] is False and got[0]["reply_to_bot"] is False
     run(tg.close())
 
 

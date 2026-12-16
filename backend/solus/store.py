@@ -292,6 +292,23 @@ CREATE TABLE IF NOT EXISTS outbound (
   ts REAL NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS groups (
+  chat_id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL DEFAULT '',
+  enabled INTEGER NOT NULL DEFAULT 0,
+  triggers TEXT NOT NULL DEFAULT '',   -- user ids he let trigger it
+  created REAL NOT NULL,
+  updated REAL
+);
+
+CREATE TABLE IF NOT EXISTS group_memory (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  chat_id INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT '',
+  ts REAL NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS vault_pages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,        -- people | projects | orgs | ...
@@ -4861,6 +4878,60 @@ class Store:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM outbound WHERE person_id = ? ORDER BY ts DESC"
             " LIMIT ?", (int(person_id or 0), int(limit))).fetchall()]
+
+    def group_get(self, chat_id: int):
+        r = self.db.execute("SELECT * FROM groups WHERE chat_id = ?",
+                            (int(chat_id),)).fetchone()
+        return dict(r) if r else None
+
+    def group_upsert(self, chat_id: int, title: str | None = None,
+                     enabled=None, triggers: str | None = None) -> None:
+        now = time.time()
+        row = self.group_get(int(chat_id))
+        if row is None:
+            self.db.execute(
+                "INSERT INTO groups(chat_id, title, enabled, triggers,"
+                " created, updated) VALUES(?,?,?,?,?,?)",
+                (int(chat_id), str(title or ""),
+                 1 if enabled else 0, str(triggers or ""), now, now))
+        else:
+            self.db.execute(
+                "UPDATE groups SET title = ?, enabled = ?, triggers = ?,"
+                " updated = ? WHERE chat_id = ?",
+                (str(title if title is not None else row["title"]),
+                 1 if (enabled if enabled is not None
+                       else row["enabled"]) else 0,
+                 str(triggers if triggers is not None else row["triggers"]),
+                 now, int(chat_id)))
+        self.db.commit()
+
+    def groups_all(self) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM groups ORDER BY title, chat_id").fetchall()]
+
+    def group_memory_add(self, chat_id: int, text: str,
+                         source: str = "") -> int:
+        cur = self.db.execute(
+            "INSERT INTO group_memory(chat_id, text, source, ts)"
+            " VALUES(?,?,?,?)",
+            (int(chat_id), str(text or ""), str(source or ""), time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def group_memory_search(self, chat_id: int, query: str = "",
+                            limit: int = 5) -> list:
+        q = str(query or "").strip()
+        if q:
+            rows = self.db.execute(
+                "SELECT * FROM group_memory WHERE chat_id = ? AND text LIKE ?"
+                " ORDER BY ts DESC LIMIT ?",
+                (int(chat_id), f"%{q}%", int(limit))).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM group_memory WHERE chat_id = ?"
+                " ORDER BY ts DESC LIMIT ?", (int(chat_id),
+                                              int(limit))).fetchall()
+        return [dict(r) for r in rows]
 
     def approval_pending(self) -> list:
         rows = self.db.execute(

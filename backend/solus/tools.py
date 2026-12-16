@@ -1009,7 +1009,25 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
     return redact_credentials(_tool_refusal_text(name, args, exc, ctx))
 
 
+# A group turn that is not his own may only talk: no running, fetching,
+# writing, spending, scheduling or sending out of the group (solus/groups).
+GROUP_GUEST_BLOCKED = {
+    "shell", "execute_code", "write_file", "read_file", "read_document",
+    "send_person", "delegate_task", "delegate_group", "schedule_task",
+    "watch", "set_reminder", "request_secret", "remember", "forget",
+    "use_toolsets", "browser", "device_status",
+}
+
+
 async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
+    try:
+        from . import groups as _grp
+        _g = _grp.current()
+    except Exception:
+        _g = None
+    if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
+        return ("refused: in a group only my owner can have me run, fetch, "
+                "write, schedule or send anything. Nothing was done.")
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")
@@ -1348,6 +1366,16 @@ def _from_own_reply(store, text: str) -> bool:
 
 def _remember(args, ctx, app):
     text = _strip_imperative(args["text"]).strip()
+    # A GROUP'S NOTES STAY IN THE GROUP (solus/groups): what it learns there
+    # is written to that group's memory, never to his private memory, so a
+    # private fact can never be repeated in a group by way of recall.
+    from . import groups as _grp
+    if _grp.current():
+        if not text:
+            return "error: remember needs something to keep"
+        _grp.remember(ctx.store, text, source="group")
+        return (f"Noted for this group only: {text[:120]}. It stays with "
+                "this group and never reaches his private memory.")
     # a question is a retrieval request, never a note: "who do I call
     # about X?" must be answered, not saved (dogfood 12-08 T2)
     turn_q = (_turn_text() or "").strip()
@@ -1439,6 +1467,15 @@ def _forget(args, ctx, app):
 
 def _recall(args, ctx, app):
     q = args["query"]
+    from . import groups as _grp
+    if _grp.current():
+        # only this group's notes: his private memory is not readable here
+        rows = _grp.recall(ctx.store, q, limit=6)
+        if not rows:
+            return ("Nothing in this group's notes matches that. His private "
+                    "memory is not readable from a group.")
+        return "From this group's notes: " + "; ".join(
+            str(r.get("text") or "")[:160] for r in rows)
     hits = list(ctx.store.recall(q))
     tent = [h for h in hits if h.endswith("(tentative)")]
     if tent:
@@ -6253,6 +6290,10 @@ async def _send_person(args, ctx, app):
         return ("refused: sending to another person is his call and his tap. "
                 "Put the words in your report and he sends them from the "
                 "chat.")
+    from . import groups as _grp
+    if _grp.current():
+        return ("refused: nothing is sent out of a group on its own. Ask him "
+                "in his own chat and he decides.")
     if app is None:
         return "error: there is no chat to send from"
     from . import outbound as _ob

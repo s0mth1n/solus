@@ -311,7 +311,11 @@ class Telegram:
                             "id", self.chat_id)
                     out.append({"callback_id": cb["id"],
                                 "data": cb.get("data", ""),
-                                "message_id": msg.get("message_id")})
+                                "message_id": msg.get("message_id"),
+                                "from_id": frm.get("id"),
+                                "chat_id": (msg.get("chat") or {}).get("id"),
+                                "chat_type": (msg.get("chat") or {}).get(
+                                    "type", "private")})
                 else:
                     # Hermes gates button taps on the callback allowlist and
                     # answers a refusal; a silent drop leaves the tapper's
@@ -325,25 +329,45 @@ class Telegram:
             if not m:
                 continue
             frm = m.get("from") or {}
-            if frm.get("id") not in self.allowed:
+            chat = m.get("chat") or {}
+            chat_type = chat.get("type", "private")
+            # AN ENABLED GROUP IS THE ONE PLACE A NON-ALLOWLISTED SENDER'S
+            # MESSAGE IS NOT DROPPED: the group gate has to see it to refuse
+            # it in one line (solus/groups). Everywhere else - private chats
+            # and groups he has not enabled - an unknown sender is still
+            # dropped before anything sees it.
+            _enabled_group = False
+            if chat_type in ("group", "supergroup") \
+                    and getattr(self, "_store", None) is not None:
+                try:
+                    _g = self._store.group_get(int(chat.get("id")))
+                    _enabled_group = bool(_g and _g.get("enabled"))
+                except Exception:
+                    _enabled_group = False
+            if frm.get("id") not in self.allowed and not _enabled_group:
                 self._note_stranger(frm.get("id"))
                 await self._pair_greeting(m)
                 continue
-            chat = m.get("chat") or {}
-            chat_type = chat.get("type", "private")
-            if frm.get("id") == self.owner_id:
+            # HIS DM TARGET NEVER MOVES TO A GROUP. This used to take the id
+            # of whatever chat he wrote in, so the first message he sent in a
+            # group of friends turned every later autonomous message, brief
+            # and approval card into a group post (solus/groups).
+            if frm.get("id") == self.owner_id and chat_type == "private":
                 self.chat_id = chat.get("id", self.chat_id)
             if self._store and self.chat_id is not None \
                     and chat_type == "private" \
                     and frm.get("id") == self.owner_id:
                 self._store.kv_set("tg_chat_id", str(self.chat_id))
             text = m.get("text") or ""
+            mentioned = False
+            replied_to_bot = False
             # groups: answer only when mentioned or replied to
             if chat_type in ("group", "supergroup"):
                 mention = f"@{self.bot_username}" if self.bot_username else ""
-                replied_to_bot = ((m.get("reply_to_message") or {})
-                                  .get("from") or {}).get("is_bot")
+                replied_to_bot = bool(((m.get("reply_to_message") or {})
+                                       .get("from") or {}).get("is_bot"))
                 if mention and mention in text:
+                    mentioned = True
                     text = text.replace(mention, "").strip()
                 elif not replied_to_bot:
                     # observe mode: unmentioned group chatter goes to the
@@ -352,7 +376,13 @@ class Telegram:
                         self._group_buf_note(chat["id"], frm, text)
                     continue
             item = {"text": text, "message_id": m["message_id"],
-                    "edited": "edited_message" in u}
+                    "edited": "edited_message" in u,
+                    "chat_id": chat.get("id"),
+                    "chat_title": chat.get("title") or "",
+                    "chat_type": chat_type,
+                    "from_id": frm.get("id"),
+                    "mentioned": mentioned,
+                    "reply_to_bot": replied_to_bot}
             if m.get("message_thread_id"):
                 item["thread_id"] = m["message_thread_id"]
             if chat_type in ("group", "supergroup"):
@@ -425,10 +455,14 @@ class Telegram:
                 delay *= 2
 
     async def send(self, text: str, reply_to: int | None = None,
-                   buttons: list | None = None) -> int | None:
+                   buttons: list | None = None,
+                   chat_id: int | None = None) -> int | None:
         """Send text; returns message_id of the last chunk. buttons: one row of
         (label, callback_data) tuples rendered as an inline keyboard."""
-        if self.chat_id is None:
+        # a reply to a group turn goes to that group; everything else goes
+        # to his own chat (chat_id is None there)
+        target = int(chat_id) if chat_id else self.chat_id
+        if target is None:
             return None
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
         if not buttons:
@@ -473,7 +507,7 @@ class Telegram:
             chunks = _cap_chunks(_split(text))
             for k, chunk in enumerate(chunks):
                 payload = self._threaded(
-                    {"chat_id": self.chat_id, "text": chunk})
+                    {"chat_id": target, "text": chunk})
                 if k == len(chunks) - 1:
                     payload["reply_markup"] = markup
                 if reply_to:
@@ -487,7 +521,7 @@ class Telegram:
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         for chunk, plain_text in _rendered(text):
-            payload = self._threaded({"chat_id": self.chat_id, "text": chunk,
+            payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
@@ -495,7 +529,7 @@ class Telegram:
             if res is None:
                 # Markup rejected or the send failed: never lose the words.
                 plain = self._threaded(
-                    {"chat_id": self.chat_id, "text": plain_text[:4000]})
+                    {"chat_id": target, "text": plain_text[:4000]})
                 if reply_to:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage", json=plain)
