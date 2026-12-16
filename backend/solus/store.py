@@ -898,6 +898,7 @@ class Store:
         self.recovered_from = None        # set when a damaged db was set aside
         self.restored_backup = None       # snapshot name the restore came from
         self.migration = None             # what migrations.apply did on open
+        self.upgrade_notice = ""          # what a pending migration will do
         self.data_dir = data_dir
         path = os.path.join(data_dir, "solus.db")
         try:
@@ -976,6 +977,25 @@ class Store:
             return snap
         return None
 
+    def _log_line(self, event: str, **fields) -> None:
+        """One JSON line in data/log.jsonl, the same shape the agent writes.
+        The store needs this before the agent exists (a migration notice on
+        open), so it is a small local writer, not a dependency on agent.py.
+        A trace never breaks the thing it traces."""
+        import json as _json
+        path = os.path.join(self.data_dir, "log.jsonl")
+        try:
+            try:
+                if os.path.getsize(path) > 4 * 1024 * 1024:
+                    os.replace(path, path + ".1")
+            except OSError:
+                pass
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(_json.dumps({"ts": time.time(), "event": event,
+                                     **fields})[:1400] + "\n")
+        except OSError:
+            pass
+
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
         raw.row_factory = sqlite3.Row
@@ -998,8 +1018,19 @@ class Store:
         newer build refuses to open (TooNew) rather than being mangled by
         this one. `self.migration` carries what happened, including the
         backup a data migration took."""
-        from . import migrations
+        from . import migrations, releases
         path = os.path.join(self.data_dir, "solus.db")
+        # before anything runs: say which migrations are needed and what
+        # they will do to his data, so the log holds the notice even when the
+        # migration then fails
+        found = migrations.version(self.db)
+        todo = migrations.pending(found)
+        # a brand-new store needs no notice: there is nothing of his in it
+        if todo and (found > 0 or migrations.has_data(self.db)):
+            self.upgrade_notice = releases.upgrade_notice(todo)
+        if self.upgrade_notice:
+            self._log_line("migration", notice=self.upgrade_notice,
+                           to=[m.version for m in todo])
         try:
             self.migration = migrations.apply(self.db, path, self.data_dir,
                                               SCHEMA)

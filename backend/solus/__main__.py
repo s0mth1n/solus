@@ -3,7 +3,8 @@
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
 deploy health line, --budget for what the box is using against its bounds,
---migrations for the schema version list,
+--migrations for the schema version list, --version for what this build is,
+--whats-new for what changed since he last asked,
 --smoke for the end-to-end deploy path."""
 
 from __future__ import annotations
@@ -228,6 +229,33 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--version" in sys.argv:
+        from . import releases
+        i = releases.info()
+        e = releases.entry(i["version"])
+        print(f"solus {i['version']} (build {i['build']})"
+              + (f", released {e['date']}" if e and e["date"] else ""))
+        sys.exit(0)
+    if "--whats-new" in sys.argv:
+        # what changed since he last asked, from the changelog, not from git
+        from . import releases
+        from . import config as config_mod
+        from .store import Store
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+            store = Store(cfg.data_dir)
+        except Exception as e:      # noqa: BLE001
+            from .migrations import TooNew
+            if isinstance(e, TooNew):
+                print(str(e))
+                sys.exit(1)
+            raise
+        try:
+            print(releases.whats_new_text(store, mark=True))
+        finally:
+            store.close()
+        sys.exit(0)
     if "--migrations" in sys.argv:
         # the schema version list, in order, with what each migration does
         from . import migrations as migrations_mod

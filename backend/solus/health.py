@@ -181,7 +181,10 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             and tg["unknown_senders"] == "silent":
         problems.append("telegram allowlist is empty and unknown senders are "
                         "ignored, so nobody can reach the bot")
+    from . import releases
     return {"ok": not problems, "problems": problems,
+            "version": releases.version(),
+            "build": releases.info()["build"],
             "process": {"state": "up" if lock == "held" else "down",
                         "pid": (_pid(cfg.data_dir) if lock == "held" else None),
                         "lock": lock,
@@ -195,6 +198,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
 
 def render(h: dict) -> str:
     p, tg, prov = h["process"], h["telegram"], h["providers"]
+    ver = h.get("version", "")
     names = ", ".join(i["name"] for i in prov["items"]
                       if i["key"] != "missing")
     if tg["enabled"]:
@@ -206,7 +210,8 @@ def render(h: dict) -> str:
                       if "last_poll_age_s" in tg else ", no poll yet"))
     else:
         tg_line = "off"
-    lines = [f"process:   {p['state']}",
+    lines = ([f"version:   {ver} ({h.get('build', '')})"] if ver else []) + [
+             f"process:   {p['state']}",
              f"store:     {'opens' if h['store']['ok'] else 'FAILS: ' + h['store']['error']}",
              f"channel:   {'reachable (' + h['channel']['detail'] + ')' if h['channel']['ok'] else 'none: ' + h['channel']['detail']}"
              + (f" (pid {p['pid']})" if p.get("pid") else "")

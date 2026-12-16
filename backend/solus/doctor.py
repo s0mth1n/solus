@@ -118,9 +118,13 @@ def status(app) -> dict:
     except Exception:
         pending_tasks = None
     llm = app.llm
+    from . import releases
+    _new = releases.entries()[:1]
     return {
         "version": _version(),
         "build": buildinfo.sha(),
+        "release": {"version": releases.version(),
+                    "entry": (_new[0] if _new else None)},
         "python": sys.version.split()[0],
         "platform": platform.system().lower(),
         "uptime_s": int(time.time() - getattr(app, "_boot_ts", time.time())),
