@@ -979,12 +979,59 @@ def test_merge_rows_matches_by_name_and_keeps_fuller_copy():
     assert _merge_rows(merged, ["c | 3 KB | Dec 3", "d | 4 KB | Dec 4"]) == 0
 
 
+
+# REG-668: this test used to skip unless tests/data/paging_dump.txt existed,
+# and that file has never been in the tree or its history - so the merge the
+# swipe path depends on was never exercised here. The dump below is the
+# smallest one that carries the same shapes: stacked name/size/date lines, a
+# chrome header that must be dropped, a row clipped at the top of the second
+# page showing only its size and date, and one file on both pages so the
+# merge has something to match.
+_SYNTH_DUMP = """== page 1 ==
+text="Internal storage" bounds="[40,20][400,60]"text="leakcanary-2.14.apk" bounds="[40,120][600,140]"
+text="5.2 MB" bounds="[40,150][200,170]"
+text="2 Dec" bounds="[40,180][200,200]"
+text="http2-explainer.pdf" bounds="[40,240][600,260]"
+text="1.1 MB" bounds="[40,270][200,290]"
+text="1 Dec" bounds="[40,300][200,320]"
+text="kotlin-notes.md" bounds="[40,360][600,380]"
+text="12 KB" bounds="[40,390][200,410]"
+text="30 Nov" bounds="[40,420][200,440]"
+text="chola-empire.pdf" bounds="[40,480][600,500]"
+text="3.4 MB" bounds="[40,510][200,530]"
+text="29 Nov" bounds="[40,540][200,560]"
+text="isro-latest-summary.md" bounds="[40,600][600,620]"
+text="240 KB" bounds="[40,630][200,650]"
+text="28 Nov" bounds="[40,660][200,680]"
+text="F-Droid.apk" bounds="[40,720][600,740]"
+text="9.8 MB" bounds="[40,750][200,770]"
+text="2 Dec" bounds="[40,780][200,800]"
+== page 2 ==
+text="3.4 MB" bounds="[40,0][200,20]"text="29 Nov" bounds="[40,30][200,50]"text="F-Droid.apk" bounds="[40,120][600,140]"
+text="9.8 MB" bounds="[40,150][200,170]"
+text="2 Dec" bounds="[40,180][200,200]"
+text="notes-from-pune.txt" bounds="[40,240][600,260]"
+text="4 KB" bounds="[40,270][200,290]"
+text="27 Nov" bounds="[40,300][200,320]"
+text="invoice-dec.pdf" bounds="[40,360][600,380]"
+text="88 KB" bounds="[40,390][200,410]"
+text="26 Nov" bounds="[40,420][200,440]"
+text="photos-backup.zip" bounds="[40,480][600,500]"
+text="1.4 GB" bounds="[40,510][200,530]"
+text="25 Nov" bounds="[40,540][200,560]"
+text="school-circular.pdf" bounds="[40,600][600,620]"
+text="210 KB" bounds="[40,630][200,650]"
+text="24 Nov" bounds="[40,660][200,680]"
+text="gst-return.xlsx" bounds="[40,720][600,740]"
+text="96 KB" bounds="[40,750][200,770]"
+text="23 Nov" bounds="[40,780][200,800]"
+"""
+
+
 def _dump_page(section):
     import re as _re
     from solus.phone import Element, _rows
-    txt = open(os.path.join(os.path.dirname(__file__), "data",
-                            "paging_dump.txt"), encoding="utf-8").read()
-    part = txt.split("== ")[section]
+    part = _SYNTH_DUMP.split("== ")[section]
     els = [Element("e%d" % i, "android.widget.TextView", m.group(1), "",
                    [int(x) for x in m.groups()[1:]])
            for i, m in enumerate(_re.finditer(
@@ -994,27 +1041,19 @@ def _dump_page(section):
     return _rows(els, box, {"download"})
 
 
-_PAGING_DUMP = os.path.join(os.path.dirname(__file__), "data",
-                            "paging_dump.txt")
-
-
-@pytest.mark.skipif(
-    not os.path.exists(_PAGING_DUMP),
-    reason="REG-668: tests/data/paging_dump.txt is not in the tree and has no "
-           "git history, so this test has never been able to run here. It "
-           "needs the real dump restored, or the test rewritten against a "
-           "synthetic one - not left red and not silently deleted")
-def test_real_swipe_dump_merges_despite_clipped_edge_rows():
+def test_a_swipe_dump_merges_despite_clipped_edge_rows():
     from solus.phone import _merge_rows
     before, after = _dump_page(1), _dump_page(2)
     assert before[0].startswith("leakcanary") and \
-        before[3].startswith("chola-empire")
+        before[3].startswith("chola-empire"), before
     assert after[0].startswith("F-Droid"), after[:2]   # clipped row dropped
+    assert all("Internal storage" not in r for r in before + after)
     merged = []
     _merge_rows(merged, before)
     added = _merge_rows(merged, after)
     assert added is not None and added > 3, (added, after[:2])
     names = [r.split(" | ")[0] for r in merged]
-    assert names.count("F-Droid.apk") == 1
+    assert names.count("F-Droid.apk") == 1, names
     assert "http2-explainer.pdf" in names and "isro-latest-summary.md" in names
+    assert names.count("isro-latest-summary.md") == 1, names
     assert all("Internal storage" not in r for r in merged)
