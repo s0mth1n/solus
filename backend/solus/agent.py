@@ -22428,6 +22428,21 @@ class Solus:
         # takes words that were never a claim with it ("The rate is 5% and ..."
         # lost the rate). _CLAUSE is the same boundary _is_claim already trusts,
         # so the text replaced is exactly the text judged.
+        def _well_formed(c: str) -> bool:
+            """A CLAIM IS A SENTENCE, NOT A SPAN (main 12-17). On the live photo
+            turn the guard fired on "only run commands inside the ... Set
+            Profile Photo ... That remind" - OCR fragments joined by line
+            breaks - and replaced the text around it rather than the claim it
+            objected to. Even with a transcription masked, a long answer that
+            quotes him in fragments gets the same treatment, so a clause with a
+            line break, an ellipsis, a second sentence or an unreasonable
+            length is a span and not a claim."""
+            if not c or "\n" in c or "..." in c or "\u2026" in c:
+                return False
+            if len(c) > 160:
+                return False
+            return len(re.findall(r"[.!?]", c)) <= 1
+
         def _claim_clauses() -> list:
             """(clause, echo) pairs: an echo is the action half of a claim
             split across two sentences, and it is removed rather than
@@ -22441,8 +22456,12 @@ class Solus:
                     if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
                         # A SEMICOLON ENDS THE CLAIM: "I moved it; the rest of
                         # the list is unchanged" took the tail with it.
-                        out.append((_trim_claim(_c.split(";")[0]), False))
+                        _cl = _trim_claim(_c.split(";")[0])
+                        if _well_formed(_cl):
+                            out.append((_cl, False))
             for _state, _act in _split_claim_pairs(sents):
+                if not _well_formed(_act):
+                    continue
                 out.append((_state, False))
                 out.append((_act, True))
             return out

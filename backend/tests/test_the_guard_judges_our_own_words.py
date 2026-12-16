@@ -413,3 +413,41 @@ def test_the_photo_hole_is_documented_not_hidden(tmp_path):
             "test should be deleted with the skip, not repaired")
     finally:
         srv.stop()
+
+
+def test_a_fragment_that_is_not_a_claim_is_left_alone(tmp_path):
+    """The extractor called a span a claim (live 12-17): the text it fired on was
+    "only run commands inside the ... Set Profile Photo ... That remind" - OCR
+    fragments joined by line breaks. A clause with a line break, an ellipsis, a
+    second sentence or an unreasonable length is a span, not a claim."""
+    app, srv = _app(tmp_path)
+    try:
+        for reply in (
+                "only run commands inside the\n... Set Profile Photo ...\n"
+                "That remind",
+                "the panel lists accounts\nI've moved your reminder to\n"
+                "8:15 PM tap the button"):
+            assert app._back_reminder_claim(reply) == reply, reply[:60]
+        assert app._back_reminder_claim(CLAIM) != CLAIM
+    finally:
+        srv.stop()
+
+
+def test_the_live_photo_shape_is_masked_whole(tmp_path):
+    """Store row 187, structure only: 673 characters, 10 newlines, 3 full
+    stops, no speaker markers, the claim phrase at the start of two segments.
+    The transcription is masked whole, so nothing is replaced - the live turn
+    came back as 193 characters with the claim sentences spliced in."""
+    app, srv = _app(tmp_path)
+    try:
+        seg = ["only run commands inside the", "Set Profile Photo",
+               "That remind", "the panel lists accounts you can sign in with",
+               "tap the button at the bottom", "8:15 PM",
+               "the list on the left", "continue to the next screen"]
+        body = "\n".join(seg) + "."
+        transcription = "```\n" + body + "\n```"
+        app._turn_saw_photo = True
+        out = app._back_reminder_claim(transcription)
+        assert out == transcription, "the transcription was edited: " + out
+    finally:
+        srv.stop()
