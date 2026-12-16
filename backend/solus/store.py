@@ -2593,9 +2593,15 @@ class Store:
         session with at least one owner message is filed, a repeated call
         with the same key adds only rows it has not archived yet, and an
         owner-set title on the source session carries over."""
+        # INSERTION ORDER, EXPLICITLY (12-17): this had no ORDER BY, so the
+        # order of the archive was whatever plan sqlite picked - on the live
+        # store it came back reversed - and delete_session writes rows_json
+        # in archive order, so a restore replayed the session backwards. A
+        # restore that shuffles his history is worse than one that refuses:
+        # the row order is the conversation.
         rows = self.db.execute(
             "SELECT id, session, role, content, ts FROM messages "
-            "WHERE session=?", (session,)).fetchall()
+            "WHERE session=? ORDER BY id", (session,)).fetchall()
         if not rows or (require_owner
                         and not any(r[2] == "user" for r in rows)):
             return 0                # nothing the owner said: nothing to file
