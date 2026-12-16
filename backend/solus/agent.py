@@ -1160,6 +1160,10 @@ class Solus:
         into the tasks the turn spawns, which is what makes a failure recorded
         by a delegated send still belong to the turn that asked for it
         (main 12-16)."""
+        # The trace names below and the numbers they carry are load-bearing:
+        # a test pins the turn key by reading was/now out of
+        # tool_failure_stale_said, so renaming the event or dropping a field
+        # lets a wrong key back in silently (main 12-16).
         try:
             from .store import TURN_SEQ
             return int(TURN_SEQ.get() or 0)
@@ -1194,14 +1198,20 @@ class Solus:
         keep = {}
         for tool, rec in fails.items():
             rec_turn = (rec or {}).get("turn", turn)
-            if rec_turn == turn and same_turn:
+            # TURN 0 IS NO TURN (main 12-16). TURN_SEQ's own default is 0, so a
+            # notice sent outside any front turn and a failure recorded outside
+            # any front turn land in the same bucket - and appending one to the
+            # other is the append defect this row exists to stop, reachable
+            # without an exception: a scheduled job's message, a boot notice, a
+            # reminder. Only a real turn may carry a record.
+            if rec_turn == turn and turn and same_turn:
                 keep[tool] = rec
                 continue
-            if rec_turn != turn:
+            if rec_turn == turn:
+                self.trace("tool_failure_said_after_turn", tool=tool, turn=turn)
+            else:
                 self.trace("tool_failure_stale_said", tool=tool,
                            was=rec_turn, now=turn)
-            else:
-                self.trace("tool_failure_said_after_turn", tool=tool)
             self._say_soon(_out.failure_line(tool, rec))
         return keep
 

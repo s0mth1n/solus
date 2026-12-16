@@ -196,37 +196,48 @@ def test_a_record_from_an_earlier_turn_is_said_not_appended(tmp_path):
     assert "Fine." in texts, texts
     assert not any(t.startswith("Fine. The message") for t in texts), texts
     assert any("The message to Priya was not sent." in t for t in texts), texts
-    assert _trace(app, "tool_failure_stale_said"), "the record was not traced"
+    # the numbers, not the name: was=0 (recorded outside any turn) and now>=1
+    # (this turn's counter). Pinning the name alone would let a wrong key back
+    # in the moment someone renames the event (main 12-16).
+    import json
+    stale = [json.loads(ln) for ln in _trace(app, "tool_failure_stale_said")]
+    assert stale, "the record was not traced as stale"
+    assert stale[-1]["was"] == 0, stale[-1]
+    assert stale[-1]["now"] >= 1, stale[-1]
 
 
-def test_a_workers_send_refusal_is_recorded_and_said(tmp_path):
+def test_a_workers_send_refusal_inside_a_turn_is_recorded_and_appended(tmp_path):
     """A worker may not send at all, and we chose for that to be said.
 
     The refusal comes back through the normal return ("sending to another
-    person is his call and his tap"), so it is recorded as a send failure and
-    the front's next text carries "The message to Priya was not sent." That is
-    the behaviour, chosen deliberately: nothing went out, and he may believe it
-    did because the worker wrote the words. A later row that decides a worker's
-    attempt should stay silent has to change this test, which is the point of
-    pinning it (main 12-16)."""
+    person is his call and his tap"), so it is recorded as a send failure. The
+    worker runs inside the turn that asked for it - TURN_SEQ is carried by the
+    context into the tasks a turn spawns - so the record belongs to that turn
+    and the reply appends the line rather than sending a second message. That is
+    the behaviour, chosen deliberately: nothing went out, he may believe it did
+    because the worker wrote the words, and a later row that decides otherwise
+    has to change this test (main 12-16)."""
     from solus import outgoing
+    from solus.store import TURN_SEQ
 
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     ctx = tools_mod.ToolContext(app.cfg, app.store)
     ctx.is_worker = True
     ctx.enabled_toolsets = set(tools_mod.TOOLSETS)
     try:
-        out = run(tools_mod.run_tool(
-            "send_person", {"name": "Priya", "words": "hi"}, ctx, app))
-        # read the record without taking it: the guard is what takes it
-        fails = dict(app.__dict__.get("_tool_failures") or {})
-        said, _ = outgoing.apply("Here are the words for Priya.",
-                                 outgoing.Ctx(app=app, reply_to=None,
-                                              kind="text"))
+        async def go():
+            TURN_SEQ.set(7)         # the turn that asked the worker
+            out = await tools_mod.run_tool(
+                "send_person", {"name": "Priya", "words": "hi"}, ctx, app)
+            said, _ = outgoing.apply("Here are the words for Priya.",
+                                     outgoing.Ctx(app=app, reply_to=None,
+                                                  kind="text"))
+            return out, said
+
+        out, said = run(asyncio.wait_for(go(), timeout=25))
     finally:
         srv.stop()
     assert "his call and his tap" in out, out
-    assert "send_person" in fails, fails
     assert "The message to Priya was not sent." in said, said
 
 
@@ -311,4 +322,30 @@ def test_a_claim_about_someone_else_still_leaves_this_failure_said(tmp_path):
         tools_mod.front_default_toolsets = original_sets
         srv.stop()
     texts = _texts(app)
+    assert any("The message to Priya was not sent." in t for t in texts), texts
+
+
+def test_a_proactive_line_does_not_carry_a_failure_from_outside_a_turn(tmp_path):
+    """The gate's measurement on the applied tree: TURN_SEQ's default is 0, so
+    a failure recorded outside any front turn and a notice sent outside any
+    front turn share the same bucket. Appended, a backup notice read "Backup
+    finished, nothing to report. The message to Priya was not sent." - the
+    append defect this row exists to stop, reachable with no exception at all
+    (main 12-16)."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+
+    async def go():
+        app._note_tool_failure("send_person", "the channel is down",
+                               who="Priya")
+        await app._say("Backup finished, nothing to report.", proactive=True)
+        await asyncio.sleep(0.1)
+
+    try:
+        run(asyncio.wait_for(go(), timeout=25))
+    finally:
+        srv.stop()
+    texts = _texts(app)
+    assert "Backup finished, nothing to report." in texts, texts
+    assert not any(t.startswith("Backup finished") and "was not sent" in t
+                   for t in texts), texts
     assert any("The message to Priya was not sent." in t for t in texts), texts
