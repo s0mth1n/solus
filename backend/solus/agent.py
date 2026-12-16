@@ -24255,6 +24255,27 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         if _due <= _now and _day == _today:
             _due += 86400        # a part of day already behind us today
         return None, _due, None
+    # a relative day with a clock: 'tomorrow at 5pm', 'today at 11pm',
+    # 'tonight at 9pm'. The 'at' is optional because the weekday rule below
+    # already accepts it and "tomorrow at 5pm" is the most natural way to say
+    # it - it used to fall through to the usage line while "tomorrow 5pm"
+    # worked (12-16). A "today" whose time has passed is refused rather than
+    # rolled to tomorrow: that would be a different day from the one he said.
+    m = re.match(
+        r"(tomorrow|today|tonight)\s+(?:at\s+)?"
+        r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?\s*$", w)
+    if m and (m.group(3) or m.group(4)):
+        day = 1 if m.group(1) == "tomorrow" else 0
+        hh = int(m.group(2)) % 24
+        if m.group(4) == "pm" and hh < 12:
+            hh += 12
+        if m.group(4) == "am" and hh == 12:
+            hh = 0
+        mm = int(m.group(3) or 0)
+        due = _mk(day, hh, mm)
+        if day == 0 and due <= _now:
+            return None
+        return None, due, None
     m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
     if m:
         hh = int(m.group(1)) % 24
