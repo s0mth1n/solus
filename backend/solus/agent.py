@@ -25441,6 +25441,43 @@ _FLIGHT_LOOK = re.compile(
     r"fares?|compare|book|booking|pdf|file|document|send)\b")
 
 
+_SEARCH_SHAPE = re.compile(
+    r"(?i)\b(?:find|search|show|list|cheapest|cheap|options?|compare|"
+    r"book|booking|available|availability|deals?|tickets?|schedule|"
+    r"status|delay|delayed|on time)\b")
+
+
+def _asks_about_a_held_fact(text: str, store=None) -> bool:
+    """A question about a fact he already told us is answered from the row,
+    never treated as a fresh search. "what was mom's flight time before?"
+    was answered "Which city are you flying from?" because the word flight
+    tripped the no-origin guard (live 12-16): the guard is for an ask that
+    wants flights, and this one wants what he already said. Two shared
+    subject words, a value question and no search words, or the guard
+    stands - "what is the cheapest flight to delhi" keeps it."""
+    t = text or ""
+    if not t or store is None or _SEARCH_SHAPE.search(t):
+        return False
+    if not re.search(r"(?i)\b(?:when|what time|what day|what date|what was|"
+                     r"was|is|were|are|did|does)\b", t):
+        return False
+    words = {w for w in re.findall(r"[a-z]+", t.lower()) if len(w) > 2}
+    if not words:
+        return False
+    try:
+        rows = store.db.execute(
+            "SELECT text FROM memory WHERE superseded_by IS NULL"
+            " ORDER BY id DESC LIMIT 200").fetchall()
+    except Exception:
+        return False
+    for r in rows:
+        body = {w for w in re.findall(r"[a-z]+", (r["text"] or "").lower())
+                if len(w) > 2}
+        if len(words & body) >= 2:
+            return True
+    return False
+
+
 def _flight_ask_no_origin(text: str, store=None) -> bool:
     """A flight ask that has no city in it and is really asking for
     flights or a flight document. A possessive statement ("my flight is
@@ -25448,6 +25485,9 @@ def _flight_ask_no_origin(text: str, store=None) -> bool:
     names its city is not one either."""
     t = text or ""
     if not _no_origin_flight(t, store):
+        return False
+    if _asks_about_a_held_fact(t, store):
+        # a question about a fact he told us is not a flight search
         return False
     if re.match(r"(?i)^\s*(?:my|our|his|her)\b", t):
         return bool(_FLIGHT_LOOK.search(t))

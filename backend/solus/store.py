@@ -633,6 +633,17 @@ _VAGUE_WORDS = _CHANGE_WORDS | {
     "roughly", "about", "around", "approximately", "approx", "exactly",
     "circa", "just", "only", "total", "currently", "today"}
 
+# Discourse cues: they say a fact is being CORRECTED, never what the fact
+# is about. "no, mom's flight is 9pm" and "make that 9pm for mom's flight"
+# are the same statement as "mom's flight is 9pm", and the words that
+# carried the correction used to be read as a second subject - so the old
+# row stayed live and answered (live 12-16, the superseded-fact gap).
+# They are dropped when two statements are compared, never from the row
+# he reads back: his words are kept as he said them.
+_CUE_WORDS = frozenset(
+    "no nope nah actually sorry wait correction oops make rather instead "
+    "for meant mean i".split())
+
 
 _RULE_CHANGE_WORDS = {"anymore", "not", "never", "no", "instead",
                       "except", "unless", "but"}
@@ -731,19 +742,42 @@ def _event_shape(words: list):
 
 def _value_swap(a: list, b: list) -> bool:
     """One fact restated with a new value (C2: "lands 6pm" -> "lands
-    7pm"): the same three or more subject words, each side holds a
-    time/number value, and the values differ. Times lose their am/pm."""
+    7pm"): the same two or more subject words, each side holds a
+    time/number value, and the values differ. Times lose their am/pm.
+
+    Two, not three (live 12-16): the shortest real subject in this store
+    is two words - "mom's flight", "the plumber" - and a three-word floor
+    meant the correction path could not see the very fact it was built
+    for. The subset test still keeps "mom's flight 6pm" and "dad's
+    flight 9pm" apart, and a bare one-word subject stays out."""
     def shape(ws):
         vals = _value_tokens(ws)
         ent = {w for w in ws if w not in vals and w not in ("am", "pm")
-               and w not in _EVENT_SYN and w not in _VAGUE_WORDS}
+               and w not in _EVENT_SYN and w not in _VAGUE_WORDS
+               and w not in _CUE_WORDS}
         return ent, {re.sub(r"(am|pm)$", "", v) for v in vals}
     ea, va = shape(a)
     eb, vb = shape(b)
     if not va or not vb or va <= vb or vb <= va:
         return False
     small, big = (ea, eb) if len(ea) <= len(eb) else (eb, ea)
-    return len(small) >= 3 and small <= big
+    return len(small) >= 2 and small <= big
+
+
+def _value_change(new_words: list, old_words: list) -> bool:
+    """The same subject with a different changeable value: "mom's flight
+    at 6pm" then "mom's flight 9pm". One comparator for the write-time
+    dedupe and the older-row pass, so a correction cannot land through
+    one and be missed by the other."""
+    nset, rset = set(new_words), set(old_words)
+    nnums = _value_tokens(new_words)
+    rnums = _value_tokens(old_words)
+    # change verbs and discourse cues say HOW it changed, never what it is
+    # about: "moved to 8pm", "no, 8pm" and "is 8pm" are one correction
+    n_rest = nset - rset - nnums - _CHANGE_WORDS - _CUE_WORDS
+    r_rest = rset - nset - rnums - _CHANGE_WORDS - _CUE_WORDS
+    return bool(nset & rset) and nnums != rnums and bool(nnums or rnums) \
+        and (not n_rest or not r_rest)
 
 
 def event_same(a: list, b: list) -> bool:
@@ -759,6 +793,18 @@ def event_same(a: list, b: list) -> bool:
     return len(small) >= 2 and small <= big
 
 
+# A CLOCK TIME, AN AMOUNT OR A DATE IS NEVER AN IDENTIFIER (live 12-16).
+# The identifier guard below exists for "invoice 1042" vs "invoice 1043"
+# and "flight AI101", where the number names WHICH one. It swallowed
+# "mom's flight 9pm" as well, because "flight" is an id noun - so a
+# changed time read as a new fact instead of a correction, both rows
+# stayed live, and the answer kept the old 6pm. The guard now only
+# covers bare numbers and codes: a token carrying am/pm, a colon time,
+# a currency sign or a full date is a value wherever it sits.
+_NEVER_AN_ID = re.compile(
+    r"(?i)(am|pm)$|^\d{1,2}:\d{2}$|^[\u20b9$\u20ac\u00a3#]|^\d{4}-\d{2}-\d{2}$")
+
+
 def _value_tokens(words: list) -> set:
     """The digit-bearing words that can be a fact's changeable value:
     scalar/time/amount/date shapes, skipping identifier positions."""
@@ -766,7 +812,7 @@ def _value_tokens(words: list) -> set:
     prev = ""
     for w in words:
         if _VALUE_TOKEN.match(w) and any(c.isdigit() for c in w) \
-                and prev not in _ID_NOUNS:
+                and (prev not in _ID_NOUNS or _NEVER_AN_ID.search(w)):
             out.add(w)
         prev = w
     return out
@@ -822,6 +868,24 @@ def split_two_facts(fact: str) -> list:
     if all(has_date(p) or re.search(r"\d", p) for p in parts):
         return parts
     return [fact]
+
+
+def _recall_id(r) -> int:
+    """A recall row's id, whether it came back as a Row or as a plain
+    tuple (the LIKE fallback lane selects no bm25, so its rows are not
+    Rows). One accessor, so a comparator cannot key on one shape only."""
+    try:
+        return int(r["id"])
+    except (KeyError, IndexError, TypeError, ValueError):
+        return int(r[0])
+
+
+def _recall_ts(r) -> float:
+    """A recall row's stored time, by name or by position (see above)."""
+    try:
+        return float(r["ts"] or 0)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return float(r[3] or 0)
 
 
 class Store:
@@ -1792,14 +1856,36 @@ class Store:
             # below the floor and their elaborations would stop matching
             nt_len = len(_fact_norm(text))
             supersede_old = 0
-            for r in self.db.execute(
-                    "SELECT id, text, trust, status, source_message_id"
-                    " FROM memory WHERE"
-                    " kind=? AND superseded_by IS NULL AND ts > ?"
-                    " ORDER BY id DESC LIMIT 300",
-                    (kind, time.time() - 48 * 3600)):
+            # A CORRECTION IS NOT BOUND TO TWO DAYS (live 12-16): the scan
+            # stopped at 48 hours, so "mom's flight is now 9pm" said a week
+            # after the 6pm row was never compared with it and both stayed
+            # live. Rows inside the window keep every rule below; older
+            # rows are compared on the narrowest one - same subject, a
+            # different changeable value - and never on the looser wording
+            # merges, which are what a short window is protecting against.
+            _scan = self.db.execute(
+                "SELECT id, text, trust, status, source_message_id, ts"
+                " FROM memory WHERE"
+                " kind=? AND superseded_by IS NULL AND ts > ?"
+                " ORDER BY id DESC LIMIT 300",
+                (kind, time.time() - 48 * 3600)).fetchall()
+            _older = []
+            if source in ("app", "chat"):
+                _seen = {r["id"] for r in _scan}
+                _older = [r for r in self.db.execute(
+                    "SELECT id, text, trust, status, source_message_id, ts"
+                    " FROM memory WHERE kind=? AND superseded_by IS NULL"
+                    " ORDER BY id DESC LIMIT 300", (kind,)).fetchall()
+                    if r["id"] not in _seen]
+            for r in _scan + _older:
                 rt = _fact_key(r["text"])
                 rt_len = len(_fact_norm(r["text"]))
+                # a row older than the window is compared on the value
+                # change alone: the wording merges below are for one
+                # conversation, not for a fact from months ago
+                if time.time() - float(r["ts"] or 0) > 48 * 3600 \
+                        and not _value_change(nt.split(), rt.split()):
+                    continue
                 if (source_message_id and r["source_message_id"]
                         and int(source_message_id)
                         < int(r["source_message_id"]) and rt):
@@ -2003,14 +2089,7 @@ class Store:
                 # (invoice 1042, flight AI101's numeric form) is an
                 # identifier, never a changed value - two facts that
                 # differ only in an identifier stay two facts.
-                nnums = _value_tokens(nt.split())
-                rnums = _value_tokens(rt.split())
-                # change verbs mark the edit, they don't distinguish it:
-                # "moved to 8pm" vs "is 8pm" is the same correction
-                n_rest = nset - rset - nnums - _CHANGE_WORDS
-                r_rest = rset - nset - rnums - _CHANGE_WORDS
-                if (nset & rset) and nnums != rnums and (nnums or rnums) \
-                        and (not n_rest or not r_rest):
+                if _value_change(nt.split(), rt.split()):
                     if source in ("app", "chat"):
                         supersede_old = r["id"]
                         break
@@ -2811,6 +2890,7 @@ class Store:
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
         self.db.commit()
+        _older_ids = self._older_versions(rows)
         out = []
         for r in rows:
             t = neutralize_boundaries(r[1])
@@ -2818,7 +2898,94 @@ class Store:
                 t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
             if r[2] == "tentative":
                 t += " (tentative)"
+            if _recall_id(r) in _older_ids:
+                # two live rows for one subject: the newer one is what he
+                # holds now, the older one is not offered as an equal
+                t += " (earlier value, replaced by a newer one)"
             out.append(t)
+        if self._HISTORY_CUE.search(query or ""):
+            # a question about the past gets the retired values too, so a
+            # correction never erases the history he asked about
+            _seen = {x.split(" [")[0] for x in out}
+            for h in self.fact_history(query or "", limit=2):
+                if h.split(" [")[0] not in _seen:
+                    out.append(h)
+        return out
+
+    _HISTORY_CUE = re.compile(
+        r"(?i)\b(?:was|were|used to|before|earlier|previously|originally|"
+        r"original|initial|first|changed|change|no longer|anymore|"
+        r"any more|old|older|updated from)\b")
+
+    def fact_history(self, query: str, limit: int = 2) -> list:
+        """Earlier values for a question about the past: the rows a
+        supersede retired, with the day they stopped being true. recall()
+        answers what is true now; this answers what it was before.
+
+        Scored, not all-words-matched: a question is "what WAS mom's
+        flight time before", and demanding every word of it ("what",
+        "time") in a fact that says "mom's flight is at 6pm" answered
+        nothing. The row with the most of his words wins, and a row needs
+        at least two of them to count as the same subject."""
+        words = [w for w in re.findall(r"\w+", (query or "").lower())
+                 if len(w) > 2 and w not in self._QUERY_STOP][:8]
+        if not words:
+            return []
+        try:
+            rows = self.db.execute(
+                "SELECT text, valid_to FROM memory WHERE superseded_by IS "
+                "NOT NULL ORDER BY id DESC LIMIT 200").fetchall()
+        except sqlite3.OperationalError:
+            return []
+        scored = []
+        for r in rows:
+            hay = re.sub(r"[^a-z0-9 ]", " ",
+                         (r["text"] or "").lower())
+            hits = sum(1 for w in words if w in hay.split())
+            if hits >= min(2, len(words)):
+                scored.append((hits, r))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        out = []
+        for _hits, r in scored[:int(limit)]:
+            t = neutralize_boundaries(r["text"])
+            if r["valid_to"]:
+                t += " [earlier value, until " + time.strftime(
+                    "%Y-%m-%d", time.localtime(r["valid_to"])) + "]"
+            else:
+                t += " [earlier value, replaced]"
+            out.append(t)
+        return out
+
+    def _older_versions(self, rows: list) -> set:
+        """Live rows another live row has replaced by value. A store
+        written before the write-time fix, or a passive writer that put a
+        row beside the owner's, still holds two live rows for one subject;
+        the newest is what he holds now, and the older one is marked as an
+        earlier value rather than offered as an equal. Only an exact
+        subject match with a different changeable value counts, so two
+        people's facts and two identifiers never collapse into one."""
+        def shape(r):
+            toks = _fact_key(str(r[1])).split()
+            vals = _value_tokens(toks)
+            ent = frozenset(w for w in toks if w not in vals
+                            and w not in _CUE_WORDS
+                            and w not in _CHANGE_WORDS
+                            and w not in _EVENT_SYN)
+            return ent, vals
+        out = set()
+        for a in rows:
+            ea, va = shape(a)
+            if not ea or not va:
+                continue
+            for b in rows:
+                if _recall_id(b) == _recall_id(a):
+                    continue
+                eb, vb = shape(b)
+                if ea != eb or not vb or va == vb:
+                    continue
+                if (_recall_ts(b), _recall_id(b)) > \
+                        (_recall_ts(a), _recall_id(a)):
+                    out.add(_recall_id(a))
         return out
 
     def forget(self, query: str) -> int:
@@ -3026,8 +3193,15 @@ class Store:
                 "remaining": remaining}
 
     def memory_dump(self, limit: int = 40) -> list:
+        """What he holds NOW: live rows only, newest first. A superseded
+        row is history, not a current fact - offering it beside its
+        replacement is how the old value got answered (live 12-16: the
+        6pm row sat in the prompt as an equal of "mom's flight is now
+        9pm"). The retired rows stay in the store and in the vault's
+        archived list for a history question."""
         rows = self.db.execute(
-            "SELECT text, status FROM memory ORDER BY id DESC LIMIT ?", (limit,)
+            "SELECT text, status FROM memory WHERE superseded_by IS NULL "
+            "ORDER BY id DESC LIMIT ?", (limit,)
         ).fetchall()
         return [r[0] + (" (tentative)" if r[1] == "tentative" else "") for r in rows]
 
