@@ -7504,13 +7504,22 @@ class Solus:
                                self.cfg.timezone).strftime("%H:%M")
             moved = f"; the earlier {old_local} one is cancelled"
         return (f"scheduled #{sid} ({kind}), first fire {local}"
-                f"{self._quiet_note(due)}{moved}")
+                f"{self._quiet_note(due, text)}{moved}")
 
-    def _quiet_note(self, due: float) -> str:
+    def _quiet_note(self, due: float, text: str = "") -> str:
         """A job that lands inside his quiet hours does not fire then: it
         starts when they end. Say it in the same breath, or the
         confirmation promises a time the job will not keep and a held job
-        is indistinguishable from a dropped one (12-17)."""
+        is indistinguishable from a dropped one (12-17).
+
+        ONLY WHEN THE FIRE LOOP WILL ACTUALLY HOLD IT (12-17): the deferral
+        is guarded by `not _is_reminder_text(...)`, so a reminder-shaped row
+        fires at the time he asked for and this note promised a deferral
+        that never happens - "call the bank" at 23:30 was told 07:00 and
+        fired at 23:30. One predicate, used by the note and by the fire
+        loop, so the sentence and the row cannot disagree."""
+        if _is_reminder_text(text):
+            return ""
         try:
             from . import quiet
             win = quiet.window(self.cfg)
