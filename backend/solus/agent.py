@@ -3919,13 +3919,11 @@ class Solus:
                         grace = max(120.0, min(period / 2.0, 7200.0))
                         if late_by > 120:
                             late_note = ("late (missed "
-                                         + time.strftime(
-                                             "%H:%M", time.localtime(due))
+                                         + _owner_str(self.cfg, due, "%H:%M")
                                          + ", ran late)")
                         if late_by > grace:
                             from . import backonline
-                            missed = time.strftime(
-                                "%H:%M", time.localtime(due))
+                            missed = _owner_str(self.cfg, due, "%H:%M")
                             nxt = (cron_next(r["cron"], now,
                                              tz=self.cfg.timezone)
                                    if r["cron"]
@@ -3951,8 +3949,7 @@ class Solus:
                                            missed=missed)
                                 await self._say(backonline.missed_line(
                                     r["text"], missed,
-                                    time.strftime("%H:%M",
-                                                  time.localtime(nxt))))
+                                    _owner_str(self.cfg, nxt, "%H:%M")))
                                 continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
@@ -4776,13 +4773,12 @@ class Solus:
                 lines.append(line)
             for r in self.store.reminders_upcoming(3):
                 line = ("reminder due "
-                        + time.strftime("%a %H:%M", time.localtime(r["due"]))
+                        + _owner_str(self.cfg, r["due"], "%a %H:%M")
                         + f": {r['text']}")
                 lines.append(line)
             for c in self.store.commitments_due(now)[:5]:
                 lines.append("promise overdue: " + c["text"] + " (was due "
-                             + time.strftime("%a %H:%M",
-                                             time.localtime(c["due"])) + ")")
+                             + _owner_str(self.cfg, c["due"], "%a %H:%M") + ")")
             state = ("Current state:\n" + "\n".join(lines)) if lines \
                 else "No tasks or reminders."
             msgs = [
@@ -12841,7 +12837,7 @@ class Solus:
             else:
                 lines = []
                 for r in reversed(rows):
-                    t = time.strftime("%H:%M", time.localtime(r["ts"]))
+                    t = _owner_str(self.cfg, r["ts"], "%H:%M")
                     mark = "" if r["ok"] else " (failed)"
                     lines.append(f"{t} {r['actor']}: {r['action']}{mark}")
                 await self._say("Recent actions:\n" + "\n".join(lines))
@@ -12986,8 +12982,7 @@ class Solus:
             else:
                 lines = []
                 for r in rows:
-                    when = time.strftime("%a %H:%M",
-                                         time.localtime(r["next_due"]))
+                    when = _owner_str(self.cfg, r["next_due"], "%a %H:%M")
                     if r["cron"]:
                         every = f"cron {r['cron']}"
                     else:
@@ -13005,7 +13000,7 @@ class Solus:
                 return True
             runs = self.store.schedule_runs(sid, 8)
             await self._say("\n".join(
-                f"{time.strftime('%a %d %b %H:%M', time.localtime(x['ts']))}"
+                f"{_owner_str(self.cfg, x['ts'], '%a %d %b %H:%M')}"
                 f" {x['status']}"
                 + (f" ({x['ms'] // 1000}s)" if x['ms'] else "")
                 + (f": {x['note'][:80]}" if x['note'] else "")
@@ -20816,7 +20811,8 @@ class Solus:
             ents = await asyncio.to_thread(_scan_entries, path)
             if ents is None:
                 self.trace("direct_ls_unreadable", path=path)
-            derived = _derived_answer(ents, text) if ents is not None else ""
+            derived = (_derived_answer(ents, text, self.cfg)
+                       if ents is not None else "")
             wants_list = bool(re.search(
                 r"(?i)\b(list|show|what files|which files)\b", text))
             if wants_list and any(w in _EXT_WORDS for w in
@@ -20825,7 +20821,8 @@ class Solus:
             if derived and not wants_list:
                 self.trace("direct_ls", derived=True)
                 return derived
-            rows = None if ents is None else [_entry_row(e) for e in ents]
+            rows = (None if ents is None
+                    else [_entry_row(e, self.cfg) for e in ents])
             if rows is None and self.cfg.shell_enabled \
                     and not _DERIVED.search(text):
                 rows = _parse_ls(await asyncio.to_thread(_run_ls, path))
@@ -21532,15 +21529,24 @@ def _redact_deep(v):
     return v
 
 
-def _owner_hm(cfg, ts: float) -> str:
-    """His clock, not the box clock (the reschedule bug of 12-10)."""
+def _owner_str(cfg, ts: float, fmt: str = "%H:%M") -> str:
+    """His clock, not the box clock (the reschedule bug of 12-10).
+
+    The box runs in whatever zone the host gives it - UTC on a VPS - and he
+    reads Asia/Calcutta. Every time he is shown goes through here, so a
+    schedule that ran at 08:00 for him is never reported to him as 02:30."""
     try:
         from datetime import datetime as _dt
         from zoneinfo import ZoneInfo
         zone = ZoneInfo(getattr(cfg, "timezone", "") or "")
-        return _dt.fromtimestamp(ts, zone).strftime("%H:%M")
+        return _dt.fromtimestamp(ts, zone).strftime(fmt)
     except Exception:             # noqa: BLE001 - fall back to box time
-        return time.strftime("%H:%M", time.localtime(ts))
+        return time.strftime(fmt, time.localtime(ts))
+
+
+def _owner_hm(cfg, ts: float) -> str:
+    """The time of day, in his zone."""
+    return _owner_str(cfg, ts, "%H:%M")
 
 
 def _clock_to_hm(text: str):
@@ -28095,8 +28101,9 @@ def _scan_entries(path: str):
     return out
 
 
-def _entry_row(e: dict) -> str:
-    day = time.strftime("%Y-%m-%d", time.localtime(e["mtime"]))
+def _entry_row(e: dict, cfg=None) -> str:
+    # a file's date is the host's clock, but he reads it in his zone
+    day = _owner_str(cfg, e["mtime"], "%Y-%m-%d")
     return f"{e['name']} | {'folder' if e['dir'] else _human(e['size'])} | {day}"
 
 
@@ -28116,7 +28123,7 @@ _EXT_WORDS = {"pdf": ("pdf",), "image": ("jpg", "jpeg", "png", "gif", "webp",
               "mp3": ("mp3",), "docx": ("docx",), "doc": ("doc", "docx")}
 
 
-def _derived_answer(ents: list, ask: str) -> str:
+def _derived_answer(ents: list, ask: str, cfg=None) -> str:
     """Count / largest / smallest / newest / oldest / by type, computed from
     the scanned entries. Empty when the ask wants none of these."""
     a = (ask or "").lower()
@@ -28154,7 +28161,7 @@ def _derived_answer(ents: list, ask: str) -> str:
             e = sorted(cand, key=lambda x: x[key], reverse=rev)[0]
             parts.append(f"The {nm} is {e['name']}, "
                          + (_human(e["size"]) if key == "size" else
-                            time.strftime("%Y-%m-%d", time.localtime(e["mtime"])))
+                            _owner_str(cfg, e["mtime"], "%Y-%m-%d"))
                          + ".")
     return " ".join(parts)
 
