@@ -154,3 +154,35 @@ def test_the_transcript_is_recorded_against_the_message(tmp_path, monkeypatch):
     assert "Suresh" in rec["heard"] and rec["chars"] > 10
     assert "Suresh" in rec["words_that_matter"]
     srv.stop()
+
+
+def test_a_real_voice_note_in_answers_with_a_voice_note_out(tmp_path,
+                                                            monkeypatch):
+    """Both ways in one turn, with real audio: the ogg he sent is transcribed
+    through the live upload path, the transcript is what the turn acts on, and
+    the answer comes back as a voice note rather than a file to hunt for."""
+    from solus import tts
+    app, srv, seen, fixture, stub = _app(
+        tmp_path, "Calling Suresh tomorrow at 7:40 pm about the invoice.",
+        monkeypatch)
+    app.tg.file_bytes = fixture("en-flight")
+    stub({"text": RECORDED["en-flight"]["heard"]})
+    voices, spoken = [], []
+
+    async def send_voice(audio, ext, caption="", reply_to=None):
+        voices.append((audio, ext, caption, reply_to))
+        return 9001
+
+    async def fake_synth(text, cfg, trace=None, voice=None):
+        spoken.append(text)
+        return b"OggS-fake-opus", "ogg"
+    app.tg.send_voice = send_voice
+    monkeypatch.setattr(tts, "synthesize", fake_synth)
+    monkeypatch.setattr(tts, "engine", lambda cfg: "edge")
+    _go(app, {"voice_file_id": "v1", "message_id": 51, "text": "",
+              "voice_mime": "audio/ogg", "voice_duration": 7})
+    assert seen.get("bytes"), "the real audio never reached the transcriber"
+    assert voices, "no voice note came back for a voice note in"
+    assert voices[0][1] == "ogg"
+    assert spoken and "Suresh" in spoken[0]
+    srv.stop()
