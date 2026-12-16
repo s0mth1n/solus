@@ -1990,6 +1990,8 @@ class Solus:
          "View, search or restore archived conversations", True),
         ("/tasks", "/tasks [all]", "Running tasks, or recent ones", True),
         ("/board", "/board", "Task board: running, queued, done, stopped", True),
+        ("/todo", "/todo [text|done <id>|do <id>]",
+         "List, add, check off or start a todo", True),
         ("/backups", "/backups", "The copies you can go back to", False),
         ("/restore", "/restore <name>", "Put one of those copies back", False),
         ("/history", "/history", "Recent tasks", True),
@@ -14397,6 +14399,50 @@ class Solus:
             view = _kanban.board(self.store)
             await self._say(_kanban.render(
                 view, clock=lambda ts: _owner_str(self.cfg, ts, "%a %H:%M")))
+            return True
+        if cmd == "/todo":
+            rest = text[len("/todo"):].strip()
+            word, _, arg = rest.partition(" ")
+            word, arg = word.lower(), arg.strip()
+            if word == "done":
+                try:
+                    tid = int(arg)
+                except ValueError:
+                    await self._say("Usage: /todo done <id>")
+                    return True
+                await self._say(f"Todo {tid} checked off." if
+                                self.store.todo_done(tid)
+                                else f"No open todo {tid}.")
+                return True
+            if word == "do":
+                try:
+                    tid = int(arg)
+                except ValueError:
+                    await self._say("Usage: /todo do <id>")
+                    return True
+                row = self.store.todo_get(tid)
+                if row is None or row["done"] or row["task_id"]:
+                    await self._say(f"No open todo {tid}.")
+                    return True
+                words = str(row["text"] or "")
+                # promotion starts real work, so it goes through the one path
+                # that starts a worker - never a row with no worker behind it
+                task_id = await self.delegate(words[:60], words)
+                if not task_id or not self.store.todo_promote(
+                        tid, task_id=task_id):
+                    await self._say("Could not start that one; it is still "
+                                    "on the list.")
+                    return True
+                await self._say(f"Started task {task_id} from todo {tid}.")
+                return True
+            if rest:
+                tid = self.store.todo_add(rest)
+                await self._say(f"Todo {tid} added.")
+                return True
+            rows = self.store.todo_list()
+            await self._say("\n".join(f"{r['id']}. {r['text'][:80]}"
+                                      for r in rows)
+                            if rows else "No todos.")
             return True
         if cmd in ("/tasks", "/history"):
             show_all = cmd == "/history" or "all" in text.split()

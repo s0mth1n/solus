@@ -529,6 +529,20 @@ CREATE TABLE IF NOT EXISTS reminders (
   last_try REAL NOT NULL DEFAULT 0
 );
 
+-- A line he checks off. Deliberately NOT a task: no brief, no worker, no
+-- result, no delivery row. It becomes work only when he promotes it, and
+-- promotion is one-way - the todo keeps the task_id so it can never show in
+-- both the todo list and the board at once (12-16).
+CREATE TABLE IF NOT EXISTS todos (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  done INTEGER NOT NULL DEFAULT 0,
+  created REAL NOT NULL,
+  done_at REAL,
+  task_id INTEGER,                -- set when it was promoted into a task
+  project_id INTEGER              -- reserved for projects; unused today
+);
+
 CREATE TABLE IF NOT EXISTS watches (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   action TEXT,
@@ -7368,6 +7382,70 @@ class Store:
             "UPDATE watches SET active = 0 WHERE id = ? AND active = 1", (wid,))
         self.db.commit()
         return cur.rowcount > 0
+
+    # ---- todos: a line to check off, which can become work ----
+
+    def todo_add(self, text: str) -> int:
+        text = " ".join(str(text or "").split())
+        if not text:
+            raise ValueError("a todo needs words")
+        cur = self.db.execute(
+            "INSERT INTO todos(text, created) VALUES (?,?)",
+            (text[:500], time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def todo_get(self, tid: int):
+        return self.db.execute(
+            "SELECT id, text, done, created, done_at, task_id FROM todos"
+            " WHERE id=?", (int(tid),)).fetchone()
+
+    def todo_list(self, include_done: bool = False, limit: int = 50) -> list:
+        """Open todos only by default. A promoted todo is not open: it is a
+        task now, and showing it in both places is the failure promotion
+        invites."""
+        sql = "SELECT id, text, done, created, done_at, task_id FROM todos"
+        if include_done:
+            sql += " ORDER BY done, id DESC LIMIT ?"
+        else:
+            sql += " WHERE done=0 AND task_id IS NULL ORDER BY id LIMIT ?"
+        return self.db.execute(sql, (int(limit),)).fetchall()
+
+    def todo_done(self, tid: int) -> bool:
+        cur = self.db.execute(
+            "UPDATE todos SET done=1, done_at=? WHERE id=? AND done=0",
+            (time.time(), int(tid)))
+        self.db.commit()
+        return cur.rowcount > 0
+
+    def todo_promote(self, tid: int, task_id: int):
+        """Link a todo to the task that now carries it: the one place the two
+        objects meet.
+
+        The caller starts the work and passes its task id. This method never
+        creates a task row itself: a row with no worker behind it shows on the
+        board as running forever, which is the lie the todo/task split exists
+        to avoid, and a fallback nothing calls is a trap for the next caller
+        (12-16).
+
+        One-way and explicit. Returns the task id, or None when the todo is
+        missing, already done, or already promoted - promoting twice would put
+        two workers on one line."""
+        if not task_id:
+            raise ValueError("todo_promote needs the task the caller started")
+        row = self.todo_get(tid)
+        if row is None or row["done"] or row["task_id"]:
+            return None
+        cur = self.db.execute(
+            "UPDATE todos SET task_id=?, done=1, done_at=?"
+            " WHERE id=? AND task_id IS NULL AND done=0",
+            (task_id, time.time(), int(tid)))
+        self.db.commit()
+        if cur.rowcount == 0:      # lost a race: do not leave a stray task
+            self.db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+            self.db.commit()
+            return None
+        return task_id
 
     def reminder_add(self, due: float, text: str, msg_id=None) -> int:
         cur = self.db.execute(
