@@ -145,7 +145,11 @@ def _store(data_dir: str) -> dict:
             con.close()
         return {"ok": True, "error": "", "path": path}
     except sqlite3.Error as e:
-        return {"ok": False, "error": f"{type(e).__name__}: {e}"}
+        # what sqlite said, not what kind of object raised: this string
+        # reaches /status and the doctor's line (12-17)
+        from .words import words
+        return {"ok": False,
+                "error": "the database would not open: " + words(e)}
 
 
 def _channel(cfg, tg) -> dict:
