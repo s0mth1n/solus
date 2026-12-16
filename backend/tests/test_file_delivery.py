@@ -445,3 +445,19 @@ def test_a_photo_the_client_would_not_take_does_not_blame_it(tmp_path):
     assert "Telegram" not in msg, msg
     assert "no channel is connected" in msg
     assert "didn't go out" in msg
+
+
+def test_a_mention_of_telegram_is_not_evidence_that_it_refused():
+    """The messenger's answer is a response we can point at - an error_code,
+    a description, or the API host. A wording that merely says "telegram"
+    and "failed" is a text guess, and it named the wrong party."""
+    ours = _attach_failed_line(
+        "pi.pdf", RuntimeError("telegram sendDocument failed: connect timeout"))
+    assert "Telegram refused" not in ours, ours
+    assert "didn't go out" in ours
+    # and a real answer still reads as one
+    theirs = _attach_failed_line(
+        "pi.pdf", RuntimeError(
+            "telegram sendDocument failed: {'ok': False, 'error_code': 400, "
+            "'description': 'Bad Request: file must be non-empty'}"))
+    assert "Telegram refused pi.pdf: file must be non-empty." in theirs

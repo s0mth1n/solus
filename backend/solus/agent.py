@@ -30864,8 +30864,15 @@ def _no_paths(text: str) -> str:
     return _ABS_PATH.sub(lambda m: os.path.basename(m.group(0)), out)
 
 
-_TG_ANSWER = re.compile(r"(?i)\btelegram\b|api\.telegram\.org")
-_TG_REFUSAL = re.compile(r"(?i)\btelegram\b[^\n]{0,80}\bfailed\b")
+# WHAT THE MESSENGER SAID, AS EVIDENCE (gate, 12-17): these two used to be
+# text matches - a mention of "telegram", and "telegram ... failed" within 80
+# characters - so an error of ours whose wording happened to contain that
+# shape named the messenger for a refusal nobody heard. What actually proves
+# the channel answered is the response we can point at: an error_code, a
+# description, or the API host in the text. Anything else is our own failure
+# and is said as ours.
+_TG_ANSWER = re.compile(r"(?i)['\"]error_code['\"]\s*:|"
+                        r"['\"]description['\"]\s*:|api\.telegram\.org")
 _TG_DESC_Q = re.compile(r"['\"]description['\"]\s*:\s*['\"]([^'\"]{1,200})['\"]")
 _TOO_BIG = re.compile(r"(?i)too big|too large|entity too large|\b413\b")
 
@@ -30904,7 +30911,7 @@ def _attach_failed_line(name: str, err: Exception) -> str:
         return (f"{name} was too big for Telegram to take, so it didn't go "
                 "out. It's still on my side - say the word and I'll make a "
                 "smaller version.")
-    if from_channel or _TG_REFUSAL.search(raw):
+    if from_channel:
         m = _TG_DESC_Q.search(raw)
         why = re.sub(r"(?i)^bad request:\s*", "",
                      (m.group(1).strip() if m else "")).strip()
