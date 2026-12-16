@@ -1,0 +1,146 @@
+"""A question about a file he sent gets the passage and the page.
+
+The chunker and the tiebreak rules are ported from AstrBot's
+astrbot/core/knowledge_base (MIT); the cases marked "theirs" are their tests.
+"""
+import os
+
+from fpdf import FPDF
+
+from solus import docindex
+from test_core import make_app, run
+
+
+def pdf(path, pages):
+    doc = FPDF()
+    for i, line in enumerate(pages):
+        doc.add_page()
+        doc.set_font("Helvetica", size=11)
+        doc.cell(0, 8, line)
+    doc.output(str(path))
+    return str(path)
+
+
+def test_their_recursive_case_overlap_stays_within_the_chunk_size():
+    """theirs: RecursiveCharacterChunker at 50/20 never exceeds 50."""
+    text = "\n\n".join(f"p{i}-" + "a" * 35 for i in range(6))
+    chunks = docindex.chunk_text(text, chunk_size=50, chunk_overlap=20)
+    assert len(chunks) > 1
+    assert all(len(c["text"]) <= 50 for c in chunks), [len(c["text"]) for c in chunks]
+
+
+def test_their_fixed_size_case_walks_with_overlap():
+    """theirs: size 5 overlap 3 over abcdefgh is three chunks."""
+    got = docindex._by_character("abcdefgh", 5, 3)
+    assert got == ["abcde", "cdefg", "efgh"], got
+
+
+def test_the_page_travels_with_the_chunk():
+    """Our addition: their chunker has no page, ours is told which one it is
+    chunking, because a citation that says page 1 on a 40-page file is worse
+    than none."""
+    chunks = docindex.chunk_text("the freight total is 1000 rupees", page=7)
+    assert chunks and all(c["page"] == 7 for c in chunks), chunks
+
+
+def test_a_question_finds_the_passage_and_cites_the_page(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf",
+                   ["Page one about shipping.", "Page two about packing.",
+                    "The freight total is 4291 rupees."])
+        got = docindex.index_document(app.store, path, "invoice.pdf")
+        hits = app.store.search_documents("freight")
+    finally:
+        srv.stop()
+    assert got["ok"] is True and got["pages"] == 3, got
+    assert hits, "nothing found"
+    top = hits[0]
+    assert top["document"] == "invoice.pdf"
+    assert top["page"] == 3, top
+    assert "4291" in top["text"], top
+    line = docindex.cite(top)
+    assert "invoice.pdf page 3" in line, line
+
+
+def test_two_equal_hits_come_back_in_a_stable_order(tmp_path):
+    """theirs: the tiebreak is the chunk id, so the same question twice gives
+    the same order."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "alpha beta", "page": 1, "idx": 0},
+            {"text": "alpha beta", "page": 2, "idx": 1}])
+        first = app.store.search_documents("alpha")
+        second = app.store.search_documents("alpha")
+    finally:
+        srv.stop()
+    assert [h["chunk_id"] for h in first] == [h["chunk_id"] for h in second]
+    assert len(first) == 2, first
+
+
+def test_re_indexing_a_document_replaces_it_rather_than_doubling_it(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "note.pdf", ["the freight total is 1000 rupees"])
+        docindex.index_document(app.store, path, "note.pdf")
+        docindex.index_document(app.store, path, "note.pdf")
+        hits = app.store.search_documents("freight")
+    finally:
+        srv.stop()
+    assert len(hits) == 1, hits
+
+
+def test_a_file_with_nothing_readable_says_so(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = tmp_path / "empty.pdf"
+        path.write_bytes(b"")
+        got = docindex.index_document(app.store, str(path), "empty.pdf")
+    finally:
+        srv.stop()
+    assert got["ok"] is False and got["error"], got
+
+
+def test_a_file_he_sends_is_searchable_from_chat(tmp_path):
+    """The front door: send a document, then ask about it."""
+    from test_core import FakeTG
+
+    app, srv = make_app(tmp_path, [{"content": "It says 4291 rupees."},
+                                   {"content": "ok"}])
+    path = pdf(tmp_path / "invoice.pdf",
+               ["Shipping notes.", "Packing notes.",
+                "The freight total is 4291 rupees."])
+    data = open(path, "rb").read()
+
+    class TG(FakeTG):
+        async def file_bytes(self, fid):
+            return data
+
+    app.tg = TG()
+    try:
+        run(app.handle({"text": "what does it say?", "message_id": 1,
+                        "document_file_id": "f1",
+                        "document_name": "invoice.pdf"}))
+        run(app.handle({"text": "/docs freight", "message_id": 2}))
+        said = [b for k, b in app.tg.sent if k == "text"]
+    finally:
+        srv.stop()
+    assert any("invoice.pdf page 3" in t for t in said), said
+    assert any("4291" in t for t in said), said
+
+
+def test_docs_with_no_query_lists_the_files_he_sent(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        run(app.handle({"text": "/docs", "message_id": 1}))
+        empty = [b for k, b in app.tg.sent if k == "text"][-1]
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        run(app.handle({"text": "/docs", "message_id": 2}))
+        listed = [b for k, b in app.tg.sent if k == "text"][-1]
+    finally:
+        srv.stop()
+    assert "not indexed anything yet" in empty, empty
+    assert "invoice.pdf" in listed, listed
+    assert "/docs <words>" in listed, listed
