@@ -42,7 +42,7 @@ from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                prompts, reacts,
                risk,
                rows as rowsmod, summ, tools, vision)
-from .redact import redact
+from .redact import redact, scrub_log_obj
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
                   VisionUnavailable, _ContextTooLong, _finite_secs,
                   finite_wait, is_void_text, vision_budget)
@@ -1188,6 +1188,17 @@ class Solus:
                 self.trace("data_modes", line=_modes.summary(_changed))
         except Exception:            # noqa: BLE001 - never block a boot
             pass
+        # THE LINES ALREADY WRITTEN (main 12-16): the boundary above stops a
+        # card reaching the file and cannot reach back into what is in it. The
+        # log and its one rotation are scrubbed here, once, and only a line
+        # that changes is written, so a clean box pays a read and nothing else.
+        try:
+            from . import redact as _redlog
+            _n = _redlog.scrub_logs(cfg.data_dir)
+            if _n:
+                self.trace("log_scrubbed", lines=_n)
+        except Exception:            # noqa: BLE001 - never block a boot
+            pass
         self._loop_hb = 0.0              # monotonic pulse from the loop
         self._loop_lag_limit = float(getattr(cfg, "loop_lag_seconds", 10))
         memfiles.seed(cfg.data_dir)
@@ -1381,10 +1392,14 @@ class Solus:
             # line let a rewrite land inside the JSON and produced lines
             # nothing can parse (live 12-10: the register died on the
             # ask_marker lines). A trace you cannot parse is not a trace.
+            # EVERY VALUE, WHATEVER ITS TYPE (main 12-16): this redacted the
+            # string fields and passed a dict, a list or an int through as
+            # given, so a card number in a nested field was written verbatim.
+            # The boundary is the line now, not the field someone remembered.
             safe = {}
             for k, v in fields.items():
                 try:
-                    safe[k] = redact(v) if isinstance(v, str) else v
+                    safe[k], _n = scrub_log_obj(v)
                 except Exception:
                     safe[k] = v
             line = json.dumps({"ts": time.time(), "event": event, **safe})
@@ -10185,11 +10200,17 @@ class Solus:
         try:
             gap = self.store.stated_not_stored(text, msg_id)
             if gap["missing"]:
+                # THE ONE EVENT THAT REFUSES A VALUE MUST NOT WRITE IT DOWN
+                # (main 12-16): this said which numbers and dates went
+                # missing, and one of them was two four-digit groups of a card
+                # number he typed - "4111,1111" in the log, and in the audit
+                # row beside it. A count says the drop happened; his message
+                # row already says what he wrote.
                 self.store.audit_add(
                     "model", "stated_not_stored",
-                    f"msg={msg_id} missing={','.join(gap['missing'])}")
+                    f"msg={msg_id} " + self.store.gap_note(gap))
                 self.trace("stated_not_stored",
-                           missing=",".join(gap["missing"]))
+                           **self.store.gap_fields(gap))
         except Exception:                              # noqa: BLE001
             pass
         # the extraction returned, so the turn is written: the intake row
