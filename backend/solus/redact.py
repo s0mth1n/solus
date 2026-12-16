@@ -7,6 +7,8 @@ pages. The model does not need them and the logs must never hold them.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 
 _PATTERNS = [
@@ -421,6 +423,125 @@ def _scrub_cards(text: str) -> str:
         digits = re.sub(r"\D", "", m.group(0))
         return "[redacted]" if _luhn_ok(digits) else m.group(0)
     return _CARD_RE.sub(sub, text)
+
+
+# ---- the log boundary (main 12-16): a card is a credential in a log ----
+# log.jsonl is written by two modules and read by nobody but us, and it was the
+# one place a card number survived: the store redacted, the inbound row read
+# "save my card [redacted]", zero rows across the tables held the digits, and
+# the log held {"event": "stated_not_stored", "missing": "4111,1111"} - two
+# four-digit groups of the number he typed. Eight digits, so the 13-19 digit
+# card pattern could not see it, and nothing else was looking.
+_CARD_GROUPS = re.compile(
+    r"\b[3-6]\d{3}[ ,\-]\d{6}[ ,\-]\d{5}\b"          # amex, 4-6-5
+    r"|\b[3-6]\d{3}(?:[ ,\-]\d{4}){1,4}\b"           # grouped, 4s
+    r"|\b(?:\d[ \-]?){12,18}\d\b")                    # ungrouped, 13-19
+
+
+def log_text(text: str) -> str:
+    """One value on its way into the log: redact() first, then the card shapes
+    redact() alone leaves.
+
+    redact() is the boundary the store, the chat row and the model lane already
+    use, so the log does not get a second opinion about a key or a password.
+    The extra pass is only the grouped card, which is a fragment a log line
+    holds ("4111,1111") rather than a number a sentence holds. A leading 3-6
+    on the first group is what keeps a year pair ("2024,2025") readable, and a
+    single four-digit number is untouched: a gate code is a fact about a place,
+    not a credential.
+    """
+    if not text:
+        return text
+    return _CARD_GROUPS.sub("[redacted]", redact(text))
+
+
+def scrub_log_obj(v):
+    """Every value of a log line, whatever its type. Returns (value, changed).
+
+    The writer used to redact the string fields and pass everything else
+    through, so a card inside a dict, a list or an int field was written as
+    given. This walks the whole payload instead, so the boundary is the line
+    rather than the one field anyone remembered. Never raises: a trace never
+    breaks the thing it traces."""
+    changed = 0
+
+    def walk(x):
+        nonlocal changed
+        if isinstance(x, str):
+            y = log_text(x)
+            if y != x:
+                changed += 1
+            return y
+        if isinstance(x, dict):
+            return {k: walk(val) for k, val in x.items()}
+        if isinstance(x, (list, tuple)):
+            return [walk(i) for i in x]
+        if isinstance(x, int) and not isinstance(x, bool) \
+                and len(str(abs(x))) >= 13:
+            if _luhn_ok(str(abs(x))):
+                changed += 1
+                return "[redacted]"
+        return x
+    try:
+        return walk(v), changed
+    except Exception:
+        return v, 0
+
+
+def scrub_log_file(path: str, limit_bytes: int = 8 * 1024 * 1024) -> int:
+    """Rewrite a log file that is already on the box through the same boundary.
+
+    A fix only changes what is written next; the line already on disk stays
+    until something reaches back for it. This is that something. Every line is
+    parsed and every value scrubbed, then the file is replaced atomically in
+    the same directory, so a reader sees the old file or the new one and never
+    half of each. Returns the number of lines changed and touches nothing when
+    that is zero, so a clean log is not rewritten on every boot. A file too
+    large to read in a boot is left alone and says so by returning 0."""
+    try:
+        if os.path.getsize(path) > limit_bytes:
+            return 0
+        with open(path, encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return 0
+    if not raw:
+        return 0
+    out, changed = [], 0
+    for line in raw.splitlines():
+        try:
+            obj = json.loads(line)
+        except Exception:
+            new = log_text(line)
+        else:
+            obj2, n = scrub_log_obj(obj)
+            new = json.dumps(obj2) if n else line
+        if new != line:
+            changed += 1
+            out.append(new)
+        else:
+            out.append(line)
+    if not changed:
+        return 0
+    tmp = path + ".scrub"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("\n".join(out) + "\n")
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return 0
+    return changed
+
+
+def scrub_logs(data_dir: str) -> int:
+    """The live log and its one rotation: the rotation holds the same lines
+    under another name, so a scrub that skipped it would leave a copy."""
+    return sum(scrub_log_file(os.path.join(data_dir, name))
+               for name in ("log.jsonl", "log.jsonl.1"))
 
 
 def cut(text: str, n: int) -> str:
