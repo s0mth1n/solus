@@ -948,8 +948,8 @@ def render_recall_why(res: dict) -> str:
         where = []
         if p.get("when"):
             where.append(p["when"])
-        if p.get("source"):
-            where.append("from " + str(p["source"]))
+        if p.get("provenance"):
+            where.append(p["provenance"])
         if p.get("from_message"):
             where.append(f"message #{p['from_message']}")
         nums = (f"score {p['score']} = relevance {p['relevance']} + recency "
@@ -3084,6 +3084,18 @@ class Store:
         _replaced_on = {_recall_id(w): _recall_ts(l)
                         for w, l, _why in _conf.values()}
         rows = self._link_people(rows, _via)
+        # the rows carry no source column: one lookup gives each of them the
+        # provenance the answer says out loud
+        _src = {}
+        try:
+            _ids = [_recall_id(r) for r in rows]
+            if _ids:
+                for q in self.db.execute(
+                        "SELECT id, source FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    _src[q[0]] = q[1]
+        except sqlite3.OperationalError:
+            _src = {}
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
@@ -3114,7 +3126,13 @@ class Store:
                 t += " (tentative)"
             try:
                 from . import decay as _decay
-                _age = _decay.note(str(r[1]), float(r["ts"] or 0), now)
+                from . import provenance as _prov
+                _who = _prov.words({"source": _src.get(_recall_id(r)),
+                                    "trust": r["trust"]})
+                # EVERY FACT SAYS WHERE IT CAME FROM, in words he can act on:
+                # his own word, a tool, a page, something worked out
+                _age = (_decay.note(str(r[1]), float(r["ts"] or 0), now, _who)
+                        if _decay.classify(str(r[1])) else _who)
             except Exception:                          # noqa: BLE001
                 _age = ""
             if _age:
@@ -3187,6 +3205,7 @@ class Store:
 
         # the ranking's rows carry no source columns: one small lookup gives
         # them back without changing what recall() selects
+        from . import provenance as _provenance
         meta = {}
         _ids = [d["id"] for d in scored]
         if _ids:
@@ -3214,6 +3233,9 @@ class Store:
                                              else "history"),
                 "matched": _hits(row["text"]) if row else None,
                 "source": (meta.get(d["id"], (0, None))[1] if d else None),
+                "provenance": (_provenance.words(
+                    {"source": meta.get(d["id"], (0, None))[1],
+                     "trust": row["trust"] if row else None}) if d else ""),
                 "from_message": (meta.get(d["id"], (0, None, None))[2]
                                  if d else None),
                 "when": (time.strftime("%Y-%m-%d %H:%M",

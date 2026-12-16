@@ -102,22 +102,22 @@ def classify(text: str):
     return None
 
 
-def told_phrase(ts: float, now: float) -> str:
+def told_phrase(ts: float, now: float, who: str = "you told me") -> str:
     """'you told me in June', with the year once it is not this one."""
     if not ts:
-        return "you told me, with no date on it"
+        return f"{who}, with no date on it"
     when = time.localtime(ts)
     month = _MONTHS[max(0, min(11, when.tm_mon - 1))]
     if time.localtime(now).tm_year != when.tm_year:
-        return f"you told me in {month} {when.tm_year}"
-    return f"you told me in {month}"
+        return f"{who} in {month} {when.tm_year}"
+    return f"{who} in {month}"
 
 
 def age_of(ts: float, now: float) -> float:
     return max(0.0, now - float(ts or now)) / 86400.0
 
 
-def note(text: str, ts: float, now: float) -> str:
+def note(text: str, ts: float, now: float, who: str = "you told me") -> str:
     """The parenthetical an answer carries for this fact, or ''.
 
     Fresh: when he said it. Past its life: when he said it, that it has gone
@@ -126,14 +126,15 @@ def note(text: str, ts: float, now: float) -> str:
     if not c:
         return ""
     days = age_of(ts, now)
-    said = told_phrase(ts, now)
+    said = told_phrase(ts, now, who)
     if days <= c["days"]:
         return f"{said}"
     return (f"{said}, and a {c['code']} like this goes stale after "
             f"{c['days']} days, so {c['refresh']}")
 
 
-def describe(text: str, ts: float, now: float) -> dict:
+def describe(text: str, ts: float, now: float,
+             who: str = "you told me") -> dict:
     """The same reading, for the why: class, age and whether it is stale."""
     c = classify(text)
     if not c:
@@ -142,7 +143,7 @@ def describe(text: str, ts: float, now: float) -> dict:
     return {"decays": True, "class": c["code"], "covers": c["covers"],
             "days_old": int(days), "holds_days": c["days"],
             "stale": days > c["days"], "refresh": c["refresh"],
-            "said": told_phrase(ts, now)}
+            "said": told_phrase(ts, now, who)}
 
 
 def table_text() -> str:

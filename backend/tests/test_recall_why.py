@@ -10,6 +10,7 @@ lost on - and it never quotes a fact he has forgotten.
 import re
 import time
 
+from solus import provenance
 from solus.store import Store, render_recall_why
 
 NOW = 1_800_000_000.0
@@ -55,11 +56,12 @@ def _corpus(tmp_path):
     return st
 
 
-_AGE_NOTE = re.compile(r" \(you told me[^)]*\)")
-
-
 def _without_age(line: str) -> str:
-    return _AGE_NOTE.sub("", line)
+    # solus/recall-source gave every line a note saying where it came from
+    # (and, for a decaying fact, the age note rides in that same bracket), so
+    # the comparison strips it: what is pinned is the ranking, the dates and
+    # the order, exactly as solus/integ produced them.
+    return provenance.strip(line)
 
 
 def test_the_answers_are_byte_identical_to_before_this_row(tmp_path):
@@ -103,7 +105,9 @@ def test_the_reason_names_his_message_and_when(tmp_path):
     assert top["score"] == round(0.5 * top["relevance"] + 0.3 * top["recency"]
                                  + 0.2 * top["trust"], 3)
     text = render_recall_why(why)
-    assert "message #88" in text and "from chat" in text
+    # the source is said in words, not in the store's own label
+    assert "message #88" in text and "you told me" in text
+    assert "from chat" not in text
     assert "score 0.993 = relevance 1.0 + recency 0.977 + trust 1.0" in text
 
 

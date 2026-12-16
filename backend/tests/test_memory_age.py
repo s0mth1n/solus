@@ -44,11 +44,14 @@ def test_a_fact_that_does_not_decay_is_never_aged(tmp_path):
     _add(st, "my sister is called Meera", 400)
     _add(st, "i was born in Chennai", 800)
     _add(st, "my name is Cormac", 900)
+    # since solus/recall-source each line says where it came from; that is
+    # provenance, not age, and none of these three gets an age note
     assert st.recall("sister", now=NOW) == [
-        "my sister is called Meera [2025-12-11]"]
+        "my sister is called Meera [2025-12-11] (you told me)"]
     assert st.recall("born", now=NOW) == [
-        "i was born in Chennai [2024-11-06]"]
-    assert st.recall("name", now=NOW) == ["my name is Cormac [2024-07-29]"]
+        "i was born in Chennai [2024-11-06] (you told me)"]
+    assert st.recall("name", now=NOW) == [
+        "my name is Cormac [2024-07-29] (you told me)"]
 
 
 def test_the_classification_is_stated_not_guessed(tmp_path):
