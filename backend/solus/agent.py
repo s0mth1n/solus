@@ -6409,6 +6409,12 @@ class Solus:
 
     def _schedule_check(self, text: str, parsed) -> str | None:
         """Creation limits shared by chat and the app API."""
+        if not str(text or "").strip():
+            # a job with nothing to do fires, spends a model call on an
+            # empty brief and answers nothing. The app is a plain JSON
+            # endpoint, so this was one request away (12-17)
+            return ("a job needs something to do: text is empty. Say what "
+                    "it should do when it fires.")
         if len(text) > 300:
             return "schedule text is capped at 300 characters"
         every, due, cron = parsed
