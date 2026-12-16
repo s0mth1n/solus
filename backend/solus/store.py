@@ -665,9 +665,28 @@ def subject_key(text: str) -> str:
 
 
 def _fact_norm(text: str) -> str:
-    """Plain lowercase alnum shape of a fact, filler kept."""
-    return " ".join(
-        re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split())
+    """Plain lowercase alnum shape of a fact, filler kept, spellings joined.
+
+    A restatement differs from the original in how it is WRITTEN more often
+    than in what it says (COMPARISON row 15): "2 pm" against "2pm", "rs
+    40000" against "40000 rupees", "64k" against "64000". Those are joined
+    here, before any comparison, so the two shapes are the same shape."""
+    t = (text or "").lower()
+    t = t.replace("\u20b9", " rupees ").replace("\u20ac", " rupees ")
+    t = re.sub(r"(\d)\s*(am|pm)\b", r"\1\2", t)      # 2 pm -> 2pm
+    t = re.sub(r"\brs\.?\b|\binr\b", "rupees", t)
+
+    def _scale(m):
+        try:
+            return str(int(float(m.group(1)) * {"k": 1000, "lakh": 100000,
+                                                "lakhs": 100000,
+                                                "cr": 10000000,
+                                                "crore": 10000000}[
+                                                    m.group(2)]))
+        except (TypeError, ValueError):
+            return m.group(0)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s?(k|lakhs?|crores?|cr)\b", _scale, t)
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", t).split())
 
 
 _MONTHS = {m[:3]: m for m in (
@@ -747,6 +766,23 @@ def first_person_fact(text: str) -> str:
         if pat.search(t):
             return pat.sub(rep, t, count=1)
     return t
+
+
+def _currency_only_diff(ns: set, rs: set) -> bool:
+    """Whether two keys differ by nothing but an unstated currency word.
+
+    Both sides carry the same numbers, and the only token one side has and
+    the other lacks is a currency word. "the deposit is 20000" and "the
+    deposit is rs 20000" are one fact written twice; "the deposit is 20000
+    rupees" against "... 20000 dollars" is two facts, and the key turns
+    every rupee spelling into one token, so that pair still differs by a
+    word this function refuses."""
+    diff = ns ^ rs
+    if not diff or diff - _CURRENCY:
+        return False
+    nums = sorted(t for t in ns if any(c.isdigit() for c in t))
+    return bool(nums) and nums == sorted(
+        t for t in rs if any(c.isdigit() for c in t))
 
 
 def _fact_key(text: str) -> str:
@@ -2392,11 +2428,28 @@ class Store:
                         and _value_swap(nt.split(), rt.split()):
                     supersede_old = r["id"]
                     break
+                if rt and _currency_only_diff(set(nt.split()),
+                                              set(rt.split())):
+                    # ONE NUMBER, ONE CURRENCY WORD LEFT OUT (row 15): "rent
+                    # is 40000 per month" against "rent is rs 40000 a
+                    # month". The currency word names the unit of a number
+                    # already in the fact, so one side spelling it and the
+                    # other not is a spelling of one fact. Two different
+                    # units never meet here: the key canonicalises every
+                    # rupee spelling to one token, and a dollar row keeps
+                    # its own word, so only an absent word is forgiven.
+                    rr = self._restatement(r, source)
+                    if rr:
+                        return rr
+                    return None
                 if rt and set(nt.split()) == set(rt.split()):
                     if source in ("app", "chat") and nt != rt:
-                        # same words, his new order: his wording stands
-                        supersede_old = r["id"]
-                        break
+                        # SAME WORDS, OTHER ORDER, SAME FACT (COMPARISON
+                        # row 15): a restatement adds no row. Retiring the
+                        # old one made a duplicate out of a fact he simply
+                        # said again, and the retired row then showed up as
+                        # "replaced" when nothing was replaced.
+                        return None
                     # pure reorder: his restatement confirms a tentative
                     rr = self._restatement(r, source)
                     if rr:
