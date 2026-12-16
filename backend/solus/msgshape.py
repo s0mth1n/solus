@@ -366,7 +366,7 @@ def for_whatsapp(text: str) -> str:
         t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1: \2", t)
         t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t, flags=re.S)
         t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"_\1_", t, flags=re.S)
-        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+        return re.sub(r"(?m)^#{1,6}[ \t]+", "", t)
 
     return map_outside_fences(str(text or ""), inline)
 
@@ -380,7 +380,7 @@ def for_plain(text: str) -> str:
         t = re.sub(r"\[([^\]\n]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", t)
         t = re.sub(r"\*\*(.+?)\*\*", r"\1", t, flags=re.S)
         t = re.sub(r"(?<![\w_])__(.+?)__(?![\w_])", r"\1", t, flags=re.S)
-        return re.sub(r"(?m)^#{1,6}\s+", "", t)
+        return re.sub(r"(?m)^#{1,6}[ \t]+", "", t)
 
     return map_outside_fences(str(text or ""), inline,
                               code_fn=lambda s: s[1:-1])

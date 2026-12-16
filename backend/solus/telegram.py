@@ -1684,6 +1684,10 @@ _ITALIC_RE = _re.compile(
     r"(?<![A-Za-z0-9*])\*(\S(?:[^*\n]*\S)?)\*(?![A-Za-z0-9*])"
     r"|(?<![A-Za-z0-9_])_(\S(?:[^_\n]*\S)?)_(?![A-Za-z0-9_])")
 _STASH = "\x00%d\x00"
+# a heading is a line that STARTS with one to six hashes and a space: "issue
+# #42" and "#!/bin/bash" are not headings, and the space is [ \t] so a bare
+# "##" line cannot swallow the blank line under it (12-17)
+_HEADING_RE = _re.compile(r"(?m)^#{1,6}[ \t]+")
 
 _HOSTISH_RE = _re.compile(
     r"^(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?:/\S*)?$",
@@ -1735,6 +1739,13 @@ def _md_to_html(text: str) -> str:
     text = _CODE_RE.sub(lambda m: stash(f"<code>{_esc(m.group(1))}</code>"),
                         text)
     text = _esc(text)
+    # A HEADING IS ITS WORDS (12-17). Telegram has no heading style, and the
+    # other two doors already drop the hashes (msgshape.for_whatsapp,
+    # for_plain), so the rich renderer was the one door that showed him
+    # "## What changed" - and the plain fallback for the same text read
+    # better than the rich one did. Fences and inline code are stashed above,
+    # so a `# comment` in code is untouched.
+    text = _HEADING_RE.sub("", text)
     # links are stashed like code, before bold/italic: style markers
     # inside a label or URL stay literal and never break the anchor
     text = _LINK_RE.sub(lambda m: stash(_link_html(m)), text)

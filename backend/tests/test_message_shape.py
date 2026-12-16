@@ -291,7 +291,11 @@ def test_markdown_becomes_the_channels_own_markup():
     assert "the report: https://example.com/r" in wa_text
     # Telegram renders the same source to HTML, not to markers
     rich = _rendered(src)
-    assert all("**" not in html_text for html_text, _ in rich)
+    # no raw marker of any kind on the rich door either: a heading is its
+    # words, and the plain fallback for the same source already read that way
+    assert all("**" not in html_text and "##" not in html_text
+               for html_text, _ in rich), rich
+    assert "Heading" in " ".join(h for h, _ in rich)
     assert any("<b>bold</b>" in html_text for html_text, _ in rich)
     assert any("<a href=" in html_text for html_text, _ in rich)
 
