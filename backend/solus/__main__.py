@@ -174,7 +174,24 @@ def check(cfg_path: str) -> int:
                 # talk to. Every verdict except confined is a note now: the
                 # service starts, and a shell command is refused with the
                 # reason.
-                if _kind != "":
+                # THE STATE DECIDES, NOT THE KIND STRING (main 12-16):
+                # sandbox_kind() returns "" for a box that PASSED, and the
+                # old test here read "" as a measured leak - so a healthy box
+                # printed "the agent's shell cannot be sandboxed" at every
+                # start, and a real leak (kind "ran") was described as
+                # unmeasured. Branch on the state the probe reports.
+                _state = str(shellrun.sandbox_state().get("state") or "")
+                if _state == "passed":
+                    pass
+                elif _kind == "ran":
+                    # A MEASURED LEAK, SAID PLAINLY AND STILL NOT FATAL
+                    # (main 12-16): the probe ran and the confinement did not
+                    # hold. The sentence names it; the service still starts
+                    # and every shell command is refused.
+                    print(_shell_unusable("ran", _why)
+                          + " Starting anyway: a shell that is refused is "
+                            "better than a service that will not run.")
+                else:
                     # UNKNOWN IS NOT A LEAK (main 12-16). On his box the
                     # probe's own preconditions do not hold - the canary path
                     # does not exist inside, a write to / hits a read-only
@@ -188,10 +205,6 @@ def check(cfg_path: str) -> int:
                           _why + "), so it is required and unproven: the "
                           "service starts, and a shell command is refused "
                           "until a probe can measure it")
-                else:
-                    print(_shell_unusable(_kind, _why)
-                          + " Starting anyway: a shell that is refused is "
-                            "better than a service that will not run.")
             else:
                 print("note: no sandbox in force (" + _why + "), so a shell "
                       "command runs unconfined")
