@@ -36,7 +36,23 @@ def test_an_install_with_no_working_channel_still_finishes(tmp_path):
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     _venv_shim(bin_dir)
-    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # A FAKE SYSTEMD STILL HAS TO LEAVE A LIVE PID (main 12-16): the install's
+    # soak check reads the pid the app writes when it starts, and a systemctl
+    # that only exits 0 leaves an empty file, so the soak reports "it is gone
+    # 120s after it started" about a service this harness never started. The
+    # stand-in is a real process with its pid where the app would put it.
+    pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+    _shim(bin_dir, "systemctl", f"""\
+#!/bin/sh
+case "$*" in
+  *restart*|*start*)
+    mkdir -p "{pid_file.parent}"
+    sleep 600 >/dev/null 2>&1 &
+    echo $! > "{pid_file}"
+    ;;
+esac
+exit 0
+""")
     _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
     _shim(bin_dir, "runuser", "#!/bin/sh\n"
           'while [ "$1" != "--" ]; do shift; done\n'
@@ -44,8 +60,15 @@ def test_an_install_with_no_working_channel_still_finishes(tmp_path):
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
     env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
-                       text=True, timeout=300)
+    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    try:
+        r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=300)
+    finally:
+        try:
+            os.kill(int(pid_file.read_text().strip()), 9)
+        except (OSError, ValueError):
+            pass
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "Solus is running" in out, out
