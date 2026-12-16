@@ -302,6 +302,18 @@ WORKER_TOOLS = [
     _fn("shell", "Run a shell command inside the data directory.",
         {"command": {"type": "string"}, "timeout": {"type": "integer"}},
         ["command"]),
+    _fn("execute_code",
+        "Run a code snippet and get its stdout, stderr, exit code and wall "
+        "time. python, node or bash. It runs in this job's own working "
+        "folder, inside the same sandbox as the shell: no network unless "
+        "this task was granted it, no app keys in the environment, and it "
+        "can only touch the working folder. Prefer this over a long shell "
+        "one-liner when the work is code.",
+        {"language": {"type": "string",
+                      "enum": ["python", "node", "bash"]},
+         "code": {"type": "string"},
+         "timeout": {"type": "integer"}},
+        ["language", "code"]),
     _fn("read_file", "Read a text file in the data directory, or under "
         "/sdcard when all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
@@ -418,8 +430,8 @@ REDUCED_NOTE = ("Runs unattended with reduced tools: no shell, phone, "
                 "browser, MCP, memory or skill writes. It can still read "
                 "files and fetch web pages, and write files under out/ only.")
 
-REDUCED_BLOCKED = {"shell", "remember", "forget", "memory_update",
-                   "skill_save", "skill_manage"}
+REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
+                   "memory_update", "skill_save", "skill_manage"}
 
 
 def worker_catalog(ctx, extra: list) -> list:
@@ -530,7 +542,7 @@ TOOLSETS = {
     "web": {"web_search", "web_fetch", "web_research"},
     "files": {"read_file", "read_document", "write_file", "list_files",
               "pdf", "file_done"},
-    "shell": {"shell"},
+    "shell": {"shell", "execute_code"},
     "memory": {"remember", "recall", "forget", "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
@@ -642,7 +654,8 @@ def filter_tools(tools_list: list, ctx) -> list:
             and not (gate and t["function"]["name"] in FRONT_ADMIN)
             and not (ns and t["function"]["name"] in SCREEN_OFF)
             and not (ro and t["function"]["name"] in READ_ONLY_OFF)
-            and not (shell_off and t["function"]["name"] == "shell")
+            and not (shell_off and t["function"]["name"]
+                     in ("shell", "execute_code"))
             and not (t["function"]["name"] in WORKER_ONLY
                      and not getattr(ctx, "is_worker", False))]
 
@@ -1517,6 +1530,60 @@ async def _shell(args, ctx, app):
         pass
     head = f"exit {rc}{note}"
     return f"{head}\n{out}" if out else head
+
+
+def _network_granted(ctx) -> bool:
+    """Was the network explicitly granted to this task?
+
+    Two ways, and both are explicit: the box's own setting
+    (limits.code_exec_network), or the task being handed the web toolset at
+    delegation. "Every group on by default" is not a grant - a job that was
+    never told it may reach the network does not get it, and the sandbox runs
+    its code with the network unshared.
+    """
+    cfg = getattr(ctx, "cfg", None)
+    if bool(getattr(cfg, "code_exec_network", False)):
+        return True
+    en = getattr(ctx, "enabled_toolsets", None)
+    return bool(en) and "web" in set(en)
+
+
+async def _execute_code(args, ctx, app):
+    """A snippet in the job's own workspace, through the shell's sandbox.
+
+    Not a second sandbox and not a second launcher: codeexec writes the code
+    to a file in the working folder and runs it with shellrun.run, so the
+    snippet gets the same proven bwrap launcher, the same binds, the same
+    scrubbed environment, the same rlimits and the same process-group kill.
+    What it adds is a separate stderr, the wall time, a capped result and a
+    network that stays unshared unless this task was granted one.
+    """
+    from . import codeexec, shellrun
+    cwd = _scratch(ctx) or ctx.data_path("out")
+    os.makedirs(cwd, exist_ok=True)
+    # the same preparation the shell does: his folder exists on first use, and
+    # the fixed mount path counts only when bwrap really bound it
+    shellrun.ensure_workspace()
+    shellrun.set_mount_real(bool(shellrun.bwrap_available()))
+    sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    try:
+        res = codeexec.run(
+            str(args.get("language") or ""), args.get("code"), cwd,
+            timeout=int(args.get("timeout")
+                        or getattr(ctx.cfg, "shell_timeout", 60) or 60),
+            net=_network_granted(ctx), confined=sandbox, sandbox=sandbox,
+            require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
+            mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
+            nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
+            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()))
+    except codeexec.CodeError as e:
+        if hasattr(app, "trace"):
+            app.trace("code_exec_refused", reason=e.reason)
+        return e.text
+    if res["exit_code"] != 0 and hasattr(app, "trace"):
+        app.trace("code_exec_nonzero", code=res["exit_code"],
+                  ms=res["wall_ms"])
+    return codeexec.render(res)
 
 
 SHARED_ROOTS = ("/sdcard", "/storage/emulated/0", "/storage/self/primary")
@@ -6913,6 +6980,7 @@ _IMPLS = {
     "forget": _forget,
     "recall": _recall,
     "shell": _shell,
+    "execute_code": _execute_code,
     "read_file": _read_file,
     "read_document": _read_document,
     "write_file": _write_file,

@@ -603,6 +603,41 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
                                shell=shell)
 
 
+def task_count() -> int:
+    """Tasks this user already has, threads included.
+
+    RLIMIT_NPROC counts EVERY task of the real uid, so a process limit is
+    only meaningful as headroom. An absolute number below what the box is
+    already running does not limit the command - it stops the sandbox from
+    starting at all ("bwrap: Creating new namespace failed: Resource
+    temporarily unavailable"), which reads like a broken box rather than a
+    limit. Measured on a loaded box: 408 tasks, so a limit of 64 refused
+    every command, bwrap's own clone included.
+    """
+    uid = os.geteuid()
+    total = 0
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return 0
+    for pid in pids:
+        try:
+            real_uid, threads = None, 1
+            with open("/proc/" + pid + "/status", encoding="utf-8",
+                      errors="replace") as f:
+                for line in f:
+                    if line.startswith("Uid:"):
+                        real_uid = int(line.split()[1])
+                    elif line.startswith("Threads:"):
+                        threads = int(line.split()[1])
+                        break
+        except (OSError, ValueError, IndexError):
+            continue
+        if real_uid == uid:
+            total += threads
+    return total
+
+
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
@@ -621,7 +656,8 @@ def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
         setl(resource.RLIMIT_FSIZE, fsize_mb * 1024 * 1024)
         setl(resource.RLIMIT_NOFILE, 1024)
         if nproc > 0 and hasattr(resource, "RLIMIT_NPROC"):
-            setl(resource.RLIMIT_NPROC, nproc)
+            # headroom, not an absolute count: see task_count()
+            setl(resource.RLIMIT_NPROC, nproc + task_count())
         os.setsid()
     return apply
 
@@ -688,6 +724,7 @@ def require_sandbox() -> bool:
 
 
 def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
+        env_set=None, err_file=None,
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
         require: bool | None = None):
@@ -697,11 +734,22 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     A sandbox that is asked for and cannot be proven does not silently become
     no sandbox: the note says why, and with require=True (or
     SOLUS_REQUIRE_SANDBOX=1) the command is not run at all.
+
+    err_file: when given, stderr goes there instead of into out_file, so a
+    caller can report the two streams apart (codeexec does).
+
+    env_set: values THIS CALLER sets itself, never ones taken from the app's
+    environment - an allowlisted name is not a value (PYTHONUNBUFFERED=1).
+    Nothing here may carry a secret: the app's own environment never reaches
+    a child, and this is not a way round that.
     """
     shell = os.environ.get("SHELL")
     if not shell or not os.path.exists(shell):
         shell = shutil.which("bash") or "/bin/sh"
     env = scrub_env(env_extra)
+    for k, v in (env_set or {}).items():
+        if k and v is not None:
+            env[str(k)] = str(v)
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     allow_net = wants_network(cmd) if net is None else net
     note = ""
@@ -741,7 +789,9 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             + ". Use those paths from now on.)"
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
     p = subprocess.Popen(argv, env=env, stdout=out_file,
-                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
+                         stderr=(subprocess.STDOUT if err_file is None
+                                 else err_file),
+                         stdin=subprocess.DEVNULL,
                          preexec_fn=pre, **kw)
     try:
         p.wait(timeout=timeout)

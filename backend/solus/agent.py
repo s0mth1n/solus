@@ -413,9 +413,10 @@ def _tool_args_view(name: str, args: str) -> str:
         return "(typed text hidden)"
     if name.startswith("mcp__"):
         return "(mcp args hidden)"
-    if name == "shell":
+    if name in ("shell", "execute_code"):
         try:
-            cmd = json.loads(args).get("command")
+            one = json.loads(args)
+            cmd = one.get("command") if name == "shell" else one.get("code")
             if isinstance(cmd, str):
                 args = cmd
         except (ValueError, AttributeError):
@@ -18244,7 +18245,7 @@ class Solus:
                                 _TRACE_ARGS_CAP.get(name, 200))
             result_r = _trace_cap(redact(out),
                                   _TRACE_RESULT_CAP.get(name, 300))
-            shell = name == "shell"
+            shell = name in ("shell", "execute_code")
             extra: dict = {}
             if call_id:
                 extra["call_id"] = call_id
@@ -18622,7 +18623,7 @@ class Solus:
             self._plan_save(task_id, plan, args.get("done") or [],
                             bool(args.get("steps")))
             return plan.render()
-        if name == "shell" and not self.cfg.shell_enabled:
+        if name in ("shell", "execute_code") and not self.cfg.shell_enabled:
             return ("error: the shell service is switched off in settings "
                     "(Services screen). Tell the owner it is off; do not "
                     "guess around it.")
@@ -18766,6 +18767,54 @@ class Solus:
                         raise asyncio.CancelledError()
                     return ("denied: the owner did not approve this "
                             "command." + self._deny_why(task_id))
+                self._denials[task_id] = 0
+        if name == "execute_code":
+            # CODE RUNS UNDER THE SAME TIERS AS THE SHELL (solus/codeexec.py).
+            # A snippet is a command in another spelling, so its text goes
+            # through the same table: a destructive one is refused (block) or
+            # carded (high) exactly as it would be on the command line, and
+            # one that names a protected file is carded every time. Without
+            # this, execute_code(language=bash, code="rm -rf ...") would be a
+            # way round every check the shell row built.
+            from . import codeexec as _ce
+            _code = str(args.get("code") or "")
+            _lang = str(args.get("language") or "")
+            try:
+                _ce.language_of(_lang)
+            except _ce.CodeError as e:
+                return e.text
+            tier = risk.classify_shell(_code, RISKY_SHELL,
+                                       self.cfg.data_dir)
+            self.trace("risk_tier", task=task_id, tier=tier,
+                       mode=self.cfg.approval_mode)
+            if tier == risk.BLOCK:
+                return ("denied: this code could destroy the device or its "
+                        "data and is never run. Use a narrower snippet or "
+                        "report what you could not do.")
+            _prot = protect.shell_mentions_protected(_code)
+            if _prot:
+                tier = risk.HIGH
+            if _prot or risk.needs_ask(tier, self.cfg.approval_mode):
+                try:
+                    granted = await self._ask_approval(
+                        task_id, f"{_lang}:\n{_code}", "", tier=tier,
+                        kind="code")
+                except ApprovalTooLong:
+                    return ("error: the code is too long to approve, so it "
+                            "was not run. Shorten it or split it into "
+                            "smaller pieces.")
+                self.trace("approval_gate", task=task_id, tool=name,
+                           granted=granted)
+                if not granted:
+                    n = self._denials[task_id] = self._denials.get(
+                        task_id, 0) + 1
+                    if n >= 3:
+                        self.store.task_finish(
+                            task_id, "cancelled",
+                            "stopped after three denied commands", [])
+                        raise asyncio.CancelledError()
+                    return ("denied: the owner did not approve this code."
+                            + self._deny_why(task_id))
                 self._denials[task_id] = 0
         return await tools.run_tool(name, args, ctx, app=self)
 
