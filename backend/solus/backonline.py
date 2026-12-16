@@ -1,0 +1,94 @@
+"""Coming back after the box was down, said in one line.
+
+A restart used to say what it cut off and nothing about the gap itself: how
+long it was away, or what came due while it was. For a short outage that is
+a sentence; for a long one the honest thing is a summary rather than a
+replay, and anything that will not be answered has to be named (main
+12-16).
+"""
+from __future__ import annotations
+
+#: past this, the line summarises in counts instead of naming each thing
+LONG_OUTAGE_S = 6 * 3600
+#: more than this many messages and it counts them instead of listing them
+MANY_MESSAGES = 4
+#: a missed slot younger than this is run late instead of given up on
+CATCHUP_WINDOW_S = 24 * 3600
+
+
+def phrase(seconds: float) -> str:
+    """How long, the way he would say it."""
+    s = int(max(0, seconds))
+    if s < 90:
+        return f"{s} seconds"
+    if s < 3600:
+        return f"{s // 60} minutes"
+    h, m = s // 3600, (s % 3600) // 60
+    if h < 24:
+        return f"{h} hours" + (f" {m} minutes" if m else "")
+    d, h = h // 24, h % 24
+    return f"{d} days" + (f" {h} hours" if h else "")
+
+
+def _count(n: int, one: str, many: str) -> str:
+    return f"{n} {one if n == 1 else many}"
+
+
+def boot_line(down_s: float, messages: list[str] | None = None,
+              schedules: list[str] | None = None,
+              tasks: list[str] | None = None) -> str:
+    """One line for coming back: how long, and what was missed.
+
+    Short outages name what was missed; a long one counts it. Everything
+    that will not be answered is named or counted - nothing from the gap is
+    dropped quietly (main 12-16)."""
+    messages = list(messages or [])
+    schedules = list(schedules or [])
+    tasks = list(tasks or [])
+    head = f"I was down for {phrase(down_s)}."
+    long = float(down_s) >= LONG_OUTAGE_S
+    parts = []
+    if messages:
+        if long or len(messages) > MANY_MESSAGES:
+            parts.append(_count(len(messages), "message arrived",
+                                "messages arrived")
+                         + " while I was away; I am answering them in "
+                           "order now")
+        else:
+            named = "; ".join(f'"{m[:60]}"' for m in messages[:3])
+            parts.append(_count(len(messages), "message arrived",
+                                "messages arrived") + f" ({named}); I am "
+                         "answering them in order now")
+    if schedules:
+        if long or len(schedules) > MANY_MESSAGES:
+            parts.append(_count(len(schedules), "schedule came due",
+                                "schedules came due")
+                         + " while I was away")
+        else:
+            parts.append(_count(len(schedules), "schedule came due",
+                                "schedules came due") + " ("
+                         + "; ".join(s[:60] for s in schedules[:3]) + ")")
+    if tasks:
+        if long or len(tasks) > MANY_MESSAGES:
+            parts.append(_count(len(tasks), "task was cut off",
+                                "tasks were cut off"))
+        else:
+            parts.append(_count(len(tasks), "task was cut off",
+                                "tasks were cut off") + " ("
+                         + "; ".join(f'"{t[:50]}"' for t in tasks[:3])
+                         + ")")
+    if not parts:
+        return head + " Nothing came in while I was away."
+    return head + " " + "; ".join(parts) + "."
+
+
+def late_line(what: str, when: str) -> str:
+    """A schedule that came due while it was down, run now."""
+    return (f"The {when} run of \"{what[:60]}\" was due while I was down; "
+            "I am running it now, late.")
+
+
+def missed_line(what: str, when: str, nxt: str) -> str:
+    """A schedule too old to run: named, so nothing is dropped quietly."""
+    return (f"The {when} run of \"{what[:60]}\" was missed while I was "
+            f"down and is too old to run now; next at {nxt}.")

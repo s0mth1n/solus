@@ -29,6 +29,7 @@ from . import (docread, lookup, memfiles, prompts, reacts, risk,
 from .redact import redact
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
                   VisionUnavailable, _ContextTooLong, is_void_text)
+from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
 from .store import strip_imperative as _store_strip_imperative
@@ -953,13 +954,24 @@ class Solus:
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
-        loops = [self._alive_loop(), self._poll_loop(),
-                 self._delivery_loop(), self._schedule_loop(),
-                 self._watch_loop(), self._jobs_loop(),
-                 self._loop_heartbeat_loop(), self._turn_reaper_loop(),
-                 self._silence_loop()]
-        if self.cfg.heartbeat_minutes > 0:
-            loops.append(self._heartbeat_loop())
+        # EVERY LOOP COMES FROM THE REGISTRY (main 12-16): one list, one
+        # supervisor, one place that knows what each loop does and how long
+        # it may be quiet. A loop nobody registered fails the build.
+        _fns = {"alive": self._alive_loop,
+                "delivery": self._delivery_loop,
+                "schedule": self._schedule_loop,
+                "watch": self._watch_loop,
+                "jobs": self._jobs_loop,
+                "loop_heartbeat": self._loop_heartbeat_loop,
+                "turn_reaper": self._turn_reaper_loop,
+                "silence": self._silence_loop,
+                "heartbeat": self._heartbeat_loop}
+        loops = [self._loop_supervisor(name, _fns[name])
+                 for name, spec in loopsmod.LOOPS.items()
+                 if spec.get("wrapped") and name in _fns
+                 and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)]
+        loops.append(self._poll_supervisor())
+        loops.append(self._loop_stall_watch())
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
@@ -1171,6 +1183,7 @@ class Solus:
         delivers (a boot sweep, a dead worker), and the app is the only
         thing that can still answer for it."""
         while not self._stopping:
+            self._beat("silence")
             await asyncio.sleep(20)
             try:
                 await self._delivery_sweep()
@@ -1186,6 +1199,7 @@ class Solus:
         """A cheap pulse so the next boot can tell a kill from a clean
         stop and say how long the gap was."""
         while not self._stopping:
+            self._beat("alive")
             try:
                 self.store.kv_set("alive_ts", str(time.time()))
             except Exception:
@@ -2618,6 +2632,7 @@ class Solus:
         for job in self.store.jobs_all():   # a crash leaves no live runner
             self.store.kv_set(f"job_inflight:{job['name']}", "")
         while True:
+            self._beat("jobs")
             await asyncio.sleep(max(5, getattr(self.cfg, "jobs_poll_s", 60)))
             try:        # a start that raced the loop's exit is picked up here
                 if self.store.db.execute(
@@ -2922,6 +2937,7 @@ class Solus:
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
             self._react_stopped(origin)
         dropped = self._pending("get")
+        _pend_seen = list(dropped.values())     # before the clear below
         self._pending("clear")
         try:
             # cards whose waiter died with the last process: resolve them
@@ -3002,6 +3018,29 @@ class Solus:
                 # survey 16: say whose fault the restart was
                 text += ("\nI was killed and restarted by the host, not "
                          "you; anything cut off is listed above.")
+            if last and (time.time() - last) >= 300:
+                # HOW LONG IT WAS AWAY, in the same line that says what was
+                # cut off: one message about coming back, not two. A long
+                # outage leads with the summary - counts, not a replay -
+                # and the itemised part below only ever names three
+                # (main 12-16).
+                try:
+                    from . import backonline as _bo
+                    _gap = time.time() - last
+                    if _gap >= _bo.LONG_OUTAGE_S:
+                        text = _bo.boot_line(
+                            _gap,
+                            messages=_pend_seen,
+                            schedules=[str(r["text"] or "")[:60] for r in
+                                       self.store.schedules_due(
+                                           time.time())],
+                            tasks=[str(t["title"] or "") for t in lost]
+                        ) + "\n" + text
+                    else:
+                        text += ("\nI was down for "
+                                 + _bo.phrase(_gap) + ".")
+                except Exception:  # noqa: BLE001
+                    pass
             sent = None
             for attempt in range(5):
                 sent = await self._say(text)
@@ -3026,6 +3065,28 @@ class Solus:
                         self.store.task_mark_delivered(t["id"])
                     except Exception:
                         pass
+
+        # NOTHING WAS CUT OFF, BUT IT WAS STILL AWAY (main 12-16): the gap
+        # gets one line of its own, with what came in while it was down.
+        try:                    # `last` is a message text by this point
+            _alive = float(self.store.kv_get("alive_ts") or 0)
+        except (TypeError, ValueError):
+            _alive = 0.0
+        down_s = (time.time() - _alive) if _alive else 0.0
+        if _alive and down_s >= 300 and not (lost or dropped):
+            try:
+                from . import backonline
+                _scheds = [str(r["text"] or "")[:60]
+                           for r in self.store.schedules_due(time.time())]
+                _line = backonline.boot_line(
+                    down_s, messages=_pend_seen,
+                    schedules=_scheds)
+                if await self._say(_line):
+                    self.store.add_message(CHAT_SESSION, "assistant", _line)
+                self.trace("boot_downtime_said", down_s=int(down_s),
+                           schedules=len(_scheds))
+            except Exception as e:  # noqa: BLE001 - boot never dies on a line
+                self.trace("boot_downtime_failed", err=type(e).__name__)
                 self.store.kv_set("text_offer", "null")
                 self.store.kv_set("rerun_offer",
                                   json.dumps([t["id"] for t in lost[:5]]))
@@ -3067,23 +3128,216 @@ class Solus:
         self.trace("telegram_live_restart")
         return {"ok": True, "enabled": True}
 
+    #: how many deaths in a row before the poller is left down
+    POLL_MAX_FAILS = 5
+    #: the wait before each restart, in seconds
+    POLL_BACKOFF = (5, 15, 45, 120, 300)
+
     async def _poll_loop(self) -> None:
+        """One channel's inbound loop. A failure is not swallowed here: it
+        goes to _poll_supervisor, which is the part that decides whether to
+        retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
+            self._poll_task = asyncio.ensure_future(self.tg.poll())
             try:
-                self._poll_task = asyncio.ensure_future(self.tg.poll())
+                await asyncio.wait({self._poll_task})
+            except asyncio.CancelledError:
+                self._poll_task.cancel()        # we were cancelled: leave
+                raise
+            if self._poll_task.cancelled():
+                continue                # the client was swapped: poll anew
+            items = self._poll_task.result()
+            self.__dict__["_poll_last_ok"] = time.time()
+            self._beat("poll")
+            if self.store.kv_get("poll_down"):
+                # it came back: said once, and the flag cleared so a later
+                # death is news again
+                self.store.kv_set("poll_down", "")
+                self.store.kv_set("poll_fail_streak", "0")
+                self.trace("poll_back")
+                await self._poll_say("Telegram polling is back.")
+            for item in items:
+                await self._route(item)
+            # THE OFFSET MOVES ONLY NOW (main 12-16): a crash while handling
+            # this batch leaves it uncommitted, so the provider sends the
+            # batch again and _route's claim_message drops what was already
+            # answered. Saved inside poll(), a crash lost the ask instead.
+            try:
+                self.tg.commit_offset()
+            except AttributeError:          # a client without offsets
+                pass
+
+    async def _poll_supervisor(self) -> None:
+        """A channel poll loop that dies is restarted, with backoff, and he
+        is told once that it died and once that it came back.
+
+        After POLL_MAX_FAILS deaths in a row it stops and says plainly what
+        to check: restarting a broken poller forever is a loop that hides
+        the fault. This never raises out, so the app keeps serving every
+        other channel and the app API while one poller is down (main
+        12-16)."""
+        fails = 0
+        while not self._stopping:
+            started = time.time()
+            try:
+                await self._poll_loop()
+                return                  # a clean stop: we are shutting down
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:      # noqa: BLE001 - a death is a result
+                # a streak is only broken by an attempt that actually ran
+                # healthily for a while: dying seconds after a restart is
+                # the same fault, not a new one (the probe said "stopped"
+                # twice before this)
+                healthy = (float(self.__dict__.get("_poll_last_ok", 0)
+                                 or 0) - started) > 60
+                fails = 1 if healthy else fails + 1
+                err = f"{type(e).__name__}: {e}"[:160]
                 try:
-                    await asyncio.wait({self._poll_task})
-                except asyncio.CancelledError:
-                    self._poll_task.cancel()    # we were cancelled: leave
-                    raise
-                if self._poll_task.cancelled():
-                    continue            # the client was swapped: poll anew
-                items = self._poll_task.result()
-                for item in items:
-                    await self._route(item)
-            except Exception as e:
-                print(f"[poll] {type(e).__name__}: {e}", flush=True)
-                await asyncio.sleep(5)
+                    # the batch this died on was never answered: forget the
+                    # advance so the provider sends it again
+                    self.tg.rollback_offset()
+                except AttributeError:
+                    pass
+                self.store.kv_set("poll_fail_streak", str(fails))
+                self.store.kv_set("poll_last_error", err)
+                self.trace("poll_died", n=fails, err=err)
+                if fails >= self.POLL_MAX_FAILS:
+                    self.store.kv_set("poll_stopped", err)
+                    self.trace("poll_gave_up", n=fails)
+                    await self._poll_say(
+                        "The Telegram poller has died " + str(fails) +
+                        " times in a row (" + err + "), so I have stopped "
+                        "restarting it. Nothing from Telegram is reaching "
+                        "me until it is fixed: check the network and the "
+                        "bot token, then restart me.")
+                    return
+                wait = self.POLL_BACKOFF[min(fails,
+                                             len(self.POLL_BACKOFF)) - 1]
+                self.store.kv_set("poll_backoff", str(int(wait)))
+                if fails == 1:
+                    self.store.kv_set("poll_down", "1")
+                    await self._poll_say(
+                        "The Telegram poller stopped (" + err + "). I am "
+                        "restarting it; everything else keeps running.")
+                self.trace("poll_retry_in", n=fails, seconds=int(wait))
+                await asyncio.sleep(wait)
+
+    #: how many deaths in a row before a loop is left down
+    LOOP_MAX_FAILS = 5
+    #: the wait before each restart, in seconds
+    LOOP_BACKOFF = (5, 15, 45, 120, 300)
+
+    def _beat(self, name: str) -> None:
+        """This loop is still turning, and if it was reported down or
+        stuck, say once that it is back (main 12-16)."""
+        loopsmod.beat(self, name)
+        try:
+            if self.store.kv_get(f"loop_down:{name}"):
+                self.store.kv_set(f"loop_down:{name}", "")
+                label = loopsmod.LOOPS.get(name, {}).get("label", name)
+                self.trace("loop_back", loop=name)
+                self._say_soon(label[0].upper() + label[1:] + " is back.")
+            if self.store.kv_get(f"loop_stuck:{name}"):
+                self.store.kv_set(f"loop_stuck:{name}", "")
+                label = loopsmod.LOOPS.get(name, {}).get("label", name)
+                self.trace("loop_unstuck", loop=name)
+                self._say_soon(label[0].upper() + label[1:]
+                               + " is moving again.")
+        except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
+            self.trace("loop_beat_notice_failed", loop=name,
+                       err=type(e).__name__)
+
+    def _say_soon(self, line: str) -> None:
+        """Say a line from a place that cannot await (a heartbeat)."""
+        try:
+            asyncio.get_running_loop().create_task(self._poll_say(line))
+        except RuntimeError:            # no loop running: nothing to say to
+            self.trace("loop_notice_no_loop")
+
+    async def _loop_supervisor(self, name: str, fn) -> None:
+        """One background loop, restarted when it dies, with the same plain
+        line the poller gets and the same give-up.
+
+        A stop he asked for (the app is shutting down) is not a failure and
+        says nothing (main 12-16)."""
+        spec = loopsmod.LOOPS.get(name, {})
+        label = spec.get("label", name)
+        fails = 0
+        while not self._stopping:
+            started = time.time()
+            try:
+                await fn()
+                if self._stopping:
+                    return              # a stop he asked for: not a failure
+                # it returned on its own while the app is still running
+                await self._poll_say(
+                    (label[0].upper() + label[1:]) + " stopped on its own "
+                    "(" + (spec.get("does") or "that loop") + "). I am "
+                    "restarting it; everything else keeps running.")
+                self.trace("loop_returned", loop=name)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:      # noqa: BLE001 - a death is a result
+                healthy = (loopsmod.beats(self).get(name, 0) - started) > 60
+                fails = 1 if healthy else fails + 1
+                err = f"{type(e).__name__}: {e}"[:160]
+                self.trace("loop_died", loop=name, n=fails, err=err)
+                self.store.kv_set(f"loop_fails:{name}", str(fails))
+                if fails >= self.LOOP_MAX_FAILS:
+                    self.store.kv_set(f"loop_down:{name}", err)
+                    await self._poll_say(
+                        (label[0].upper() + label[1:]) + " has died " +
+                        str(fails) + " times in a row (" + err + "), so I "
+                        "have stopped restarting it. It " +
+                        (spec.get("does") or "that work") + "; check the "
+                        "log for " + name + " and restart me.")
+                    return
+                if fails == 1:
+                    self.store.kv_set(f"loop_down:{name}", err)
+                    await self._poll_say(
+                        (label[0].upper() + label[1:]) + " stopped (" + err +
+                        "). I am restarting it; everything else keeps "
+                        "running.")
+                wait = self.LOOP_BACKOFF[min(fails,
+                                             len(self.LOOP_BACKOFF)) - 1]
+                await asyncio.sleep(wait)
+                continue
+            await asyncio.sleep(1)
+            fails = 0
+
+    async def _loop_stall_watch(self) -> None:
+        """A loop that is alive but doing nothing is as bad as a dead one:
+        it says the same kind of line, once, and says it is moving again
+        when it does (main 12-16)."""
+        while not self._stopping:
+            await asyncio.sleep(30)
+            try:
+                for row in loopsmod.stuck(self):
+                    key = f"loop_stuck:{row['name']}"
+                    if self.store.kv_get(key):
+                        continue
+                    self.store.kv_set(key, "1")
+                    self.trace("loop_stuck", loop=row["name"],
+                               age=row["age_s"])
+                    await self._poll_say(
+                        (row["label"][0].upper() + row["label"][1:]) +
+                        " is still running but has done nothing for " +
+                        str(row["age_s"] // 60 or 1) + " minutes (it " +
+                        row["does"] + "). Everything else keeps running; "
+                        "if it stays quiet, restart me.")
+            except Exception as e:  # noqa: BLE001
+                self.trace("loop_stall_watch_error", err=type(e).__name__)
+
+    async def _poll_say(self, line: str) -> None:
+        """One line about the poller itself, said once and recorded."""
+        try:
+            tg = getattr(self, "tg", None)
+            if tg is not None:
+                await tg.send(line)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+        except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
+            self.trace("poll_notice_failed", err=type(e).__name__)
 
     async def _route(self, item: dict) -> None:
         # forum topics: this turn's sends answer in the inbound topic
@@ -3347,6 +3601,7 @@ class Solus:
         watchdog thread. Its only job is to prove the loop is still
         scheduling."""
         while not self._stopping:
+            self._beat("loop_heartbeat")
             self._loop_hb = time.monotonic()
             await asyncio.sleep(1)
 
@@ -3442,6 +3697,7 @@ class Solus:
         progress past cap + grace is dropped here, with a trace, and the
         lock is freed so later turns are not stuck behind a corpse."""
         while not self._stopping:
+            self._beat("turn_reaper")
             await asyncio.sleep(15)
             try:
                 started = getattr(self, "_turn_started", None)
@@ -3483,6 +3739,7 @@ class Solus:
         due, then sleeps until the nearest next_run_at (30s cap so a job
         added mid-sleep is still noticed quickly)."""
         while not self._stopping:
+            self._beat("schedule")
             wait = 30.0
             try:
                 now = time.time()
@@ -3518,23 +3775,37 @@ class Solus:
                                              "%H:%M", time.localtime(due))
                                          + ", ran late)")
                         if late_by > grace:
+                            from . import backonline
                             missed = time.strftime(
                                 "%H:%M", time.localtime(due))
                             nxt = (cron_next(r["cron"], now,
                                              tz=self.cfg.timezone)
                                    if r["cron"]
                                    else now + r["every_seconds"])
-                            self.store.schedule_missed(sid, nxt, missed)
-                            self.store.schedule_run_add(
-                                sid, f"missed {missed} (down)")
-                            self.trace("schedule_missed", id=sid,
-                                       missed=missed)
-                            await self._say(
-                                f"Missed the {missed} run of "
-                                f"\"{r['text'][:60]}\" while I was "
-                                "down; next at "
-                                f"{time.strftime('%H:%M', time.localtime(nxt))}.")
-                            continue
+                            if late_by <= backonline.CATCHUP_WINDOW_S:
+                                # IT RAN, LATE, AND SAYS SO (main 12-16): a
+                                # slot missed while the box was down used to
+                                # be given up on, so a thing he set simply
+                                # did not happen that day
+                                self.store.schedule_missed(sid, nxt, missed)
+                                self.trace("schedule_late", id=sid,
+                                           missed=missed)
+                                await self._say(backonline.late_line(
+                                    r["text"], missed))
+                                late_note = ("late (missed " + missed
+                                             + ", ran late)")
+                                # fall through: it fires now, once
+                            else:
+                                self.store.schedule_missed(sid, nxt, missed)
+                                self.store.schedule_run_add(
+                                    sid, f"missed {missed} (down)")
+                                self.trace("schedule_missed", id=sid,
+                                           missed=missed)
+                                await self._say(backonline.missed_line(
+                                    r["text"], missed,
+                                    time.strftime("%H:%M",
+                                                  time.localtime(nxt))))
+                                continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
                         # job starts hold for quiet hours; reminders fire
@@ -3673,6 +3944,7 @@ class Solus:
         """URL watches (idea: OpenFuse Goals & Tracking): rule-based checks,
         no model calls; dedup alerts, failure backoff, one-shot contains."""
         while not self._stopping:
+            self._beat("watch")
             if not self.paused:
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
@@ -3974,6 +4246,7 @@ class Solus:
         when there is something worth saying."""
         await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
         while not self._stopping:
+            self._beat("heartbeat")
             try:
                 if not self.paused:
                     await self.heartbeat.tick()
@@ -4469,6 +4742,7 @@ class Solus:
 
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
+            self._beat("delivery")
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
             # and a get with no put look the same in a log that has only
@@ -11945,6 +12219,11 @@ class Solus:
             h, m = up // 3600, (up % 3600) // 60
             lines = [f"up {h}h {m}m" if h else f"up {m}m",
                      f"rss {_rss_mb():.0f} MB"]
+            try:        # a flapping poller shows here, not as idle
+                from . import doctor as _doc
+                lines.append(_doc.poller_line(_doc.poller_state(self)))
+            except Exception:  # noqa: BLE001
+                pass
             lines += self.llm.status_lines()
             running = self.store.running_tasks()
             lines.append("running: " + (", ".join(
@@ -17188,6 +17467,31 @@ class Solus:
                 self._toolsets_rt_clear(task_id)
                 self._reduced_set(task_id, False)
 
+    async def _stop_after_denials(self, task_id: int) -> None:
+        """Three refusals in a row end the task, and he is told.
+
+        A cancelled row is outside the silence sweep (that speaks for
+        interrupted, failed and done rows), so without this line a task he
+        kept refusing stopped and said nothing at all (main 12-16)."""
+        try:
+            self.store.task_finish(task_id, "cancelled",
+                                   "stopped after three denied commands", [])
+        except Exception:  # noqa: BLE001 - the stop stands either way
+            pass
+        line = ("I stopped that task after three refusals in a row, so "
+                "nothing else is running. Say retry if you want me to try "
+                "it again.")
+        try:
+            origin = self._origin(task_id)
+            await self._say(line, reply_to=origin)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            self.store.task_mark_delivered(task_id, [])
+            self.trace("denials_stopped_spoke", id=task_id)
+        except Exception as e:  # noqa: BLE001
+            self.trace("denials_stopped_silent", id=task_id,
+                       err=type(e).__name__)
+        raise asyncio.CancelledError()
+
     async def _speak_for_stopped_worker(self, task_id: int, title: str,
                                         why: str = "") -> bool:
         """The worker is gone and never put a result: the owner still gets
@@ -19699,10 +20003,7 @@ class Solus:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
                     if n >= 3:
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
-                        raise asyncio.CancelledError()
+                        await self._stop_after_denials(task_id)
                     return ("denied: the owner did not approve this call."
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0
@@ -19883,9 +20184,8 @@ class Solus:
                         task_id, 0) + 1
                     if n >= 3:
                         # M: three refusals in a row end the worker
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
+                        await self._stop_after_denials(task_id)
+                        _note_not_run(self, ctx, cmd, "you said no")
                         raise asyncio.CancelledError()
                     _note_not_run(self, ctx, cmd, "you said no")
                     return ("denied: the owner did not approve this "
@@ -19932,10 +20232,7 @@ class Solus:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1
                     if n >= 3:
-                        self.store.task_finish(
-                            task_id, "cancelled",
-                            "stopped after three denied commands", [])
-                        raise asyncio.CancelledError()
+                        await self._stop_after_denials(task_id)
                     return ("denied: the owner did not approve this code."
                             + self._deny_why(task_id))
                 self._denials[task_id] = 0

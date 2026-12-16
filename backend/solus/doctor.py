@@ -107,6 +107,54 @@ def _ws_root() -> str:
         return ""
 
 
+def poller_state(app) -> dict:
+    """What the channel poller is doing, so a flapping one shows.
+
+    A poller that dies, retries and dies again used to look exactly like an
+    idle one: the only trace was a printed line. This is the state the
+    doctor and /status read (main 12-16)."""
+    store = getattr(app, "store", None)
+
+    def kv(k, d=""):
+        try:
+            return store.kv_get(k, d) if store is not None else d
+        except Exception:  # noqa: BLE001 - a status never raises
+            return d
+
+    stopped = str(kv("poll_stopped") or "")
+    try:
+        deaths = int(kv("poll_fail_streak", "0") or 0)
+    except (TypeError, ValueError):
+        deaths = 0
+    last_ok = float(getattr(app, "_poll_last_ok", 0) or 0)
+    return {"enabled": bool(getattr(getattr(app, "cfg", None),
+                                    "telegram_enabled", False)),
+            "state": "stopped" if stopped else
+                     ("restarting" if deaths else "up"),
+            "deaths": deaths,
+            "last_error": str(kv("poll_last_error") or ""),
+            "last_ok_s_ago": int(time.time() - last_ok) if last_ok else None,
+            "next_try_s": int(kv("poll_backoff", "0") or 0)}
+
+
+def poller_line(state: dict) -> str:
+    """The poller in one line of his words."""
+    st = state.get("state")
+    err = state.get("last_error") or "no error recorded"
+    if st == "stopped":
+        return ("poller: stopped after " + str(state.get("deaths")) +
+                " deaths in a row (" + err + "); nothing from Telegram is "
+                "arriving until it is fixed")
+    if st == "restarting":
+        return ("poller: restarting after " + str(state.get("deaths")) +
+                " deaths in a row, next try in " +
+                str(state.get("next_try_s")) + "s (" + err + ")")
+    ago = state.get("last_ok_s_ago")
+    if ago is None:
+        return "poller: up, no poll has completed yet"
+    return "poller: up, last poll " + str(ago) + "s ago"
+
+
 def status(app) -> dict:
     cfg = app.cfg
     data = cfg.data_dir
@@ -142,6 +190,7 @@ def status(app) -> dict:
                     "log_bytes": _size(os.path.join(data, "log.jsonl")),
                     "disk_free_bytes": _free(data)},
         "heartbeat_minutes": cfg.heartbeat_minutes,
+        "pollers": poller_state(app),
         "last_errors": last_errors(app),
     }
 
@@ -288,6 +337,18 @@ def doctor(app, cfg_path: str = "") -> dict:
         else:
             add("backup", "ok", f"Newest backup {stamp[:8]}, "
                 f"{len(snaps)} kept.")
+    # the channel poller: a flapping one must not look idle
+    try:
+        _ps = poller_state(app)
+        if _ps["enabled"]:
+            if _ps["state"] == "up":
+                add("poller", "ok", poller_line(_ps))
+            else:
+                add("poller", "warn", poller_line(_ps),
+                    "Check the network and the bot token, then restart "
+                    "Solus.")
+    except Exception:  # noqa: BLE001 - the doctor keeps going
+        pass
     # activity (survey 16): the last 7 days from the daily rollup
     try:
         from . import rollup
