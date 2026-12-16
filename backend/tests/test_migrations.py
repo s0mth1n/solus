@@ -405,7 +405,14 @@ def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
         srv.stop()
     assert line, "the doctor has no schema line"
     assert f"schema version {M.CURRENT}" in line[0]["message"], line[0]
-    assert "added tasks.depth" in line[0]["message"], line[0]
+    # THE RULE IS THAT THE LINE NAMES WHAT WAS ADDED, NOT THE ONE COLUMN THAT
+    # HAPPENED TO BE ADDED FIRST (12-16): this asserted "added tasks.depth",
+    # which is the sentence's own wording with one column in it. The store this
+    # fixture opens now adopts four columns, and the sentence is right to list
+    # them all, so the assertion is on the fact - each column that was added is
+    # named - rather than on the phrase and the order.
+    for col in ("tasks.depth", "messages.msg_id"):
+        assert col in line[0]["message"], line[0]
     assert line[0]["level"] == "ok", line[0]
 
 
