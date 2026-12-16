@@ -26,8 +26,14 @@ def _app(tmp_path, monkeypatch, prefix, token=True, sudo=True):
         monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
         monkeypatch.delenv("SOLUS_GIT_TOKEN", raising=False)
     # a privilege route, or /update would refuse before it ever asked
-    import subprocess as _sp
-    b = tmp_path / "fakebin"
+    # OUTSIDE THE DATA FOLDER, on purpose (main 12-16). The app hardens every
+    # file under its data folder to 0600 at boot - which is right, and which
+    # took the exec bit off this fake sudo, so shutil.which stopped finding it
+    # and /update refused before it ever offered a card. The fixture puts its
+    # binaries where the hardening does not reach instead of re-asserting the
+    # mode after the boot, because a re-asserted mode is lost again on the
+    # next boot and the test would go red in a way nobody could explain.
+    b = tmp_path.with_name(tmp_path.name + "-bin")
     b.mkdir(exist_ok=True)
     sd = b / "sudo"
     sd.write_text("#!/bin/sh\n"
