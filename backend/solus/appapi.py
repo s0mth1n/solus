@@ -2426,6 +2426,22 @@ class AppAPI:
         except OSError as e:
             unreadable.append({"where": "inbox", "path": "inbox",
                                "error": f"{type(e).__name__}: {e}"[:120]})
+        # A FILE A TASK DELIVERED IS IN FILES (12-17). Workers write under
+        # out/w<n>/ and the listing only read the top of out/, so the chat
+        # could say "It is in the app under Files" about a file the page did
+        # not show - while /v1/file served it fine. Same source as the link,
+        # so what the page shows and what the link opens cannot disagree.
+        # By name, not by path: the link resolves a basename, so two rows
+        # with the same name would open the same file and one of them would
+        # be a lie about a second copy.
+        seen = {f["name"] for f in files}
+        for real in self._delivered_paths():
+            if os.path.basename(real) in seen:
+                continue
+            e = _entry(real, "delivered")
+            if e:
+                files.append(e)
+                seen.add(e["name"])
         parts_dir = os.path.join(self.out_dir, "split")
         try:
             for name in sorted(os.listdir(parts_dir)):
@@ -2460,29 +2476,41 @@ class AppAPI:
                 # ones I could see, and unreadable says where I could not look
                 "complete": not unreadable, "unreadable": unreadable}
 
-    def _delivered_file(self, name: str) -> str | None:
-        """A delivered file the URL names by basename: workers write to
-        the data dir root as often as to out/ (dogfood captest2 G3: the
-        /v1/file link 404'd on a file that existed on disk). Only paths
-        registered on a task's delivered-files list resolve this way;
-        the data dir itself is never served."""
+    def _delivered_paths(self) -> list[str]:
+        """Every file a task registered as delivered, newest task first.
+
+        One source for the link and the listing: /v1/file resolved these
+        through the task's delivered-files list while the listing did not,
+        so the page and the link disagreed about what exists. Only paths on
+        a task's own delivered-files list appear; the data dir itself is
+        never served or listed."""
+        out: list[str] = []
         try:
             rows = self.store.db.execute(
                 "SELECT files FROM tasks WHERE files IS NOT NULL AND "
                 "files != '[]' ORDER BY id DESC LIMIT 300").fetchall()
         except Exception:
-            return None
+            return out
         for r in rows:
             try:
                 paths = json.loads(r["files"] or "[]")
             except (ValueError, TypeError):
                 continue
             for p in paths if isinstance(paths, list) else []:
-                if os.path.basename(str(p)) != name:
-                    continue
                 real = os.path.realpath(str(p))
                 if os.path.isfile(real):
-                    return real
+                    out.append(real)
+        return out
+
+    def _delivered_file(self, name: str) -> str | None:
+        """A delivered file the URL names by basename: workers write to
+        the data dir root as often as to out/ (dogfood captest2 G3: the
+        /v1/file link 404'd on a file that existed on disk). Only paths
+        registered on a task's delivered-files list resolve this way;
+        the data dir itself is never served."""
+        for real in self._delivered_paths():
+            if os.path.basename(real) == name:
+                return real
         return None
 
     async def _download_link(self, method, url, writer) -> None:
