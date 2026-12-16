@@ -8165,8 +8165,15 @@ def _send_download(args, ctx, app):
     # separator can still name another file: a symlink planted in the
     # downloads folder delivers its target's bytes, and the folder being 0700
     # and daemon-owned is the same argument as "the name has no separator" -
-    # true until the day it is not. realpath covers a symlink, a hardlink to a
-    # path outside, and a bind, where a separator check covers none of them.
+    # true until the day it is not.
+    #
+    # WHAT THIS COVERS: a symlink whose target resolves outside the folder.
+    # WHAT IT DOES NOT: a hardlink, which has no target path to resolve, and a
+    # bind mount, whose path is inside the folder by construction - both pass
+    # this check. Neither is refused here on purpose: creating either needs
+    # write access to a 0700 daemon-owned folder, and whoever has that can read
+    # the file directly, so a check for them would be justified by a guess
+    # rather than by a measurement.
     _root = os.path.realpath(os.path.join(os.path.abspath(ctx.cfg.data_dir),
                                           "downloads"))
     if os.path.commonpath([_root, os.path.realpath(src)]) != _root:
