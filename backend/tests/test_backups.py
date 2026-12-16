@@ -74,7 +74,9 @@ def test_backup_failing_integrity_is_deleted_and_announced(tmp_path, monkeypatch
     st = Store(str(tmp_path))
     tg = FakeTG()
     a = _agent(st, tmp_path, tg)
-    monkeypatch.setattr(agent_mod, "_integrity_ok", lambda p: False)
+    # the check RAN and said no: (failed, and no reason it could not run)
+    monkeypatch.setattr(agent_mod, "_integrity_verdict",
+                        lambda p: (False, ""))
     run(a._backup_run({"name": "weekly_backup"}))
     assert list((tmp_path / "backups").glob("solus-*.db")) == []
     said = [b for k, b in tg.sent if k == "text"]
@@ -279,3 +281,47 @@ def test_the_doctor_warns_when_the_newest_copy_is_old(tmp_path):
     assert b["level"] == "warn", b
     assert "No recent restore point" in b["message"], b
     assert "pre-migration copy" in b["message"], b
+
+
+def test_a_snapshot_it_could_not_check_is_kept_and_says_so(tmp_path,
+                                                          monkeypatch):
+    """A snapshot sqlite could not open has not failed the check, it has not
+    had one (main 12-17). Deleting it throws away the one copy taken while the
+    store was readable, and "failed its integrity check" is a claim nothing
+    established."""
+    import solus.agent as agent_mod
+    st = Store(str(tmp_path))
+    tg = FakeTG()
+    a = _agent(st, tmp_path, tg)
+    monkeypatch.setattr(agent_mod, "_integrity_verdict",
+                        lambda p: (False, "unable to open database file"))
+    run(a._backup_run({"name": "weekly_backup"}))
+    kept = list((tmp_path / "backups").glob("solus-*.db"))
+    assert len(kept) == 1, kept                  # kept, not deleted
+    said = [b for k, b in tg.sent if k == "text"]
+    assert any("could not run the integrity check" in t for t in said), said
+    assert any("kept the file" in t for t in said), said
+    assert not any("failed its integrity check" in t for t in said), said
+    # and an unverified snapshot is not the one he is sent off the phone
+    assert [p for k, p in tg.sent if k == "doc"] == [], tg.sent
+
+
+def test_the_verdict_tells_a_bad_snapshot_from_one_it_could_not_open(tmp_path):
+    """The three states, on real files: a good snapshot, a file that opens and
+    is not a database (the check ran and said no), and a file this process
+    cannot open at all (no check happened)."""
+    from solus.agent import _integrity_verdict
+    st = Store(str(tmp_path))
+    st.remember("fact", "x")
+    good = _snapshot(st, tmp_path, "20261201-030000")
+    assert _integrity_verdict(good) == (True, "")
+    bad = str(tmp_path / "backups" / "solus-20261202-030000.db")
+    with open(bad, "wb") as f:
+        f.write(b"garbage" * 100)
+    assert _integrity_verdict(bad) == (False, "")
+    shut = str(tmp_path / "backups" / "solus-20261203-030000.db")
+    with open(shut, "wb") as f:
+        f.write(b"x")
+    os.chmod(shut, 0o000)
+    ok, why = _integrity_verdict(shut)
+    assert ok is False and why, (ok, why)

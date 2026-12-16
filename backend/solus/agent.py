@@ -113,19 +113,35 @@ def _single_deliverable(title: str, brief: str) -> bool:
         and not _MULTI_ASK.search(t)
 
 
-def _integrity_ok(path: str) -> bool:
-    """PRAGMA integrity_check on a fresh snapshot (survey 12): anything
-    but a clean "ok" means the file is no backup."""
+def _integrity_verdict(path: str) -> tuple:
+    """(did the check pass, why it could not run).
+
+    PRAGMA integrity_check on a fresh snapshot (survey 12): anything but a
+    clean "ok" means the file is no backup. A snapshot this process cannot
+    even open is a different thing - it has not failed the check, it has not
+    had one - and the two used to come back as one False, which deleted a
+    file nobody had judged (main 12-17).
+
+    A file that opens but is not a database fails the check: sqlite says so
+    on the first statement, and that is the check running and saying no.
+    """
     import sqlite3
     try:
         con = sqlite3.connect(path)
+    except sqlite3.DatabaseError as e:
+        return (False, str(e) or "sqlite would not open it")
+    try:
         try:
-            return con.execute(
-                "PRAGMA integrity_check").fetchone()[0] == "ok"
-        finally:
-            con.close()
-    except sqlite3.DatabaseError:
-        return False
+            row = con.execute("PRAGMA integrity_check").fetchone()
+        except sqlite3.DatabaseError:
+            return (False, "")
+        return (bool(row) and row[0] == "ok", "")
+    finally:
+        con.close()
+
+
+def _integrity_ok(path: str) -> bool:
+    return _integrity_verdict(path)[0]
 
 
 def _gap_lines(store, limit: int = 10) -> list:
@@ -4500,18 +4516,37 @@ class Solus:
             finally:
                 src.close()
             # survey 12: a snapshot that fails its own integrity check is
-            # no backup - delete it and say so plainly
-            ok = _integrity_ok(dst)
+            # no backup - delete it and say so plainly. A snapshot that could
+            # not be checked is NOT that (main 12-17): deleting a file nobody
+            # judged throws away the one copy taken while the store was
+            # readable, and it told him the check had failed when it had not
+            # run. It stays, and the line says which happened.
+            ok, unchecked = _integrity_verdict(dst)
             if not ok:
+                tg = getattr(self, "tg", None)
+                if unchecked:
+                    self.trace("weekly_backup_unchecked",
+                               file=os.path.basename(dst),
+                               err=unchecked[:120])
+                    if tg is not None:
+                        try:
+                            await self._say(
+                                "I could not run the integrity check on this "
+                                "week's backup (" + unchecked[:120] + "), so "
+                                "I kept the file instead of deleting one I "
+                                "cannot judge. The next snapshot runs on "
+                                "schedule.")
+                        except Exception:
+                            pass
+                    return
                 os.unlink(dst)
                 self.trace("weekly_backup_bad", file=os.path.basename(dst))
-                tg = getattr(self, "tg", None)
                 if tg is not None:
                     try:
                         await self._say(
                             "The weekly backup failed its integrity check, "
-                            "so I deleted it. Your data is fine; the next "
-                            "snapshot runs on schedule.")
+                            "so I deleted it. Your live data opened fine when "
+                            "I copied it; the next snapshot runs on schedule.")
                     except Exception:
                         pass
                 return
