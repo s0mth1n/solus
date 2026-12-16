@@ -54,3 +54,24 @@ def test_the_reminder_ack_is_recorded_like_every_other_send(tmp_path):
         assert app._reminder_acked is True
     finally:
         srv.stop()
+
+
+# ---- goals.py, a goal speaking ----
+
+def test_a_goal_speaking_is_recorded_like_every_other_send(tmp_path):
+    """The goals module builds its own send closure, which called the
+    transport directly: a goal wrapping up reached him with no row, so
+    "did he hear about this goal?" had no answer."""
+    from solus import goals as _goals
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    try:
+        _goals.register(app)
+        run(app.goals._finish({"status": "done", "id": 1,
+                               "text": "ship the thing",
+                               "note": "halfway"}))
+        sent = _said(app)
+        assert len(sent) == 1, sent
+        assert "ship the thing" in sent[0], sent[0]
+        assert _rows(app) == sent, (_rows(app), sent)
+    finally:
+        srv.stop()
