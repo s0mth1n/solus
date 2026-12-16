@@ -70,6 +70,9 @@ class Receipt:
     unread: list = field(default_factory=list)
     notes: list = field(default_factory=list)
     not_a_receipt: str = ""
+    # a vision failure is the shared line's business, not this lane's verdict
+    # (12-16): when it is set, this IS the reply, verbatim
+    bare: str = ""
     # filled by check()
     adds_up: str = ""            # yes | no | cannot
     difference: str = ""
@@ -246,6 +249,8 @@ def check(rec: Receipt) -> Receipt:
 def report(rec: Receipt) -> str:
     """The receipt as he reads it: the fields, the lines, and what is not
     certain. Figures are printed exactly as they were read."""
+    if rec.bare:
+        return rec.bare
     if rec.not_a_receipt:
         return ("I could not read this as a receipt: " + rec.not_a_receipt
                 + ". Nothing was guessed.")
@@ -301,7 +306,10 @@ async def _see(app, data: bytes) -> str:
     from . import vision
     img = vision.read(data)
     kept, _left = vision.fit([img])
-    parts = vision.parts(kept, _ASK, 0, "receipt")
+    # vision.parts takes (images, text, left_out): the fourth argument here
+    # was a TypeError on every receipt read until 12-16, and the lane
+    # reported it as "the image could not be read (TypeError)"
+    parts = vision.parts(kept, _ASK, 0)
     res = await app.llm.chat([{"role": "user", "content": parts}],
                              max_tokens=900, needs_vision=True,
                              task="receipt")
@@ -314,8 +322,17 @@ _NOT_JSON = ("the reading did not come back as JSON, so there is nothing "
 
 async def read_bytes(app, data: bytes) -> Receipt:
     """The receipt in an image: read, then checked, never inferred."""
+    from .llm import NoVisionProvider, VisionUnavailable
     try:
         raw = await _see(app, data)
+    except VisionUnavailable:
+        # the reader failed on a photo that was fine: the shared line, not
+        # this lane's verdict - and never a Python exception name at him
+        return Receipt(bare=app._vision_failed_line())
+    except NoVisionProvider:
+        return Receipt(bare=("I can't read images on this setup, so I can't "
+                             "read that receipt. Paste the text and I'll work "
+                             "from it."))
     except Exception as e:                                 # noqa: BLE001
         return Receipt(not_a_receipt=f"the image could not be read "
                                      f"({type(e).__name__})")
