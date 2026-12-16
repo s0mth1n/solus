@@ -139,3 +139,78 @@ def test_a_job_that_was_never_deferred_keeps_its_own_slot(tmp_path,
         asyncio.run(go())
     finally:
         srv.stop()
+
+
+def test_a_twice_daily_job_keeps_its_second_run(tmp_path, monkeypatch):
+    """Held out of quiet hours, a 08:00/20:00 job runs late that morning
+    and STILL runs at 20:00: the second run is one he scheduled and did not
+    get, not a slot delivered twice. Only a job with one fire that day has
+    a slot to skip."""
+    # quiet 07-09, so the 08:00 fire is held to 09:00 and the 20:00 one
+    # is not held at all
+    clock = Clock(datetime(2026, 12, 17, 8, 1, tzinfo=IST).timestamp())
+    app, srv = _boot(tmp_path, clock, monkeypatch, quiet=(7, 9))
+
+    async def go():
+        sid = app.store.schedule_add(
+            None, datetime(2026, 12, 17, 8, 0, tzinfo=IST).timestamp(),
+            "check the tank", cron="0 8,20 * * *", creator="owner",
+            full_tools=True)
+
+        async def ok(*a, **k):
+            return (1, True)
+        app._delegate_fresh = ok
+        await _tick(app)                   # 08:00 is inside quiet: held
+        row = app.store.schedule_get(sid)
+        assert datetime.fromtimestamp(row["next_due"], IST) == \
+            datetime(2026, 12, 17, 9, 0, tzinfo=IST), row["next_due"]
+        clock.at = row["next_due"]         # 09:00: it runs
+        await _tick(app)
+        after = app.store.schedule_get(sid)
+        nxt = datetime.fromtimestamp(after["next_due"], IST)
+        assert nxt == datetime(2026, 12, 17, 20, 0, tzinfo=IST), (
+            f"the second run of the day was taken away: next is {nxt}")
+
+    try:
+        asyncio.run(go())
+    finally:
+        srv.stop()
+
+
+def test_a_two_slot_day_keeps_the_slot_that_was_not_held(tmp_path,
+                                                         monkeypatch):
+    """The gate's measurement: 09:00 and 23:00, the 23:00 held to 07:00 the
+    next day. The 07:00 run must not take Friday's 09:00 with it - that is
+    a run he scheduled and did not get."""
+    clock = Clock(datetime(2026, 12, 17, 23, 1, tzinfo=IST).timestamp())
+    app, srv = _boot(tmp_path, clock, monkeypatch)      # quiet 23-7
+
+    async def go():
+        sid = app.store.schedule_add(
+            None, datetime(2026, 12, 17, 23, 0, tzinfo=IST).timestamp(),
+            "check the tank", cron="0 9,23 * * *", creator="owner",
+            full_tools=True)
+
+        async def ok(*a, **k):
+            return (1, True)
+        app._delegate_fresh = ok
+        await _tick(app)                     # 23:00 is quiet: held
+        row = app.store.schedule_get(sid)
+        assert datetime.fromtimestamp(row["next_due"], IST) == \
+            datetime(2026, 12, 18, 7, 0, tzinfo=IST), row["next_due"]
+        clock.at = row["next_due"]           # Fri 07:00: it runs, late
+        await _tick(app)
+        after = app.store.schedule_get(sid)
+        nxt = datetime.fromtimestamp(after["next_due"], IST)
+        assert nxt == datetime(2026, 12, 18, 9, 0, tzinfo=IST), (
+            f"Friday's 09:00 run was taken away: next is {nxt}")
+        # and that 09:00 really fires
+        clock.at = nxt.timestamp()
+        await _tick(app)
+        assert _runs_on(app, sid, datetime(2026, 12, 18).date()) == 2, (
+            app.store.schedule_runs(sid, 20))
+
+    try:
+        asyncio.run(go())
+    finally:
+        srv.stop()

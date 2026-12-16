@@ -6899,18 +6899,19 @@ class Store:
         elif cron:
             nxt = cron_next(cron, now, tz=tz)
             if skip_day:
-                # A HELD FIRE SPENDS ITS DAY (owner call 12-17). The run
-                # that just happened stands in for the slot quiet hours
-                # held, so the next due is the first slot on a LATER day.
-                # Without this a daily 23:30 held to 07:00 came back at
-                # 23:30 the same day, and only the quiet window stopped the
-                # second run - narrow the window and that day fired twice.
+                # A HELD FIRE STANDS IN FOR THAT DAY'S ONE SLOT (owner call
+                # 12-17). A daily 23:30 held to 07:00 ran that morning, and
+                # the next natural fire was 23:30 the same day: the day
+                # would run twice, and only the quiet window stopped it.
+                # Exactly one slot is skipped, and only when the job has
+                # one fire that day - a twice-daily job held out of quiet
+                # hours keeps its second run, because that is a run he
+                # scheduled and did not get, not a slot delivered twice.
                 from .dates import day_in
                 today = day_in(tz, now)
-                for _ in range(400):
-                    if day_in(tz, nxt) != today:
-                        break
-                    nxt = cron_next(cron, nxt, tz=tz)
+                if day_in(tz, nxt) == today:
+                    if self._cron_fires_in_day(cron, now, tz) <= 1:
+                        nxt = cron_next(cron, nxt, tz=tz)
             self.db.execute(
                 "UPDATE schedules SET next_due=?, last_run_at=? WHERE id=?",
                 (nxt, now, sid))
@@ -6924,6 +6925,33 @@ class Store:
                 " WHERE id=?", (now, sid))
         self.db.commit()
         return True
+
+    @staticmethod
+    def _cron_fires_in_day(cron: str, now: float, tz) -> int:
+        """How many times this cron fires on the local day `now` is in.
+        Capped, because an every-minute expression does not need counting
+        past the second one: only "more than one" changes the answer."""
+        from datetime import datetime, time as _time
+        from zoneinfo import ZoneInfo
+        from .cron import cron_next
+        try:
+            zone = ZoneInfo(str(tz)) if tz else None
+        except Exception:          # noqa: BLE001 - an unknown zone is local
+            zone = None
+        day = datetime.fromtimestamp(now, zone).date()
+        start = datetime.combine(day, _time(0, 0),
+                                 tzinfo=zone).timestamp()
+        end = start + 86400
+        n, t = 0, start - 1
+        for _ in range(64):
+            try:
+                t = cron_next(cron, t, tz=tz)
+            except (ValueError, KeyError):
+                return n
+            if t >= end:
+                break
+            n += 1
+        return n
 
     def schedule_finish_one_shot(self, sid: int, status: str) -> None:
         """A one-shot's run completed: deactivate it for good."""
