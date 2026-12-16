@@ -4399,7 +4399,14 @@ class Solus:
                 # 9ca5e55 (main 12-13). A run that leaves no answer still
                 # closes it, so "researching" never outlives the work
                 # (REG-699).
-                await self._milestone_close(_tid, _state)
+                # the code above says an answered run does not close the
+                # receipt, and it closed it anyway: _milestone_close was
+                # called for "done" too, so the answer arrived under
+                # "<line> - done." - the extra state word main's 12-13
+                # ruling forbids. Only a run that leaves no answer (or is
+                # stopped) closes it, which is what REG-699 needs.
+                if _state != "done":
+                    await self._milestone_close(_tid, _state)
         except Exception as e:  # noqa: BLE001
             self.trace("milestone_close_error", err=str(e)[:120])
         try:
@@ -18453,6 +18460,19 @@ class Solus:
         starts with progress_id None and re-sent the identical line)."""
         sent = self.__dict__.setdefault("_milestone_sent", {})
         key = task_id if task_id is not None else -1
+        if task_id is not None and progress_id is None:
+            # A PROGRESS LINE MUST NOT OUTLIVE ITS RUN (REG-699, 12-16): the
+            # worker can reach here after the answer has gone out, and a
+            # fresh "Researching that now" then arrives under the answer.
+            try:
+                _row = self.store.task_get(task_id)
+            except Exception:
+                _row = None
+            if _row is not None and str(_row["status"]) in ("done", "failed",
+                                                            "stopped"):
+                self.trace("milestone_after_finish", id=task_id,
+                           status=str(_row["status"]))
+                return progress_id
         # the store is the record, not this process's memory: the worker
         # runs in a child process and a bounce starts a fresh one, so an
         # in-memory dict let the same line go out twice (live 12-09)

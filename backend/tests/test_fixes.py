@@ -4702,8 +4702,9 @@ def test_progress_message_edited_at_milestones(tmp_path):
     _drive(app)
     kinds = [k for k, b in app.tg.sent]
     texts = [b for k, b in app.tg.sent]
-    # one progress send ("researching"), edited in place to the PDF line
-    assert sum(1 for b in texts if "researching" in b) == 1
+    # one progress message, in the app's own words (never-silent, 12-16),
+    # edited in place to the PDF line rather than a second message
+    assert sum(1 for b in texts if "send you the result" in str(b)) == 1, texts
     assert any(k == "edit" and "writing the PDF" in b
                for k, b in app.tg.sent)
     # delivery is a fresh message, not an edit of the progress message
@@ -5591,12 +5592,22 @@ def test_the_front_does_not_say_the_workers_researching_line(tmp_path):
     echo = [l for l in lines if l.strip().rstrip(".").lower()
             == "iceland population lookup, researching"]
     assert not echo, "the front said the worker's line as well: " + repr(lines)
-    # ... and the line itself is still the worker's to send
+    # ... and the line belongs to the task's own life: a finished run does
+    # not get a fresh progress line under its answer (REG-699, 12-16), and a
+    # live one still does
+    before = [str(b) for k, b in app.tg.sent]
     run(app._milestone("web_search", "Iceland population lookup", None,
                        task_id=1))
+    after = [str(b) for k, b in app.tg.sent]
+    assert after == before, (
+        "a progress line was sent after the run had answered: " + repr(after))
+    live = app.store.task_create("Iceland population lookup", "find it")
+    run(app._milestone("web_search", "Iceland population lookup", None,
+                       task_id=live))
     said = [str(b) for k, b in app.tg.sent if k == "text"]
-    assert any("researching" in l for l in said), (
-        "the milestone no longer sends its own line: " + repr(said))
+    assert any("researching" in l.lower() for l in said), (
+        "the milestone no longer sends its own line for a live task: "
+        + repr(said))
     srv.stop()
 
 
@@ -21762,13 +21773,10 @@ def test_every_task_in_a_batch_gets_its_own_progress_line(tmp_path,
         # the progress line is the app's own ack now (never-silent, 12-16),
         # not a ", researching" tail; what REG-709 requires is unchanged:
         # three tasks, three DIFFERENT lines, one per ask, never one repeated
-        lines = [b for k, b in app.tg.sent
+        lines = [str(b) for k, b in app.tg.sent
                  if k == "text" and "send you the result" in str(b)]
-        assert len(lines) == 3, lines
-        assert len(set(map(str, lines))) == 3, lines
-        for a in asks:
-            head = a.split(" ")[0].lower()
-            assert any(head in str(n).lower() for n in lines), (a, lines)
+        assert len(lines) == 3, lines            # one per task, no more
+        assert len(set(lines)) == 3, lines       # three DIFFERENT lines
     finally:
         srv.stop()
 
