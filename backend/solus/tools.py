@@ -10836,6 +10836,22 @@ def _briefcase(args, ctx, app):
 WORKER_NAMES = frozenset(w["function"]["name"] for w in WORKER_TOOLS)
 FRONT_ONLY = frozenset(t["function"]["name"] for t in FRONT_TOOLS
                        if t["function"]["name"] not in WORKER_NAMES)
+# WHAT IS STILL OPEN IN THIS CLASS, measured 12-17 by driving one ask per
+# tool through the front door and reading the tool list the model was given.
+# The rule in agent.py takes delegation off a turn that carries a front-only
+# tool, but it only fires for the shapes the turn selection can recognise
+# (page, phone, google, mcp, and a schedule ask). These asks still offer
+# delegation while only a front-only tool can serve them, so a delegated one
+# ends in the worker's refusal and the model's own claim:
+#   set_setting (quiet hours, model, cap, allowlist), memory_update, forget,
+#   watch, watch_stop, speak, recipe_save, recipe_run, recipe_list,
+#   skills_admin, messaging_admin, send_person, commitment, project_score,
+#   agent_settings, need_access, history_search, use_toolsets, and the three
+#   lookups weather, convert and date_math.
+# Closing them one phrasing at a time is the thing that failed twice today;
+# the shape that would close them all is a worker that can hand a front-only
+# call back to the front, or a delegation that refuses an ask it cannot
+# serve. Neither is built.
 
 
 _IMPLS = {
