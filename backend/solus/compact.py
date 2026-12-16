@@ -115,3 +115,71 @@ async def compact(msgs: list, window: int, summarize) -> tuple:
             "section, re-fetch anything else you still need]\n"
             + redact(out)[:3000]}
     return head + [note] + _sanitize_tool_pairs(tail), True
+
+
+def split_turn(msgs: list, window: int, tail_max: int | None = None):
+    """(head, middle, tail) for a FRONT turn, which is not a worker run.
+
+    A worker's transcript begins with its brief, so split() protects the
+    first user message. The front's does not: the first user message is the
+    oldest thing in his history, and this turn's ask is the LAST user
+    message. Protecting the first one would summarise the ask away - a
+    compressor that keeps the wrong half is worse than none.
+
+    So the head is the system prompt and the ask, the tail is the newest
+    steps after the ask within TAIL_FRAC of the window, and the middle -
+    what gets summarised - is the history before the ask plus the older
+    steps after it.
+    """
+    sys_head = 1 if msgs and msgs[0].get("role") == "system" else 0
+    ask = None
+    for i in range(len(msgs) - 1, -1, -1):
+        if msgs[i].get("role") == "user":
+            ask = i
+            break
+    head = msgs[:sys_head] + ([msgs[ask]] if ask is not None else [])
+    pre = msgs[sys_head:ask if ask is not None else len(msgs)]
+    post = msgs[(ask + 1) if ask is not None else len(msgs):]
+    budget = int(window * TAIL_FRAC)
+    used, cut = 0, len(post)
+    for i in range(len(post) - 1, -1, -1):
+        used += est_tokens([post[i]])
+        if used > budget and len(post) - i > 4:
+            break
+        cut = i
+    if tail_max is not None:
+        # A BUDGET CANNOT CARVE A MIDDLE OUT OF A PROMPT THAT IS MOSTLY
+        # SYSTEM PROMPT (main 12-17): the tail share of the window can be
+        # larger than everything after the ask, so the tail takes it all and
+        # the middle is empty. On the cap path the caller says how many
+        # messages may stay verbatim, which always leaves a middle to
+        # summarise.
+        cut = max(cut, len(post) - max(0, int(tail_max)))
+    while cut < len(post) and post[cut].get("role") == "tool":
+        cut -= 1
+        if cut <= 0:
+            cut = 0
+            break
+    return head, pre + post[:cut], post[cut:]
+
+
+async def compact_turn(msgs: list, window: int, summarize,
+                       tail_max: int | None = None) -> tuple:
+    """compact() for a front turn: the ask survives, the middle is
+    summarised. Returns (new_msgs, summarised)."""
+    from .llm import _sanitize_tool_pairs
+    from .redact import redact
+    head, middle, tail = split_turn(msgs, window, tail_max)
+    if len(middle) < 4:
+        return msgs, False
+    try:
+        out = (await summarize(PROMPT + render(middle)) or "").strip()
+    except Exception:
+        out = ""
+    if len(out) < 60 or not re.search(r"(?i)##\s*goal", out):
+        return msgs, False
+    note = {"role": "user", "content":
+            "[earlier steps of this turn, summarised to fit the context; "
+            "trust the Facts section, re-fetch anything else you still "
+            "need]\n" + redact(out)[:3000]}
+    return _sanitize_tool_pairs(head + [note] + tail), True
