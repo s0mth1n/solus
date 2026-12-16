@@ -433,18 +433,18 @@ by how far behind the row is and how cleanly the file lifts out. "Runs" means th
 their own tree, which is the cheap check that the behaviour actually happens in their product; three rows in this
 document were mechanisms nothing loads, and porting one of those would port a bug.
 
-| Row | Peer | Path in their tree | What it does | Self-contained | Runs |
-|---|---|---|---|---|---|
-| 48 | Hermes | approval/detection/pipe_launchers.py (39), variation_selectors.py (19), ansi_c.py (135), shell_heredoc.py (360) | Shell shapes our risk.py does not parse: a pipe that launches an interpreter, ANSI-C quoting, heredocs, parameter-expansion variants | Yes: pure Python, no imports of their packages | Yes, imported by 2 to 13 files each |
-| 108 | Hermes | agent/i18n.py (278) | Reply-language detection and policy, so he is answered in the language he wrote in | Near: 2 internal imports | Yes, imported by 249 files |
-| 63 | Hermes | hermes_cli/mcp_security.py (379) | A validator for user-configured MCP server entries: no shell interpreter as the spawn command, no curl/wget/nc/socat or /dev/tcp egress, no writes to authorized_keys, .ssh, sshd config, pam.d, sudoers or cron | Yes: no internal imports | Yes, five importers. Their MCP OAuth, which this row first listed, is not reachable in their tree: six files import tools.mcp.auth and tools.mcp.manager and git ls-files shows no tools/ directory, so the validator is the only part that runs |
-| 129 | Hermes | plugins/platforms/telegram/rich_markdown.py (298), rich_parts.py (482), rich_code_regions.py (172), telegram_chunking.py (251) | MarkdownV2 rendering with code regions and splitting that keeps entities intact | Yes: 0 to 2 internal imports each | Yes, referenced by 2 to 5 files |
-| 95 | Hermes | gateway/delivery_ledger.py (441) | The retry decision: flood wait, reconnect-only, dead target, backoff that never spends the last attempt | Partial: 2 internal imports, port the decision not the store | Yes, imported by gateway/platforms/base.py |
-| 8 | Hermes | hermes_cli/slash_exec.py (204) | Command dispatch and argument handling behind /retry and /skills | Near: 1 internal import | Yes, referenced by 24 files |
-| 46 | Hermes | gateway/hooks.py (168) | Inbound hook dispatch; the host and the signature we already have in whatsapp.py | Partial: 4 internal imports | Yes, referenced by 763 files |
-| 76 | Hermes | agent/checkpoints/manager.py (1,877) | Commit-hash and path validation around undo, which is what a snapshot before a worker overwrites needs | No: read it first, the take is the validation, not the storage layout | Yes, referenced by 1,625 files |
-| 2 | Hermes | agent/context_compressor.py (5,098) | Iterative summary with a protected head and a token-budget tail | No: drags their runtime and their model calls, so read and adapt | Yes, but the port is partial by design |
-| 105 | Hermes | hermes_cli/gateway_setup_wizard.py (616) | A question sequence for first-run setup | Partial: it is a CLI wizard for gateway setup, not chat-native onboarding | Yes, referenced by 4 files |
+| Port | Row | Peer | Path in their tree | What it does | Self-contained | Runs |
+|---|---|---|---|---|---|---|
+| P1 | 48 | Hermes | approval/detection/pipe_launchers.py (39), variation_selectors.py (19), ansi_c.py (135), shell_heredoc.py (360) | Shell shapes our risk.py does not parse: a pipe that launches an interpreter, ANSI-C quoting, heredocs, parameter-expansion variants | Yes: pure Python, no imports of their packages | Yes, imported by 2 to 13 files each |
+| P2 | 108 | Hermes | agent/i18n.py (278) | Reply-language detection and policy, so he is answered in the language he wrote in | Near: 2 internal imports | Yes, imported by 249 files |
+| P3 | 63 | Hermes | hermes_cli/mcp_security.py (379) | A validator for user-configured MCP server entries: no shell interpreter as the spawn command, no curl/wget/nc/socat or /dev/tcp egress, no writes to authorized_keys, .ssh, sshd config, pam.d, sudoers or cron | Yes: no internal imports | Yes, five importers. Their MCP OAuth, which this row first listed, is not reachable in their tree: six files import tools.mcp.auth and tools.mcp.manager and git ls-files shows no tools/ directory, so the validator is the only part that runs |
+| P4 | 129 | Hermes | plugins/platforms/telegram/rich_markdown.py (298), rich_parts.py (482), rich_code_regions.py (172), telegram_chunking.py (251) | MarkdownV2 rendering with code regions and splitting that keeps entities intact | Yes: 0 to 2 internal imports each | Yes, referenced by 2 to 5 files |
+| P5 | 95 | Hermes | gateway/delivery_ledger.py (441) | The retry decision: flood wait, reconnect-only, dead target, backoff that never spends the last attempt | Partial: 2 internal imports, port the decision not the store | Yes, imported by gateway/platforms/base.py |
+| P6 | 8 | Hermes | hermes_cli/slash_exec.py (204) | Command dispatch and argument handling behind /retry and /skills | Near: 1 internal import | Yes, referenced by 24 files |
+| P7 | 46 | Hermes | gateway/hooks.py (168) | Inbound hook dispatch; the host and the signature we already have in whatsapp.py | Partial: 4 internal imports | Yes, referenced by 763 files |
+| P8 | 76 | Hermes | agent/checkpoints/manager.py (1,877) | Commit-hash and path validation around undo, which is what a snapshot before a worker overwrites needs | No: read it first, the take is the validation, not the storage layout | Yes, referenced by 1,625 files |
+| P9 | 2 | Hermes | agent/context_compressor.py (5,098) | Iterative summary with a protected head and a token-budget tail | No: drags their runtime and their model calls, so read and adapt | Yes, but the port is partial by design |
+| P10 | 105 | Hermes | hermes_cli/gateway_setup_wizard.py (616) | A question sequence for first-run setup | Partial: it is a CLI wizard for gateway setup, not chat-native onboarding | Yes, referenced by 4 files |
 
 A port is not done when the code compiles. It is done when their tests pass against our shape, when we can say what we
 left behind, and when the behaviour it fixes has been shown broken before and working after.

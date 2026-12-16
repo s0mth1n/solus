@@ -559,3 +559,21 @@ def test_no_row_lost_its_claim_marker():
     assert got == MARKER_COUNT, (
         f"{got} claim markers in the document, {MARKER_COUNT} expected: a "
         "rewrite dropped one, or one was added without updating this number")
+
+def test_no_row_number_appears_twice_in_the_matrix():
+    """A row number is only an identifier if it is unique where it is used.
+
+    The document has a master agent list, the capability matrix and a port
+    table, and all three used to key on the same bare number: "| 63 |" was
+    on three lines, so an edit that matched the number rewrote the wrong
+    table and turned a list entry into a scored row (row count 106 to 107,
+    weight 225 to 226). The port table now keys on P1..Pn and the master
+    list has its own shape, so the collision cannot happen; this test says
+    so out loud and fails if a ninth-cell row ever repeats a number.
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    rows = A.rows_of(open(path, encoding="utf-8").read())
+    seen = [r[0] for r in rows]
+    dupes = sorted({n for n in seen if seen.count(n) > 1})
+    assert not dupes, f"row numbers scored twice: {dupes}"
