@@ -53,6 +53,7 @@ def test_a_schedule_claim_with_no_row_behind_it_is_replaced():
     ):
         out = _guard(reply)
         assert out != reply, f"a false schedule claim went through: {reply!r}"
+        assert reply not in out, f"the claim sentence was kept: {out!r}"
         assert "did not go through" in out, out
 
 
@@ -62,6 +63,7 @@ def test_a_reminder_claim_with_no_row_behind_it_is_still_replaced():
                   "I've cancelled the water filter reminder."):
         out = _guard(reply)
         assert out != reply, reply
+        assert reply not in out, f"the claim sentence was kept: {out!r}"
         assert "did not go through" in out, out
 
 
@@ -94,6 +96,18 @@ def test_sentences_that_are_not_schedule_claims_are_left_alone():
         "Do you want me to schedule that for 9am?",
         "I can schedule that for 9am if you like.",
         "The 9am check ran fine.",
+        # passive or third-party descriptions: not claims we are making
+        "The water filter check was changed by the plumber.",
+        "The alert was deleted from the vendor's dashboard.",
+        "The flight check was stopped at the border.",
+        "I deleted the check I had saved in the shopping list.",
+        "The job was cancelled by the airline.",
+        # the product's own honest line, and a stated intention: neither is
+        # a claim that a change happened. The first was a real false
+        # positive of this widening (test_unbacked_check_back_promise_...).
+        "I can't hold a check-back myself - give me a day and time and I'll "
+        "set it.",
+        "I'll set that for 9am.",
     ):
         assert _guard(reply) == reply, f"stripped a non-claim: {reply!r}"
 
@@ -105,4 +119,6 @@ def test_the_guard_still_matches_what_it_used_to():
                   "Reminder moved to 10am.",
                   "I've cancelled the water filter reminder.",
                   "I've scheduled the water filter check for 9am tomorrow."):
-        assert _guard(reply) != reply, reply
+        out = _guard(reply)
+        assert out != reply, reply
+        assert reply not in out, f"the claim sentence was kept: {out!r}"

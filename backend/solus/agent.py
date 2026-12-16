@@ -20303,10 +20303,12 @@ class Solus:
         wm = getattr(self, "_turn_reminder_wm", 0)
         wms = getattr(self, "_turn_sched_wm", 0)
         sents = [s for s in re.split(r"(?<=[.!?])\s+", reply.strip()) if s]
-        claim = next((s for s in sents
-                      if (_REMINDER_CLAIM.search(s)
-                          or _SCHED_CLAIM.search(s))
-                      and not _REMINDER_STATE.search(s)), "")
+        def _is_claim(s: str) -> bool:
+            return ((_REMINDER_CLAIM.search(s) or _SCHED_CLAIM.search(s))
+                    and not _REMINDER_STATE.search(s)
+                    and not _SCHED_NOT_A_CLAIM.search(s))
+
+        claim = next((s for s in sents if _is_claim(s)), "")
         if not claim:
             return reply     # every match described a reminder, none claimed
                              # a change to one
@@ -20325,9 +20327,7 @@ class Solus:
                       or any(i > wms for i in nows))
         if backed:
             return reply
-        kept = [s for s in sents
-                if not _REMINDER_CLAIM.search(s)
-                or _REMINDER_STATE.search(s)]
+        kept = [s for s in sents if not _is_claim(s)]
         out = " ".join(kept).strip()
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
@@ -26441,7 +26441,7 @@ _REMINDER_CLAIM = re.compile(
 # ("I cancelled the flight booking", "I checked the flights"), and the
 # verbs are past/change forms so a description of state does not match
 # ("The water filter check runs at 7am").
-_SCHED_NOUN = (r"(?:schedules?|jobs?|reminders?|timers?|checks?|"
+_SCHED_NOUN = (r"(?:schedules?|jobs?|reminders?|timers?|checks?(?!-)|"
                r"watches|alerts?)")
 _SCHED_VERB = (r"(?:set|created|moved|moves|rescheduled|shifted|changed|"
                r"changes|paused|pauses|resumed|resumes|stopped|stops|"
@@ -26457,6 +26457,25 @@ _SCHED_CLAIM = re.compile(
     rf"|^\s*scheduled\b"
     rf"|\b{_SCHED_NOUN}\b[^.!?]{{0,40}}?\bnow (?:runs|fires)\b"
     rf"|\b{_SCHED_NOUN}\b[^.!?]{{0,60}}?\bfrom now on\b",
+    re.I)
+# Sentences that match the shapes above and are not claims we are making:
+# a passive description ("The water filter check was changed by the
+# plumber", "The job was cancelled by the airline"), a verb with an agent
+# after it, and a noun followed by a relative clause ("the check I had
+# saved in the shopping list"). Without this veto the widening noticed five
+# ordinary sentences that main left alone.
+_SCHED_NOT_A_CLAIM = re.compile(
+    r"\b(?:was|were|is|are|has been|have been|had been)\s+"
+    r"(?:changed|deleted|stopped|cancell?ed|removed|moved|paused|resumed|"
+    r"set|created|scheduled)\b"
+    r"|\b(?:changed|deleted|stopped|cancell?ed|removed|moved|paused|"
+    r"resumed|scheduled)\s+by\b"
+    rf"|\b{_SCHED_NOUN}\b\s+(?:i|we|he|she|they)\s+(?:had\s+)?"
+    # not claims at all: an inability, or a stated intention. "I can't hold
+    # a check-back myself - give me a day and time and I'll set it" is the
+    # product's own honest line, and it was being replaced by the notice.
+    r"|\b(?:can'?t|cannot|couldn'?t|unable)\b"
+    r"|\b(?:i'?ll|i will|we'?ll|let me)\b",
     re.I)
 # A change to something that already exists (a move, a pause, a cancel)
 # versus a new row (a set, a creation). "paused" and "resumed" were in
