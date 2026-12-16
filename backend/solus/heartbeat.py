@@ -134,7 +134,7 @@ def parse_reply(text) -> str:
 class Heartbeat:
     def __init__(self, store, data_dir: str, chat, send,
                  quiet_start: int = 23, quiet_end: int = 7,
-                 minutes: int = 30, now=time.time):
+                 minutes: int = 30, now=time.time, tz: str = ""):
         self.store = store
         self.data_dir = data_dir
         self.chat = chat
@@ -143,13 +143,15 @@ class Heartbeat:
         self.quiet_end = quiet_end
         self.minutes = minutes
         self._now = now
+        self.tz = tz
         self.last_result = ""
 
     async def tick(self) -> str:
         """One review. Returns why it ended: quiet | no_checklist | silent |
         duplicate | sent | error."""
         now = self._now()
-        if in_quiet_hours(time.localtime(now).tm_hour,
+        from . import quiet as _q
+        if in_quiet_hours(_q.hour_in(getattr(self, "tz", ""), now),
                           self.quiet_start, self.quiet_end):
             return self._done("quiet")
         checklist = read_checklist(self.data_dir)
@@ -208,6 +210,7 @@ def register(app) -> Heartbeat:
             api.emit("proactive", text=text)
 
     hb = Heartbeat(app.store, cfg.data_dir, chat, send,
-                   cfg.quiet_start, cfg.quiet_end, cfg.heartbeat_minutes)
+                   cfg.quiet_start, cfg.quiet_end, cfg.heartbeat_minutes,
+                   tz=getattr(cfg, "timezone", "") or "")
     app.heartbeat = hb
     return hb

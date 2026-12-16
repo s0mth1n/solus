@@ -128,6 +128,18 @@ class Watcher:
         self._probe_app = probe_app   # tests inject this instead of a socket
 
     # ---------------------------------------------------------- the checks
+    def _quiet_now(self, now: float | None = None) -> bool:
+        """Is this his quiet window right now?
+
+        The hour comes from his zone, never the box's: the box runs UTC and a
+        23:00-07:00 window read there is 05:30-13:30 for him (main 12-16)."""
+        from . import quiet as _q
+        cfg = self.cfg
+        return in_quiet(_q.hour_in(getattr(cfg, "timezone", "") or "",
+                                   self._now() if now is None else now),
+                        getattr(cfg, "quiet_start", 23),
+                        getattr(cfg, "quiet_end", 7))
+
     def _app_port_ok(self) -> bool:
         if self._probe_app is not None:
             return bool(self._probe_app())
@@ -343,9 +355,7 @@ class Watcher:
         sent = self._load(KV_SENT, {})
         now = self._now()
         cfg = self.cfg
-        quiet = in_quiet(time.localtime(now).tm_hour,
-                         getattr(cfg, "quiet_start", 23),
-                         getattr(cfg, "quiet_end", 7))
+        quiet = self._quiet_now(now)
 
         to_send: list[tuple[str, str]] = []
         changed = False
