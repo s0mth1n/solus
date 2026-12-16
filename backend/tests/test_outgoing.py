@@ -213,15 +213,23 @@ def test_every_send_goes_through_the_funnel():
     # agent.py found them the first time the scan did; each needs its own
     # row, and until then this list is the debt, not a permission slip. A
     # sixth one fails here, and so does a fixed one nobody removed.
-    known = [
-        ("agent.py", "_say_everywhere", 1773, "send"),   # the resume notice
-        ("goals.py", "send", 320, "send"),               # a goal speaking
-        ("watch.py", "send", 421, "send"),               # a watch firing
-        ("tools.py", "_speak", 8337, "send_voice"),      # the voice note
-        ("tools.py", "_set_reminder", 8482, "send"),     # the reminder ack
-    ]
-    assert sorted(offenders) == sorted(known), [
-        o for o in offenders if o not in known]
+    #
+    # KEYED BY FILE AND FUNCTION, NOT LINE: a merge that adds six lines above
+    # a send moved one of these from 1773 to 1779 and turned this into a test
+    # that goes red on drift rather than on a new bypass (main 12-16).
+    known = sorted([
+        ("agent.py", "_say_everywhere", "send"),      # the resume notice
+        ("goals.py", "send", "send"),                 # a goal speaking
+        ("watch.py", "send", "send"),                 # a watch firing
+        ("tools.py", "_speak", "send_voice"),         # the voice note
+        ("tools.py", "_set_reminder", "send"),        # the reminder ack
+    ])
+    found = sorted((module, fn_name, attr)
+                   for module, fn_name, _line, attr in offenders)
+    assert found == known, {
+        "new bypasses": [k for k in found if k not in known],
+        "fixed but still listed": [k for k in known if k not in found],
+    }
     # and the three that used to skip it call the funnel by name, so a revert
     # to a bare self.tg.send is caught here as well as by the scan above
     # (main 12-16)
