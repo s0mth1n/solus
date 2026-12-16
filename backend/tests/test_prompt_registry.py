@@ -108,6 +108,13 @@ def test_the_prompt_is_the_rules_plus_the_generated_block():
     assert system[len(rules):].lstrip("\n") == _block(cfg)
 
 
+# The zone value the app sends when the zone is not known to be his, as
+# Agent._zone_for_prompt builds it. Named here so the budget test measures the
+# real string.
+_INFERRED_ZONE = ("Etc/UTC (inferred from the box, none configured: say you "
+                  "are assuming it and ask him which zone he is in)")
+
+
 def test_the_prompt_stays_within_its_budget():
     """The front prompt is paid on every turn. 17000 chars is the ceiling
     this change lands under (15879 typed + 1034 generated).
@@ -117,19 +124,21 @@ def test_the_prompt_stays_within_its_budget():
     that cannot fire (12-16: the UTC clause took the shipped prompt to
     17007 while this test read 16976).
 
-    The ceiling moved 17000 -> 17150 on 12-16 for the inferred-zone note
-    (the zone is the box's own, or missing): it applies only in that case and
-    costs about 100 chars. A correct zone still lands at 16991."""
+    TWO CEILINGS, ONE PER CASE (main 12-16). The common path is what every
+    turn pays, so it gets no slack: 17000, and a correct zone lands at 16991.
+    The inferred-zone note (the zone is the box's own, or missing) is longer
+    by construction and only ever appears when the zone is not known to be
+    his, so it has its own ceiling. One ceiling raised to fit the worst case
+    would hand every ordinary turn 150 characters of slack it spends
+    silently, and a budget with slack in it stops measuring anything."""
     cfg = _cfg()
-    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00",
-                                  "2026-12-16 05:30")
-    assert len(system) < 17150
-    # the worst case the app can send: an inferred zone with its note
-    inferred = prompts.front_system(
-        cfg, "2026-12-16",
-        "Etc/UTC (inferred from the box, none configured: say you are "
-        "assuming it and ask him which zone he is in)",
-        "11:00", "2026-12-16 05:30")
+    common = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta",
+                                  "11:00", "2026-12-16 05:30")
+    assert len(common) < 17000
+    inferred = prompts.front_system(cfg, "2026-12-16", _INFERRED_ZONE,
+                                    "11:00", "2026-12-16 05:30")
+    # the longer prompt is the one with the note in it, not a longer zone name
+    assert "inferred from the box" in inferred, inferred[:400]
     assert len(inferred) < 17150
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
