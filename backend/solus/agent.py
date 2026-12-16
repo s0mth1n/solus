@@ -3531,6 +3531,31 @@ class Solus:
     #: the wait before each restart, in seconds
     LOOP_BACKOFF = (5, 15, 45, 120, 300)
 
+    def _loop_work(self, name: str, pending: int) -> None:
+        """How much work this loop found on its last pass.
+
+        Idle is not stuck (main 12-16): a loop that has never been given
+        work has not failed, and a loop whose queue is empty after doing its
+        work is not stuck either. Only a loop that HAD something to do and
+        did not do it is. The watchdog reads this before it speaks."""
+        try:
+            self.__dict__.setdefault("_loop_work_n", {})[name] = int(pending)
+        except (TypeError, ValueError):
+            pass
+
+    def _cards_due(self) -> int:
+        """Open cards whose window has closed: the card sweep's work."""
+        n = 0
+        for _tid, pend in list(self.pending_approvals.items()):
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            try:
+                if self._approval_expired(pend):
+                    n += 1
+            except Exception:       # noqa: BLE001 - a count never breaks it
+                pass
+        return n
+
     def _loop_waiting(self, name: str, doing: str) -> None:
         """Say what a loop is about to block on, for a stall report.
 
@@ -3669,6 +3694,24 @@ class Solus:
                            age=row["age_s"], why="it beat again")
                 continue
             row = still[0]
+            # IDLE IS NOT STUCK (main 12-16): if the loop found nothing to do
+            # on its last pass, being quiet is its correct state. On his box
+            # no card had ever been created and the watchdog called the card
+            # sweep stuck every five to ten minutes for it.
+            _probe = {"approval": self._cards_due}.get(row["name"])
+            _idle = False
+            if _probe is not None:
+                try:
+                    _idle = _probe() == 0      # asked live, not remembered
+                except Exception:              # noqa: BLE001
+                    _idle = False
+            if not _idle:
+                _idle = self.__dict__.get("_loop_work_n", {}).get(
+                    row["name"]) == 0
+            if _idle:
+                self.trace("loop_idle_not_stuck", loop=row["name"],
+                           age=row["age_s"])
+                continue
             # ONE PAGE PER LOOP PER WINDOW (main 12-16): his box sent seven
             # watchdog notices in a day, five of them about the delivery
             # loop. A notice that arrives that often stops being
@@ -4695,6 +4738,7 @@ class Solus:
         turn; the first pass waits one interval so a fresh start is quiet."""
         await asyncio.sleep(min(60, self.cfg.selfmon_minutes * 60))
         while not self._stopping:
+            self._beat("selfmon")       # it was never beating (main 12-16)
             try:
                 if not self.paused:
                     await self.watch.tick()
@@ -4735,6 +4779,7 @@ class Solus:
         from . import budget as budget_mod
         await asyncio.sleep(min(300, self.cfg.budget_minutes * 60))
         while not self._stopping:
+            self._beat("budget")        # it was never beating (main 12-16)
             try:
                 if not self.paused:
                     for d in budget_mod.enforce(self.store, self.cfg.data_dir):
@@ -13986,7 +14031,16 @@ class Solus:
         card, not of another feature being on.
         """
         while not getattr(self, "_stopping", False):
+            # IT NEVER BEAT AT ALL (main 12-16): the registry watched for a
+            # heartbeat this loop never wrote, so from the stale window
+            # onwards every box reported "the card sweep has done nothing"
+            # whether or not it was working - and on a box where no card has
+            # ever been created, doing nothing is the correct state.
+            self._beat("approval")
             try:
+                # and it says how much work it found, because idle is not
+                # stuck: the watchdog reads this before it speaks
+                self._loop_work("approval", self._cards_due())
                 await self._expire_cards()
             except Exception as e:          # noqa: BLE001
                 self.trace("approval_expire_failed", err=str(e)[:120])
