@@ -9357,8 +9357,18 @@ async def _set_reminder(args, ctx, app):
         import re as _re
         from . import agent as _ag
         _t = _ag._TURN_TEXT.get() or ""
+        # A CADENCE IN HIS WORDS COMES FIRST (12-17): "every day at 12:30
+        # am" is the schedule lane's phrase, and rewriting it into a bare
+        # "at 12:30am" threw the "every day" away, so a daily reminder
+        # became one reminder. The reminder lane supplies the object and,
+        # when he named no time at all, the default - never a cadence.
+        _rec = _ag._recurrence_from_turn(_t)
+        if _rec:
+            when = _rec
         _m = _re.search(r"(?i)\bat\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm))\b", _t)
-        if _m and not _re.search(r"(?i)\bin\s+\d+\s*(min|hour|hr|day)", _t):
+        if not when and _m \
+                and not _re.search(r"(?i)\bin\s+\d+\s*(min|hour|hr|day)",
+                                   _t):
             when = "at " + _m.group(1).lower().replace(" ", "")
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
