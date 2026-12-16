@@ -72,6 +72,7 @@ OUTBOX_LATE = 300       # seconds after which a delivered message says it is lat
 OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at all
 OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
 OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
+OUTBOX_ABANDON = 7 * 24 * 3600  # a stale row is abandoned only after this
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -257,6 +258,9 @@ class WhatsApp:
         # with a line saying so as soon as the channel answers. Store-backed:
         # a restart is when an undelivered message is most likely lost.
         self._outbox: list[str] = self._load_outbox()
+        # a restart is the one moment that knows an outage ended, so it is
+        # the only thing allowed to abandon a stale row (12-16)
+        self._sweep_stale()
         self._flushing = False
         self._tasks: set = set()
         self._seq = 0
@@ -668,6 +672,66 @@ class WhatsApp:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
 
+    def _sweep_stale(self) -> None:
+        """Abandon the stale rows that are never coming back: recoverable is
+        not permanent, and only a boot knows how long the channel was gone
+        (12-16)."""
+        if not self.store:
+            return
+        cutoff = time.time() - OUTBOX_ABANDON
+        try:
+            rows = self.store.delivery_rows("stale", limit=500)
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            try:
+                if float(r.get("ts") or 0) < cutoff:
+                    self.store.delivery_dead(
+                        r["id"], "abandoned at boot: stale past "
+                                 f"{int(OUTBOX_ABANDON // 86400)} days")
+            except Exception:      # noqa: BLE001
+                pass
+
+    def _gap_ids(self) -> list:
+        if not self.store:
+            return []
+        try:
+            return [int(x) for x in json.loads(
+                self._store.kv_get("wa_gap", "[]") or "[]")]
+        except Exception:          # noqa: BLE001
+            return []
+
+    async def _announce_gap(self) -> bool:
+        """One line on recovery, not one per message.
+
+        After an outage he needs to know there is a gap and how big it is:
+        silence is what makes him stop trusting the box, and a per-message
+        notice cannot survive the outage that caused it (12-16)."""
+        if not self.store:
+            return True
+        try:
+            rows = self.store.delivery_rows("stale", limit=200)
+        except Exception:          # noqa: BLE001
+            return True
+        said = self._gap_ids()
+        fresh = [r for r in rows if r["id"] not in said]
+        if not fresh:
+            return True
+        heads = [str(r.get("summary") or "(a file)").split("\n")[0][:40]
+                 for r in fresh[:3]]
+        line = (f"While the channel was down, {len(fresh)} answer(s) went "
+                "stale and were not sent: " + "; ".join(heads)
+                + ". Ask me again and I'll do them fresh.")
+        res = await self._send_text(line)
+        if res is None:
+            return False           # said when the channel is really back
+        try:
+            self.store.kv_set("wa_gap", json.dumps(
+                said + [r["id"] for r in fresh]))
+        except Exception:          # noqa: BLE001
+            pass
+        return True
+
     def _load_outbox(self) -> list:
         if not self.store:
             return []
@@ -736,26 +800,31 @@ class WhatsApp:
         The same rule as the Telegram door: backoff per attempt, and a
         message marked dead after the last attempt rather than retried
         forever (12-16)."""
-        if self._flushing or not self._outbox:
+        if self._flushing:
+            return
+        # said once when the channel is back, even with an empty outbox: a
+        # gap is exactly when there is nothing left to send (12-16)
+        if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
+            if await self._announce_gap():
+                self._gap_checked = time.time()
+        if not self._outbox:
             return
         self._flushing = True
         try:
             now = time.time()
-            due = [it for it in self._outbox
-                    if force or float(it.get("next_at") or 0) <= now]
-            if not due:
-                return
-            # what is too old goes before any lead-in promises it: an old
-            # answer reads as the product being confused about the time
-            # (12-16)
-            for item in list(due):
+            # what is too old goes first, over the whole outbox and not only
+            # the items due now: a backoff that lands past the deadline must
+            # not keep a dead-on-arrival message alive (12-16)
+            for item in list(self._outbox):
                 age = self._age_of(item)
-                if (age is not None and age > OUTBOX_STALE
+                if (age is not None and age >= OUTBOX_STALE
                         and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
-                    await self._mark_dead(item, why="too old", age=age)
-                    due.remove(item)
+                    await self._mark_dead(item, why="too old", age=age,
+                                          recoverable=True)
+            due = [it for it in self._outbox
+                   if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
             # never promise "here it is" when what is left is only the
@@ -868,13 +937,14 @@ class WhatsApp:
                 pass
         if not item.get("notice"):
             age = self._age_of(item)
-            if age is not None and age > OUTBOX_STALE:
+            if age is not None and age >= OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:
                     self._outbox.remove(item)
                 self._save_outbox()
-                await self._mark_dead(item, why="too old", age=age)
+                await self._mark_dead(item, why="too old", age=age,
+                                      recoverable=True)
                 return
         if item.get("notice"):
             age = self._age_of(item)
@@ -895,17 +965,27 @@ class WhatsApp:
                 pass
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
-                         age: float = 0.0) -> None:
+                         age: float = 0.0,
+                         recoverable: bool = False) -> None:
         """A message that never went through is said once, then left. The
         line is queued when it cannot go out now, and a notice that dies is
         never announced again (12-16)."""
         did = item.get("id")
         if self.store and did:
             try:
-                self.store.delivery_dead(did, why)
+                if recoverable:
+                    self.store.delivery_stale(did, why)
+                else:
+                    self.store.delivery_dead(did, why)
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
+            return
+        if recoverable:
+            # no per-message line: the notice would be another send on the
+            # same dead channel, and in a long outage it dies too, which is
+            # how a three-hour gap ended with nothing said at all (12-16).
+            # The recovery line counts these instead.
             return
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()

@@ -160,7 +160,14 @@ class Telegram:
         # Kept in the store, not in memory: a restart is exactly when an
         # undelivered message is most likely to be lost.
         self._outbox: list[str] = self._load_outbox()
+        # a restart is the one moment that knows an outage ended, so it is
+        # the only thing allowed to abandon a stale row (12-16)
+        self._sweep_stale()
         self._outbox_note = bool(self._outbox)
+        # why the last send failed, as the transport said it: a flood wait
+        # and a dead target are different failures and a retry policy can
+        # only tell them apart if the real error is kept (12-16)
+        self._last_error = ""
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -653,8 +660,11 @@ class Telegram:
         delay = 1.0
         for attempt in range(3):
             try:
-                return await self._post(method, **kwargs)
+                res = await self._post(method, **kwargs)
+                self._last_error = ""
+                return res
             except Exception as e:
+                self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
                 if "can't parse" in str(e).lower():
                     print(f"[send] {method} markup rejected: {e}", flush=True)
                     return None
@@ -794,6 +804,71 @@ class Telegram:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
 
+    def _sweep_stale(self) -> None:
+        """Abandon the stale rows that are never coming back.
+
+        A stale row is recoverable, not dead: it is the ledger's memory of an
+        answer he never got, and the boot sweep is the only thing that may
+        turn one into an abandonment, because only a boot knows how long the
+        channel was gone (12-16)."""
+        if not self._store:
+            return
+        cutoff = time.time() - OUTBOX_ABANDON
+        try:
+            rows = self._store.delivery_rows("stale", limit=500)
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            try:
+                if float(r.get("ts") or 0) < cutoff:
+                    self._store.delivery_dead(
+                        r["id"], "abandoned at boot: stale past "
+                                 f"{int(OUTBOX_ABANDON // 86400)} days")
+            except Exception:      # noqa: BLE001
+                pass
+
+    def _gap_ids(self) -> list:
+        if not self._store:
+            return []
+        try:
+            return [int(x) for x in json.loads(
+                self._store.kv_get("tg_gap", "[]") or "[]")]
+        except Exception:          # noqa: BLE001
+            return []
+
+    async def _announce_gap(self) -> bool:
+        """One line on recovery, not one per message.
+
+        After an outage he needs to know there is a gap and how big it is:
+        silence is what makes him stop trusting the box, and a per-message
+        notice cannot survive the outage that caused it (12-16)."""
+        if not self._store:
+            return True
+        try:
+            rows = self._store.delivery_rows("stale", limit=200)
+        except Exception:          # noqa: BLE001
+            return True
+        said = self._gap_ids()
+        fresh = [r for r in rows if r["id"] not in said]
+        if not fresh:
+            return True
+        heads = [str(r.get("summary") or "(a file)").split("\n")[0][:40]
+                 for r in fresh[:3]]
+        line = (f"While the channel was down, {len(fresh)} answer(s) went "
+                "stale and were not sent: " + "; ".join(heads)
+                + ". Ask me again and I'll do them fresh.")
+        res = await self._post_quiet(
+            "sendMessage", json=self._threaded(
+                {"chat_id": self.chat_id, "text": line}))
+        if res is None:
+            return False           # said when the channel is really back
+        try:
+            self._store.kv_set("tg_gap", json.dumps(
+                said + [r["id"] for r in fresh]))
+        except Exception:          # noqa: BLE001
+            pass
+        return True
+
     def _load_outbox(self) -> list:
         if not self._store:
             return []
@@ -862,26 +937,31 @@ class Telegram:
         Each item retries with backoff and is marked dead after
         OUTBOX_TRIES: a target that never answers gets one plain line, not
         a loop (12-16)."""
-        if self._flushing or not self._outbox or self.chat_id is None:
+        if self._flushing or self.chat_id is None:
+            return
+        # said once when the channel is back, even with an empty outbox: a
+        # gap is exactly when there is nothing left to send (12-16)
+        if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
+            if await self._announce_gap():
+                self._gap_checked = time.time()
+        if not self._outbox:
             return
         self._flushing = True
         try:
             now = time.time()
-            due = [it for it in self._outbox
-                    if force or float(it.get("next_at") or 0) <= now]
-            if not due:
-                return
-            # what is too old goes before any lead-in promises it: he has
-            # moved on, and an old answer reads as the product being
-            # confused about the time (12-16)
-            for item in list(due):
+            # what is too old goes first, over the whole outbox and not only
+            # the items due now: a backoff that lands past the deadline must
+            # not keep a dead-on-arrival message alive (12-16)
+            for item in list(self._outbox):
                 age = self._age_of(item)
-                if (age is not None and age > OUTBOX_STALE
+                if (age is not None and age >= OUTBOX_STALE
                         and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
-                    await self._mark_dead(item, why="too old", age=age)
-                    due.remove(item)
+                    await self._mark_dead(item, why="too old", age=age,
+                                          recoverable=True)
+            due = [it for it in self._outbox
+                   if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
             # never promise "here it is" when what is left is only the
@@ -894,8 +974,9 @@ class Telegram:
                          "text": "One message didn't get through earlier. "
                                  "Here it is:"}))
                 if res is None:
-                    await self._after_failure(self._outbox[0],
-                                              "lead-in failed")
+                    await self._after_failure(
+                        self._outbox[0],
+                        self._last_error or "lead-in failed")
                     return
                 self._outbox_note = False
             for item in list(due):
@@ -911,7 +992,8 @@ class Telegram:
                     self._save_outbox()
                     self._settle_sent(item)
                     continue
-                await self._after_failure(item, "send failed")
+                await self._after_failure(
+                    item, self._last_error or "send failed")
                 return                  # one failure stops the pass
         finally:
             self._flushing = False
@@ -992,18 +1074,32 @@ class Telegram:
         return sent
 
     async def _after_failure(self, item: dict, error: str) -> None:
-        """Count the failure; past the last attempt the message is dead and
-        said once, never retried again."""
-        self._failed_attempt(item, error)
+        """Count the failure and decide what kind of failure it is.
+
+        A flood wait is a wait the platform chose, a reconnect is due
+        immediately, a dead target is final, and anything unclassified backs
+        off - each class exists because a different thing is true about it
+        (12-16)."""
+        kind, wait = classify_send_error(error)
+        self._failed_attempt(item, error, kind=kind, wait=wait)
+        if kind == "dead" and not item.get("notice"):
+            # a dead target never succeeds: record it, spend no more budget
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            self._note_dead_target()
+            await self._mark_dead(item, why=f"dead target: {error}"[:200])
+            return
         if not item.get("notice"):
             age = self._age_of(item)
-            if age is not None and age > OUTBOX_STALE:
+            if age is not None and age >= OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:
                     self._outbox.remove(item)
                 self._save_outbox()
-                await self._mark_dead(item, why="too old", age=age)
+                await self._mark_dead(item, why="too old", age=age,
+                                      recoverable=True)
                 return
         if item.get("notice"):
             # a notice is the last thing he would hear: it keeps trying
@@ -1018,21 +1114,68 @@ class Telegram:
         # old to be worth sending, which is the deadline the owner feels
         # (12-16). The attempts are still counted for the ledger.
 
-    def _failed_attempt(self, item: dict, error: str) -> None:
+    def _failed_attempt(self, item: dict, error: str,
+                        kind: str = "unknown", wait: float = 0.0) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
-                    OUTBOX_RETRY_MAX)
+        if kind == "flood":
+            # the platform already decided how long to wait; a second
+            # backoff on top of it guesses against a number it just gave us
+            delay = max(float(wait), 1.0) + FLOOD_SLACK
+        elif kind == "reconnect":
+            delay = 0.0          # only the adapter can fix it, not a timer
+        else:
+            delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
+                        OUTBOX_RETRY_MAX)
+            age = self._age_of(item)
+            if age is not None and age < OUTBOX_STALE:
+                # the floor is derived from the deadline, not a constant: the
+                # next attempt has to land while the message is still
+                # sendable, or the attempt is spent on a row that is already
+                # too old to go out (12-16)
+                delay = min(delay, max((OUTBOX_STALE - age) / 2.0, 1.0))
         item["next_at"] = time.time() + delay
         self._save_outbox()
         did = item.get("id")
         if self._store and did:
             try:
-                self._store.delivery_attempt(did, error,
-                                             item["next_at"])
+                self._store.delivery_attempt(
+                    did, f"{kind}: {error}" if error else kind,
+                    item["next_at"])
             except Exception:      # noqa: BLE001
                 pass
 
+    def _note_dead_target(self) -> None:
+        """The target does not accept messages; a record so the next attempt
+        does not spend a budget on it, cleared by the next send that works
+        (12-16)."""
+        if not self._store or self.chat_id is None:
+            return
+        try:
+            self._store.kv_set("tg_dead_target", json.dumps(
+                {"chat_id": str(self.chat_id), "ts": time.time()}))
+        except Exception:          # noqa: BLE001
+            pass
+
+    def target_dead(self) -> bool:
+        if not self._store or self.chat_id is None:
+            return False
+        try:
+            rec = json.loads(self._store.kv_get("tg_dead_target", "{}") or "{}")
+        except Exception:          # noqa: BLE001
+            return False
+        return str(rec.get("chat_id") or "") == str(self.chat_id)
+
+    def _clear_dead_target(self) -> None:
+        if not self._store:
+            return
+        try:
+            if self.target_dead():
+                self._store.kv_set("tg_dead_target", "{}")
+        except Exception:          # noqa: BLE001
+            pass
+
     def _settle_sent(self, item: dict) -> None:
+        self._clear_dead_target()
         did = item.get("id")
         if self._store and did:
             try:
@@ -1056,7 +1199,8 @@ class Telegram:
                          "date."}))
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
-                         age: float = 0.0) -> None:
+                         age: float = 0.0,
+                         recoverable: bool = False) -> None:
         """A message that never went through is said once, then left.
 
         The line itself is queued when it cannot go out now, so he hears it
@@ -1065,10 +1209,22 @@ class Telegram:
         did = item.get("id")
         if self._store and did:
             try:
-                self._store.delivery_dead(did, why)
+                if recoverable:
+                    self._store.delivery_stale(did, why)
+                else:
+                    self._store.delivery_dead(did, why)
             except Exception:      # noqa: BLE001
                 pass
         if item.get("notice"):
+            return
+        if self.target_dead():
+            # nothing can be said to a target that does not accept messages
+            return
+        if recoverable:
+            # no per-message line: the notice would be another send on the
+            # same dead channel, and in a long outage it dies too, which is
+            # how a three-hour gap ended with nothing said at all (12-16).
+            # The recovery line counts these instead.
             return
         summary = (str(item.get("text") or "")
                    or str(item.get("name") or "a file")).strip()
@@ -1518,6 +1674,42 @@ OUTBOX_LATE = 300       # seconds after which a delivered message says it is lat
 OUTBOX_STALE = 3600     # seconds after which a queued message is not sent at all
 OUTBOX_NOTICE_AGE = 24 * 3600   # a notice is kept this long, then dropped
 OUTBOX_RETRY_MAX = 600          # the longest gap between attempts
+OUTBOX_ABANDON = 7 * 24 * 3600  # a stale row is abandoned only after this
+FLOOD_SLACK = 5.0               # land just after the platform's own deadline
+FLOOD_WAIT = _re.compile(
+    r"(?:retry|flood)[ _-]*(?:after|in|wait)[ :]*([0-9]+(?:\.[0-9]+)?)",
+    _re.I)
+RECONNECT_SIGNS = ("reconnect", "connection reset", "broken pipe",
+                   "server disconnected", "connection aborted",
+                   "remote protocol error", "eof occurred")
+DEAD_SIGNS = ("chat not found", "bot was blocked", "blocked by the user",
+              "user is deactivated", "peer_id_invalid", "chat_id is empty",
+              "forbidden", "not enough rights", "403")
+
+
+def classify_send_error(error: str) -> tuple:
+    """What kind of failure this is, and how long the platform said to wait.
+
+    Four classes, because a different thing is true about each: a flood wait
+    is a wait the platform already chose; a reconnect is fixed by the adapter
+    and waiting helps nothing; a dead target never succeeds; and anything
+    else is unknown, which is a real answer. A classifier that guesses a
+    class from a string it does not recognise is worse than none - it would
+    treat a dead target as a flood wait (12-16).
+    """
+    e = str(error or "")
+    low = e.lower()
+    m = FLOOD_WAIT.search(low)
+    if m:
+        return "flood", float(m.group(1))
+    if "429" in low or "too many requests" in low or "rate limit" in low \
+            or "flood" in low:
+        return "flood", 0.0
+    if any(sign in low for sign in RECONNECT_SIGNS):
+        return "reconnect", 0.0
+    if any(sign in low for sign in DEAD_SIGNS):
+        return "dead", 0.0
+    return "unknown", 0.0
 OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 OUTBOX_KEY = "tg_outbox"
 

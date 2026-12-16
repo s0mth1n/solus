@@ -6193,6 +6193,22 @@ class Store:
             " next_at=NULL WHERE id=?", (time.time(), did))
         self.db.commit()
 
+    def delivery_stale(self, did: int, error: str = "") -> None:
+        """Kept, not killed: an item too old to send is stale, and a stale
+        row stays recoverable. Only the boot sweep may abandon it (12-16)."""
+        self.db.execute(
+            "UPDATE delivery SET state='stale', error=?, next_at=NULL"
+            " WHERE id=?", (str(error or "")[:300], did))
+        self.db.commit()
+
+    def delivery_ack(self, did: int) -> None:
+        """He has seen that this one never arrived. The record stays; the
+        reminder stops (12-16)."""
+        self.db.execute(
+            "UPDATE delivery SET state='ack', done_ts=? WHERE id=?",
+            (time.time(), did))
+        self.db.commit()
+
     def delivery_dead(self, did: int, error: str = "") -> None:
         self.db.execute(
             "UPDATE delivery SET state='dead', done_ts=?, error=?,"
