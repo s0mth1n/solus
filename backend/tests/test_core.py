@@ -377,7 +377,15 @@ def test_new_keeps_the_thread_and_memory(tmp_path):
     app.store.add_message("chat", "user", "old")
     app.store.remember("fact", "owner lives in Pune")
     run(app.handle({"text": "/new", "message_id": 1}))
-    assert [m["content"] for m in app.store.history("chat", 10)] == ["old"]
+    # A BOUNDARY, NOT A RESET (docs/APP_INTERFACE.md): the row he wrote is
+    # still the first thing in the thread, and the confirmation is the one
+    # line /new adds. That line is a row because every user-facing send
+    # leaves one (_record_said, main 12-16), so the old pin on a history of
+    # just "old" was pinning the send funnel's absence, not the boundary.
+    assert [m["content"] for m in app.store.history("chat", 10)] == [
+        "old",
+        "New topic. It is the same chat, and everything before it is still "
+        "remembered."]
     assert "Pune" in app.store.recall("where pune")[0]
     srv.stop()
 
