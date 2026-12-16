@@ -130,5 +130,8 @@ def test_the_last_key_refused_names_the_provider_and_the_reason(
     assert err is not None, "the turn returned as if it had been served"
     assert len(srv.keys) <= 4, f"the pool looped: {len(srv.keys)} calls"
     text = str(err)
-    assert "429" in text or "rate-limited" in text, text
-    assert "p1" in text or "p2" in text, text
+    # the whole reason the row exists is that the sentence names what failed,
+    # so both names and the reason are required: a sentence without them would
+    # pass on the code this replaced
+    assert "rate-limited" in text and "429" in text, text
+    assert "p1" in text and "p2" in text, text
