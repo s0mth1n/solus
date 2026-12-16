@@ -154,6 +154,10 @@ def sandbox_reason() -> str:
         "probe_no_proc_failed": "the host will not mount /proc for a private "
                                 "PID namespace, and the sandbox does not run "
                                 "without it",
+        "probe_self_contradiction": "the probe's own two halves disagree: the "
+                                    "sandbox said its inside write landed and "
+                                    "the read of that same path did not find "
+                                    "it, so nothing is known about the shell",
         "probe_could_not_run": "the sandbox probe could not run on this "
                                "box, so nothing is known about the shell",
         "probe_workspace_unwritable": "the sandbox works, but the user the "

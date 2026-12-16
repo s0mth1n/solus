@@ -110,7 +110,10 @@ def test_markers_on_stdout_survive_a_precondition_on_stderr():
     assert "p:inside=ok" in said, said
     assert "p:canary=absent" in said, said
     assert "Read-only file system" in said, said
-    assert sandbox._verdict(said, False, "unchanged") == "no_write"
+    # the marker says the write landed and the outside read did not find it:
+    # that is the contradiction, not a silent no_write
+    assert sandbox._verdict(said, False, "unchanged") == "contradiction"
+    assert sandbox._verdict(said, True, "unchanged") == "confined"
 
 
 def test_a_host_that_refuses_proc_and_a_drop_still_gets_measured(monkeypatch):
@@ -204,3 +207,50 @@ def test_the_write_lands_where_the_host_looks_from_another_cwd(tmp_path):
     sp.run(["/bin/sh", "-c", script], cwd="/tmp", capture_output=True)
     assert inside.exists(), f"the write did not land at {inside}"
     assert inside.read_text().strip() == "checked"
+
+
+def test_the_verdict_never_contradicts_the_markers_it_prints(monkeypatch):
+    """On the real box the verdict said "a write inside it did not land" while
+    printing p:inside=ok in the same sentence. A verdict that prints its own
+    contradicting evidence is worse than a wrong one: the reader stops
+    trusting the rest of the output.
+
+    Here the sandbox says the write landed and the parent's read of the same
+    path finds nothing - the two halves are looking at different files. The
+    verdict must refuse to conclude and say which two facts conflict, never
+    report no_write.
+    """
+    monkeypatch.setattr(sandbox, "build_argv", lambda *a, **k: ["/bin/true"])
+    marks = ("p:inside=ok p:canary=absent p:canary_write=denied "
+             "p:root_write=denied p:net=blocked p:done=1")
+    monkeypatch.setattr(sandbox, "_probe_run",
+                        lambda *a, **k: (0, marks, False, "unchanged"))
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-contradiction",
+                                       "/bin/bwrap", use_cache=False)
+    assert ok is False
+    assert why == "probe_self_contradiction", (why, detail)
+    assert "p:inside=ok" in detail and "did not find it" in detail, detail
+
+
+def test_agreement_is_still_a_pass(monkeypatch):
+    """The same markers with the write actually found outside: a pass."""
+    monkeypatch.setattr(sandbox, "build_argv", lambda *a, **k: ["/bin/true"])
+    marks = ("p:inside=ok p:canary=absent p:canary_write=denied "
+             "p:root_write=denied p:net=blocked p:done=1")
+    monkeypatch.setattr(sandbox, "_probe_run",
+                        lambda *a, **k: (0, marks, True, "unchanged"))
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-agree", "/bin/bwrap",
+                                       use_cache=False)
+    assert ok is True, (why, detail)
+
+
+def test_a_write_that_genuinely_did_not_land_is_still_no_write(monkeypatch):
+    monkeypatch.setattr(sandbox, "build_argv", lambda *a, **k: ["/bin/true"])
+    marks = ("p:inside=failed p:canary=absent p:canary_write=denied "
+             "p:root_write=denied p:net=blocked p:done=1")
+    monkeypatch.setattr(sandbox, "_probe_run",
+                        lambda *a, **k: (1, marks, False, "unchanged"))
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-nowrite", "/bin/bwrap",
+                                       use_cache=False)
+    assert ok is False
+    assert why in ("probe_no_write", "probe_workspace_unwritable"), (why, detail)
