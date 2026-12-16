@@ -18509,6 +18509,12 @@ class Solus:
                                _queue: bool = True) -> None:
         self.trace("turn_start", text=text[:80], photo=bool(photo_id),
                    retry=not _queue, msg=reply_to)
+        # the channel counts what THIS turn sends, so a turn that ends having
+        # sent nothing new can be told apart from one that spoke (main 12-17)
+        try:
+            self.tg.begin_turn()
+        except Exception:       # noqa: BLE001 - a channel may not count
+            pass
         try:
             self._front_seen.add(reply_to)
             if len(self._front_seen) > 500:
@@ -20123,6 +20129,7 @@ class Solus:
                 reply = self._late_reply_marked(reply, reply_to)
                 if not await self._speak_reply(reply, reply_to):
                     await self._say(reply, reply_to=reply_to)
+                await self._ensure_the_turn_spoke(reply, reply_to)
                 self._note_answered(reply_to)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
@@ -26319,6 +26326,40 @@ class Solus:
         # a progress line carries a phrase, never a fragment cut mid-clause,
         # and never his messages echoed back line for line (12-15)
         return _milestone_phrase(name or title or "")
+
+    async def _ensure_the_turn_spoke(self, reply: str, reply_to) -> None:
+        """A TURN THAT PRODUCED WORDS MUST SEND THEM (main 12-17).
+
+        Live 12-17: the reminder-claim guard rewrote a 505-character
+        transcription into its own 143-character line, that line opened "That
+        reminder change ...", the channel MERGED it onto an older message and
+        returned that old message's id - so every layer believed the turn had
+        spoken, no "[telegram] send chars=" line was printed, no messages row
+        was written, and the phone showed nothing after the previous message.
+        The answer was sitting in a message he had already read.
+
+        The merge rule now refuses anything that is not a short fragment in the
+        same turn (Telegram._mergeable), which makes that particular silence
+        impossible. This is the second lock: if the channel says a merge
+        happened and no real send did, the words go out as their own message
+        and the trace says why. A channel that does not count (the app socket,
+        WhatsApp) reports neither, so nothing is sent twice."""
+        tg = getattr(self, "tg", None)
+        if not reply or tg is None:
+            return
+        try:
+            merged = int(getattr(tg, "merged_this_turn"))
+            sent = int(getattr(tg, "sent_this_turn"))
+        except (AttributeError, TypeError, ValueError):
+            return
+        if sent > 0 or merged <= 0:
+            return
+        self.trace("turn_text_never_sent", msg=reply_to, chars=len(reply),
+                   merged=merged)
+        try:
+            await self._say(reply, reply_to=reply_to)
+        except Exception as e:      # noqa: BLE001 - the turn still ends
+            self.trace("turn_text_resend_failed", err=type(e).__name__)
 
     async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
         """He is told the work started, in one short line of our own
