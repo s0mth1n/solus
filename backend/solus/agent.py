@@ -9291,9 +9291,34 @@ class Solus:
         rows = self.store.db.execute(
             "SELECT id, kind, text FROM memory WHERE superseded_by IS NULL"
             " ORDER BY id DESC LIMIT 50").fetchall()
-        for r in rows:
-            if not re.search(r"(?i)\b" + old_day + r"\b", r["text"] or ""):
-                continue
+        # THE ROW THIS CORRECTS IS THE ONE THE SUBJECT NAMES (12-16): the loop
+        # below used to match any live row holding the old day, so "i meant
+        # sunday not friday for the party" retired the shoot and said it had
+        # changed the shoot. A correction that lands on the wrong fact and
+        # says so confidently is worse than the silence it replaced.
+        _holding = [r for r in rows
+                    if re.search(r"(?i)\b" + old_day + r"\b", r["text"] or "")]
+        _subj_words = [w for w in re.findall(r"\w+", (subject or "").lower())
+                       if len(w) > 2]
+        if _subj_words:
+            _holding = [r for r in _holding
+                        if all(re.search(r"(?i)\b" + re.escape(w) + r"\b",
+                                         r["text"] or "")
+                               for w in _subj_words)]
+        if len(_holding) > 1:
+            # MORE THAN ONE ROW FITS, SO NOTHING MOVES: picking the newest is
+            # how the dinner got changed when he said "the thing"
+            _names = "; ".join((r["text"] or "")[:60] for r in _holding[:4])
+            self._corr_text = (q or "").strip()
+            self._corr_applied = True
+            self._corr_line = (
+                "I have " + str(len(_holding)) + " on " + old_day.title()
+                + ": " + _names + ". Which one did you mean? I have changed "
+                "nothing.")
+            self.trace("correction_ambiguous", of=len(_holding),
+                       day=old_day)
+            return True
+        for r in _holding:
             fixed = re.sub(r"(?i)\b" + old_day + r"\b", new_day,
                            r["text"], count=1)
             # THE SWAP LEAVES THE OLD DAY'S DATE BEHIND (12-16): "i meant
