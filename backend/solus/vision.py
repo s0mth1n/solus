@@ -140,6 +140,17 @@ _RED_SQUARE_B64 = ("iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAFklE"
 RED_SQUARE_PNG = base64.b64decode(_RED_SQUARE_B64)
 RED_SQUARE_URL = "data:image/png;base64," + _RED_SQUARE_B64
 PROBE_PROMPT = "What colour is this image? Answer with one word."
+
+# A PHOTO WITH NO WORDS WITH HIM (12-16). "What is in this photo?" gets a
+# description, and the description is all that stays in the conversation - the
+# pixels are dropped after the turn - so a follow-up ("what is the reference
+# number?") has nothing to read. Asking for the text first gives him both: an
+# answer now, and the words in history to ask about afterwards. Measured on
+# three hard screenshots (dark mode, 11px log, Devanagari): reading is what the
+# model is good at; remembering is what the lane has to ask for.
+BARE_PHOTO_ASK = (
+    "Transcribe the text in this image as it appears, then say in one line "
+    "what it is. If there is no text, just say what you see.")
 # The whole word: a blind model's "a valid image is required" carries "red"
 # inside "required" and would be read as eyes.
 PROBE_RE = r"\bred\b"

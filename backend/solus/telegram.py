@@ -625,7 +625,7 @@ class Telegram:
                 item["media_group_id"] = m["media_group_id"]
             if m.get("photo"):
                 item["photo_file_id"] = m["photo"][-1]["file_id"]
-                item["text"] = m.get("caption") or "What is in this photo?"
+                item["text"] = m.get("caption") or vision.BARE_PHOTO_ASK
             if m.get("voice"):
                 item["voice_file_id"] = m["voice"]["file_id"]
                 # duration and mime travel with the note: the size/duration
@@ -649,7 +649,7 @@ class Telegram:
                     item["photo_file_id"] = doc["file_id"]
                     item["photo_name"] = _name
                     item["text"] = (m.get("caption")
-                                    or "What is in this photo?")
+                                    or vision.BARE_PHOTO_ASK)
                     if _size > 20 * 1024 * 1024:
                         # the Bot API hands bots nothing over 20 MB: say the
                         # real reason instead of a failed download

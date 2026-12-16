@@ -13063,7 +13063,7 @@ class Solus:
                 # "[album of 10 photo(s)]" in the text, so nine of them were
                 # never looked at and the answer covered a tenth of what he
                 # sent. The ids travel as a list; vision.fit() bounds them.
-                await self._front_turn(text or "What is in this photo?",
+                await self._front_turn(text or vision.BARE_PHOTO_ASK,
                                        photo_id=(item.get("photo_file_ids")
                                                  or item["photo_file_id"]),
                                        reply_to=item["message_id"])
