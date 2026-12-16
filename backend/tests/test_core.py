@@ -3575,6 +3575,10 @@ def test_named_question_reads_the_delivered_revision_not_a_same_name_copy(tmp_pa
     from solus.agent import _premise_correction
 
     app, srv = make_app(tmp_path, {})
+    # quiet hours off: this asserts a file is delivered, and the hold depends on
+    # the hour the suite runs in (a run at 01:00 holds it, and the assertion
+    # then says the delivery never happened). start == end turns the window off.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     try:
         name = "shopping.txt"
         old = tmp_path / name
