@@ -9487,6 +9487,28 @@ class Solus:
             files, origin, title=(row["title"] if row else ""))
         self.trace("deliver_step", id=tid, step="files_done",
                    n=len(files))
+        # A BRIEF IS AN INSTRUCTION, NOT A GUARANTEE (main 12-17): a rebuild
+        # is told which name to save under, and the worker can ignore it. The
+        # file he gets is checked against that name here, and a mismatch is
+        # said out loud rather than presented as the new one.
+        if tid and sent_files:
+            try:
+                _want = self.store.kv_get(f"expect_name:{tid}") or ""
+            except Exception:                      # noqa: BLE001
+                _want = ""
+            if _want:
+                _got = [os.path.basename(str(p)) for p in sent_files]
+                if _want not in _got:
+                    _mismatch = ("The file came back as "
+                                 + ", ".join(_got[:2]) + " rather than "
+                                 + _want + ", so it is not the name I said "
+                                 "it would be saved under.")
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           _mismatch)
+                    await self._say(_mismatch, reply_to=origin)
+                    self.trace("delivered_name_mismatch", id=tid,
+                               want=_want, got=",".join(_got[:3]))
+                self.store.kv_set(f"expect_name:{tid}", "")
         # big finish (delivered files) gets 🎉, a plain finish 💯. A run
         # that answered nothing gets no done mark at all: a done mark means
         # the thing was delivered, and he reads reactions before the text
@@ -12862,7 +12884,17 @@ class Solus:
                 # a gone file already reported once is reachable by its
                 # name or a pronoun, never by sharing a word again: that is
                 # what made every document ask after one report the same
-                # gone file (REG-262, main 12-10)
+                # gone file (REG-262, main 12-10).
+                #
+                # BUT THE SAME ASK AGAIN IS STILL ABOUT THAT FILE (main
+                # 12-17). It used to fall through to a new task, so he was
+                # told the file could not be changed and then, asking again
+                # in the same words, a worker was started to rebuild it in
+                # silence. Same words means the same file, and the answer is
+                # the gone line again - worded as a repeat - with no worker.
+                if (_words(text) & _words(
+                        f"{it['title']} {it['brief']}")) - _FILE_KIND_WORDS:
+                    return self._picked(it, cue, "named the file, still gone")
                 continue
             shared = (_words(text) & _words(
                 f"{it['title']} {it['brief']}")) - _FILE_KIND_WORDS
@@ -13590,8 +13622,10 @@ class Solus:
         on a file he did not mean, so this ends the turn (main 12-10).
         """
         mid = item.get("message_id")
-        self._mark_gone_reported(str(target.get("path") or ""))
-        name = os.path.basename(str(target.get("path") or "")) or "that file"
+        path = str(target.get("path") or "")
+        again = bool(path) and path in self._gone_reported()
+        self._mark_gone_reported(path)
+        name = os.path.basename(path) or "that file"
         # THE HISTORY IS NOT OBSERVED (main 12-17). "It was there when I
         # saved it and it has been moved or deleted since" was built from one
         # stat: the code knows the path holds nothing now, and nothing about
@@ -13599,9 +13633,54 @@ class Solus:
         # this process cannot see, a rename, or a deletion all read the same,
         # and "when I saved it" is not true of a file he sent us. The sentence
         # says the state and leaves the causes as what they are: unknown.
-        out = (f"{name} is no longer on disk, so I can't {verb} it. I don't "
-               "know whether it was moved, renamed or removed. If you have it "
-               "somewhere else, send me that.")
+        # THE FOLDER, NOT ONLY THE NAME (main 12-17): a basename he cannot
+        # place is not something he can go and look for. The folder is what
+        # he can open; the full path is on the record if he asks.
+        folder = ""
+        try:
+            base = os.path.abspath(str(self.cfg.data_dir))
+            full = os.path.abspath(path)
+            if full.startswith(base + os.sep):
+                folder = os.path.dirname(os.path.relpath(full, base))
+            else:
+                folder = os.path.basename(os.path.dirname(full))
+        except Exception:                # noqa: BLE001 - a label, never a stop
+            folder = ""
+        where = f" in {folder}" if folder and folder != "." else ""
+        stem, ext = os.path.splitext(name)
+        fresh_name = (stem or "document") + "-new" + (ext or "")
+        # THE OFFER IS A REAL QUESTION, SO IT IS ON THE RECORD (main 12-17):
+        # it rides the existing fresh-offer machinery, so a plain yes starts
+        # it and a no consumes it. The brief says it is a NEW document under
+        # a NEW name - a second file with the old name that is not the same
+        # document is how someone sends the wrong version.
+        try:
+            self.store.kv_set("fresh_offer", json.dumps({
+                "title": _clean_title(text) or fresh_name,
+                "brief": ("Build a new document from this ask: "
+                          + str(text).strip()
+                          + "\nThe earlier file " + name + " is no longer on "
+                          "disk, so this is a new document, not an edit of "
+                          "it.\nSave it as " + fresh_name + " so it cannot "
+                          "be mistaken for the one that is gone."),
+                "origin": mid, "ts": time.time(), "expect": fresh_name,
+                "say": ("Building a new one now, saved as " + fresh_name
+                        + ". It is not an edit of the file that is gone.")}))
+            self.store.kv_set("rerun_offer", "[]")
+            self.store.kv_set("text_offer", "null")
+        except Exception:                # noqa: BLE001
+            pass
+        if again:
+            out = (f"I still can't reach {name}{where}. I don't know whether "
+                   "it was moved, renamed or removed. If you have it "
+                   "somewhere else, send me that. Or say yes and I'll build "
+                   f"a new one from your ask, saved as {fresh_name}.")
+        else:
+            out = (f"{name} is no longer on disk{where}, so I can't {verb} "
+                   "it. I don't know whether it was moved, renamed or "
+                   "removed. If you have it somewhere else, send me that. Or "
+                   f"say yes and I'll build a new one from your ask, saved as "
+                   f"{fresh_name}.")
         self.store.add_message(CHAT_SESSION, "user", text)
         self.store.add_message(CHAT_SESSION, "assistant", out)
         await self._send_and_record(out, reply_to=mid, path="referent_gone")
@@ -20865,10 +20944,26 @@ class Solus:
                 self.store.kv_set("fresh_offer", "null")   # once, then gone
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("text_offer", "null")
-                await self.delegate(
+                _fresh_say = str(fresh.get("say") or "")
+                if _fresh_say:
+                    # only an offer that asked for words gets them: the
+                    # gone-file rebuild says what it is building and under
+                    # which name, so a new document is never mistaken for
+                    # the old one (main 12-17)
+                    await self._say(_fresh_say,
+                                    reply_to=self._current_msg_id)
+                _fresh_tid = await self.delegate(
                     fresh["title"], fresh["brief"],
                     origin=fresh.get("origin") or self._current_msg_id,
                     same_origin_ok=True)
+                if _fresh_tid and fresh.get("expect"):
+                    # what the brief asked the file to be called, so delivery
+                    # can tell him if it came back under another name
+                    try:
+                        self.store.kv_set(f"expect_name:{_fresh_tid}",
+                                          str(fresh["expect"]))
+                    except Exception:              # noqa: BLE001
+                        pass
                 self._delegated_this_turn = True
                 self._dup_silence = True
                 self._react_pick(self._current_msg_id,

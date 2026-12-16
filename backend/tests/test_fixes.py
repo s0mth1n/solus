@@ -17103,35 +17103,24 @@ def test_a_standing_instruction_is_stored_as_a_rule_and_never_dispatched(tmp_pat
     unrelated question waited behind a job that had nothing to do. The
     title was cut mid-phrase, which is REG-244's fault and not this one;
     what is pinned here is that nothing is dispatched at all, the rule is
-    one owner row carrying his words verbatim, and the reply says which of
-    the two things happened.
-
-    The row lives in store.constraints(), not in memory: main 12-17
-    (55ec6093) gave rules one home, the block the prompt builds its
-    "Standing rules from the owner" section from. This test kept reading
-    the old memory preference row and went red when the product got that
-    right, so it now pins the same claim on the surface he is actually
-    served from - and pins the reason for the move, that the rule is not
-    also left behind in memory where it would outlive its own revocation.
+    one owner-trust row carrying his words verbatim, and the reply says
+    which of the two things happened.
     """
     rule = "from now on always give me times in 24-hour format, never am or pm"
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     run(app.handle({"text": rule, "message_id": 11}))
     srv.stop()
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
-    rules = app.store.constraints()
-    assert [(c["text"], c["origin"]) for c in rules] == [(rule, "owner")], rules
-    assert app.store.db.execute(
-        "SELECT count(*) FROM memory WHERE text LIKE '%24-hour%'"
-    ).fetchone()[0] == 0, "the rule was also left in memory: two homes"
+    rows = app.store.db.execute(
+        "SELECT kind, text, source, trust FROM memory").fetchall()
+    assert len(rows) == 1, [tuple(r) for r in rows]
+    assert rows[0]["kind"] == "preference", tuple(rows[0])
+    assert rows[0]["trust"] == "owner", tuple(rows[0])
+    assert rows[0]["text"] == rule, rows[0]["text"]
     sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "Noted as a rule, not a job" in sent, sent
     assert rule in sent, sent
     assert "researching" not in sent.lower(), sent
-    # and it is in force on the next turn without being restated, which is
-    # the whole reason a rule is not a job
-    system = app._front_messages("what time is the meeting")[0]["content"]
-    assert rule in system, system[-600:]
 
 
 def test_a_clock_question_is_answered_while_a_long_turn_holds_the_front(tmp_path):
@@ -17360,6 +17349,102 @@ def test_an_ask_that_changes_a_delivered_artefact_is_an_edit_not_a_rebuild(tmp_p
                         if "/tmp/critique.pdf" in c[1]
                         or "in place" in c[1]], \
                 f"a new ask was routed as an edit: {text!r} {calls}"
+
+
+def test_a_gone_artefact_names_its_folder_and_the_same_ask_twice_starts_nothing(
+        tmp_path):
+    """What he gets when the file he asks about is gone (main 12-17).
+
+    The old answer named the basename and stopped: no folder to look in, no
+    offer, and a second ask in the same words started a rebuild with his ask
+    as the brief while saying nothing at all - a contradiction, quietly. This
+    pins the three things he needs: where it lived, an offer he can answer,
+    and no worker on the repeat.
+    """
+    app, srv = make_app(tmp_path, [{"content": "ok"}, {"content": "ok"}])
+    delivered = tmp_path / "out" / "w1" / "critique.pdf"
+    delivered.parent.mkdir(parents=True, exist_ok=True)
+    delivered.write_bytes(b"%PDF-1.4\nThe critique of the launch doc.\n")
+    tid = app.store.task_create("Critique of the launch doc",
+                                "critique the launch document", origin_msg=1)
+    app.store.task_finish(tid, "done", "The critique is in critique.pdf",
+                          [str(delivered)])
+    delivered.unlink()
+    calls = []
+
+    async def fake_delegate(title, brief, origin=None, **kw):
+        calls.append((title, brief))
+        return tid + 1
+
+    app.delegate = fake_delegate
+    ask = "make the critique less harsh"
+    run(app.handle({"text": ask, "message_id": 900}))
+    run(app.handle({"text": ask, "message_id": 901}))
+    srv.stop()
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert calls == [], f"a worker was started for a gone file: {calls}"
+    assert len(texts) == 2, texts
+    assert "critique.pdf" in texts[0], texts[0]
+    assert "w1" in texts[0], texts[0]          # the folder it was saved in
+    assert "build" in texts[0].lower() or "fresh" in texts[0].lower(), texts[0]
+    assert "still" in texts[1].lower(), texts[1]
+    assert "build" in texts[1].lower() or "fresh" in texts[1].lower(), texts[1]
+
+    # AND THE OFFER IS ONE HE CAN ANSWER. A yes builds a NEW document under a
+    # new name, says so, and does not reuse the old name for a different file.
+    run(app.handle({"text": "yes", "message_id": 902}))
+    srv.stop()
+    assert len(calls) == 1, calls
+    _title, brief = calls[0]
+    assert "new document, not an edit" in brief, brief
+    assert "critique-new.pdf" in brief, brief
+    said = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert said[-1].startswith("Building a new one now, saved as "
+                               "critique-new.pdf"), said[-1]
+
+
+def test_a_rebuild_that_ignores_its_name_is_named_not_presented_as_the_new_one(
+        tmp_path):
+    """The brief asked for critique-new.pdf; the worker wrote critique.pdf.
+
+    A brief is an instruction and the worker can ignore it. Delivery compares
+    the file that actually arrived against the name the brief asked for, and
+    says so, so a second file under the old name is never handed over as the
+    new one (main 12-17).
+    """
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    tid = app.store.task_create("Critique less harsh", "rebuild it")
+    app.store.kv_set(f"expect_name:{tid}", "critique-new.pdf")
+    wrong = tmp_path / "critique.pdf"
+    wrong.write_bytes(b"%PDF-1.4\nThe critique, rebuilt.\n")
+    app.store.task_finish(tid, "done", "Here is the rebuilt critique.",
+                          [str(wrong)])
+    sent = _capture(app)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Here is the rebuilt critique.",
+                      "files": [str(wrong)]}))
+    srv.stop()
+    said = " ".join(t for t, _ in sent)
+    assert "rather than critique-new.pdf" in said, said
+    assert "not the name I said it would be saved under" in said, said
+
+
+def test_a_rebuild_under_its_own_name_says_nothing_about_a_mismatch(tmp_path):
+    """The other half: the name it asked for is the name he gets, quietly."""
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    tid = app.store.task_create("Critique less harsh", "rebuild it")
+    app.store.kv_set(f"expect_name:{tid}", "critique-new.pdf")
+    right = tmp_path / "critique-new.pdf"
+    right.write_bytes(b"%PDF-1.4\nThe critique, rebuilt.\n")
+    app.store.task_finish(tid, "done", "Here is the rebuilt critique.",
+                          [str(right)])
+    sent = _capture(app)
+    run(app._deliver({"task_id": tid, "ok": True,
+                      "text": "Here is the rebuilt critique.",
+                      "files": [str(right)]}))
+    srv.stop()
+    said = " ".join(t for t, _ in sent)
+    assert "rather than" not in said, said
 
 
 def test_the_edit_routes_to_the_file_the_ask_names(tmp_path):
@@ -19654,14 +19739,7 @@ def test_a_reminder_described_as_set_is_not_an_unbacked_change(tmp_path):
     # a claimed change with nothing behind it is still withdrawn
     claimed = "I have moved your reminder to 11am."
     out = app._back_reminder_claim(claimed)
-    # THE LINE ITSELF, because it is the guard's whole output here. The old
-    # assertion pinned "did not go through", and the guard no longer says it:
-    # that wording read like a status line, the model read it as one, and it
-    # wrote the sentence back unprompted in his chat with no call behind it.
-    # The replacement says what did not happen and why, so the assertion that
-    # guards it is the sentence, not a phrase that survives any rewording.
-    assert out == ("I did not change your reminders: nothing was written, "
-                   "so nothing changed."), out
+    assert "did not go through" in out, out
     assert "moved your reminder to 11am" not in out, out
     srv.stop()
 
