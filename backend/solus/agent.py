@@ -5080,6 +5080,22 @@ class Solus:
                                       tz).astimezone(tz) if tz else \
             datetime.fromtimestamp(ts if ts is not None else time.time())
 
+    def brief_time(self) -> tuple[int, int]:
+        """The brief time in force: the store's value, else the config's.
+
+        /brief wrote brief_at and both the scheduler and the status line read
+        cfg, so a time he set was reported back as the deploy default after
+        every restart - a setting that saves and then forgets. The precedence
+        is stated once, here: the store is his override, config is what a
+        deploy ships, and neither reader gets to decide it for itself."""
+        from . import brief as _brief
+        stored = str(self.store.kv_get("brief_at", "") or "").strip()
+        if re.match(r"^\d{1,2}:\d{2}$", stored):
+            hour, minute = (int(x) for x in stored.split(":"))
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                return hour, minute
+        return _brief.when(self.cfg)
+
     def _brief_due(self, now: float | None = None) -> bool:
         """Is the daily brief due now? Once a day, past its hour, never
         inside quiet hours, and off when he switched it off."""
@@ -5089,7 +5105,7 @@ class Solus:
                 return False
             if str(self.store.kv_get("brief_on", "1")) == "0":
                 return False
-            hour, minute = _brief.when(self.cfg)
+            hour, minute = self.brief_time()
             from . import quiet as _quiet
             win = _quiet.window(self.cfg)
             if _quiet.in_window(hour, win):
@@ -13894,7 +13910,7 @@ class Solus:
                     await self._say(f"Daily brief at {hour:02d}:{minute:02d}.")
                     return True
             on = str(self.store.kv_get("brief_on", "1")) != "0"
-            hour, minute = self.cfg.brief_hour, self.cfg.brief_minute
+            hour, minute = self.brief_time()
             await self._say(f"Daily brief: {'on' if on else 'off'} at "
                             f"{hour:02d}:{minute:02d}. /brief on|off|7:30")
             return True
