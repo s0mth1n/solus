@@ -55,7 +55,8 @@ def test_archives_lists_and_restores_only_selected_session(tmp_path):
         assert app.store.db.execute(
             "SELECT COUNT(*) FROM history_archive WHERE session='chat-osaka'"
         ).fetchone()[0] == 2
-        assert app.store.resume_session("chat-lease") is None
+        again = app.store.resume_session("chat-lease")
+        assert again["already_live"] is True
     finally:
         srv.stop()
 

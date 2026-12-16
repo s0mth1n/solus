@@ -74,7 +74,8 @@ def test_resume_restores_context_and_archives_current(tmp_path):
     assert ids[out["archived_current"]["id"]]["title"] == \
         "totally different topic"
     assert ids["chat"]["title"] == "plan the Goa trip"
-    assert st.resume_session("chat-111") is None     # gone now
+    again = st.resume_session("chat-111")
+    assert again["already_live"] is True             # no duplicate restore
 
 
 def test_rename_and_delete(tmp_path):
@@ -153,9 +154,11 @@ def test_session_endpoints(tmp_path):
         assert d["archived_current"] is not None
         assert [r[1] for r in st.history("chat", 10)] == [
             "api session alpha", "noted"]
-        s, _ = await req(api, "POST", "/v1/sessions/resume",
+        s, b = await req(api, "POST", "/v1/sessions/resume",
                          {"id": "chat-aaa"})
-        assert s == 404
+        already = json.loads(b)
+        assert s == 200 and already["already_live"]
+        assert already["history_changed"] is False
         s, _ = await req(api, "POST", "/v1/sessions/resume", {})
         assert s == 400
         # delete: the archived previous live chat goes away; live refused
@@ -188,7 +191,10 @@ def test_new_command_keeps_the_live_chat(tmp_path):
     assert app.store.list_sessions()["sessions"][0]["live"]
     assert not [s for s in app.store.list_sessions()["sessions"]
                 if not s["live"]]
-    assert len(app.store.history("chat", 10)) == 4
+    history = app.store.history("chat", 10)
+    assert len(history) == 5
+    assert history[-1][0] == "assistant"
+    assert history[-1][1].startswith("New topic.")
 
 
 # ---- reviewer Z-findings ----

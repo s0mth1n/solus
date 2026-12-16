@@ -1306,6 +1306,10 @@ class AppAPI:
             sid = obj.get("id")
             if not isinstance(sid, str) or not sid:
                 raise _Bad(400, "missing id")
+            if self.store.session_is_live(sid):
+                return await self._json(writer, 200, {
+                    "ok": True, "id": sid, "already_live": True,
+                    "history_changed": False})
             if self.on_session_resume is not None:
                 busy = self.on_session_resume(sid)
                 if busy:
@@ -1319,7 +1323,7 @@ class AppAPI:
             await asyncio.to_thread(self._reload_chat_log)
             if self.on_session_resumed is not None:
                 self.on_session_resumed(sid)
-            out["history_changed"] = True
+            out["history_changed"] = not out.get("already_live", False)
             return await self._json(writer, 200, out)
         if path == "/v1/sessions/rename" and method == "POST":
             obj = self._parse_json(body)

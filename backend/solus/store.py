@@ -16,6 +16,7 @@ import sqlite3
 import threading
 import time
 import contextvars
+from collections import Counter
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
@@ -1697,6 +1698,8 @@ class Store:
                         and not any(r[2] == "user" for r in rows)):
             return 0                # nothing the owner said: nothing to file
         key = key or session
+        self.db.execute("DELETE FROM kv WHERE k=?",
+                        (self._resume_marker(key),))
         have = {(r[0], r[1], r[2]) for r in self.db.execute(
             "SELECT role, content, ts FROM history_archive "
             "WHERE session=?", (key,))}
@@ -1984,6 +1987,42 @@ class Store:
             self.db.execute("DELETE FROM session_trash WHERE id=?", (key,))
         return {"ok": True, "id": key, "restored": len(rows)}
 
+    @staticmethod
+    def _resume_marker(key: str) -> str:
+        return "session_resumed:" + key
+
+    def session_is_live(self, key: str, live: str = "chat") -> bool:
+        """True only when every row from this archive is already live.
+
+        The marker covers restored legacy rows without origin ids. When the
+        archive still exists, compare its rows directly with live rows so a
+        stale marker cannot bless an incomplete restore.
+        """
+        archived = self.db.execute(
+            "SELECT role, content, ts, origin_id FROM history_archive "
+            "WHERE session=? ORDER BY id", (key,)).fetchall()
+        live_rows = self.db.execute(
+            "SELECT id, role, content, ts FROM messages WHERE session=?",
+            (live,)).fetchall()
+        live_by_id = {int(r[0]): (r[1], r[2], r[3]) for r in live_rows}
+        live_triplets = Counter((r[1], r[2], r[3]) for r in live_rows)
+        if archived:
+            for r in archived:
+                if (r[3] is not None and
+                        live_by_id.get(int(r[3])) == (r[0], r[1], r[2])):
+                    continue
+                triple = (r[0], r[1], r[2])
+                if live_triplets[triple] < 1:
+                    return False
+                live_triplets[triple] -= 1
+            return True
+        try:
+            marker = json.loads(self.kv_get(self._resume_marker(key), "{}"))
+            ids = [int(i) for i in marker.get("live_ids", [])]
+        except (ValueError, TypeError, AttributeError):
+            return False
+        return bool(ids) and all(i in live_by_id for i in ids)
+
     def resume_session(self, key: str, live: str = "chat"):
         """Make an archived session the live chat: the current chat is
         archived under its own key first, then the session's rows move
@@ -2000,7 +2039,22 @@ class Store:
                 "SELECT role, content, ts, origin_id FROM history_archive"
                 " WHERE session=? ORDER BY id", (key,)).fetchall()
             if not rows:
+                if self.session_is_live(key, live):
+                    marker = json.loads(self.kv_get(
+                        self._resume_marker(key), "{}"))
+                    return {"ok": True, "already_live": True,
+                            "resumed": {"id": key,
+                                        "title": marker.get("title", key),
+                                        "message_count": int(
+                                            marker.get("message_count", 0))},
+                            "archived_current": None}
                 return None
+            if self.session_is_live(key, live):
+                return {"ok": True, "already_live": True,
+                        "resumed": {"id": key,
+                                    "title": self._title_from(rows),
+                                    "message_count": len(rows)},
+                        "archived_current": None}
             titles = dict(self.db.execute(
                 "SELECT id, title FROM sessions").fetchall())
             title = titles.get(key) or self._title_from(rows)
@@ -2021,19 +2075,27 @@ class Store:
                 archived_current = {"id": cur_key, "title": cur_title,
                                     "message_count": len(current)}
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
+            restored_ids = []
             for r in rows:
                 if r[3] is None:
-                    self.db.execute(
+                    cur = self.db.execute(
                         "INSERT INTO messages(session, role, content, ts) "
                         "VALUES (?,?,?,?)", (live, r[0], r[1], r[2]))
+                    restored_ids.append(int(cur.lastrowid))
                 else:
                     self.db.execute(
                         "INSERT INTO messages(id, session, role, content, ts) "
                         "VALUES (?,?,?,?,?)",
                         (r[3], live, r[0], r[1], r[2]))
+                    restored_ids.append(int(r[3]))
             self.db.execute("DELETE FROM history_archive WHERE session=?",
                             (key,))
             self.db.execute("DELETE FROM sessions WHERE id=?", (key,))
+            self.db.execute(
+                "INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
+                (self._resume_marker(key), json.dumps({
+                    "live_ids": restored_ids, "title": title,
+                    "message_count": len(rows)})))
             self.db.execute(
                 "INSERT INTO sessions(id, title, created) VALUES (?,?,?)"
                 " ON CONFLICT(id) DO UPDATE SET title=excluded.title",

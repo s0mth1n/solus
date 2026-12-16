@@ -13964,6 +13964,10 @@ class Solus:
                     return True
                 sid = parts[2]
                 entry = next((s for s in sessions if s.get("id") == sid), None)
+                if self.store.session_is_live(sid):
+                    await self._say(
+                        "That conversation is already live, so I didn't restore it again.")
+                    return True
                 if entry is None:
                     await self._say(
                         "I couldn't find that archived conversation. Use "
