@@ -986,6 +986,17 @@ def _recall_ts(r) -> float:
         return float(r[3] or 0)
 
 
+class _Merged(dict):
+    """A row built by joining two facts: reads by name and by position, so
+    the code that formats a row does not need to know which it has."""
+
+    def __getitem__(self, k):
+        if isinstance(k, int):
+            return [self.get("id"), self.get("text"), self.get("status"),
+                    self.get("ts"), self.get("trust")][k]
+        return super().__getitem__(k)
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -3019,6 +3030,13 @@ class Store:
             except Exception:
                 pass
             return []
+        # TWO FACTS ABOUT ONE PERSON ARE ONE LINE ABOUT THAT PERSON (register
+        # C3): "Priya handles invoices" and "Priya is on leave until the 20th"
+        # came back as two separate rows, and the answer never joined them.
+        # They are joined here, in the block the model reads, so a question
+        # that needs both ("who do I chase about the invoice before the
+        # 20th") has both in one place.
+        rows, _via = self._expand_people(rows, limit)
         # TWO VALUES FOR ONE THING ARE NOT TWO FACTS: the winner stays, the
         # other one is named by its date and not offered as current
         _conf = self._conflicts(rows)
@@ -3030,6 +3048,7 @@ class Store:
             rows = [r for r in rows if _recall_id(r) not in _conf]
         _replaced_on = {_recall_id(w): _recall_ts(l)
                         for w, l, _why in _conf.values()}
+        rows = self._link_people(rows, _via)
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
@@ -3320,6 +3339,113 @@ class Store:
         src = str(source or "").lower()
         trust = str(r["trust"] or "").lower()
         return trust == "owner" and src in ("", "chat", "app", "owner")
+
+    def _expand_people(self, rows: list, limit: int) -> tuple:
+        """One hop: the other live facts about a person the question reached.
+
+        A question that needs two facts about one person ("who do I chase
+        about the invoice before the 20th") shares its words with only one
+        of them, so the second was never retrieved and could never be
+        joined. Bounded to three extra rows, newest first."""
+        if not rows:
+            return rows, {}
+        texts = [str(r[1] or "") for r in rows]
+        try:
+            known = [n for n in self.people_names() if n and len(n) > 2]
+        except Exception:                              # noqa: BLE001
+            known = []
+        names = list(dict.fromkeys(
+            known + [w for t in texts
+                     for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t)]))
+        seen = {_recall_id(r) for r in rows}
+        extra, via = [], {}
+        for n in names:
+            try:
+                more = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory WHERE "
+                    "superseded_by IS NULL AND text LIKE ? "
+                    "ORDER BY ts DESC LIMIT 4",
+                    (f"%{n}%",)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            for r in more:
+                if _recall_id(r) in seen:
+                    continue
+                seen.add(_recall_id(r))
+                extra.append(r)
+                via[_recall_id(r)] = n
+                if len(extra) >= 3:
+                    return list(rows) + extra, via
+        return list(rows) + extra, via
+
+    def _link_people(self, rows: list, via: dict | None = None) -> list:
+        """Merge rows that are about the same person into one entry.
+
+        A person is a name the store already holds (the people table) or a
+        capitalised word that appears in two of the retrieved rows. The
+        merged row keeps the first one's place and its facts keep their own
+        words, so nothing is invented and nothing is dropped."""
+        if len(rows) < 2:
+            return rows
+        try:
+            names = [n for n in self.people_names() if n and len(n) > 2]
+        except Exception:                              # noqa: BLE001
+            names = []
+        texts = [str(r[1] or "") for r in rows]
+        found = {}
+        via = via or {}
+        for n in names:
+            hit = [i for i, t in enumerate(texts) if n.lower() in t.lower()]
+            # a row that came in through the person hop counts as being
+            # about that person, even though it does not repeat the name
+            hit += [i for i, r in enumerate(rows)
+                    if via.get(_recall_id(r)) == n and i not in hit]
+            if len(hit) >= 2:
+                found[n] = sorted(hit)
+        if not found:
+            # no known person: a capitalised word shared by two rows is the
+            # next best evidence that both are about the same thing
+            caps = {}
+            for i, t in enumerate(texts):
+                for w in set(re.findall(r"\b[A-Z][a-z]{2,}\b", t)):
+                    caps.setdefault(w, set()).add(i)
+            for w, idxs in caps.items():
+                if len(idxs) >= 2:
+                    found[w] = sorted(idxs)
+        if not found:
+            return rows
+        used, out = set(), []
+        for i, r in enumerate(rows):
+            if i in used:
+                continue
+            name, group = None, None
+            for n, idxs in found.items():
+                if i == idxs[0]:
+                    name, group = n, idxs
+                    break
+            if name is None:
+                out.append(r)
+                continue
+            parts, seen = [], set()
+            for j in group:
+                if j in used:
+                    continue
+                t = texts[j].strip()
+                # the name leads the line once, not once per fact
+                t = re.sub(rf"(?i)^{re.escape(name)}\s+", "", t).strip() \
+                    or t
+                if t.lower() not in seen:
+                    seen.add(t.lower())
+                    parts.append(t)
+                used.add(j)
+            if len(parts) < 2:
+                out.append(r)
+                continue
+            merged = name + ": " + "; ".join(parts)
+            out.append(_Merged(id=r["id"], text=merged,
+                               status=r["status"], ts=r["ts"],
+                               trust=r["trust"], b=None))
+        return out
 
     def _conflicts(self, rows: list) -> dict:
         """-> {loser id: (winner row, loser row)} for every subject this
