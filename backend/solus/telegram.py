@@ -134,9 +134,11 @@ class Telegram:
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
         # words a failed send kept: they go out again as soon as the
-        # channel answers, with a line that says what happened (12-16)
-        self._outbox: list[str] = []
-        self._outbox_note = False
+        # channel answers, with a line that says what happened (12-16).
+        # Kept in the store, not in memory: a restart is exactly when an
+        # undelivered message is most likely to be lost.
+        self._outbox: list[str] = self._load_outbox()
+        self._outbox_note = bool(self._outbox)
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -243,6 +245,11 @@ class Telegram:
 
     async def setup(self) -> None:
         """Bot identity + slash-command menu. Called once at startup."""
+        # anything a failed send kept before the last restart goes out now
+        try:
+            await self._flush_outbox()
+        except Exception:          # noqa: BLE001 - boot never fails on this
+            pass
         try:
             me = await self._post("getMe")
             self.bot_username = me.get("username", "")
@@ -734,12 +741,13 @@ class Telegram:
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)
-            self._outbox.extend(overflow)
+            for part in overflow:
+                self._queue(part)
         if last_id is None:
             # every attempt failed: the words are kept, not swallowed, and
             # they go out with a line saying so as soon as a send works
             if text.strip():
-                self._outbox.append(text)
+                self._queue(text)
             self._outbox_note = True
             print(f"[send] kept for a later retry: {len(text)} chars",
                   flush=True)
@@ -773,6 +781,35 @@ class Telegram:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
 
+    def _load_outbox(self) -> list:
+        if not self._store:
+            return []
+        try:
+            raw = self._store.kv_get(OUTBOX_KEY) or "[]"
+            items = json.loads(raw)
+            return [str(x) for x in items if str(x).strip()][-OUTBOX_CAP:]
+        except Exception:          # noqa: BLE001 - a bad blob is not a crash
+            return []
+
+    def _save_outbox(self) -> None:
+        if not self._store:
+            return
+        try:
+            self._store.kv_set(OUTBOX_KEY, json.dumps(self._outbox))
+        except Exception:          # noqa: BLE001 - never lose a reply to this
+            pass
+
+    def _queue(self, text: str) -> None:
+        """Keep one message for a later retry, bounded so a wedged send
+        cannot grow the queue without end."""
+        self._outbox.append(text)
+        if len(self._outbox) > OUTBOX_CAP:
+            dropped = len(self._outbox) - OUTBOX_CAP
+            self._outbox = self._outbox[dropped:]
+            print(f"[send] outbox full: dropped {dropped} oldest message(s)",
+                  flush=True)
+        self._save_outbox()
+
     async def _flush_outbox(self) -> None:
         """Send what a failed attempt kept, with one line that says so."""
         if self._flushing or not self._outbox or self.chat_id is None:
@@ -805,8 +842,10 @@ class Telegram:
                         return          # still down: it stays queued
                     sent = True
                 self._outbox.pop(0)
+                self._save_outbox()
                 if overflow:
                     self._outbox[0:0] = overflow
+                    self._save_outbox()
                 if not sent:
                     return
         finally:
@@ -1187,6 +1226,8 @@ def _md_to_html(text: str) -> str:
 
 TG_LIMIT = 4096   # Telegram's hard per-message character cap
 MAX_CHUNKS = 10    # past this, the rest follows as its own delivery
+OUTBOX_CAP = 20    # messages kept for a later retry; a wedged send is bounded
+OUTBOX_KEY = "tg_outbox"
 
 
 def _cap_chunks(sources: list[str]) -> tuple[list[str], list[str]]:

@@ -55,6 +55,8 @@ API_VERSION = os.environ.get("SOLUS_WA_API_VERSION", "v21.0").strip("/")
 HOST = "127.0.0.1"
 PORT = 8790
 PATH = "/webhook"
+OUTBOX_CAP = 20    # messages kept for a later retry
+OUTBOX_KEY = "wa_outbox"
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -236,9 +238,10 @@ class WhatsApp:
             timeout=httpx.Timeout(30.0, connect=15.0))
         self._server = None
         self._stopping = False
-        # a send that failed after its retries is kept here and goes
-        # out with a line saying so as soon as the channel answers
-        self._outbox: list[str] = []
+        # a send that failed after its retries is kept here and goes out
+        # with a line saying so as soon as the channel answers. Store-backed:
+        # a restart is when an undelivered message is most likely lost.
+        self._outbox: list[str] = self._load_outbox()
         self._flushing = False
         self._tasks: set = set()
         self._seq = 0
@@ -428,6 +431,11 @@ class WhatsApp:
 
     async def start(self) -> None:
         self._stopping = False
+        # anything a failed send kept before the last restart goes out now
+        try:
+            await self._flush_outbox()
+        except Exception:          # noqa: BLE001 - boot never fails on this
+            pass
         self._server = await asyncio.start_server(
             self._client_cb, self.host, self.port)
         if self.port == 0:
@@ -622,7 +630,7 @@ class WhatsApp:
             for_whatsapp(redact_literals(outgoing_text(text))))
         if mid is None:
             if str(text or "").strip():
-                self._outbox.append(str(text))
+                self._queue(str(text))
             print(f"[whatsapp] kept for a later retry: {len(text)} chars",
                   flush=True)
         else:
@@ -632,6 +640,34 @@ class WhatsApp:
     def undelivered(self) -> int:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
+
+    def _load_outbox(self) -> list:
+        if not self.store:
+            return []
+        try:
+            items = json.loads(self.store.kv_get(OUTBOX_KEY) or "[]")
+            return [str(x) for x in items if str(x).strip()][-OUTBOX_CAP:]
+        except Exception:          # noqa: BLE001 - a bad blob is not a crash
+            return []
+
+    def _save_outbox(self) -> None:
+        if not self.store:
+            return
+        try:
+            self.store.kv_set(OUTBOX_KEY, json.dumps(self._outbox))
+        except Exception:          # noqa: BLE001 - never lose a reply to this
+            pass
+
+    def _queue(self, text: str) -> None:
+        """Keep one message for a later retry, bounded so a wedged send
+        cannot grow the queue without end."""
+        self._outbox.append(text)
+        if len(self._outbox) > OUTBOX_CAP:
+            dropped = len(self._outbox) - OUTBOX_CAP
+            self._outbox = self._outbox[dropped:]
+            print(f"[whatsapp] outbox full: dropped {dropped} oldest",
+                  flush=True)
+        self._save_outbox()
 
     async def _flush_outbox(self) -> None:
         """Send what a failed attempt kept, with one line that says so."""
@@ -651,6 +687,7 @@ class WhatsApp:
                 if mid is None:
                     return          # still down: it stays queued
                 self._outbox.pop(0)
+                self._save_outbox()
         finally:
             self._flushing = False
 

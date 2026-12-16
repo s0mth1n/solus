@@ -84,3 +84,91 @@ def test_a_long_answer_arrives_whole(monkeypatch):
     assert "line 0 of a long answer" in sent
     assert "line 3999 of a long answer" in sent, "the end of the answer was dropped"
     assert tg.undelivered() == 0
+
+
+def test_a_kept_message_survives_a_restart(tmp_path, monkeypatch):
+    """The queue lives in the store, so a restart between the failure and
+    the retry does not lose the words (12-16)."""
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {})
+    try:
+        first = T.Telegram(token="t", allowed_users=[1], store=app.store)
+
+        async def down(method, **kw):
+            raise RuntimeError("network down")
+
+        monkeypatch.setattr(first, "_post", down)
+        assert asyncio.run(first.send("the answer he waited for")) is None
+        assert first.undelivered() == 1
+
+        # the process restarts: a new client over the same store
+        second = T.Telegram(token="t", allowed_users=[1], store=app.store)
+        assert second.undelivered() == 1, "the restart lost the queue"
+        sent = []
+
+        async def up(method, **kw):
+            sent.append(kw.get("json", {}).get("text", ""))
+            return {"message_id": len(sent)}
+
+        monkeypatch.setattr(second, "_post", up)
+        assert asyncio.run(second.send("after the restart")) is not None
+        joined = " ".join(sent).lower()
+        assert "one message didn't get through earlier" in joined
+        assert "the answer he waited for" in joined
+        assert second.undelivered() == 0
+        assert T.Telegram(token="t", allowed_users=[1],
+                          store=app.store).undelivered() == 0
+    finally:
+        srv.stop()
+
+
+def test_the_queue_is_capped(tmp_path, monkeypatch):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+
+        async def down(method, **kw):
+            raise RuntimeError("network down")
+
+        monkeypatch.setattr(tg, "_post", down)
+        for i in range(T.OUTBOX_CAP + 5):
+            asyncio.run(tg.send(f"message {i}"))
+        assert tg.undelivered() == T.OUTBOX_CAP
+        reloaded = T.Telegram(token="t", allowed_users=[1], store=app.store)
+        assert reloaded.undelivered() == T.OUTBOX_CAP
+    finally:
+        srv.stop()
+
+
+def test_a_kept_whatsapp_message_survives_a_restart(tmp_path, monkeypatch):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {})
+    try:
+        first = W.WhatsApp(creds(), store=app.store)
+        first.to = "REDACTED"
+
+        async def down(payload):
+            raise RuntimeError("graph 500")
+
+        monkeypatch.setattr(first, "_post", down)
+        assert asyncio.run(first.send("the answer he waited for")) is None
+        assert first.undelivered() == 1
+
+        second = W.WhatsApp(creds(), store=app.store)
+        second.to = "REDACTED"
+        assert second.undelivered() == 1, "the restart lost the queue"
+        sent = []
+
+        async def up(payload):
+            sent.append(payload["text"]["body"])
+            return {"messages": [{"id": str(len(sent))}]}
+
+        monkeypatch.setattr(second, "_post", up)
+        assert asyncio.run(second.send("after the restart")) is not None
+        joined = " ".join(sent).lower()
+        assert "one message didn't get through earlier" in joined
+        assert "the answer he waited for" in joined
+        assert second.undelivered() == 0
+    finally:
+        srv.stop()
