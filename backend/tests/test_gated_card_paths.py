@@ -270,37 +270,52 @@ def test_a_snippet_with_nothing_enrolled_is_refused_not_carded(tmp_path,
 
 
 def test_a_broken_import_is_a_refusal_not_a_crash(tmp_path, monkeypatch):
-    """The fallback is the part that matters.
+    """The fallback is the part that matters, and this really breaks it.
 
-    The decision used to import the module inside a try and then read the name
-    outside it, so a failed import produced a NameError where the refusal
-    belonged. It fails closed either way, but an error is the wrong failure for
-    a security path: nothing tells him why, and nothing tells him the delete
-    did not happen.
+    Poisoning sys.modules alone does NOT break `from . import secondfactor`:
+    the module is already imported and the package attribute is what the
+    import machinery finds first, so an earlier version of this test passed
+    while the import worked perfectly - a check that could not fail. This
+    poisons all three doors: the sys.modules entry, the package attribute and
+    builtins.__import__ itself. Then it asserts the wording ONLY the failure
+    branch produces, so the ordinary no-authenticator refusal cannot satisfy
+    it.
     """
+    import builtins
     import sys
+    import solus
     from solus import tools
     app, srv = make_app(tmp_path, [])
-    # THE IMPORT ITSELF FAILS, which is the case that produced a NameError:
-    # the name was bound inside the try and read outside it
-    saved = sys.modules.get("solus.secondfactor")
+    real_import = builtins.__import__
+    had_attr = hasattr(solus, "secondfactor")
+    saved_attr = getattr(solus, "secondfactor", None)
+    saved_mod = sys.modules.get("solus.secondfactor")
+
+    def blocked(name, *a, **k):
+        if "secondfactor" in str(name):
+            raise ImportError("no secondfactor for this test")
+        return real_import(name, *a, **k)
+
     sys.modules["solus.secondfactor"] = None
+    if had_attr:
+        delattr(solus, "secondfactor")
+    builtins.__import__ = blocked
     try:
         ctx = tools.ToolContext(app.cfg, app.store)
         call = {"function": {"name": "execute_code", "arguments": json.dumps(
             {"language": "bash", "code": "rm -rf /home/sandbox/data/notes"})}}
         out = run(app._worker_tool_inner(call, ctx, 1))
-        assert out.startswith("denied"), out[:200]
-        assert "Nothing was deleted" in out or "nothing was deleted" in out
-        # and the same on the front turn, which used to fall through to "no
-        # factor needed" when the import failed
+        assert "the check for the code could not run" in out, out[:300]
         out2 = run(app._front_tool_inner({"function": {
             "name": "shell", "arguments": json.dumps(
                 {"command": "rm -rf /home/sandbox/data/notes"})}}))
-        assert out2.startswith("denied"), out2[:200]
+        assert "the check for the code could not run" in out2, out2[:300]
     finally:
-        if saved is not None:
-            sys.modules["solus.secondfactor"] = saved
+        builtins.__import__ = real_import
+        if saved_mod is not None:
+            sys.modules["solus.secondfactor"] = saved_mod
         else:
             sys.modules.pop("solus.secondfactor", None)
+        if had_attr and saved_attr is not None:
+            setattr(solus, "secondfactor", saved_attr)
         srv.stop()
