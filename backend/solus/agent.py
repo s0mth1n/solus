@@ -332,9 +332,6 @@ class ApprovalSuperseded(Exception):
 # a typed answer to a card: the word, and which card when he names one
 _CARD_YES = frozenset({"yes", "yeah", "yep", "ok", "okay", "sure", "go ahead",
                        "do it", "haan", "ha", "proceed", "approve"})
-# words that are as much an instruction as an answer: with no card open they
-# go to the model instead of being answered as an answer to nothing
-_CARD_IMPERATIVE = frozenset({"do it", "go ahead", "proceed", "approve"})
 _CARD_ANSWER = re.compile(
     r"(?i)^(yes|yeah|yep|ok|okay|sure|go ahead|do it|haan|ha|proceed|approve|"
     r"no|nope|don'?t|do not|stop|nahi|na|deny)(?:\s+(\d{1,2}))?\s*[.!]*$")
@@ -13210,18 +13207,13 @@ class Solus:
                 if not p.get("answered") and not p.get("granted")
                 and not self._approval_expired(p)]
         if not live:
-            # an imperative is an instruction, not an answer to nothing.
-            # "do it" with no card open is him telling Solus to go, and
-            # swallowing it answered "there is no card waiting" instead of
-            # doing the work - five delegate tests in test_core started a
-            # turn with "do it" and never reached the model (12-16). A bare
-            # yes or no with nothing open still gets the sentence, because
-            # there is nothing else it could mean.
-            if m.group(1).lower() in _CARD_IMPERATIVE:
-                return False
-            await self._say("There is no card waiting on an answer right now.",
-                            reply_to=mid)
-            return True
+            # WITH NO CARD OPEN THE WORDS ARE NOT AN ANSWER TO ONE. Main
+            # already answers a bare yes with "yes to what?", reacts to a
+            # bare ok, and sends "do it" to the model as the instruction it
+            # is; this path answering for it swallowed all three - five
+            # delegate tests in test_core and six in test_fixes (12-16).
+            # So it claims nothing and the turn goes on as it always did.
+            return False
         if which:
             idx = int(which) - 1
             if not (0 <= idx < len(live)):
