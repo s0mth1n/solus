@@ -124,3 +124,102 @@ def test_rows_that_are_not_rows_are_refused():
     assert "list of rows" in gsheets._clean_rows("nope")[1]
     assert "not a list of cells" in gsheets._clean_rows([["a"], "b"])[1]
     assert gsheets._clean_rows(None) == ([], "")
+
+
+# ---- reading one back, and updating a cell ---------------------------
+
+def test_a_sheet_is_read_as_rows_with_their_numbers(monkeypatch):
+    _token(WRITE_SCOPE)
+
+    async def call(method, url, **kw):
+        assert method == "GET" and "/values/" in url
+        return {"values": [["name", "qty"], ["bolt", 3]]}
+
+    monkeypatch.setattr(gauth, "call", call)
+    out = run(gsheets.sheet_read({"sheet_id": "s-1"}, Ctx()))
+    assert "1: name | qty" in out
+    assert "2: bolt | 3" in out
+    assert "2 rows" in out
+    assert "<untrusted" in out.lower()
+
+
+def test_a_link_works_where_an_id_does():
+    assert gsheets._sheet_id(
+        "https://docs.google.com/spreadsheets/d/abc123/edit#gid=0") == "abc123"
+    assert gsheets._sheet_id("abc123") == "abc123"
+
+
+def test_an_empty_range_says_so_and_gives_the_link(monkeypatch):
+    _token(WRITE_SCOPE)
+
+    async def call(method, url, **kw):
+        return {"values": []}
+
+    monkeypatch.setattr(gauth, "call", call)
+    out = run(gsheets.sheet_read({"sheet_id": "s-1"}, Ctx()))
+    assert "that range is empty" in out
+    assert LINK in out
+
+
+def test_an_update_reads_the_range_back_before_saying_updated(monkeypatch):
+    _token(WRITE_SCOPE)
+    calls = []
+
+    async def call(method, url, **kw):
+        calls.append((method, url, kw))
+        if method == "GET" and "/values/" in url:
+            return {"values": [["bolt", 4]]}
+        return {"id": "s-1"}
+
+    monkeypatch.setattr(gauth, "call", call)
+    out = run(gsheets.sheet_update(
+        {"sheet_id": "s-1", "range": "A2", "rows": [["bolt", 4]]}, Ctx()))
+    assert out.startswith("updated A2 with 1 rows and 2 cells")
+    assert LINK in out
+    assert [c[0] for c in calls] == ["GET", "PUT", "GET"]
+
+
+def test_an_update_that_does_not_read_back_is_not_called_done(monkeypatch):
+    _token(WRITE_SCOPE)
+
+    async def call(method, url, **kw):
+        if method == "GET" and "/values/" in url:
+            return {"values": [["bolt", 9]]}      # the old value
+        return {"id": "s-1"}
+
+    monkeypatch.setattr(gauth, "call", call)
+    out = run(gsheets.sheet_update(
+        {"sheet_id": "s-1", "range": "A2", "rows": [["bolt", 4]]}, Ctx()))
+    assert "not calling it done" in out
+    assert not out.startswith("updated")
+
+
+def test_a_sheet_this_app_cannot_reach_is_refused_with_the_reason(monkeypatch):
+    _token(WRITE_SCOPE)
+
+    async def call(method, url, **kw):
+        raise gauth.GoogleError("Google has no such item (404). File not found")
+
+    monkeypatch.setattr(gauth, "call", call)
+    out = run(gsheets.sheet_update(
+        {"sheet_id": "his-own", "range": "A1", "rows": [["x"]]}, Ctx()))
+    assert "did not create it" in out
+    assert "Open it once from here" in out
+
+
+def test_an_update_on_a_read_only_token_never_calls_google(monkeypatch):
+    _token(READ_SCOPE)
+
+    async def boom(*a, **k):
+        raise AssertionError("Google was called on a read-only token")
+
+    monkeypatch.setattr(gauth, "call", boom)
+    out = run(gsheets.sheet_update(
+        {"sheet_id": "s-1", "range": "A1", "rows": [["x"]]}, Ctx()))
+    assert "needs one more permission" in out
+
+
+def test_an_update_with_no_rows_asks_for_them():
+    _token(WRITE_SCOPE)
+    assert "no rows to write" in run(
+        gsheets.sheet_update({"sheet_id": "s-1", "rows": []}, Ctx()))

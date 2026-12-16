@@ -13,6 +13,9 @@ the read-back third, and "created" only after the read-back agrees.
 """
 from __future__ import annotations
 
+import re
+from urllib.parse import quote
+
 from . import gauth
 
 DRIVE_API = gauth.DRIVE_API + "/files"
@@ -120,3 +123,95 @@ async def sheet_create(args, ctx, app=None) -> str:
     what = (f"{len(rows)} rows and {cells} cells" if rows
             else "no rows yet")
     return f'created "{title}" with {what}: {link}'
+
+
+def _sheet_id(raw) -> str:
+    """The id, from an id or from a link he pasted."""
+    text = str(raw or "").strip()
+    m = re.search(r"/spreadsheets/d/([A-Za-z0-9_-]+)", text)
+    if m:
+        return m.group(1)
+    return text
+
+
+def _range(args) -> str:
+    rng = str(args.get("range") or "").strip().replace(" ", "")
+    return rng or "A1:Z200"
+
+
+async def sheet_read(args, ctx, app=None) -> str:
+    """Read a range of a Sheet as text, rows as lines."""
+    gauth.require()
+    sheet_id = _sheet_id(args.get("sheet_id") or args.get("spreadsheet_id"))
+    if not sheet_id:
+        return "give me the Sheet's id or its link and I will read it"
+    rng = _range(args)
+    got = await gauth.call(
+        "GET", f"{SHEETS_API}/{sheet_id}/values/{quote(rng, safe='')}",
+        params={"valueRenderOption": "UNFORMATTED_VALUE"})
+    values = got.get("values") or []
+    link = EDIT_LINK.format(sheet_id)
+    if not values:
+        return f"that range is empty ({rng}): {link}"
+    shown = values[:MAX_ROWS]
+    body = "\n".join(str(i) + ": " + " | ".join(_cell(c) for c in row)
+                     for i, row in enumerate(shown, 1))
+    if len(values) > len(shown):
+        body += (f"\n... and {len(values) - len(shown)} more rows: read on "
+                 f"with a range")
+    from . import tools as _t
+    head = f'Sheet {sheet_id}, {rng}, {len(values)} rows'
+    return _t.wrap_untrusted(head + "\n\n" + body, f"google sheet {sheet_id}")
+
+
+async def _can_write(sheet_id: str) -> str:
+    """'' when this grant can write that Sheet, else the sentence he reads.
+
+    `drive.file` reaches files this app made or that he opened with it, so a
+    Sheet of his own that the app never touched is out of reach: that is a
+    stated limit, not a 403 handed over as a failure.
+    """
+    try:
+        await gauth.call("GET", f"{DRIVE_API}/{sheet_id}",
+                         params={"fields": "id,name"})
+    except gauth.GoogleError as e:
+        if "(404)" in e.msg or "(403)" in e.msg:
+            return ("I cannot write to that Sheet: this app did not create it "
+                    "and you have not opened it through the app, so the write "
+                    "permission does not reach it. Open it once from here, or "
+                    "I make a new Sheet with the same rows.")
+        raise
+    return ""
+
+
+async def sheet_update(args, ctx, app=None) -> str:
+    """Write cells into a range of a Sheet, then read that range back."""
+    refusal = gauth.write_refusal("writing to a Google Sheet")
+    if refusal:
+        return refusal
+    sheet_id = _sheet_id(args.get("sheet_id") or args.get("spreadsheet_id"))
+    if not sheet_id:
+        return "give me the Sheet's id or its link and I will update it"
+    rng = str(args.get("range") or "").strip().replace(" ", "") or "A1"
+    rows, problem = _clean_rows(args.get("rows"))
+    if problem:
+        return problem
+    if not rows:
+        return "there are no rows to write"
+    why = await _can_write(sheet_id)
+    if why:
+        return why
+    link = EDIT_LINK.format(sheet_id)
+    path = f"{SHEETS_API}/{sheet_id}/values/{quote(rng, safe='')}"
+    try:
+        await gauth.call("PUT", path, params={"valueInputOption": "RAW"},
+                         json={"values": rows})
+    except gauth.GoogleError as e:
+        return f"writing {rng} failed ({e.msg}): {link}"
+    back = await gauth.call("GET", path,
+                            params={"valueRenderOption": "UNFORMATTED_VALUE"})
+    if not _same(back.get("values") or [], rows):
+        return (f"wrote {rng} but the cells do not read back as they were "
+                f"written, so I am not calling it done: {link}")
+    cells = sum(len(r) for r in rows)
+    return (f"updated {rng} with {len(rows)} rows and {cells} cells: {link}")
