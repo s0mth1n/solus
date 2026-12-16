@@ -136,6 +136,10 @@ def status(app) -> dict:
         "providers": llm.provider_states(),
         # how many keys each pool has usable, and why the rest are out
         "keys": (llm.key_report() if hasattr(llm, "key_report") else ""),
+        # the memory guard's state: nothing may claim work is running while
+        # the box is paused for memory
+        "memory": (app.memguard.sample()[0]
+                   if getattr(app, "memguard", None) else ""),
         "pinned": llm.pinned(),
         "last_served": getattr(llm, "last_served", None),
         "queue": {"running_workers": len(running),

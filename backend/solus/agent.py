@@ -608,6 +608,9 @@ class Solus:
         self.results: asyncio.Queue = asyncio.Queue()
         self.workers: dict[int, asyncio.Task] = {}
         self._boot_ts = time.time()        # Y: /status uptime
+        # memory pressure: the gate every heavy job asks before it starts
+        from .mempressure import Guard as _MemGuard
+        self.memguard = _MemGuard(self.store, cfg)
         self.n_workers = effective_workers(cfg)
         self.semaphore = _sem(self.n_workers)
         self._waiting: set[int] = set()      # task ids parked on the worker cap
@@ -16860,6 +16863,21 @@ class Solus:
         except Exception:
             _usage.CTX.set((task_id, True))
         try:
+            ok, why = self.memguard.allows("a new job")
+            if not ok:
+                # do not start it and die: say why, and leave the task
+                # queued so it runs when the pressure clears
+                self._waiting.discard(task_id)
+                self.trace("task_held_memory", task=task_id, why=why[:120])
+                try:
+                    await self.tg.send(why)
+                except Exception:       # noqa: BLE001
+                    pass
+                self.store.db.execute(
+                    "UPDATE tasks SET status='queued' WHERE id=? AND "
+                    "status='running'", (task_id,))
+                self.store.db.commit()
+                return
             self._waiting.add(task_id)
             if self.semaphore.locked():
                 try:
@@ -16873,6 +16891,7 @@ class Solus:
                     pass               # a notice never blocks the task
             async with self.semaphore:          # extras queue, never fail
                 self._waiting.discard(task_id)
+                self.memguard.note_finished("a new job")
                 # backstop past the in-loop deadline: leaves room for the
                 # forced final report, scaled so small caps stay small
                 grace = min(_TIMEOUT_GRACE, max(1.0, cap / 4))

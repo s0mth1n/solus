@@ -205,7 +205,30 @@ class Watcher:
         self._safe(out, "store", "serve", _store_sig)
         self._safe(out, "channel", "serve", _channel_sig)
         self._safe(out, "disk", "degraded", _disk_sig)
+        def _memory_sig():
+            # the box's own limit, not a guess: a paused box says so once,
+            # with what it has held back
+            from . import mempressure
+            m = mempressure.measure()
+            if not m["ok"]:
+                return {"ok": False,
+                        "detail": "memory cannot be measured, so this is not "
+                                  "a healthy reading"}
+            st = mempressure.decide(
+                m, int(getattr(self.cfg, "mem_pause_percent", 85)),
+                int(getattr(self.cfg, "mem_resume_percent", 70)),
+                getattr(self, "_mem_state", mempressure.OK))
+            self._mem_state = st
+            held = list(getattr(self, "_held", []))
+            return {"ok": st != mempressure.PAUSED,
+                    "detail": mempressure.line(
+                        st, m, held,
+                        int(getattr(self.cfg, "mem_pause_percent", 85)),
+                        int(getattr(self.cfg, "mem_resume_percent", 70))
+                    ).removeprefix("memory: ")}
+
         self._safe(out, "providers", "degraded", self._providers)
+        self._safe(out, "memory", "degraded", _memory_sig)
         if out.get("store", {}).get("ok") is False:
             # the chain lives in that database: saying "the chain breaks" on
             # top of "the store will not open" is the same failure twice
