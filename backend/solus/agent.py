@@ -22691,6 +22691,18 @@ class Solus:
             if _mcp:
                 base_front_tools = list(base_front_tools) + _mcp
                 self.trace("mcp_turn_in_front", tools=len(_mcp))
+        from .tools import _reminder_asked as _asked_reminder
+        if isinstance(user_content, str) and _asked_reminder(user_content):
+            # A REMINDER IS A ROW, NOT A TASK (12-17). When the model
+            # delegated his reminder ask, the worker could not write it -
+            # set_reminder is not a worker tool - and the refusal is what he
+            # heard back, as "that reminder change did not go through", with
+            # nothing in the schedules table. Delegation is taken off this
+            # turn and set_reminder stays on it, so the ask lands where it
+            # can be honoured.
+            base_front_tools = [t for t in base_front_tools
+                                if t["function"]["name"] != "delegate_task"]
+            self.trace("reminder_turn_no_delegate")
         for _ in range(steps):
             try:
                 msg = await self._chat(msgs, tools=tools.filter_tools(
