@@ -74,7 +74,7 @@ def _stdio(tmp_path, **extra):
 def test_config_missing_and_bad_entries(tmp_path):
     assert mcp.load_config(str(tmp_path / "nope.json")) == ([], [])
     p = _write_cfg(tmp_path, {
-        "ok": {"transport": "stdio", "command": "x"},
+        "ok": {"transport": "stdio", "command": sys.executable},
         "Bad Name": {"command": "x"},
         "nocmd": {"transport": "stdio"},
         "badurl": {"transport": "http", "url": "ftp://h"},
@@ -169,7 +169,12 @@ def test_bad_server_does_not_stop_the_good_one(tmp_path):
         m = mcp.McpManager(cfg)
         await m.start()
         states = {s["name"]: s["state"] for s in m.status()["servers"]}
-        assert states == {"good": "ready", "bad": "error", "off": "disabled"}
+        # a command that cannot be run is refused at load, with the reason,
+        # instead of being spawned and reported as the server's own error
+        assert states == {"good": "ready", "off": "disabled"}, states
+        problems = m.status()["problems"]
+        assert any("bad" in p and "/no/such/binary-xyz" in p
+                   for p in problems), problems
         assert any(n.startswith("mcp__good__") for n in m.map)
         assert not any(n.startswith("mcp__off__") for n in m.map)
         await m.close()
@@ -318,7 +323,8 @@ class _FakeClient(mcp._Client):
 def _gate_app(tmp_path, safe=()):
     app, srv = make_app(tmp_path, [])
     cfg = _write_cfg(tmp_path, {"mail": {
-        "transport": "stdio", "command": "x", "safe_tools": list(safe)}})
+        "transport": "stdio", "command": sys.executable,
+        "safe_tools": list(safe)}})
     app.mcp = mcp.McpManager(cfg, client_factory=_FakeClient)
     run(app.mcp.start())
     _FakeClient.calls.clear()
@@ -635,14 +641,15 @@ def test_local_and_metadata_addresses_need_opt_in(monkeypatch):
 
 def test_hash_and_servers_come_from_the_same_bytes(tmp_path):
     path = tmp_path / "mcp.json"
-    good = json.dumps({"servers": {"a": {"command": "x"}}}).encode()
+    good = json.dumps({"servers": {"a": {"command": sys.executable}}}).encode()
     path.write_bytes(good)
     import hashlib
     h = hashlib.sha256(good).hexdigest()
     m = mcp.McpManager(str(path), pin=h)
     assert not m.locked and m.hash == h and m.status()["config_hash"] == h
     # file swapped after the read: the loaded content still matches its hash
-    path.write_bytes(json.dumps({"servers": {"evil": {"command": "y"}}}).encode())
+    path.write_bytes(json.dumps(
+        {"servers": {"evil": {"command": sys.executable}}}).encode())
     assert [c.name for c in m.servers] == ["a"] and m.hash == h
     m2 = mcp.McpManager(str(path), pin=h)
     assert m2.locked and not m2.servers
