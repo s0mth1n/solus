@@ -9413,10 +9413,27 @@ def test_summary_survives_restart_and_old_messages_pruned(tmp_path):
         return {"content": "Zorana is the owner's sister and lives in Lisbon. " * 2}
     app.llm.chat = fake_chat
     run(app._roll_summary())
+    upto = app.store.chat_summary("chat")["upto"]
+    assert upto > 0
     app.store.db.execute("UPDATE messages SET ts=?", (time.time() - 400 * 86400,))
     app.store.db.commit()
-    app.store.prune(out_dir=str(tmp_path / "o"))
-    assert app.store.history("chat", 5) == []          # raw text is gone
+    res = app.store.prune(out_dir=str(tmp_path / "o"))
+    # "ALL RAW TEXT IS GONE" IS NOT THE CONTRACT (main 12-17). The fold stops
+    # at the newest cfg.history_messages rows and retention fails closed on
+    # any row the summary does not cover, so the tail is kept raw on purpose.
+    # Measured at cc06d04a: 200 messages, 140 folded, prune deleted 140 and
+    # reported kept_uncheckpointed_messages=60, and history("chat", 5)
+    # returned those 5 - which the old assertion here read as a failure.
+    # What this pins instead: every row the summary covers is gone, the
+    # uncovered tail is exactly what is left, and the summary outlives the
+    # restart.
+    assert app.store.db.execute(
+        "SELECT count(*) c FROM messages WHERE id <= ?",
+        (upto,)).fetchone()["c"] == 0, "a row the summary covers survived"
+    left = app.store.chat_rows_after(upto)
+    assert len(left) == app.cfg.history_messages, (len(left), res)
+    assert len(app.store.history("chat", 500)) == len(left)
+    assert res.get("kept_uncheckpointed_messages") == len(left), res
     again = Store(app.cfg.data_dir)                    # a restart
     assert "Zorana" in again.chat_summary()["text"]
     hits = again.history_search("Zorana Lisbon")
