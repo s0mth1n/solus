@@ -12854,6 +12854,27 @@ class Solus:
         except Exception:       # noqa: BLE001
             pass
 
+    def _sweep_open_turns(self) -> None:
+        """Close every held turn whose work is finished, whoever finished it.
+
+        The hook that closes a turn is a Python attribute on the store object,
+        so it fires only when the finish happens in this process. A job that
+        runs as its own process (workerd) finishes its task in the child, and
+        the parent never hears: the entry sits in _open_turns and the turn is
+        never announced as over (main 12-16, msg 144 - the key mismatch was one
+        cause of that, this is the other, and a sweep would have caught both).
+
+        This asks the rows instead of trusting the notification: an origin with
+        no open task has nothing left to wait for. Cheap - one query per held
+        turn, and the dict is almost always empty."""
+        for key in list(getattr(self, "_open_turns", {}) or {}):
+            try:
+                if self.store.open_tasks_of(key):
+                    continue
+            except Exception:      # noqa: BLE001 - a sweep never breaks a turn
+                continue
+            self._close_turn_if_done(key)
+
     def _close_turn_if_done(self, origin) -> None:
         key = self._origin_key(origin)
         t0 = getattr(self, "_open_turns", {}).get(key)
@@ -23619,6 +23640,10 @@ class Solus:
             elif kind in ("crash", "exit"):
                 self.trace("worker_proc_" + kind, id=task_id,
                            **{k: v for k, v in evt.items() if k != "kind"})
+                # THE CHILD FINISHED THE TASK, NOT US (main 12-16): the store
+                # hook lives on this process's store object, so a finish in the
+                # child never calls it. The rows are the truth.
+                self._sweep_open_turns()
             elif kind is None and evt.get("event"):
                 # the child's own trace lines land on the same stdout:
                 # keep them (prefixed) or a subprocess job is a black box
