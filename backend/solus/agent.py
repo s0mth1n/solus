@@ -795,6 +795,47 @@ def _milestone_phrase(raw: str, limit: int = 60) -> str:
     return head
 
 
+# HOW LONG A PHOTO TURN STAYS SILENT BEFORE IT SAYS IT IS READING. Measured
+# 12-16, one process per image: the wait itself over 41 turns on the real
+# provider (median 9.5s, p90 20.5s, max 47.5s), and what reaches him during it
+# - nothing at all for the first five seconds, because that is the merge
+# window and the turn has not started, then only a typing indicator refreshed
+# every four seconds until the answer lands.
+#
+# FIFTEEN SECONDS sits above the median and below p90: it fires on roughly the
+# slowest tenth of photo turns and never on the common ones. Being above the
+# median is the point, not a flaw - the median turn answers in 9.5s and the
+# typing bubble is honest for nine seconds, while the tail is where a person
+# is left looking at nothing. Ten seconds was the first cut and it fires on
+# one turn in eight, which is a coincidence rather than a fix.
+PHOTO_WAIT_NOTE = 15.0
+# No time is promised: "still reading it" is true, "almost done" is not.
+PHOTO_WAIT_LINE = "Still reading it."
+
+# THREE PHOTOS IN A ROW, MEASURED (12-16), production merge windows
+# (burst_debounce 5.0, album_debounce 1.5), real provider, one process:
+#
+#   three separate messages 1s apart - three turns, one at a time, in the
+#   order they were sent (each turn starts the instant the one before it
+#   ends), all three answered: Rs. 500.00 at 8.8s, Rs. 830.00 at 14.8s,
+#   Rs. 415.00 at 16.6s. The first read waits out the merge window, which is
+#   why its answer lands 8.8s after the first photo. One queue notice fired,
+#   at 11.0s, for the message that was waiting - not one per photo.
+#
+#   the second and third sent while the first was being read (6s and 7s) -
+#   they merge into one burst, then run as two turns in order. Nothing
+#   dropped, no notice (the first turn had already finished).
+#
+#   one album message carrying three images - one turn, one vision call with
+#   n=3, one answer naming all three totals, in 3.9s.
+#
+# So nothing he sends is dropped, the answers keep the order the photos
+# arrived in, and the note is once per turn - an album is one turn. A batch
+# of separate photos is a batch of separate turns, so each slow read gets its
+# own note: each of those waits is its own wait, and the queue notice covers
+# the gap between them.
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -16179,6 +16220,13 @@ class Solus:
                 raise
             finally:
                 keep_typing.cancel()
+                # a turn that dies without answering must not leave a
+                # "Reading the photo." to land ten seconds later on a dead
+                # turn (see _photo_wait_note)
+                _wait = getattr(self, "_photo_wait_task", None)
+                if _wait is not None:
+                    self._photo_wait_task = None
+                    _wait.cancel()
         finally:
             self._turn_started = None
             cell = _PARK_CELL.get()
@@ -16219,6 +16267,29 @@ class Solus:
             self.trace("turn_retry_queued", msg=reply_to)
             self._spawn(self._front_turn(text, photo_id, reply_to,
                                          _queue=False))
+
+    async def _photo_wait_note(self) -> None:
+        """ONE LINE IF THE PHOTO IS SLOW, ONCE PER TURN (measured 12-16).
+
+        The typing indicator is the only sign of life on a photo turn, and it
+        says the app is busy rather than that the picture is being read. Past
+        PHOTO_WAIT_NOTE he gets one short line instead of silence: not a
+        promise about how long it will take, and one line however many images
+        ride the turn. Any line he is sent cancels it (see _say), so a turn
+        that answers late never gets the note after the answer.
+        """
+        try:
+            await asyncio.sleep(PHOTO_WAIT_NOTE)
+        except asyncio.CancelledError:
+            raise
+        if getattr(self, "_photo_wait_task", None) is not asyncio.current_task():
+            return
+        self._photo_wait_task = None
+        try:
+            await self._say(PHOTO_WAIT_LINE)
+            self.trace("photo_wait_note")
+        except Exception as e:      # noqa: BLE001
+            self.trace("photo_wait_note_error", error=str(e)[:80])
 
     async def _typing_loop(self) -> None:
         while True:
@@ -16545,6 +16616,9 @@ class Solus:
                     _imgs, _left = vision.fit(_got)
                     user_content = vision.parts(_imgs, text, _left)
                     needs_vision = True
+                    # one line if this turn runs long (see _photo_wait_note)
+                    self._photo_wait_task = asyncio.create_task(
+                        self._photo_wait_note())
                     self.trace("turn_photo", n=len(_imgs), left=_left,
                                fmt=_imgs[0]["fmt"] if _imgs else "",
                                px=(f"{_imgs[0]['width']}x{_imgs[0]['height']}"
@@ -18633,6 +18707,7 @@ class Solus:
         proactive=True is for a line nobody asked for - a boot notice, a
         reminder, a watchdog: it goes to every allowed account that has a
         chat instead of to whichever chat happened to be last (main 12-16)."""
+
         text = self._with_read_note(text, reply_to)
         if not str(text or "").strip() and not kw.get("buttons"):
             # AN EMPTY NOTICE IS NEVER SENT (main 12-16): a text with no
@@ -18641,6 +18716,13 @@ class Solus:
             # not empty when its buttons are the message.
             self.trace("empty_send_refused", where=str(kw.get("where") or "")[:40])
             return 0
+        # a line is about to land, so the photo turn's "reading it" note is
+        # no longer news: it is dropped here, at the one place a text leaves,
+        # rather than in each branch that answers (see _photo_wait_note)
+        _wait = getattr(self, "_photo_wait_task", None)
+        if _wait is not None and _wait is not asyncio.current_task():
+            self._photo_wait_task = None
+            _wait.cancel()
         try:
             # REG-624: an answer for a message the front turn never saw was
             # answered by another route, and that route is where a fact can
