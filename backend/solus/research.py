@@ -1,0 +1,290 @@
+"""Web research: several searches, the pages read, the parts that matter.
+
+The loop is ported from gpt-researcher (assafelovic/gpt-researcher,
+Apache-2.0), whose shape is: fan the question out into a few searches, drop
+duplicate URLs, read the top pages concurrently, keep a minimum readable
+length per page, cut each page down to the passages that answer the
+question, and carry every source's URL beside the text taken from it. What
+is NOT ported is its retrieval stack - LangChain, a paid search API and
+embedding similarity - because Solus holds no accounts and runs on one core
+(DESIGN roadmap 1, owner's rule: keyless only). Ranking here is term overlap
+weighted by how rare the term is on the page, which needs no model, no key
+and no embeddings.
+
+The honest-failure half is the point of the module as much as the reading
+is. Three states, never merged:
+
+- read: the page answered and text was taken from it, so it can be cited.
+- unreadable: it answered with a wall, a 404, a timeout, or no readable
+  text. It is listed with that reason and contributes nothing.
+- nothing: every page failed. The result says so and says what was tried.
+  It never falls back to what the model already believes.
+
+A caller can therefore check any sentence in an answer against the excerpt
+it came from, and see for itself which URLs the run actually opened.
+"""
+from __future__ import annotations
+
+import asyncio
+import re
+from dataclasses import dataclass, field
+
+from . import webread
+
+VERSION = "r1"
+
+_TRACKING = re.compile(r"(?i)^(utm_[a-z]+|gclid|fbclid|msclkid|ref|ref_src|"
+                       r"spm|igshid|mc_cid|mc_eid|yclid|si)$")
+
+
+def norm_url(url: str) -> str:
+    """The same page under one spelling: no fragment, no tracking params,
+    no trailing slash, host lowercased."""
+    import urllib.parse
+    try:
+        parts = urllib.parse.urlsplit(str(url or "").strip())
+    except ValueError:
+        return str(url or "").strip()
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query,
+                                                       keep_blank_values=True)
+             if not _TRACKING.match(k)]
+    path = parts.path.rstrip("/") or "/"
+    return urllib.parse.urlunsplit((parts.scheme.lower(),
+                                    parts.netloc.lower(), path,
+                                    urllib.parse.urlencode(query), ""))
+
+
+@dataclass
+class Source:
+    """One URL the run opened, and what it gave."""
+    sid: str
+    url: str
+    title: str = ""
+    ok: bool = False
+    status: int = 0
+    reason: str = ""
+    chars: int = 0
+    extractor: str = ""
+
+    def line(self) -> str:
+        if self.ok:
+            return (f"[{self.sid}] {self.url} - {self.title or '(no title)'} "
+                    f"(read {self.chars} chars of readable text)")
+        return f"- {self.url} - {self.reason or 'nothing usable'}"
+
+
+@dataclass
+class Excerpt:
+    """A contiguous slice of a page's own text, with the page it came from."""
+    sid: str
+    url: str
+    text: str
+
+
+@dataclass
+class Brief:
+    question: str
+    queries: list = field(default_factory=list)
+    provider: str = ""
+    sources: list = field(default_factory=list)
+    excerpts: list = field(default_factory=list)
+    notes: list = field(default_factory=list)
+
+    @property
+    def read(self) -> list:
+        return [s for s in self.sources if s.ok]
+
+    @property
+    def failed(self) -> list:
+        return [s for s in self.sources if not s.ok]
+
+    def used_urls(self) -> list:
+        """The URLs an excerpt actually came from, in order."""
+        seen, out = set(), []
+        for e in self.excerpts:
+            if e.url not in seen:
+                seen.add(e.url)
+                out.append(e.url)
+        return out
+
+    def render(self) -> str:
+        return render(self)
+
+
+def plan_queries(question: str, given=None, limit: int = 3) -> list:
+    """The searches to run: the model's own when it named them, else the
+    question and its content words. No hidden query rewriting - a reader can
+    see every search that was made."""
+    out: list[str] = []
+    for q in (given or []):
+        q = " ".join(str(q or "").split())
+        if q and q not in out:
+            out.append(q)
+    if not out:
+        q = " ".join(str(question or "").split())
+        if q:
+            out.append(q)
+        words = webread.terms(question)
+        if len(words) >= 2:
+            kw = " ".join(words[:8])
+            if kw and kw.lower() != q.lower() and kw not in out:
+                out.append(kw)
+    return out[:max(1, limit)]
+
+
+_SEARCH_LINE = re.compile(r"^-\s*(.*?):\s*(https?://\S+)", re.S)
+
+
+def parse_results(lines) -> list:
+    """[(title, url)] from the search tool's own line shape."""
+    out = []
+    for ln in lines or []:
+        m = _SEARCH_LINE.match(str(ln).strip())
+        if not m:
+            u = re.search(r"https?://\S+", str(ln))
+            if u:
+                out.append(("", u.group(0).rstrip(".,;)")))
+            continue
+        out.append((m.group(1).strip()[:140], m.group(2).rstrip(".,;)")))
+    return out
+
+
+async def research(question: str, cfg, *, queries=None, max_pages: int = None,
+                   ctx=None, search_fn=None, read_fn=None,
+                   rank_fn=None) -> Brief:
+    """Search, read, excerpt. Never raises for a page or a search failure:
+    each one is recorded on the Brief with its reason."""
+    from . import search as search_mod
+    question = " ".join(str(question or "").split())
+    brief = Brief(question=question)
+    limit = int(getattr(cfg, "research_queries_max", 3) or 3)
+    brief.queries = plan_queries(question, queries, limit)
+    if not brief.queries:
+        brief.notes.append("no question and no queries, so nothing was searched")
+        return brief
+    search_fn = search_fn or search_mod.chain_search
+    per_query: list = []
+    for q in brief.queries:
+        try:
+            lines, who = await search_fn(q, cfg)
+        except Exception as e:                              # noqa: BLE001
+            brief.notes.append(
+                f"the search for \"{q}\" failed ({type(e).__name__}), so no "
+                "result came from it")
+            continue
+        brief.provider = brief.provider or who
+        if rank_fn is not None and lines:
+            # Solus's own reranker: order a search's results by how many of
+            # the question's words they actually mention, and say when none
+            # do. A result nobody can connect to the question is dropped
+            # rather than read and quoted (tools.rank_results).
+            try:
+                lines, note = rank_fn(q, lines)
+            except Exception:                               # noqa: BLE001
+                note = ""
+            if note.startswith("OFF-TOPIC"):
+                brief.notes.append(
+                    f"the search for \"{q}\" matched nothing on topic, so "
+                    "its results were not read")
+                continue
+            if note.startswith("WEAK MATCH"):
+                brief.notes.append(f"the search for \"{q}\" was a weak "
+                                   "match: read its pages with that in mind")
+        hits = parse_results(lines)
+        if not hits:
+            brief.notes.append(f"the search for \"{q}\" returned no results")
+        per_query.append(hits)
+    # round robin across the queries: each search's best result gets a place
+    # before any search's second does, so one chatty query cannot fill the run
+    picked, seen = [], set()
+    for rank in range(max((len(h) for h in per_query), default=0)):
+        for hits in per_query:
+            if rank >= len(hits):
+                continue
+            title, url = hits[rank]
+            key = norm_url(url)
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            picked.append((title, url))
+    cap = int(max_pages or getattr(cfg, "research_pages_max", 4) or 4)
+    picked = picked[:max(1, cap)]
+    if not picked:
+        brief.notes.append("no page was opened: the searches gave no usable "
+                           "result to read")
+        return brief
+    read_fn = read_fn or webread.read_page
+    sem = asyncio.Semaphore(max(1, int(getattr(cfg, "research_concurrency",
+                                               3) or 3)))
+    timeout = float(getattr(cfg, "research_timeout_s", 20.0) or 20.0)
+
+    async def one(title, url):
+        async with sem:
+            page = await read_fn(url, timeout=timeout)
+        return title, page
+
+    pages = await asyncio.gather(*(one(t, u) for t, u in picked))
+    budget_each = int(getattr(cfg, "research_chars_per_page", 3000) or 3000)
+    budget_all = int(getattr(cfg, "research_chars_total", 12000) or 12000)
+    used = 0
+    for i, (title, page) in enumerate(pages, start=1):
+        sid = f"S{i}"
+        src = Source(sid=sid, url=page.url, title=page.title or title,
+                     ok=page.ok, status=page.status, reason=page.reason,
+                     chars=page.chars, extractor=page.extractor)
+        brief.sources.append(src)
+        if not page.ok:
+            continue
+        left = budget_all - used
+        if left <= 200:
+            src.ok = True
+            brief.notes.append(f"{sid} was read but not quoted: the research "
+                               "budget was already used up")
+            continue
+        take = min(budget_each, left)
+        for p in webread.passages(page.text, question, budget=take,
+                                  max_n=6):
+            brief.excerpts.append(Excerpt(sid=sid, url=page.url,
+                                          text=p["text"]))
+            used += len(p["text"])
+    return brief
+
+
+def render(brief: Brief) -> str:
+    """The result a worker reads: the question, the searches that were made,
+    each page's text with its URL, and what could not be read."""
+    out = [f"RESEARCH: {brief.question}"]
+    if brief.queries:
+        out.append("Searches made: "
+                   + " | ".join(f"\"{q}\"" for q in brief.queries)
+                   + (f" (via {brief.provider})" if brief.provider else ""))
+    for n in brief.notes:
+        out.append(f"Note: {n}")
+    if brief.read:
+        out.append("")
+        out.append(f"READ ({len(brief.read)} of {len(brief.sources)} pages "
+                   "opened). Each excerpt is the page's own text:")
+        for src in brief.read:
+            out.append("")
+            out.append(src.line())
+            for e in brief.excerpts:
+                if e.sid == src.sid:
+                    out.append("  " + e.text.replace("\n", "\n  "))
+    else:
+        out.append("")
+        out.append("NOTHING WAS READ: no page gave usable text, so there is "
+                   "nothing here to answer from.")
+    if brief.failed:
+        out.append("")
+        out.append(f"COULD NOT READ ({len(brief.failed)}):")
+        for src in brief.failed:
+            out.append(src.line())
+    out.append("")
+    out.append("Every excerpt above is text read from the URL printed above "
+               "it. Nothing here comes from memory. A claim that is not in an "
+               "excerpt is unverified: say so, or drop it.")
+    urls = brief.used_urls()
+    if urls:
+        out.append("Sources for the answer (the pages actually quoted):")
+        out.extend(urls)
+    return "\n".join(out)

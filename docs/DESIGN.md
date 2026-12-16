@@ -18,7 +18,7 @@ Target: everything the owner's Instinct can do, Solus can do, on the same free-o
 | WhatsApp history import | Queued, designed below | Per-chat export .txt or .zip into memory. |
 | Long-horizon task tracking | Partly landed | Tasks with plans and notes, sustained goals, commitments. Missing: a single owner-facing "open threads" view that joins goals, tasks and promises, and weekly review of stale ones. |
 
-Roadmap after the current queue, in order: (1) source-cited research answers, (2) verify step and stable names for workers, (3) chunked file ingest, (4) open-threads view and weekly review. Nothing on the list needs a paid API. Anything that would (paid search, hosted embeddings, paid speech) is out of scope; local or free-tier alternatives only.
+Roadmap after the current queue, in order: (1) source-cited research answers - landed 2026-12-16 (solus/research.py + solus/webread.py, the web_research tool: every excerpt carries the URL it was read from, and a page that would not load is reported as that), (2) verify step and stable names for workers, (3) chunked file ingest, (4) open-threads view and weekly review. Nothing on the list needs a paid API. Anything that would (paid search, hosted embeddings, paid speech) is out of scope; local or free-tier alternatives only.
 
 ## 2. WhatsApp history import
 

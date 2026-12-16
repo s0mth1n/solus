@@ -301,7 +301,19 @@ WORKER_TOOLS = [
         {"query": {"type": "string"}, "engine": {"type": "string"}},
         ["query"]),
     _fn("web_fetch", "Fetch a page and return readable text.",
-        {"url": {"type": "string"}}, ["url"]),
+        {"url": {"type": "string"},
+         "readable": {"type": "boolean"}}, ["url"]),
+    _fn("web_research",
+        "Research a question across several pages in one call: it searches, "
+        "reads the top pages, and returns the passages that answer the "
+        "question with the URL each came from. Use it for a comparison, a "
+        "'best X', a price or spec, or any fact you cannot pin to one page. "
+        "A page it could not read is listed with the reason and is not "
+        "evidence: never fill that in from memory.",
+        {"question": {"type": "string"},
+         "queries": {"type": "array", "items": {"type": "string"}},
+         "max_pages": {"type": "integer"}},
+        ["question"]),
     _fn("pdf", "Build a polished PDF brief. Set kind='table' for a table of "
         "flights, fares or options and send it as 'rows' - never as a pipe "
         "table in the body, which is a table document without rows and is "
@@ -405,7 +417,7 @@ def worker_catalog(ctx, extra: list) -> list:
 # no group are available only while nothing is pinned (see tool_allowed),
 # except a small always-allowed set.
 TOOLSETS = {
-    "web": {"web_search", "web_fetch"},
+    "web": {"web_search", "web_fetch", "web_research"},
     "files": {"read_file", "read_document", "write_file", "list_files",
               "pdf", "file_done"},
     "shell": {"shell"},
@@ -767,8 +779,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if asyncio.iscoroutine(out):
             out = await out
         out = redact_secrets(str(out))
-        if name in ("web_search", "web_fetch") and ctx is not None \
-                and not out.startswith("error"):
+        if name in ("web_search", "web_fetch", "web_research") \
+                and ctx is not None and not out.startswith("error"):
             _seen_add(ctx, [u.rstrip(".,;") for u in re.findall(
                 r"https?://[^\s)\]>\"'<]+", out)])
             if name == "web_search":
@@ -781,8 +793,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                 if _AVAILABLE.search(out[:20000]):
                     from . import runstate as _rs
                     _rs.push(ctx, "avail_pages", str(args["url"]))
-        if name in ("web_search", "web_fetch") and ctx is not None \
-                and not out.startswith("error"):
+        if name in ("web_search", "web_fetch", "web_research") \
+                and ctx is not None and not out.startswith("error"):
             # AD: evidence ledger keeps the raw text of every observation
             from . import runstate as _rs
             led = _rs.items(ctx, "ledger")
@@ -791,10 +803,11 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
                       "place": str(args.get("url")
                                    or args.get("query") or ""),
                       "text": out})
-        if name in ("web_search", "web_fetch") \
+        if name in ("web_search", "web_fetch", "web_research") \
                 and not out.startswith("error"):
             out = wrap_untrusted(out, str(args.get("url")
-                                          or args.get("query") or ""))
+                                          or args.get("query")
+                                          or args.get("question") or ""))
         if name == "file_done" and out == "error: no such file":
             return ("hint: no file was produced, so there is nothing to "
                     "deliver. Put the answer in your final report instead.")
@@ -3525,6 +3538,19 @@ async def _web_fetch(args, ctx, app):
     # two ways of reaching it.
     from .pageparse import page_text as _page_text_of
     text = _page_text_of(r.text)
+    extractor = ""
+    if args.get("readable"):
+        # the article with the page's chrome removed, for a page read as
+        # prose. Off by default: a flight or price page is read row by row
+        # and each row's span has to be found verbatim in this text (AR31),
+        # so the default keeps the page's own shape and this is opt-in.
+        try:
+            from .webread import extract_readable as _readable
+            _t2, _article, _how = _readable(r.text, args.get("url", ""))
+            if len(_article) >= 200:
+                text, extractor = _article, _how
+        except Exception:
+            extractor = ""
     why = _error_page(text)
     if why:
         return (f"error: that page is an error page ({why}), so it verifies "
@@ -3570,7 +3596,66 @@ async def _web_fetch(args, ctx, app):
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
     kept = _bounded_preview(text, budget, app, "page")
     return UNTRUSTED_PRE + (f"Page title: {title}\n" if title else "") \
-        + kept
+        + (f"Text: {extractor} extraction (article only, page chrome "
+           "removed)\n" if extractor else "") + kept
+
+
+async def _web_research(args, ctx, app):
+    """Several searches, the pages read, the passages that answer, each with
+    the URL it came from.
+
+    Ported from gpt-researcher's loop (Apache-2.0): fan out, dedupe, read the
+    top pages, keep a minimum readable length, cut to the relevant passages,
+    carry the source with every passage. Its retrieval stack (LangChain, a
+    paid search API, embeddings) is NOT ported: Solus holds no accounts and
+    runs on one core, so search stays the keyless chain and ranking stays
+    term overlap. See solus/research.py.
+    """
+    from . import research as research_mod
+    question = str((args or {}).get("question") or "").strip()
+    if not question:
+        return ("error: web_research needs a question - the thing to find "
+                "out, in one sentence.")
+    cfg = getattr(ctx, "cfg", None)
+    if cfg is None:
+        from .config import Config
+        cfg = Config(telegram_token_env="T", allowed_users=[], providers=[])
+    queries = args.get("queries") or []
+    if isinstance(queries, str):
+        queries = [queries]
+    queries = [str(q) for q in queries if str(q or "").strip()]
+    max_pages = args.get("max_pages")
+    if ctx is not None:
+        _run_bump(ctx, "searches", max(1, len(queries) or 2))
+    brief = await research_mod.research(question, cfg, queries=queries,
+                                       max_pages=max_pages, ctx=ctx,
+                                       rank_fn=rank_results)
+    if ctx is not None:
+        for src in brief.sources:
+            if src.ok:
+                _fetched_add(ctx, src.url)
+                _page_text_put(ctx, src.url,
+                               next((e.text for e in brief.excerpts
+                                     if e.url == src.url), ""),
+                               route="research")
+            else:
+                _mark_unusable(ctx, src.url, src.reason or "unreadable")
+        _seen_add(ctx, [s.url for s in brief.sources])
+        if brief.read:
+            _run_bump(ctx, "fetches", len(brief.read))
+        try:
+            from . import runstate as _rs
+            for src in brief.read:
+                _rs.push(ctx, "ledger", {
+                    "id": len(_rs.items(ctx, "ledger")) + 1,
+                    "kind": "web_research", "place": src.url,
+                    "text": "\n\n".join(e.text for e in brief.excerpts
+                                         if e.url == src.url)})
+        except Exception:
+            pass
+    body = research_mod.render(brief)
+    budget = int(getattr(cfg, "research_chars_total", 12000) or 12000)
+    return _bounded_preview(body, budget + 3000, app, "research")
 
 
 MEDIA_ASK = re.compile(
@@ -6692,6 +6777,7 @@ _IMPLS = {
     "list_files": _list_files,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
+    "web_research": _web_research,
     "pdf": _pdf,
     "file_done": _file_done,
     "set_reminder": _set_reminder,
