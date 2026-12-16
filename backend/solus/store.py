@@ -3046,6 +3046,13 @@ class Store:
             "SELECT * FROM memory_intake WHERE state=? ORDER BY id DESC "
             "LIMIT ?", (state, int(limit))).fetchall()]
 
+    def intake_count(self, state: str = "failed") -> int:
+        """How many rows are in this state, so a caller that quotes one row
+        from a short page still reports how many are waiting."""
+        return int(self.db.execute(
+            "SELECT COUNT(*) FROM memory_intake WHERE state=?",
+            (state,)).fetchone()[0])
+
     def stated_not_stored(self, text: str,
                           msg_id: int | None = None) -> dict:
         """The numbers and dates he stated that no live row carries.

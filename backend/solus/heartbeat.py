@@ -100,16 +100,21 @@ def build_state(store, now: float) -> str:
     # A WRITE THAT FAILED IS SAID OUT LOUD (COMPARISON row 17): his words are
     # still in the intake, so the nudge can retry them instead of the loss
     # being discovered by a wrong answer days later
+    # THE NUMBER IS THE COUNT, NOT THE PAGE (12-16): three rows are fetched
+    # to quote one of them, and the page's own length said "3 write(s)
+    # failed" for twelve, so the count comes from its own query
     try:
         failed = store.intake_rows("failed", 3)
         pending = store.intake_rows("pending", 3)
+        n_failed = store.intake_count("failed")
+        n_pending = store.intake_count("pending")
     except Exception:                                  # noqa: BLE001
-        failed, pending = [], []
+        failed, pending, n_failed, n_pending = [], [], 0, 0
     if failed:
-        lines.append(f"memory: {len(failed)} write(s) failed and are waiting "
+        lines.append(f"memory: {n_failed} write(s) failed and are waiting "
                      f"- {failed[0]['text'][:60]!r}")
     elif pending:
-        lines.append(f"memory: {len(pending)} turn(s) waiting to be written")
+        lines.append(f"memory: {n_pending} turn(s) waiting to be written")
     return "\n".join(lines) if lines else "No tasks or reminders."
 
 
