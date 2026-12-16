@@ -47,6 +47,15 @@ gateway:
 
 # Provider chain, tried in order. On 429 a provider cools down and the next
 # one takes the turn. Any OpenAI-compatible /chat/completions endpoint works.
+# Per entry, besides the base URL and the model:
+#   api_key_env   the env var holding the key. No key = the entry is skipped
+#                 before any call: it takes no capacity and never earns a
+#                 cooldown (the app shows it as "no key").
+#   auth_style    how the key is sent: bearer (default, every OpenAI-
+#                 compatible host), x_api_key, api_key, or none.
+#   models        other model ids the same entry can serve; `model` stays
+#                 the default one, and the provider's own /models endpoint
+#                 is the source of truth for what it serves today.
 # rpm/tpm/rpd/tpd enforce a budget YOU set locally. rpm 0 means unknown: the
 # pace then starts at limits.pace_start_rpm and is learned at runtime (a 429
 # cuts it, a run of successes eases it up). Nothing here assumes a vendor limit.
@@ -137,10 +146,27 @@ providers:
   - name: groq-main                        # free: 30 RPM, 200K tok/day
     base_url: https://api.groq.com/openai/v1
     api_key_env: GROQ_API_KEY
+    auth_style: bearer                     # OpenAI-compatible, bearer key
     model: openai/gpt-oss-120b
+    models: [openai/gpt-oss-120b]
     max_tokens: 4096
     rpm: 28                                # headroom under the tier
     tpd: 190000
+    cooldown_429: 60
+    timeout: 90
+    first_byte_timeout: 12
+  # AMD Radeon Cloud Token Factory: free, OpenAI-compatible, `rc-` key from
+  # the console, daily point cap that resets at 00:00 Beijing time. No RPM
+  # is published, so rpm stays 0 and the pace is learned at runtime. Served
+  # from the China site only; its /v1/models is the source of truth for the
+  # model ids, which the platform changes from time to time.
+  - name: amd-token-factory
+    base_url: https://developer.amd.com.cn/radeon/api/v1
+    api_key_env: AMD_API_KEY
+    auth_style: bearer
+    model: DeepSeek-V4-Flash
+    models: [DeepSeek-V4-Flash, Qwen3.8-Flash-Next]
+    max_tokens: 4096
     cooldown_429: 60
     timeout: 90
     first_byte_timeout: 12
@@ -155,8 +181,10 @@ providers:
   - name: openrouter-free                  # LAST RESORT - free pool, 50 req/day
     base_url: https://openrouter.ai/api/v1 # account-wide; a day-capped 429
     api_key_env: OPENROUTER_API_KEY        # benches it until UTC midnight
+    auth_style: bearer
     model: openrouter/free                 # auto free pool: works while the
-    context: 131072                        # named :free slugs are day-capped
+    models: [openrouter/free]              # named :free slugs are day-capped
+    context: 131072
     rpm: 16                                # (measured live 12-09)
     rpd: 48
 

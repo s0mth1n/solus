@@ -36,12 +36,45 @@ class Provider:
     free: bool | None = None    # price hint override; None = guess from limits
     catalog: bool = False       # made from an API-keys entry: callable only
                                 # while pinned or listed as a fallback
+    # how this endpoint wants its credential: bearer (default, every
+    # OpenAI-compatible host), x_api_key (Anthropic and friends), api_key
+    # (Azure-style header), none (no credential; same as keyless)
+    auth_style: str = "bearer"
+    extra_headers: dict = field(default_factory=dict)  # sent on every call
+    # other model ids this same entry can serve; `model` stays the default
+    # one, so the picker can offer them without a second entry
+    models: list = field(default_factory=list)
 
     def min_interval(self) -> float:
         return 60.0 / self.rpm if self.rpm > 0 else 0.0
 
     def api_key(self) -> str:
         return os.environ.get(self.api_key_env, "")
+
+    def auth_headers(self) -> dict:
+        """The credential headers this provider's endpoint expects, plus
+        its own extra headers. Empty when there is no key (an unconfigured
+        entry is skipped before the call) or the endpoint needs none."""
+        style = (self.auth_style or "bearer").strip().lower()
+        key = "" if self.keyless else self.api_key()
+        if not key or style == "none":
+            return dict(self.extra_headers or {})
+        if style == "x_api_key":
+            h = {"x-api-key": key}
+        elif style == "api_key":
+            h = {"api-key": key}
+        else:
+            h = {"Authorization": f"Bearer {key}"}
+        h.update(self.extra_headers or {})
+        return h
+
+    def model_ids(self) -> list:
+        """Every model id this entry can serve: its own list, or just the
+        default `model` when none is given."""
+        ids = [m for m in (self.models or []) if isinstance(m, str) and m]
+        if not ids and self.model:
+            ids = [self.model]
+        return ids
 
 
 def expand_provider_keys(raw_providers: list) -> list:

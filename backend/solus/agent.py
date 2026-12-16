@@ -365,8 +365,11 @@ def effective_workers(cfg) -> int:
     by cfg.workers_max."""
     if cfg.max_workers <= 0:
         return 0
+    # an entry with no key is not capacity: counting it would scale the
+    # worker count against a rate nobody can actually spend
     nim = [p for p in cfg.providers
-           if p.enabled and "integrate.api.nvidia.com" in p.base_url]
+           if p.enabled and "integrate.api.nvidia.com" in p.base_url
+           and (p.api_key() or p.keyless)]
     if len({p.account or p.api_key_env for p in nim}) < 2:
         return cfg.max_workers
     # a provider with no rpm set counts at the conservative start pace,
@@ -1162,9 +1165,12 @@ class Solus:
             if env in used:
                 continue
             if has_key and env not in have:
+                style, extra = pe.ENDPOINT_AUTH.get(env, ("bearer", {}))
                 p = Provider(name="key-" + slug, base_url=url,
                              api_key_env=env, model=mdl.get("key-" + slug, ""),
-                             catalog=True, enabled=False, max_tokens=4096)
+                             catalog=True, enabled=False, max_tokens=4096,
+                             auth_style=style,
+                             extra_headers=dict(extra))
                 provs.append(p)
                 if base is not None:
                     base["order"].append(p.name)
@@ -1206,9 +1212,7 @@ class Solus:
         hit = cache.get(name)
         if hit and time.time() - hit[0] < 300:
             return {"models": hit[1], "cached": True}
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        if "anthropic.com" in p.base_url:
-            headers = {"x-api-key": key, "anthropic-version": "2023-06-01"}
+        headers = p.auth_headers()
         try:
             d = await self._fetch_json(p.base_url.rstrip("/") + "/models",
                                        headers)
