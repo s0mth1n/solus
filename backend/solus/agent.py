@@ -562,6 +562,53 @@ _ACK_ACTION = (
 )
 
 
+_UNREADABLE_HINTS = (
+    ("unsupported file type",
+     "that format is not one I can read. Send it as a PDF, a Word document, "
+     "an Excel sheet, a CSV or a photo"),
+    ("needs pypdf",
+     "this box has no PDF reader installed yet (pypdf)"),
+    ("looks scanned",
+     "it is a scan with no text in it. Photograph the pages, or send the "
+     "text"),
+)
+
+
+def _inbound_unreadable_line(name: str, why: str) -> str:
+    """One plain line for a file that could not be read: which file, why,
+    and what to send instead. Never a turn that answers about a file the
+    model never saw."""
+    reason = ""
+    for key, said in _UNREADABLE_HINTS:
+        if key in why:
+            reason = said
+            break
+    if not reason:
+        reason = ("it looks damaged or empty, so nothing in it could be "
+                  "read")
+    return f"I couldn't read {name}: {reason}."
+
+
+def _retry_line(ask: str, title: str = "") -> str:
+    """The line for a task that is starting again. Its first start already
+    sent the one ack, so this says picked back up, not started, and it keeps
+    the same promise on the end."""
+    line = _ack_line(ask, title)
+    for verb in ("Comparing", "Researching", "Checking", "Planning",
+                 "Summarising", "Listing", "Writing", "Making", "Finding",
+                 "Building", "Working on"):
+        if line.startswith(verb + " "):
+            if verb == "Working on":
+                return ("Picking " + line[len("Working on "):].rstrip()
+                        .replace(" now. I'll send you the result when it's "
+                                 "done.", "")
+                        + " back up. I'll send you the result when it's "
+                          "done.")
+            return ("Picking that back up (" + verb.lower()
+                    + " it again). I'll send you the result when it's done.")
+    return "Picking that back up. I'll send you the result when it's done."
+
+
 def _ack_line(ask: str, title: str = "") -> str:
     """The one line he gets when a task starts: what is being done, in
     our own words.
@@ -10839,11 +10886,19 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", msg)
                 await self._say(msg, reply_to=item["message_id"])
                 return
-            if extracted and not extracted.startswith("("):
-                text += ("\n[file contents, truncated]:\n"
-                         + extracted[:4000])
-            elif extracted:
-                text += f"\n[{extracted}]"
+            _why = docread.unreadable_reason(extracted)
+            if _why:
+                # A FILE IT CANNOT READ IS SAID, NOT SKIPPED (12-16). The
+                # note used to be appended to the turn as text, so the model
+                # was asked about a file it had never seen and answered from
+                # nothing; he never heard that the file was unreadable.
+                line = _inbound_unreadable_line(name, _why)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                await self._say(line, reply_to=item.get("message_id"))
+                self.trace("inbound_unreadable", name=name[:60],
+                           why=_why[:60])
+                return
+            text += ("\n[file contents, truncated]:\n" + extracted[:4000])
 
         if text.startswith("/"):
             if await self._command(text, item):
