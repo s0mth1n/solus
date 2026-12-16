@@ -210,6 +210,8 @@ class Config:
     voice_max_mb: int = 25         # a bigger voice note is refused before upload
     voice_max_seconds: int = 900   # and one longer than this
     heartbeat_minutes: int = 0  # 0 = off; periodic self-review, speaks only if useful
+    selfmon_minutes: int = 10  # 0 = off; watches the box's own health and
+    # speaks only when the answer changes (no model call, no network)
     album_debounce: float = 1.5  # merge window for photo albums
     loop_guard: bool = False  # debug: warn when DB work runs
     # on the event loop (spec F); never blocks, tests assert on it
@@ -338,6 +340,8 @@ class Config:
             problems.append("debounce windows must be >= 0")
         if self.heartbeat_minutes < 0:
             problems.append("heartbeat_minutes must be >= 0")
+        if self.selfmon_minutes < 0:
+            problems.append("selfmon_minutes must be >= 0")
         if self.telegram_unknown_senders not in ("silent", "pair"):
             problems.append("telegram.unknown_senders is silent or pair")
         if not self.allowed_users and not self.app_api \
@@ -555,6 +559,7 @@ def load(path: str) -> Config:
         voice_max_mb=int(raw.get("voice_max_mb", 25)),
         voice_max_seconds=int(raw.get("voice_max_seconds", 900)),
         heartbeat_minutes=int(raw.get("heartbeat_minutes", 0)),
+        selfmon_minutes=int(raw.get("selfmon_minutes", 10)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),

@@ -933,6 +933,8 @@ class Solus:
                  self._silence_loop()]
         if self.cfg.heartbeat_minutes > 0:
             loops.append(self._heartbeat_loop())
+        if self.cfg.selfmon_minutes > 0:
+            loops.append(self._selfmon_loop())
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
@@ -1168,10 +1170,11 @@ class Solus:
     def _wire_modules(self) -> None:
         """Attach the optional modules the services toggles turn on."""
         from . import (appapi, browser, dream, goals, heartbeat,
-                       mirror, phone)
+                       mirror, phone, watch)
         cfg = self.cfg
         dream.register(self)
         heartbeat.register(self)
+        watch.register(self)
         goals.register(self)
         self.mcp = None
         mcp_path = cfg.mcp_config or os.path.join(cfg.data_dir, "mcp.json")
@@ -3862,6 +3865,19 @@ class Solus:
             except Exception as e:
                 self.trace("heartbeat_error", err=str(e)[:100])
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
+
+    async def _selfmon_loop(self) -> None:
+        """Watch the box's own health and say something only when the answer
+        changes (12-16). No model call and no network, so it cannot slow a
+        turn; the first pass waits one interval so a fresh start is quiet."""
+        await asyncio.sleep(min(60, self.cfg.selfmon_minutes * 60))
+        while not self._stopping:
+            try:
+                if not self.paused:
+                    await self.watch.tick()
+            except Exception as e:      # noqa: BLE001
+                self.trace("selfmon_error", err=str(e)[:100])
+            await asyncio.sleep(self.cfg.selfmon_minutes * 60)
 
     def _quiet_end(self, now: float) -> float:
         """Epoch when quiet hours next end (job starts defer to it)."""

@@ -311,45 +311,22 @@ def doctor(app, cfg_path: str = "") -> dict:
             "store.")
     # the hash chain: verified when the chain columns are present (the
     # audit-chain branch), and a plain skip when this build has none - a
-    # check that cannot run says so instead of passing
-    try:
-        import sqlite3
-        cols = set()
-        if os.path.exists(db):
-            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
-            try:
-                cols = {str(r[1]) for r in
-                        con.execute("PRAGMA table_info(audit)")}
-            finally:
-                con.close()
-        if not {"hash", "prev_hash"} <= cols:
-            add("audit_chain", "skip", "This build keeps no hash chain over "
-                "the audit log, so there is nothing to verify.",
-                "Nothing to fix.")
-        else:
-            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
-            try:
-                rows = con.execute(
-                    "SELECT id, hash, prev_hash FROM audit ORDER BY id"
-                ).fetchall()
-            finally:
-                con.close()
-            prev, broken = "", []
-            for rid, h, ph in rows:
-                if (ph or "") != prev:
-                    broken.append(int(rid))
-                prev = h or ""
-            if broken:
-                add("audit_chain", "fail", f"The audit chain breaks at "
-                    f"{len(broken)} row(s) (first id {broken[0]}): something "
-                    "was edited or removed.", "Keep the log as evidence and "
-                    "report it; the doctor does not rewrite history.")
-            else:
-                add("audit_chain", "ok", f"The audit chain verifies across "
-                    f"{len(rows)} rows.")
-    except Exception as e:      # noqa: BLE001
+    # check that cannot run says so instead of passing. The verification is
+    # watch.chain_state() so the self-monitor runs the same check.
+    from .watch import chain_state
+    state, detail = chain_state(db)
+    if state == "ok":
+        add("audit_chain", "ok", detail[0].upper() + detail[1:] + ".")
+    elif state == "fail":
+        add("audit_chain", "fail", detail[0].upper() + detail[1:] + ".",
+            "Keep the log as evidence and report it; the doctor does not "
+            "rewrite history.")
+    elif state == "skip":
+        add("audit_chain", "skip", detail[0].upper() + detail[1:] + ".",
+            "Nothing to fix.")
+    else:
         add("audit_chain", "skip", f"The audit chain could not be checked "
-            f"({type(e).__name__}).", "Nothing to fix.")
+            f"({detail}).", "Nothing to fix.")
     # the decoders a document or a voice note needs
     try:
         from . import docread  # noqa: F401
