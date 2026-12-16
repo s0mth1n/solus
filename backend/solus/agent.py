@@ -14529,6 +14529,26 @@ class Solus:
             # it was meant to protect. The keep path runs here, before the
             # rule path, and it is the only writer for these sentences.
             return await self._keep_from_plain_command(text, item)
+        if isinstance(text, str) and _REVOCATION_CUE.search(text):
+            # "stop sending me invoices on fridays", "no longer send ...",
+            # "don't send ... any more": a revocation in the clothes of a rule.
+            # Storing it as a new rule left the original in force and recorded
+            # an instruction to stop as an instruction to keep going.
+            mid = item.get("message_id")
+            try:
+                _stopped = self.store.constraint_revoke_matching(text)
+            except Exception as e:  # noqa: BLE001
+                _stopped = []
+                self.trace("rule_revoke_failed", error=str(e)[:80])
+            if _stopped:
+                out = ("Stopped: " + "; ".join(
+                    '"' + _clip(s.strip(), 120) + '"' for s in _stopped)
+                    + ". It is no longer in force.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid, path="rule")
+                self.trace("rule_revoked", n=len(_stopped), text=text[:60])
+                return True
         if isinstance(text, str) and _STANDING_RULE.match(text):
             # a standing instruction is a write, not a job: it changes how
             # every later answer is given, and dispatching it hands the
@@ -21137,7 +21157,11 @@ class Solus:
                            "confirmed: answer it as uncertain, say what is "
                            "missing, and never state it as fact.\n")
         try:
-            cons = self.store.constraints()
+            # ONE SOURCE (main 12-17): the block the turn obeys and the line
+            # that answers "what have I told you to always do" are the same
+            # reader, so the rules he hears counted are the rules in front of
+            # the model.
+            cons = self.store.instructions(limit=20)
         except Exception:
             cons = []
         if cons:
@@ -28113,9 +28137,17 @@ _CLOCK_Q = re.compile(
 # ordinary message and nothing was stored. The shape is the opening word plus
 # a clause, with a small stop-list for the ordinary sentences that open the
 # same way ("never mind", "never been there").
+# a sentence that takes a rule away rather than adding one
+_REVOCATION_CUE = re.compile(
+    r"(?i)^\s*(?:(?:please|ok|okay|and|also)\s+)?(?:"
+    r"stop\s+\w+|no\s+longer\b|don'?t\s+\w+\s+any\s?more\b|"
+    r"do\s+not\s+\w+\s+any\s?more\b)")
+
 _STANDING_RULE = re.compile(
     r"(?i)^\s*(?:(?:from now on|going forward|from here on|henceforth)\b"
-    r"|(?:always|never|don'?t ever|do not ever|only ever|only|stop|keep)\s+"
+    # "stop" is deliberately absent: "stop the washing machine" is a command,
+    # and "stop sending ..." is a revocation, handled by _REVOCATION_CUE.
+    r"|(?:always|never|don'?t ever|do not ever|only ever|only|keep)\s+"
     r"(?!(?:mind|been|had|seen|knew|again|mind\b))\S)")
 
 _OFFER_QUESTION = re.compile(

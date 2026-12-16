@@ -5831,22 +5831,39 @@ class Store:
         whole store rather than the page that is shown, so the number and the
         list can never disagree."""
         now = time.time() if now is None else now
-        where = ("kind='preference' AND superseded_by IS NULL "
-                 "AND (valid_to IS NULL OR valid_to > ?)")
+        # BOTH HOMES, ONE SET (main 12-17). A rule stated in chat lives in the
+        # constraints table now; this reader still looked only at memory rows
+        # of kind 'preference', which nothing writes a rule to any more, so
+        # the door that answers "what have I told you to always do" said
+        # "Nothing is in force" over two rules in force. The old rows are
+        # still read: a rule stated before the move is in force until he
+        # revokes it. The prompt block and this reader use this function, so
+        # the number he hears and the rules the turn obeys are one set.
+        items = []
+        for c in self.constraints():
+            items.append({"text": c["text"], "ts": float(c["created_at"] or 0),
+                          "chat": None, "source": "rule"})
         try:
-            if count_only:
-                n = self.db.execute(
-                    f"SELECT count(*) FROM memory WHERE {where}",
-                    (now,)).fetchone()[0]
-                return {"count": int(n)}
             rows = self.db.execute(
-                "SELECT text, ts, chat_id FROM memory WHERE " + where +
-                " ORDER BY ts DESC, id DESC LIMIT ?",
-                (now, int(limit))).fetchall()
+                "SELECT text, ts, chat_id FROM memory WHERE "
+                "kind='preference' AND superseded_by IS NULL "
+                "AND (valid_to IS NULL OR valid_to > ?) "
+                "ORDER BY ts DESC, id DESC", (now,)).fetchall()
         except sqlite3.OperationalError:
-            return {"count": 0} if count_only else []
-        return [{"text": r["text"], "ts": r["ts"], "chat": r["chat_id"]}
-                for r in rows]
+            rows = []
+        for r in rows:
+            items.append({"text": r["text"], "ts": float(r["ts"] or 0),
+                          "chat": r["chat_id"], "source": "memory"})
+        seen, out = set(), []
+        for it in sorted(items, key=lambda x: -(x["ts"] or 0)):
+            key = " ".join(str(it["text"]).lower().split())
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            out.append(it)
+        if count_only:
+            return {"count": len(out)}
+        return out[:int(limit)]
 
     def corrections(self, limit: int = 8) -> list:
         """What he has changed his mind about, newest first.
@@ -7947,6 +7964,35 @@ class Store:
             if len(want & self._subject_words(row["text"])) == 1:
                 out.append(int(row["id"]))
         return out
+
+    def constraint_revoke_matching(self, topic: str) -> list:
+        """The texts of the active rules a revocation names, deactivated.
+
+        "stop sending me invoices on fridays" is a revocation wearing the
+        clothes of a rule: storing it as a new rule left the original in force
+        and recorded an instruction to stop as an instruction to keep going.
+        Returns what it stopped, so the reply can name it."""
+        # SUBJECT words only: "stop sending me invoices on fridays" and
+        # "always send invoices on fridays" share "invoices"; "send" and
+        # "sending" are the same verb in two forms and "fridays" is a day, so
+        # neither may be what decides it.
+        words = {w for w in self._subject_words(topic)}
+        words -= {"rule", "rules", "standing", "instruction", "instructions",
+                  "stop", "stopped", "stopping", "longer"}
+        if not words:
+            return []
+        gone = []
+        for row in self.db.execute(
+                "SELECT id, text FROM constraints WHERE active=1").fetchall():
+            have = self._subject_words(row["text"])
+            if words <= have or len(words & have) >= 2:
+                self.db.execute(
+                    "UPDATE constraints SET active=0 WHERE id=?",
+                    (row["id"],))
+                gone.append(str(row["text"]))
+        if gone:
+            self.db.commit()
+        return gone
 
     def constraint_remove_matching(self, topic: str) -> int:
         """Deactivate the rules a forget names: "forget the rule about prices
