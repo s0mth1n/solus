@@ -707,6 +707,18 @@ WORKER_TOOLS = [
     _fn("write_file", "Write a text file in the data directory.",
         {"path": {"type": "string"}, "content": {"type": "string"}},
         ["path", "content"]),
+    _fn("project_map",
+        "What is in a folder, in one call: how many files, their sizes and "
+        "languages, and the folders under it. Built from a map kept in the "
+        "data folder and refreshed only where a file changed. Pass find to "
+        "look up a name across paths and first lines instead. The answer "
+        "always says how much it is not showing.",
+        {"path": {"type": "string",
+                  "description": "The folder, e.g. out/proj or /sdcard/x."},
+         "find": {"type": "string",
+                  "description": "Optional: a name to look up instead of the "
+                                 "summary."}},
+        []),
     _fn("list_files", "List files in the data directory, or a /sdcard "
         "folder (e.g. /sdcard/Download) when all-files access is on: each "
         "line has size and modified time, so oldest/newest/largest can be "
@@ -1107,7 +1119,7 @@ TOOLSETS = {
     "files": {"read_file", "read_document", "read_receipt",
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
-              "list_files",
+              "list_files", "project_map",
               "pdf", "image_generate", "restore_file", "file_done",
               "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
@@ -3716,6 +3728,31 @@ def _list_shared(base: str) -> str:
     return head + "\n" + "\n".join(rows[:300]) if rows else "empty"
 
 
+def _project_map(args, ctx, app):
+    """What is in a folder, in one call, from the map kept in the data dir.
+
+    Row 22: answering this used to mean list_files and then read_file per
+    file - 1,500 files was 1,500 tool calls and 190,000 characters. The map
+    is one walk and a row per file, refreshed only where a file changed.
+    """
+    from . import projindex as _pi
+    data = ctx.data_path(".")
+    base = read_path(ctx, args.get("path") or "out")
+    deny = _scratch_guard(ctx, base)
+    if deny:
+        return deny
+    if not os.path.isdir(base):
+        return "no such directory"
+    if not _pi.can_write(data):
+        return ("error: the map cannot be kept in the data folder, so this "
+                "would read the whole tree every time. Nothing was read.")
+    _pi.refresh(base, data)
+    q = str(args.get("find") or "").strip()
+    if q:
+        return _pi.find(data, q)
+    return _pi.summary(base, data)
+
+
 def _list_files(args, ctx, app):
     want = args.get("path") or ""
     if want.startswith("/") and _shared_access(ctx):
@@ -3750,15 +3787,32 @@ def _list_files(args, ctx, app):
                 {"scope": scope, "count": len(entries)}))
         if not entries:
             return "empty"
-        return f"{len(entries)} entries in out/\n" + "\n".join(
-            n + ("/" if folder else "") for n, folder in entries[:100])
+        shown = entries[:100]
+        left = len(entries) - len(shown)
+        head = (f"{len(entries)} entries in out/"
+                + (f", showing {len(shown)}, {left} left out"
+                   if left else ""))
+        return head + "\n" + "\n".join(
+            n + ("/" if folder else "") for n, folder in shown)
     out = []
     for root, _dirs, files in os.walk(base):
         for f in files:
             full = os.path.join(root, f)
             out.append(f"{os.path.relpath(full, ctx.data_path('.'))} "
                        f"({os.path.getsize(full)} B)")
-    return "\n".join(out[:100]) or "empty"
+    if not out:
+        return "empty"
+    # A FRAGMENT THAT ANNOUNCES ITSELF (row 22): this used to print 100 lines
+    # of 1,500 and say nothing about the other 1,400, so the model built on a
+    # listing it believed was whole.
+    shown = out[:100]
+    if len(out) > len(shown):
+        head = (f"{len(out)} files, showing {len(shown)}, "
+                f"{len(out) - len(shown)} left out "
+                "(project_map summarises a tree without listing every file)")
+    else:
+        head = f"{len(out)} files"
+    return head + "\n" + "\n".join(shown)
 
 
 _UA = {"User-Agent": "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"}
@@ -9683,6 +9737,7 @@ _IMPLS = {
     "receipt_currency": _receipt_currency,
     "write_file": _write_file,
     "list_files": _list_files,
+    "project_map": _project_map,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "web_research": _web_research,
