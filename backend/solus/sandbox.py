@@ -254,7 +254,19 @@ def _probe_script(canary: str, secret: str = "",
         # is only the same file as the host's path if both sides agree about
         # that cwd. On his box they did not, and a working sandbox was called
         # no_write. The path is named once, here, and both halves use it.
-        f"printf checked > {shlex.quote(inside)} 2>/dev/null "
+        # AND THE FILE IS READABLE ACROSS THE UID BOUNDARY (main 12-16): the
+        # app runs with umask 077 (privatefs.harden), the sandboxed shell
+        # inherits it, and the write lands 0600 owned by the user the shell
+        # drops to - solus-shell, not the service user. The host reads it back
+        # as a different uid, cannot, and reported a working sandbox as
+        # no_write; on his box that refused every shell command. 0660 is the
+        # same mode the product's own files carry (shellrun._limits sets umask
+        # 007 in the child): the workspace is setgid on the shell group and
+        # the service user is in it, so this is readable by the host and by
+        # nobody else. Set here so the probe's handoff does not rest on a
+        # setting the probe does not control.
+        f"printf checked > {q(inside)} 2>/dev/null "
+        f"&& chmod 0660 {q(inside)} 2>/dev/null "
         "&& echo p:inside=ok || echo p:inside=failed",
         f"test -r {q(canary)} && echo p:canary=readable "
         "|| echo p:canary=absent",
