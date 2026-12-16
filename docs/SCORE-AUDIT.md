@@ -101,10 +101,12 @@ Closing all 25 would move the score by +9.9 points, from 43.0 to 52.9.
 The list also asks git, because a list that only reads the tree repeats work:
 a row whose `missing=` token is present in some branch's version of the file
 the token names is not a gap, it is a merge, and it moves to an integration
-queue that names the branch and what that branch is stacked on. A row whose
-branch only shares words with its feature is flagged as a lead to check
-first, and stays a gap until someone looks. On 2026-12-16 no row moved that
-way, and thirteen carry a lead.
+queue that names the branch and what that branch is stacked on. A marker that
+names a whole file, with no token after it, is answered by a branch that has
+that file. A row whose branch only shares words with its feature is flagged as
+a lead to check first, and stays a gap until someone looks. On 2026-12-16 that
+moved four rows to the queue - 95, 78, 92 and 125, worth +2.0 points once
+merged - and thirteen rows carry a lead.
 
 ## What is still uncheckable
 

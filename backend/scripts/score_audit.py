@@ -605,24 +605,31 @@ def _refs_with(repo, sha) -> list:
     return [r for r in got if r not in _MAIN_REFS and not r.endswith("/HEAD")]
 
 
-def _stacked_on(repo, branch, refs=None) -> str:
-    """The branch this one was cut from: its nearest ancestor ref, so the
-    queue reads in the order the branches have to land."""
-    refs = refs if refs is not None else _refs(repo)
-    best, best_n = "", None
-    for other in refs:
-        if other == branch or not _is_ancestor(repo, other, branch):
-            continue
-        try:
-            n = int(_git(repo, "rev-list", "--count",
-                         f"{other}..{branch}").strip() or 0)
-        except ValueError:
-            continue
-        if n <= 0:
-            continue
-        if best_n is None or n < best_n:
-            best, best_n = other, n
-    return best
+def _heads(repo) -> dict:
+    """sha -> the refs pointing at it."""
+    out: dict = {}
+    for line in _git(repo, "for-each-ref",
+                     "--format=%(objectname) %(refname:short)").splitlines():
+        sha, _, name = line.partition(" ")
+        if sha and name:
+            out.setdefault(sha, []).append(name.strip())
+    return out
+
+
+def _stacked_on(repo, branch, refs=None, heads=None) -> str:
+    """The branch this one was cut from: the first commit up its first-parent
+    chain that another ref points at, so the queue reads in landing order.
+
+    One `rev-list` per branch rather than an ancestry test against every ref:
+    the loop version took a minute over this repo's branches."""
+    heads = heads if heads is not None else _heads(repo)
+    chain = _git(repo, "rev-list", "--first-parent", branch).split()
+    for sha in chain[1:]:
+        for name in heads.get(sha, []):
+            if name != branch and name not in _MAIN_REFS \
+                    and not name.endswith("/HEAD"):
+                return name
+    return ""
 
 
 def _marker_relpath(file_part: str, repo: str) -> str:
@@ -651,6 +658,7 @@ def branch_map(gaps: list, repo=None) -> dict:
         return {}
     subjects = _subjects(repo)
     ref_words = {r: _words(r) for r in refs}
+    trees: dict = {}
     out = {}
     for g in gaps:
         rid = str(g["row"])
@@ -662,16 +670,24 @@ def branch_map(gaps: list, repo=None) -> dict:
         found.update(r for r in refs if num.search(r))
         token = str(g.get("missing") or "")
         file_part, _, literal = token.partition("::")
-        if file_part and literal:
+        if file_part:
             # a marker names the path the way the tree reads it; in git the
             # same file is under backend/
             rel = _marker_relpath(file_part, repo)
-            got = _git(repo, "grep", "-l", "--fixed-strings", literal,
-                       *refs, "--", rel)
-            for line in got.splitlines():
-                ref = line.split(":", 1)[0]
-                if ref in refs:
-                    found.add(ref)
+            if literal:
+                got = _git(repo, "grep", "-l", "--fixed-strings", literal,
+                           *refs, "--", rel)
+                for line in got.splitlines():
+                    ref = line.split(":", 1)[0]
+                    if ref in refs:
+                        found.add(ref)
+            else:
+                # the marker names a whole file - a module the row says does
+                # not exist. A branch that has the file is a branch that
+                # built it, and the row is a merge rather than new work.
+                for r in refs:
+                    if rel in _tree_files(repo, r, trees):
+                        found.add(r)
         found.discard("")
         # a lead, not a verdict: a branch whose name or commits share two
         # words with the row's feature that are rare across the branches.
@@ -699,11 +715,22 @@ def branch_map(gaps: list, repo=None) -> dict:
                                       key=lambda kv: (-kv[1], kv[0]))[:2]}
         if found or leads:
             branches = sorted(found)
+            heads = _heads(repo)
             out[rid] = {"exact": bool(found), "branches": branches,
                         "leads": sorted(leads),
-                        "stacked": {b: _stacked_on(repo, b, refs)
+                        "stacked": {b: _stacked_on(repo, b, refs, heads)
                                     for b in branches}}
     return out
+
+
+def _tree_files(repo, ref, cache: dict) -> set:
+    """Every path in one ref's tree, read once per run: a marker that names
+    a file is answered by the branch having that file."""
+    if ref in cache:
+        return cache[ref]
+    got = _git(repo, "ls-tree", "-r", "--name-only", ref)
+    cache[ref] = set(got.splitlines())
+    return cache[ref]
 
 
 def _rare(words: set, ref_words: dict, limit: int = 4) -> set:

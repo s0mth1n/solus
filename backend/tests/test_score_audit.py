@@ -233,3 +233,25 @@ def test_the_list_splits_work_from_the_merge_queue():
              "feature": "b"}]
     assert [g["row"] for g in A.open_gaps(gaps)] == ["1"]
     assert [g["row"] for g in A.merge_queue(gaps)] == ["2"]
+
+
+def test_a_marker_that_names_only_a_file_is_answered_by_the_branch_having_it(
+        tmp_path):
+    """A row whose gap is a whole module (delivery.py, index.py) has no
+    token to grep for: the branch that adds the file is the branch that
+    built it, and that is the case that cost an agent a day on row 89's
+    cousin, row 95."""
+    import subprocess
+    repo = _git_repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "feat/key-pool"],
+                   cwd=repo, check=True, capture_output=True)
+    p = tmp_path / "backend" / "solus" / "delivery.py"
+    p.write_text("def send():\n    pass\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True,
+                   capture_output=True)
+    subprocess.run(["git", "commit", "-qm", "a delivery ledger"], cwd=repo,
+                   check=True, capture_output=True)
+    bm = A.branch_map([{"row": "95", "feature": "Durable outbound delivery",
+                        "missing": "solus/delivery.py::"}], repo)
+    assert bm["95"]["exact"] is True
+    assert "feat/key-pool" in bm["95"]["branches"]
