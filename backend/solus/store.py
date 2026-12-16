@@ -1144,6 +1144,28 @@ _VALUE_CUE = frozenset({"is", "was", "are", "were", "be", "been", "being",
                         "becomes", "became", "equals"})
 
 
+# THE CHAT HE MEANS, IN HIS WORDS: "what did I tell you on telegram about
+# the flat" is the facts he said there, not every fact about the flat.
+_CHAT_FILTER = re.compile(
+    r"(?i)\b(?:on|in|via|from|through)\s+(telegram|the app|app|whatsapp|"
+    r"imessage|the chat)\b")
+_CHAT_NAMES = frozenset({"telegram", "whatsapp", "imessage", "app"})
+
+
+def _chat_prefix(name: str) -> str:
+    """The stored chat_id prefix a chat name means: tg:<id>, app, wa:<id>."""
+    n = (name or "").lower()
+    if "telegram" in n:
+        return "tg:"
+    if "whatsapp" in n:
+        return "wa:"
+    if "message" in n:
+        return "imsg:"
+    if "app" in n:
+        return "app"
+    return ""
+
+
 def _chat_label(chat: str) -> str:
     """A chat in words he can act on: his Telegram chat, the app, or
     whatever name the writer gave it."""
@@ -4597,6 +4619,16 @@ class Store:
         # only of filler still searches, on its first six words.
         words = [w for w in words if w.lower() not in self._QUERY_STOP] \
             or words[:6]
+        # ASK BY CHAT (feature): the chat a question names is a filter on the
+        # answer, not a word to search for - "on telegram" must not have to
+        # appear in the fact for the fact to be found.
+        _chat_want = ""
+        _cm = _CHAT_FILTER.search(query or "")
+        if _cm:
+            _chat_want = _chat_prefix(_cm.group(1))
+            _stripped = [w for w in words if w.lower() not in _CHAT_NAMES]
+            if _stripped:
+                words = _stripped
         # a number he typed is part of the question, not noise: with a
         # numbered set ("milestone 3", "day 3") every row shares the same
         # words, so bm25 and recency alone answer with the newest sibling.
@@ -4676,6 +4708,11 @@ class Store:
             carried = [r for r in rows if _carries_all(r)]
             if carried:
                 rows = carried
+        if _chat_want and rows:
+            _cw = self.memory_provenance([str(r[1]) for r in rows])
+            rows = [r for r in rows
+                    if str((_cw.get(str(r[1])) or {}).get("chat") or "")
+                    .startswith(_chat_want)]
         n_lex = len(rows)
         rows, sims = self._vec_recall(query or "", rows, limit * 3)
         if explain is not None:
@@ -4699,7 +4736,7 @@ class Store:
                 r for r in rows if r["id"] not in {e["id"] for e in extra[:max(1, limit // 2)]}]
             rows = rows[:limit]
             del seen
-        if not rows and self._VAGUE.search(query or ""):
+        if not rows and not _chat_want and self._VAGUE.search(query or ""):
             # "WHEN IS THAT THING AGAIN" HAS NO CONTENT WORD IN IT (register
             # C10): nothing matches, so the answer had nothing to work from.
             # The newest live facts are what he is most likely referring to;
@@ -4719,7 +4756,7 @@ class Store:
                 # question is built here and carried for the answer surface
                 # (recall_answer), so recall() still hands callers the rows.
                 explain["question"] = self._near_miss(rows, now)
-        if not rows:
+        if not rows and not _chat_want:
             # derived-index fallback: name match + BM25 over pages,
             # facts and messages, one hop of [[links]] (step 5)
             try:
