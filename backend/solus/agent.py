@@ -3118,6 +3118,25 @@ class Solus:
             return None
 
     def _emit_app(self, type_: str, **kw) -> None:
+        # THE TWO EVENTS THAT CARRY MODEL TEXT AS IT LANDS (main 12-16). The
+        # final reply passes the outgoing guards; a delta and a reasoning chunk
+        # did not, so a turn that quoted a tool result streamed a bidi override
+        # straight to the app and a stopped turn never reached the guarded copy.
+        # Escaped here, at the one place both kinds pass through.
+        #
+        # NOT A CLASS ATTRIBUTE REACHED THROUGH self: one test in the tree
+        # drives this method unbound with a SimpleNamespace for self, so the
+        # name is read off the class.
+        #
+        # WHAT THIS DOES NOT COVER: on a stopped turn _on_delta keeps the
+        # unescaped chunk in `parts` and stores it with " [stopped]" through
+        # add_message. What he READS is covered - the app's history is written
+        # from this escaped emit, and a model quoting the stored row back at him
+        # hits the reply guard - but that row is the one place the raw text
+        # still lands, and it is here on purpose rather than by omission.
+        if type_ in Solus._STREAMED_TEXT_EVENTS and isinstance(kw.get("text"), str):
+            from .carddisplay import escape_bidi as _shown
+            kw["text"] = _shown(kw["text"])
         if getattr(self, "appapi", None) is not None:
             try:
                 h = _TURN_HIST.get()
@@ -3126,6 +3145,9 @@ class Solus:
                 self.appapi.emit(type_, **kw)
             except Exception:
                 pass
+
+    # the two app events that carry model text as it lands (see _emit_app)
+    _STREAMED_TEXT_EVENTS = ("delta", "reasoning")
 
     _CHOICES = ("once", "session", "always", "deny")
 
@@ -16135,8 +16157,14 @@ class Solus:
         A worker's own words win when it gave them: a summary that drops the
         detail it needs is how a card gets approved for the wrong thing.
         """
+        # EVERY FIELD ON THE CARD IS TEXT HE READS (main 12-16). The command
+        # has had a display pass since the port; the fields around it are
+        # interpolated straight into the sentence, so a bidi override in a
+        # target or a worker's own words was the same lie the command pass
+        # exists to prevent.
+        from .carddisplay import escape_unsafe as _shown
         if str(wants or "").strip():
-            return " ".join(str(wants).split())[:300]
+            return _shown(" ".join(str(wants).split())[:300])
         # A PLAIN COMMAND CARD KEEPS MAIN'S SENTENCE. The generated heads
         # are for the cards that name a person, an amount or an object; a
         # command card asking "Okay to run this?" says exactly what the tap
@@ -16151,22 +16179,48 @@ class Solus:
                 "post": "Post to"}.get((kind or "").lower(), "Do this:")
         parts = [what]
         if amount:
-            parts.append(str(amount).strip())
+            parts.append(_shown(str(amount).strip()))
         if target:
             if what in ("Spend", "Pay"):
-                parts.append("at " + str(target).strip())
+                parts.append("at " + _shown(str(target).strip()))
             elif what.endswith("to"):
-                parts.append(str(target).strip())      # "Write to x"
+                parts.append(_shown(str(target).strip()))      # "Write to x"
             else:
-                parts.append("on " + str(target).strip())
+                parts.append("on " + _shown(str(target).strip()))
         if len(parts) == 1:
             # a command card says what it is asking about. The worker's task
             # title ("a background task") named the work, not the thing the
             # tap would run, and a safety card above a force-push has to say
             # the one fact the person needs (12-16).
-            parts.append(str(label or "the action").strip())
+            parts.append(_shown(str(label or "the action").strip()))
         line = " ".join(parts)
         return line if line.endswith("?") else line + "?"
+
+    @staticmethod
+    def _card_label(label: str) -> str:
+        """The payload's label, escaped like the sentence's copy.
+
+        The head escaped its fields and the dict did not, so the approval event
+        and /v1/approval/pending carried the raw label.
+        """
+        from .carddisplay import escape_unsafe as _shown
+        return _shown(str(label or ""))
+
+    @staticmethod
+    def _card_extra(extra: dict | None) -> dict:
+        """The three fields the app shows from a card, escaped.
+
+        Same rule as the sentence: these are values being shown, not prose he
+        wrote, so they get the path rule (escape_unsafe) rather than the prose
+        one. A named function so the escaping can be driven directly - it was
+        inline in _ask_approval, where a mutation to it left every test green.
+        """
+        from .carddisplay import escape_unsafe as _shown
+        out = {}
+        for k, v in (extra or {}).items():
+            if k in ("path", "access", "host") and v:
+                out[k] = _shown(str(v)[:300])
+        return out
 
     @staticmethod
     def _card_summary(command: str, limit: int) -> str:
@@ -16268,14 +16322,17 @@ class Solus:
                                    getattr(self.cfg, "data_dir", ""))
             except Exception:                # noqa: BLE001 - a label, not state
                 label = "Task"
+        # THE PAYLOAD CARRIES THE SAME COPY THE SENTENCE DOES (main 12-16):
+        # the head escaped its fields and the dict did not, so the approval
+        # event and /v1/approval/pending carried the raw label
+        from .carddisplay import escape_unsafe as _shown_card
         card = {"id": f"ap-{task_id}", "summary": self._card_summary(command, limit),
-                "risk": (tier or "high"), "kind": kind, "label": label,
+                "risk": (tier or "high"), "kind": kind,
+                "label": self._card_label(label),
                 "choices": choices, "allow_permanent": bool(action_key),
                 "remember_why": (no_remember or ""),
                 "smart_denied": False}
-        for k, v in (extra or {}).items():
-            if k in ("path", "access", "host") and v:
-                card[k] = str(v)[:300]
+        card.update(self._card_extra(extra))
         # A one-time link answers this same card from anywhere (see
         # solus/consent.py). The card id and the exact command are bound into
         # the gate, so the link clears this action and nothing else, and it
