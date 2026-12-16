@@ -5863,14 +5863,23 @@ class Store:
             "SELECT id, session FROM messages WHERE ts < ?", (cutoff,)
         ).fetchall()
         eligible_messages = []
+        protected_sources = {int(r[0]) for r in self.db.execute(
+            "SELECT source_message_id FROM memory WHERE source_message_id "
+            "IS NOT NULL AND (superseded_by IS NULL OR pinned=1)")}
+        uncheckpointed_ids = []
         for row in old_messages:
+            mid = int(row["id"])
+            if mid in protected_sources:
+                continue
             summary = self.chat_summary(row["session"])
             try:
                 upto = int(summary.get("upto", 0))
             except (TypeError, ValueError):
                 upto = 0
-            if int(row["id"]) <= upto:
-                eligible_messages.append(int(row["id"]))
+            if mid <= upto:
+                eligible_messages.append(mid)
+            else:
+                uncheckpointed_ids.append(mid)
 
         # A live, non-superseded fact keeps its source line, as does a fact
         # the owner pinned. The archive records the pre-archive message id,
@@ -5945,10 +5954,38 @@ class Store:
                         orphans += 1
                 except OSError:
                     pass
-        return {"messages": n_msg, "archive": n_arc, "seen": n_seen,
-                "audit": n_audit, "schedule_runs": n_runs,
-                "session_trash": n_trash, "orphan_pdfs": orphans,
-                "vacuumed": vacuumed}
+        kept_uncheckpointed = 0
+        for offset in range(0, len(uncheckpointed_ids), 500):
+            batch = uncheckpointed_ids[offset:offset + 500]
+            marks = ",".join("?" for _ in batch)
+            kept_uncheckpointed += self.db.execute(
+                f"SELECT COUNT(*) FROM messages WHERE id IN ({marks})",
+                batch).fetchone()[0]
+        kept_fact_live = self.db.execute(
+            "SELECT COUNT(*) FROM messages m WHERE m.ts < ? AND EXISTS "
+            "(SELECT 1 FROM memory f WHERE f.source_message_id=m.id AND "
+            "(f.superseded_by IS NULL OR f.pinned=1))",
+            (cutoff,)).fetchone()[0]
+        kept_fact_archive = self.db.execute(
+            "SELECT COUNT(*) FROM history_archive a WHERE a.ts < ? AND EXISTS "
+            "(SELECT 1 FROM memory f WHERE f.source_message_id=a.origin_id AND "
+            "(f.superseded_by IS NULL OR f.pinned=1))",
+            (archive_cutoff,)).fetchone()[0]
+        kept_recent_archive = self.db.execute(
+            "SELECT COUNT(*) FROM history_archive WHERE " + archive_filter,
+            archive_params).fetchone()[0]
+        result = {"messages": n_msg, "archive": n_arc, "seen": n_seen,
+                  "audit": n_audit, "schedule_runs": n_runs,
+                  "session_trash": n_trash, "orphan_pdfs": orphans,
+                  "vacuumed": vacuumed,
+                  "kept_uncheckpointed_messages": kept_uncheckpointed,
+                  "kept_current_fact_sources":
+                      kept_fact_live + kept_fact_archive,
+                  "kept_recent_archive_rows": kept_recent_archive,
+                  "archive_retention_days": self.ARCHIVE_RETENTION_DAYS,
+                  "archive_max_unprotected_rows": max_rows}
+        self.kv_set("last_prune_report", json.dumps(result))
+        return result
 
     # ---- outbound delivery ledger ----
     def delivery_add(self, transport: str, kind: str, summary: str,
