@@ -117,6 +117,11 @@ def test_a_worker_result_keeps_its_shape_too(tmp_path):
     """The result a worker returns goes through the same storage and the
     same delivery: a list and a fence survive there as well."""
     app, srv = make_app(tmp_path, {})
+    # quiet hours hold a task result between 23:00 and 07:00, so this was red
+    # at night and green by day with the body empty. Pinned off through the
+    # config the product reads; the test is about the shape of the delivered
+    # text, not the hour it is delivered.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     try:
         tid = app.store.task_create("move", "plan the move")
         app.store.task_finish(tid, "done", ANSWER, [])
