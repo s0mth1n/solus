@@ -93,7 +93,14 @@ class Rig:
         self.sent.append(text)
 
     def tick(self):
-        return asyncio.get_event_loop().run_until_complete(self.w.tick())
+        # ITS OWN LOOP (main 12-16). asyncio.run() in any earlier test file
+        # leaves the policy with no current loop - 3.10 sets it to None on
+        # exit - and get_event_loop() then raises "There is no current event
+        # loop" instead of making one. So these tests passed alone and failed
+        # when test_health ran before them in the same process, which is a test
+        # whose environment is part of its answer. Same fix, same reason, as
+        # test_code_exec._tool.
+        return asyncio.run(self.w.tick())
 
     def ticks(self, n):
         return [self.tick() for _ in range(n)]
