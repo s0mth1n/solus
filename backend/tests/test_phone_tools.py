@@ -968,6 +968,26 @@ def test_read_list_survives_overshoot_and_collapsing_title():
     assert "Go to My Files home" not in out
 
 
+def test_merge_keeps_the_overlap_and_drops_a_row_above_it():
+    """The contract as it stands, pinned on purpose.
+
+    _merge_rows finds the overlap at the first or second row of the new page
+    and discards whatever is above it as a clipped remnant. That is correct
+    for a downward swipe and it is a data-loss shape for any other paging:
+    a real row above the overlap is dropped silently. This test exists so
+    that if the shape ever changes, the suite says so instead of a file
+    going missing off the end of a list he was reading."""
+    from solus.phone import _merge_rows
+    merged = ["a | 1 KB", "b | 2 KB", "c | 3 KB"]
+    assert _merge_rows(merged, ["c | 3 KB | Dec 3", "d | 4 KB"]) == 1
+    assert merged == ["a | 1 KB", "b | 2 KB", "c | 3 KB | Dec 3", "d | 4 KB"]
+    merged2 = ["a | 1 KB", "b | 2 KB"]
+    assert _merge_rows(merged2, ["new | 9 KB", "b | 2 KB | Dec 2",
+                                 "e | 5 KB"]) == 1
+    assert merged2 == ["a | 1 KB", "b | 2 KB | Dec 2", "e | 5 KB"], merged2
+    assert "new" not in " ".join(merged2)      # dropped, by design
+
+
 def test_merge_rows_matches_by_name_and_keeps_fuller_copy():
     from solus.phone import _merge_rows
     merged = ["a | 1 KB | Dec 1", "b | 2 KB | Dec 2", "c | 3 KB"]

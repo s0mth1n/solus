@@ -307,7 +307,15 @@ def _merge_rows(merged: list[str], page: list[str]):
     """Append the part of page that is new. Rows match by NAME, not by the
     whole text: a row clipped at the screen edge shows only part of its
     size/date, and the fuller copy wins. Returns how many rows were added,
-    or None when page shares nothing with what is already merged."""
+    or None when page shares nothing with what is already merged.
+
+    THE OVERLAP MUST BE THE FIRST OR SECOND ROW OF THE PAGE, and anything
+    above the match is discarded as a clipped remnant. That is right for a
+    downward swipe, where the row he already saw is at the top of the new
+    page, and it is a silent data-loss shape for anything else: a real row
+    that lands above the overlap is dropped without a word. Pinned by
+    test_merge_keeps_the_overlap_and_drops_a_row_above_it so a change that
+    starts producing that shape fails loudly instead of losing a file."""
     if not merged:
         merged.extend(page)
         return len(page)
