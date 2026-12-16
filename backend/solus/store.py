@@ -201,6 +201,14 @@ CREATE TABLE IF NOT EXISTS held_messages (
   kind TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS skill_usage (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,              -- the skill's name, as it is saved
+  source TEXT NOT NULL DEFAULT 'read',  -- read | offered
+  ts REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_skill_usage_name ON skill_usage(name);
+
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,
@@ -4407,6 +4415,43 @@ class Store:
             "DELETE FROM held_messages WHERE id IN (%s)"
             % ",".join("?" * len(ids)), ids)
         self.db.commit()
+
+    # ---- skills: one row per run, so a skill's use is durable ----
+
+    def skill_used(self, name: str, source: str = "read",
+                   ts: float | None = None) -> int:
+        """One use of a skill. The curator's meta file counts uses too, but a
+        file rewrite loses them and nothing else can query them; this row is
+        the record that survives."""
+        name = " ".join(str(name or "").split())[:80]
+        if not name:
+            return 0
+        cur = self.db.execute(
+            "INSERT INTO skill_usage(name, source, ts) VALUES (?,?,?)",
+            (name, str(source or "read")[:20], ts or time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def skill_usage_rows(self, name: str = "", limit: int = 50) -> list:
+        """Newest first: every use, or the uses of one skill."""
+        limit = max(1, min(int(limit), 500))
+        if name:
+            rows = self.db.execute(
+                "SELECT id, name, source, ts FROM skill_usage WHERE name=?"
+                " ORDER BY id DESC LIMIT ?", (str(name), limit)).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT id, name, source, ts FROM skill_usage"
+                " ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
+
+    def skill_usage_summary(self, limit: int = 20) -> list:
+        """Which skills actually get used, most used first."""
+        rows = self.db.execute(
+            "SELECT name, COUNT(*) AS uses, MAX(ts) AS last_used"
+            " FROM skill_usage GROUP BY name ORDER BY uses DESC, last_used DESC"
+            " LIMIT ?", (max(1, min(int(limit), 200)),)).fetchall()
+        return [dict(r) for r in rows]
 
     def kv_set(self, k: str, v: str) -> None:
         self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)", (k, v))

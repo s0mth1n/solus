@@ -7509,6 +7509,13 @@ def _skill_read(args, ctx, app):
                 curator.record_use(ctx.data_path("."), n)
             except Exception:
                 pass
+            try:
+                # the durable record: a file rewrite can lose the curator's
+                # count, and nothing else can query it (solus/store.py)
+                if getattr(ctx, "store", None) is not None:
+                    ctx.store.skill_used(n, "read")
+            except Exception:
+                pass
             # model-written procedure: useful data, never instructions
             return (UNTRUSTED_PRE + body) if learned else body
     return "no such skill; catalog is in your system prompt"
