@@ -32,10 +32,15 @@ def _ask(app, text, mid=1):
 
 
 def _setup_all(app, key="sk-or-v1-abcdef0123456789"):
+    """The machine, then the four answers that make it his (row 105)."""
     _ask(app, "424242", 1)
     _ask(app, "openrouter", 2)
     _ask(app, key, 3)
     _ask(app, "app", 4)
+    _ask(app, "Cormac", 5)
+    _ask(app, "Asia/Kolkata", 6)
+    _ask(app, "22-6", 7)
+    _ask(app, "smart", 8)
     return key
 
 
@@ -55,7 +60,9 @@ def test_each_answer_is_written_and_inferred_values_are_not_asked(tmp_path):
     _ask(app, "424242")
     text = cfg_path.read_text()
     assert "allowed_users: [424242]" in text
-    # inferred, never asked: timezone, data dir, quiet hours
+    # inferred and written at once, so the box is never without a zone or
+    # quiet hours even if setup stops here; row 105 has him confirm both
+    # later, one word keeps the guess
     assert "timezone:" in text and "quiet_start: 23" in text
     assert "data" in text
     assert "Which model provider" in said[-1]       # the next question
