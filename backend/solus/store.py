@@ -871,6 +871,17 @@ def split_two_facts(fact: str) -> list:
     return [fact]
 
 
+def _conflict_why(win_deliberate: bool, lose_deliberate: bool,
+                  newer: bool) -> str:
+    """Why this value won, in the terms that decided it."""
+    if win_deliberate and not lose_deliberate:
+        return ("a deliberate correction beats a later mention a passive "
+                "writer picked up")
+    if newer:
+        return "the newer of the two"
+    return "the one he stated himself"
+
+
 def _lost_why(d: dict, top: dict | None, words: list) -> str:
     """The terms the runner-up lost on, in the ranking's own numbers."""
     if top is None:
@@ -933,6 +944,10 @@ def render_recall_why(res: dict) -> str:
                    + f"; {nums}"
                    + (f"; matched {p['matched']} of your words"
                       if p.get("matched") is not None else ""))
+    for c in res.get("conflicts") or []:
+        out.append(f"conflict: {c['kept']} (said {c['kept_when']}) beat "
+                   f"{c['older']} (said {c['older_when']}) - "
+                   f"{c['why']}; the older value is not offered as current")
     r = res.get("runner_up")
     if r and r.get("also_returned"):
         out.append(f"next best (also returned): {r['line']} ({r['score']}) - "
@@ -2792,6 +2807,18 @@ class Store:
         order, the rest the semantic lane in order. Stable: equal scores
         keep their incoming order."""
         if len(rows) <= 1:
+            if explain is not None and rows:
+                r = rows[0]
+                age = max(0.0, now - float(r["ts"] or now)) / 86400.0
+                rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
+                tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
+                if (r["status"] or "") == "tentative":
+                    tw = min(tw, 0.3)
+                explain["scored"] = [{"id": r["id"], "score": 0.5 + 0.3 * rec
+                                      + 0.2 * tw, "rel": 1.0, "rec": rec,
+                                      "tw": tw, "lane": "lexical", "rank": 0,
+                                      "row": r}]
+                explain["best_mag"] = 0.0
             return list(rows)[:limit]
         k = 60.0
         top = 1.0 / (k + 1)
@@ -2984,6 +3011,17 @@ class Store:
             except Exception:
                 pass
             return []
+        # TWO VALUES FOR ONE THING ARE NOT TWO FACTS: the winner stays, the
+        # other one is named by its date and not offered as current
+        _conf = self._conflicts(rows)
+        if _conf:
+            if explain is not None:
+                explain["conflicts"] = [
+                    {"winner": w, "loser": l, "why": why}
+                    for w, l, why in _conf.values()]
+            rows = [r for r in rows if _recall_id(r) not in _conf]
+        _replaced_on = {_recall_id(w): _recall_ts(l)
+                        for w, l, _why in _conf.values()}
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
@@ -2996,6 +3034,12 @@ class Store:
                 t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
             if r[2] == "tentative":
                 t += " (tentative)"
+            if _recall_id(r) in _replaced_on:
+                _when = _replaced_on[_recall_id(r)]
+                t += (" (this replaced the other value"
+                      + (" he has, from " + time.strftime(
+                          "%Y-%m-%d", time.localtime(_when))
+                         if _when else "") + ")")
             if _recall_id(r) in _older_ids:
                 # two live rows for one subject: the newer one is what he
                 # holds now, the older one is not offered as an equal
@@ -3084,7 +3128,11 @@ class Store:
             d = _detail_for(p["line"])
             if d is not None:
                 picked_ids.add(d["id"])
-        rest = [d for d in scored if d["id"] not in picked_ids]
+        # a row dropped as the losing half of a conflict is not a
+        # runner-up: it is reported by the conflict line instead
+        _losers = {_recall_id(c["loser"]) for c in (ex.get("conflicts") or [])}
+        rest = [d for d in scored
+                if d["id"] not in picked_ids and d["id"] not in _losers]
         runner = None
         if rest:
             d = rest[0]
@@ -3104,8 +3152,22 @@ class Store:
                           "why_lost": _lost_why(d0, scored[0], words),
                           "matched": picked[1]["matched"],
                           "when": picked[1]["when"], "also_returned": True}
+        conflicts = []
+        for c in (ex.get("conflicts") or []):
+            w, l = c["winner"], c["loser"]
+            conflicts.append({
+                "kept": neutralize_boundaries(str(w[1])),
+                "kept_when": (time.strftime("%Y-%m-%d",
+                                            time.localtime(_recall_ts(w)))
+                              if _recall_ts(w) else None),
+                "older": neutralize_boundaries(str(l[1])),
+                "older_when": (time.strftime("%Y-%m-%d",
+                                             time.localtime(_recall_ts(l)))
+                               if _recall_ts(l) else None),
+                "why": c["why"]})
         out = {"query": query, "lines": lines, "picked": picked,
                "runner_up": runner, "empty": not lines,
+               "conflicts": conflicts,
                "searched": {"words": words, "numbers": ex.get("nums") or [],
                             "content_match": ex.get("lexical_n", 0),
                             "meaning_match": ex.get("semantic", False),
@@ -3176,6 +3238,96 @@ class Store:
             else:
                 t += " [earlier value, replaced]"
             out.append(t)
+        return out
+
+    @staticmethod
+    def _fact_shape(r) -> tuple:
+        """(subject words, value words) for one row: what it is about, and
+        the part that can change. Two rows with the same subject and a
+        different value are two values for one thing, not two facts."""
+        toks = _fact_key(str(r[1])).split()
+        vals = _value_tokens(toks)
+        ent = frozenset(w for w in toks if w not in vals
+                        and w not in _CUE_WORDS
+                        and w not in _CHANGE_WORDS
+                        and w not in _EVENT_SYN)
+        return ent, vals
+
+    @staticmethod
+    def _deliberate(r, source: str = "") -> bool:
+        """A value he stated himself, as against one a passive writer
+        inferred: his own words in the chat or the app, vouched by the
+        owner. That is what a correction is."""
+        src = str(source or "").lower()
+        trust = str(r["trust"] or "").lower()
+        return trust == "owner" and src in ("", "chat", "app", "owner")
+
+    def _conflicts(self, rows: list) -> dict:
+        """-> {loser id: (winner row, loser row)} for every subject this
+        recall holds two values for.
+
+        The winner is the row he stated deliberately, and only then the
+        newer one: a correction he made on Monday beats a later mention a
+        passive writer picked up on Wednesday, which is the whole reason he
+        corrected it."""
+        # the ranked rows carry no source column: one lookup gives the
+        # rows their provenance back
+        src = {}
+        _ids = [_recall_id(r) for r in rows]
+        if _ids:
+            try:
+                for q in self.db.execute(
+                        "SELECT id, source FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    src[q[0]] = q[1]
+            except sqlite3.OperationalError:
+                src = {}
+        groups = {}
+        for r in rows:
+            ent, vals = self._fact_shape(r)
+            if ent and vals:
+                groups.setdefault(ent, []).append(r)
+        # THE SAME SENTENCE WITH ONE WORD CHANGED IS ONE SUBJECT: a password,
+        # a name, a bare time are values too, and _value_tokens only knows
+        # numbers and times. Rows not grouped above are paired here when
+        # they differ by exactly one token on each side.
+        _done = {_recall_id(r) for g in groups.values() for r in g}
+        toks = {_recall_id(r): set(_fact_key(str(r[1])).split())
+                for r in rows}
+        for i, a in enumerate(rows):
+            ia = _recall_id(a)
+            if ia in _done:
+                continue
+            for b in rows[i + 1:]:
+                ib = _recall_id(b)
+                if ib in _done:
+                    continue
+                ta, tb = toks[ia], toks[ib]
+                if len(ta) < 3 or len(tb) < 3:
+                    continue
+                only_a, only_b = ta - tb, tb - ta
+                if len(only_a) == 1 and len(only_b) == 1:
+                    key = ("~pair", frozenset(ta & tb))
+                    groups.setdefault(key, []).append(a)
+                    groups.setdefault(key, []).append(b)
+                    _done |= {ia, ib}
+        out = {}
+        for _ent, group in groups.items():
+            if len(group) < 2:
+                continue
+            ranked = sorted(group,
+                            key=lambda r: (self._deliberate(
+                                r, src.get(_recall_id(r), "")),
+                                _recall_ts(r), _recall_id(r)),
+                            reverse=True)
+            win = ranked[0]
+            for lose in ranked[1:]:
+                if toks.get(_recall_id(lose)) == toks.get(_recall_id(win)):
+                    continue            # same words, so no different value
+                out[_recall_id(lose)] = (win, lose, _conflict_why(
+                    self._deliberate(win, src.get(_recall_id(win), "")),
+                    self._deliberate(lose, src.get(_recall_id(lose), "")),
+                    _recall_ts(win) >= _recall_ts(lose)))
         return out
 
     def _older_versions(self, rows: list) -> set:
