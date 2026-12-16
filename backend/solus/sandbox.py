@@ -260,7 +260,14 @@ def _probe_run(argv: list[str], cwd: str, canary: str, inside: str,
     try:
         p = subprocess.run(argv, env=env, capture_output=True, timeout=timeout)
         rc = p.returncode
-        said = (p.stderr or p.stdout or b"").decode("utf-8", "replace")
+        # BOTH STREAMS, NOT WHICHEVER ONE IS NON-EMPTY (main 12-16). `stderr
+        # or stdout` threw away every marker on stdout whenever the sandbox
+        # printed anything on stderr - and on his box it always does, because
+        # the probe's own expected preconditions (the canary is not bound
+        # inside, / is read-only inside) are reported there. The verdict then
+        # rested on noise while the measurement was in the other stream.
+        said = ((p.stdout or b"") + (p.stderr or b"")).decode("utf-8",
+                                                             "replace")
     except subprocess.TimeoutExpired:
         return 124, "the probe did not answer in time", False, ""
     except (OSError, ValueError) as e:
@@ -353,78 +360,57 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             # THE SAME ARGV A REAL COMMAND GETS, DROP AND ALL (main 12-16):
             # a probe that skips the setpriv prefix measures a process bwrap
             # never sees, which is how a box with the caps and a dead sandbox
-            # read as PASS.
-            argv = list(prefix) + build_argv(
-                _probe_script(canary, secret), ws, ws, launcher=launcher,
-                shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
+            # read as PASS. The attempts themselves live in _attempt below, so
+            # there is one place that builds an argv and one place that runs it.
             inside = os.path.join(ws, "inside")
-            rc, said, wrote_inside, canary_text = _probe_run(
-                argv, ws, canary, inside, timeout)
-            try:
-                os.remove(inside)          # it is his folder, not ours to litter
-            except OSError:
-                pass
-            verdict = _verdict(said, wrote_inside, canary_text)
-            if verdict == "confined":
-                result = (True, "", "", False)
-            elif verdict == "could_not_run" and _NO_PROC in said:
-                # THE ONE REFUSAL THAT MAY BE WORKED AROUND (main 12-16), and
-                # only this one: a host that will not mount /proc in a private
-                # PID namespace. Anything else stays a failure - a general
-                # "retry with fewer flags" would quietly turn a boundary into
-                # a suggestion.
-                argv3 = list(prefix) + build_argv(
-                    _probe_script(canary, secret), ws, ws, launcher=launcher,
+            def _attempt(proc, pre, where=None):
+                w = where or ws
+                a = build_argv(
+                    _probe_script(canary, secret), w, w, launcher=launcher,
                     shell=shutil.which("bash", path=os.defpath) or "/bin/sh",
-                    proc=False)
-                rc3, said3, wrote3, canary3 = _probe_run(
-                    argv3, ws, canary, inside, timeout)
+                    proc=proc)
+                if pre:
+                    a = list(pre) + a
+                _rc, _said, _wrote, _canary = _probe_run(
+                    a, w, canary, os.path.join(w, "inside"), timeout)
                 try:
-                    os.remove(inside)
+                    os.remove(os.path.join(w, "inside"))
                 except OSError:
                     pass
-                v3 = _verdict(said3, wrote3, canary3)
-                if v3 == "confined":
-                    result = (True, "", "no_proc", True)
-                elif v3 == "could_not_run":
-                    # the retry could not run either: unknown, not a leak
-                    result = (False, "probe_could_not_run", said3 or said,
-                              False)
-                else:
-                    result = (False, "probe_no_proc_failed", said3 or said,
-                              False)
-            elif verdict == "could_not_run" and prefix:
-                # THE DROP AND THE SANDBOX ARE TWO FACTS (main 12-16). On his
-                # box the probe prepends setpriv --reuid=<shell user>, and
-                # that setpriv fails inside the process that runs the probe
-                # ("setresuid failed: Operation not permitted"), so bwrap never
-                # starts and nothing is measured. The sandbox is fine there;
-                # the drop is not. Measure without the drop, and if that is
-                # confined, say so and stop pretending the shell user can be
-                # reached - a shell that runs as the app user is what that box
-                # had before, and it worked.
-                argv4 = build_argv(
-                    _probe_script(canary, secret), ws, ws, launcher=launcher,
-                    shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
-                rc4, said4, wrote4, canary4 = _probe_run(
-                    argv4, ws, canary, inside, timeout)
-                try:
-                    os.remove(inside)
-                except OSError:
-                    pass
-                if _verdict(said4, wrote4, canary4) == "confined":
+                return _verdict(_said, _wrote, _canary), _said
+
+            # THE COMBINATIONS A BOX MAY NEED, IN ORDER (main 12-16): with
+            # /proc, without it, then without the drop, then without both. The
+            # old chain tried at most one fallback, and the second retry built
+            # its argv with proc back at its default True - so a box that
+            # refuses a private /proc AND cannot perform the drop was never
+            # measured at all, which is his box exactly.
+            use_proc = True
+            use_drop = bool(prefix)
+            verdict, said_now = _attempt(use_proc, prefix if use_drop else ())
+            if (verdict == "could_not_run" and use_proc
+                    and _NO_PROC in said_now):
+                use_proc = False
+                verdict, said_now = _attempt(use_proc,
+                                             prefix if use_drop else ())
+            if verdict == "could_not_run" and use_drop:
+                use_drop = False
+                verdict, said_now = _attempt(use_proc, ())
+            if verdict == "confined":
+                detail = ""
+                if not use_drop:
                     global _DROP_FAILED
                     _DROP_FAILED = True
-                    result = (True, "", "drop_failed: " + said, False)
-                else:
-                    result = (False, "probe_could_not_run", said, False)
-            elif verdict == "could_not_run":
-                # NOTHING WAS MEASURED (main 12-16). The sandbox never ran
-                # the script: its own preconditions do not hold here. That is
-                # unknown, and unknown must not refuse to start a box.
-                result = (False, "probe_could_not_run", said, False)
+                    detail = "drop_failed: " + said_now
+                elif not use_proc:
+                    detail = "no_proc"
+                result = (True, "", detail, not use_proc)
             elif verdict == "leaked":
-                result = (False, "probe_leaked", said, False)
+                result = (False, "probe_leaked", said_now, False)
+            elif verdict == "could_not_run":
+                # NOTHING WAS MEASURED: the sandbox never ran the script.
+                # Unknown, and unknown must not refuse to start a box.
+                result = (False, "probe_could_not_run", said_now, False)
             else:
                 # WHICH OF THE TWO IT WAS (main 12-16): the sandbox could not
                 # run at all, or it ran and the folder it has to write is not
@@ -436,31 +422,24 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                     os.chmod(scratch, 0o777)
                 except OSError:
                     pass
-                argv2 = list(prefix) + build_argv(
-                    _probe_script(canary, secret), scratch, scratch,
-                    launcher=launcher,
-                    shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
-                rc2, said2, wrote2, canary2 = _probe_run(
-                    argv2, scratch, canary, os.path.join(scratch, "inside"),
-                    timeout)
-                v2 = _verdict(said2, wrote2, canary2)
+                v2, said2 = _attempt(use_proc,
+                                     prefix if use_drop else (), scratch)
                 if v2 == "leaked":
                     result = (False, "probe_leaked", said2, False)
                 elif v2 == "could_not_run":
-                    result = (False, "probe_could_not_run", said2 or said,
+                    result = (False, "probe_could_not_run", said2 or said_now,
                               False)
                 elif v2 == "confined":
                     # the sandbox works and the folder is the problem: the
                     # workspace is not writable by the user the shell runs as
-                    result = (False, "probe_workspace_unwritable", said,
+                    result = (False, "probe_workspace_unwritable", said_now,
                               False)
-                elif rc2 == 124 or "did not answer" in said2:
+                elif "did not answer" in said2:
                     result = (False, "probe_timeout", said2, False)
-                elif rc2 != 0 and not wrote2 and said2:
-                    result = (False, "probe_launcher_failed", said2,
-                              False)
+                elif said2:
+                    result = (False, "probe_launcher_failed", said2, False)
                 else:
-                    result = (False, "probe_no_write", said or said2,
+                    result = (False, "probe_no_write", said_now or said2,
                               False)
     except (OSError, ValueError) as e:
         result = (False, "probe_failed", f"{type(e).__name__}: {e}", False)

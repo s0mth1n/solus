@@ -89,3 +89,65 @@ def test_a_drop_that_fails_is_not_the_sandbox_failing(monkeypatch):
     assert "drop_failed" in detail, detail
     assert len(calls) == 2, calls
     assert sandbox.drop_failed() is True
+
+
+def test_markers_on_stdout_survive_a_precondition_on_stderr():
+    """`stderr or stdout` threw the measurement away (main 12-16).
+
+    On his box the probe always prints its own expected preconditions on
+    stderr - the canary is not bound inside, / is read-only inside - while the
+    markers are on stdout. The reader took stderr and the verdict rested on
+    noise. Both streams are kept now, and this runs a real command rather than
+    a monkeypatched runner, because the bug was in the reader.
+    """
+    rc, said, wrote, canary = sandbox._probe_run(
+        ["/bin/sh", "-c",
+         "echo p:inside=ok; echo p:canary=absent; echo p:done=1; "
+         "echo '/solus-sandbox-root-probe: Read-only file system' >&2"],
+        "/tmp", "/tmp/nonexistent-canary-xyz", "/tmp/nonexistent-inside", 10)
+    assert "p:inside=ok" in said, said
+    assert "p:canary=absent" in said, said
+    assert "Read-only file system" in said, said
+    assert sandbox._verdict(said, False, "unchanged") == "no_write"
+
+
+def test_a_host_that_refuses_proc_and_a_drop_still_gets_measured(monkeypatch):
+    """The combination his box needs: no private /proc AND no drop.
+
+    The kernel refuses bwrap a private /proc, so every attempt must take the
+    no-proc path; and the setpriv prefix fails there, so the drop has to go
+    too. The old chain built its second retry with proc back at True, so the
+    pair was never tried and the box reported unknown.
+    """
+    def fake_build(cmd, ws, out, launcher=None, shell=None, proc=True, **k):
+        # carry the proc flag into the argv so the fake runner can see it
+        return ["/bin/true", "--proc" if proc else "--noproc"]
+
+    monkeypatch.setattr(sandbox, "build_argv", fake_build)
+    calls = []
+
+    def fake(argv, cwd, canary, inside, timeout):
+        calls.append(list(argv))
+        prefixed = "--reuid=997" in argv
+        if "--proc" in argv:
+            return 1, ("bwrap: Can't mount proc on /newroot/proc: "
+                       "Operation not permitted"), False, "unchanged"
+        if prefixed:
+            return 1, "setpriv: setresuid failed: Operation not permitted", \
+                   False, "unchanged"
+        return 0, ("p:inside=ok p:canary=absent p:canary_write=denied "
+                   "p:root_write=denied p:net=blocked p:done=1"), True, \
+               "unchanged"
+
+    monkeypatch.setattr(sandbox, "_probe_run", fake)
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
+    ok, why, detail, _ = sandbox.probe("/tmp/ws-probe-both", "/bin/bwrap",
+                                       use_cache=False,
+                                       prefix=["setpriv", "--reuid=997", "--"])
+    assert ok is True, (why, detail)
+    assert len(calls) == 3, calls
+    # with proc and the drop, without proc, then without either
+    assert "--proc" in calls[0] and "--reuid=997" in calls[0], calls
+    assert "--proc" not in calls[1] and "--reuid=997" in calls[1], calls
+    assert "--proc" not in calls[2] and "--reuid=997" not in calls[2], calls
+    assert "drop_failed" in detail, detail
