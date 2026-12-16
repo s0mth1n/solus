@@ -338,11 +338,11 @@ if [ -n "$ROOT" ]; then
 elif command -v apt-get >/dev/null 2>&1; then
   export DEBIAN_FRONTEND=noninteractive
   run apt-get update -qq
-  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor
+  run apt-get install -y -qq python3 python3-venv python3-pip git bubblewrap util-linux ca-certificates ffmpeg apparmor sudo
 elif command -v dnf >/dev/null 2>&1; then
-  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg
+  run dnf install -y -q python3 python3-pip git bubblewrap util-linux ca-certificates ffmpeg sudo
 elif command -v apk >/dev/null 2>&1; then
-  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg
+  run apk add --no-cache python3 py3-pip git bubblewrap util-linux ca-certificates ffmpeg sudo
 else
   die "no apt-get, dnf or apk: install python3, python3-venv, git and bubblewrap, then re-run"
 fi
@@ -564,10 +564,16 @@ if [ "$DRY" != "1" ]; then
         systemctl restart solus || die "the service did not start; see: journalctl -u solus -n 40"
         printf '  started; it was already on %s\n' "$was"
       fi
-      printf '\ninstall: already current, nothing changed\n'
-      mark_complete
-      exit 0
+      # THE CODE IS ONLY PART OF THE BOX (main 12-16). This used to exit here
+      # with "nothing changed", so an install over a box that already had the
+      # right code never installed the unit, the env file, the sudoers rule or
+      # the AppArmor profile - and then marked itself complete. The manifest
+      # ended up describing the run instead of the box, and an uninstall from
+      # it left the code, the unit and solus-ctl behind. The code needs
+      # nothing, so skip the update-only work below and carry on.
+      CODE_CURRENT=1
     fi
+    if [ "${CODE_CURRENT:-0}" != "1" ]; then
     printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
 
     # BEFORE anything changes: would the new build's migrations run on his
@@ -622,6 +628,7 @@ PYEOF
           "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
         die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
       fi
+    fi
     fi
   else
     printf '  cloning %s (%s)\n' "$REPO" "$BRANCH"

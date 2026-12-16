@@ -458,3 +458,33 @@ def test_the_bwrap_profile_is_installed_and_grants_only_what_bwrap_needs():
     # process to fix one binary is the thing main ruled out
     assert "apparmor_restrict_unprivileged_userns=0" not in install
     assert "sysctl -w" not in install
+
+
+def test_an_install_over_the_current_code_still_installs_the_rest(tmp_path):
+    """The code being current is not the box being installed. The install used
+    to exit there with "nothing changed", so the unit, the env file, the
+    sudoers rule and the manifest were never written on a box whose code was
+    already right, and an uninstall from that manifest left the code and the
+    unit behind (main 12-16)."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=180)
+    assert first.returncode == 0, first.stdout + first.stderr
+    # the same install again: the code is already there
+    second = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                            text=True, timeout=180)
+    out = second.stdout + second.stderr
+    assert second.returncode == 0, out
+    assert "already current" in out, out
+    # and it carried on: the run reached its last step rather than exiting
+    assert "install: test run finished" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    entries = manifest.read_text().splitlines()
+    assert any(e.endswith("solus.service") for e in entries), entries
+    assert any(e.endswith("solus-ctl") for e in entries), entries
