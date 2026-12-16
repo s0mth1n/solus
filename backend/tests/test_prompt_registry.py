@@ -135,12 +135,26 @@ def test_the_prompt_stays_within_its_budget():
     17007 while this test read 16976).
 
     TWO CEILINGS, ONE PER CASE (main 12-16). The common path is what every
-    turn pays, so it gets no slack: 17000, and a correct zone lands at 16991.
+    turn pays, so it gets no slack: 17070, and a correct zone lands at 17060.
     The inferred-zone note (the zone is the box's own, or missing) is longer
     by construction and only ever appears when the zone is not known to be
     his, so it has its own ceiling. One ceiling raised to fit the worst case
     would hand every ordinary turn 150 characters of slack it spends
     silently, and a budget with slack in it stops measuring anything.
+
+    WHY 17070 AND 17162 (12-16, bisected by the gate to 858fc8da). That
+    commit does not touch prompts.py: it changes
+    tools.front_default_toolsets() to keep the people group on for the front,
+    where it was off, and toggling that group moves this prompt by exactly
+    71 characters, which is that group's tools in the front schema. The
+    budget is the stale side, and the commit argues it: filter_tools drops a
+    group's tools from the schema, so a front turn never sees send_person and
+    no model can ask for a group it has never seen, while a worker is refused
+    outright - so "tell Priya X" had no path at all before it. The cost was
+    measured and stated: 2782 bytes on a schema of 7469, 37% more per front
+    call. Inferred moves by the same 71 and sits only 150 above common, so it
+    would have failed by two the moment common moved; it is raised with it.
+    Hinglish is left alone at 17250: it measures 17178, which fits.
 
     WHAT THIS CAUGHT (12-16): the test was green while his box was over the
     ceiling, because it built the prompt with a bare date and production
@@ -157,12 +171,12 @@ def test_the_prompt_stays_within_its_budget():
     common = prompts.front_system(cfg, _PROD_TODAY, "Asia/Calcutta",
                                   _PROD_NOW, _PROD_UTC)
     assert _PROD_TODAY.split()[0] in common      # the weekday is in the string
-    assert len(common) < 17000
+    assert len(common) < 17070      # 858fc8da: +71 for the front's people group
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17150
+    assert len(inferred) < 17162    # 17152 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
