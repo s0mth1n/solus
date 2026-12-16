@@ -90,3 +90,26 @@ def test_two_candidates_stay_unconfirmed(tmp_path):
     ch.inbound(_receipt())
     assert len(ch.unconfirmed) == 2, ch.unconfirmed
     assert all(r["state"] == "unconfirmed" for r in ch.deliveries())
+
+
+def test_the_sentence_comes_once_on_the_next_turn(tmp_path):
+    import time as _t
+    ch, _calls = _channel(tmp_path, lambda c: {})
+    asyncio.run(ch.send("the answer"))
+    assert ch.unconfirmed and not ch.unconfirmed[0].get("told")
+    # younger than the quiet period: nothing is said yet
+    asyncio.run(ch.send("a later reply"))
+    assert not ch.unconfirmed[0].get("told")
+    # old enough: the next turn says it, once, before its own reply
+    ch.unconfirmed[0]["ts"] = _t.time() - 400
+    said = []
+    async def ok(text):
+        said.append(text)
+        return 1
+    ch._send_text = ok
+    asyncio.run(ch.send("the next reply"))
+    assert said and "never got word" in said[0], said
+    assert ch.unconfirmed[0]["told"] is True
+    said.clear()
+    asyncio.run(ch.send("another reply"))
+    assert not [t for t in said if "never got word" in t], said

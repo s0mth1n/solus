@@ -197,6 +197,7 @@ def load_credentials(cfg) -> Credentials:
 
 
 UNCONFIRMED_WINDOW = 10 * 60.0   # how long a receipt may still resolve one
+UNCONFIRMED_QUIET = 180.0        # how long to wait before saying it out loud
 
 
 class Unconfirmed(Exception):
@@ -728,9 +729,37 @@ class WhatsApp:
             raise RuntimeError(f"graph 200: {_graph_err(r)}")
         return body
 
+    async def _report_unconfirmed(self) -> None:
+        """Say the one sentence, on the next turn to him, and once.
+
+        Not a timer: a timer during an outage tries to tell him over the same
+        dead channel and produces a second silent failure instead of a
+        notice. If he never writes again the sentence never comes, and a send
+        he never noticed is not worth a notice (12-16)."""
+        now = time.time()
+        due = [u for u in self.unconfirmed
+               if not u.get("told")
+               and now - float(u.get("ts") or 0) >= UNCONFIRMED_QUIET]
+        if not due:
+            return
+        line = ("I sent you something a few minutes ago and never got word "
+                "that it arrived. If it didn't show up, tell me and I'll "
+                "send it again.")
+        sent = await self._send_text(line)
+        if sent is None:
+            return               # said when the channel is really back
+        for u in due:
+            u["told"] = True
+
     async def send(self, text, reply_to=None, buttons=None) -> int | None:
         """One reply, as text or as up to three reply buttons."""
         text = strip_placeholders(str(text or "").replace("\x00", ""))
+        # before anything else on this turn: if a send is still in doubt and
+        # old enough to matter, he hears it now (12-16)
+        try:
+            await self._report_unconfirmed()
+        except Exception:              # noqa: BLE001 - never block a reply
+            pass
         if buttons:
             return await self._send_buttons(text, buttons)
         from .telegram import outgoing_text
