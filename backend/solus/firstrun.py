@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 
 STATE = "setup.json"
@@ -122,9 +123,85 @@ def opening(app) -> str:
             "questions.\n" + question(st))
 
 
+PERSONAL = [
+    ("name", "What should I call you?"),
+    ("timezone", None),
+    ("quiet", None),
+    ("approval", "How much should I ask before I act? \"smart\" asks for "
+                 "the risky things, \"manual\" for everything, \"off\" for "
+                 "nothing."),
+]
+_APPROVAL_MODES = ("smart", "manual", "off")
+
+
+def _tz_ok(text: str) -> str:
+    from zoneinfo import ZoneInfo
+    name = text.strip()
+    try:
+        ZoneInfo(name)
+    except Exception:
+        return ""
+    return name
+
+
+def _quiet_ok(text: str):
+    t = text.strip().lower()
+    if t in ("none", "no", "never", "off"):
+        return 0, 0
+    m = re.match(r"^(\d{1,2})\s*(?:-|to|until)\s*(\d{1,2})$", t)
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2))
+    if not (0 <= a <= 23 and 0 <= b <= 23):
+        return None
+    return a, b
+
+
+def technical_pending(st: dict) -> bool:
+    """True while the machine itself is not set up yet. The personal
+    questions come after, and one message must never answer both - a
+    message that set the channel was also being stored as his name."""
+    return ("allowed_users" not in st or not st.get("provider")
+            or not st.get("key_saved") or not st.get("channel")
+            or (st.get("channel") == "telegram"
+                and not st.get("tg_token_saved")))
+
+
+def _answered(st: dict, key: str) -> bool:
+    """The quiet hours are stored as two fields, not under their own name -
+    reading the key alone asked the question again after it was answered."""
+    if key == "quiet":
+        return "quiet_start" in st and "quiet_end" in st
+    if key == "approval":
+        return "approval_mode" in st
+    return key in st
+
+
+def personal(st: dict) -> tuple[str, str]:
+    """(key, question) for the next personal answer, or ("", "").
+
+    The two the box can already guess are offered, not assumed: one word
+    keeps the guess, and a wrong guess is corrected in the same breath."""
+    for key, q in PERSONAL:
+        if _answered(st, key):
+            continue
+        if key == "timezone":
+            q = (f"Which timezone are you in? This box says "
+                 f"{_host_timezone()}; say \"ok\" to keep it, or give an "
+                 "IANA name like Asia/Calcutta or America/New_York.")
+        elif key == "quiet":
+            q = ("When should I stay quiet? Hours like 23-7, \"none\" to "
+                 "never hold a message, or \"ok\" for 23-7.")
+        return key, q
+    return "", ""
+
+
 def question(st: dict) -> str:
     """The next question, one at a time, in plain words."""
-    if not st.get("allowed_users"):
+    # "in st", not "truthy": the app-only path stores an EMPTY list, which
+    # is falsy, so the first question repeated for ever and setup could not
+    # finish without Telegram (found while adding the personal questions)
+    if "allowed_users" not in st:
         return ("First run. One question at a time.\n"
                 "Who may talk to this Solus? Send your numeric Telegram user "
                 "id (from @userinfobot), or say \"app\" if only the phone app "
@@ -141,7 +218,10 @@ def question(st: dict) -> str:
                 "from @BotFather) or \"app\" (the phone app on loopback)?")
     if st.get("channel") == "telegram" and not st.get("tg_token_saved"):
         return "Now paste the bot token @BotFather gave you."
-    return ""
+    # the machine is set up; now the four things that make it HIS (12-17).
+    # Asked by the code, not the model, so a box with no provider can still
+    # finish setup.
+    return personal(st)[1]
 
 
 def _write_config(path: str, st: dict, data_dir: str) -> None:
@@ -155,7 +235,7 @@ def _write_config(path: str, st: dict, data_dir: str) -> None:
         "paths:",
         f"  data: {inf['data_dir']}",
         f"deployment: \"{inf['deployment']}\"",
-        f"timezone: {inf['timezone']}",
+        f"timezone: {st.get('timezone') or inf['timezone']}",
         "telegram:",
         f"  enabled: {'true' if st.get('channel') == 'telegram' else 'false'}",
         "  token_env: SOLUS_TG_TOKEN",
@@ -163,8 +243,10 @@ def _write_config(path: str, st: dict, data_dir: str) -> None:
                                         st.get("allowed_users") or []) + "]",
         "services:",
         f"  app_api: {'true' if st.get('channel') != 'telegram' else 'false'}",
-        f"quiet_start: {inf['quiet_start']}",
-        f"quiet_end: {inf['quiet_end']}",
+        f"quiet_start: {st.get('quiet_start', inf['quiet_start'])}",
+        f"quiet_end: {st.get('quiet_end', inf['quiet_end'])}",
+        f"name: \"{st.get('name', '')}\"",
+        f"approval_mode: {st.get('approval_mode', 'smart')}",
         "providers:",
     ]
     if prov:
@@ -206,7 +288,8 @@ def turn(app, text: str) -> str:
     data_dir = app.cfg.data_dir
     t = (text or "").strip()
     low = t.lower()
-    if not st.get("allowed_users"):
+    was_technical = technical_pending(st)
+    if "allowed_users" not in st:
         if low in ("app", "the app", "app only", "no telegram"):
             st["allowed_users"] = []
             st["channel"] = "app"
@@ -255,6 +338,32 @@ def turn(app, text: str) -> str:
         register_secret(t)
         st["tg_token_saved"] = True
         st["allowed_users"] = st.get("allowed_users") or []
+    # the personal answers: one per message, and a bad one is asked again
+    # rather than kept as a default he never chose
+    key, _q = personal(st) if not was_technical else ("", "")
+    if key:
+        if key == "name":
+            if not t:
+                return "I need a name for that one. " + question(st)
+            st["name"] = t[:60]
+        elif key == "timezone":
+            tz = _host_timezone() if low in ("ok", "keep", "default", "") \
+                else _tz_ok(t)
+            if not tz:
+                return ("I could not read that as a timezone. Try an IANA "
+                        "name like Asia/Calcutta.")
+            st["timezone"] = tz
+        elif key == "quiet":
+            got = (23, 7) if low in ("ok", "keep", "default") \
+                else _quiet_ok(t)
+            if got is None:
+                return ("Give the hours like 23-7, or say \"none\" to never "
+                        "hold a message.")
+            st["quiet_start"], st["quiet_end"] = got
+        elif key == "approval":
+            if low not in _APPROVAL_MODES:
+                return "Say \"smart\", \"manual\" or \"off\"."
+            st["approval_mode"] = low
     save(data_dir, st)
     _write_config(config_path(data_dir, getattr(app.cfg, "_loaded_from", "")),
                   st, data_dir)
@@ -272,8 +381,13 @@ def apply_live(app, st: dict) -> None:
     app.cfg.allowed_users = list(st.get("allowed_users") or [])
     app.cfg.app_api = st.get("channel") != "telegram"
     app.cfg.telegram_on = st.get("channel") == "telegram"
-    app.cfg.quiet_start, app.cfg.quiet_end = inf["quiet_start"], inf["quiet_end"]
-    app.cfg.timezone = inf["timezone"]
+    app.cfg.quiet_start = st.get("quiet_start", inf["quiet_start"])
+    app.cfg.quiet_end = st.get("quiet_end", inf["quiet_end"])
+    app.cfg.timezone = st.get("timezone") or inf["timezone"]
+    if st.get("name"):
+        app.cfg.name = st["name"]
+    if st.get("approval_mode"):
+        app.cfg.approval_mode = st["approval_mode"]
     name = st.get("provider") or ""
     if name in PROVIDERS and not any(p.name == name for p in app.cfg.providers):
         base, model, env = PROVIDERS[name]
