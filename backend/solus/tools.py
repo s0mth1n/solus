@@ -238,12 +238,9 @@ FRONT_TOOLS = [
         {"service": {"type": "string", "enum": ["shell", "browser", "phone"]},
          "enabled": {"type": "boolean"}}, ["service", "enabled"]),
     _fn("project_score",
-        "How the project scores right now. Runs the score audit over the "
-        "comparison matrix and returns the number with the rows it scored "
-        "and how many of them name nothing checkable. Call this whenever he "
-        "asks how the project scores, how the comparison stands or what the "
-        "score is; never answer from a document or from memory, because a "
-        "stored figure describes the tree on the day it was written.", {}, []),
+        "The project's score right now, from the comparison matrix, with the "
+        "rows it counted. Call it when he asks what the score is; never "
+        "answer from a document.", {}, []),
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
         "time is it' or 'battery', never phone_* screen tools. Pass zone "
