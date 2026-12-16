@@ -533,7 +533,191 @@ _SIZE_ORDER = {"S": 0, "M": 1, "L": 2}
 _POINTS_PER_WEIGHT = 0.5
 
 
-def gap_rows(rows: list, raw: dict | None = None) -> list:
+# ---- branches that name a row ----------------------------------------
+#
+# A list that only reads the tree repeats work. Row 89 was done on a branch
+# that never merged, and an agent did it a second time today. So the list asks
+# git as well, in two tiers, because one of them is a fact and the other is a
+# lead:
+#
+#   exact      a commit subject, or a branch name, names the row's number
+#   candidate  a branch name or a commit subject shares two distinctive words
+#              with the row's feature: a lead, not a verdict
+#
+# A row that is done and unmerged is the integration queue, not new work, and
+# the queue names what each branch is stacked on so it reads in landing order.
+
+_MAIN_REFS = {"main", "master", "integ", "origin/main", "origin/master",
+              "origin/integ", "origin/HEAD"}
+_STOP_WORDS = {"and", "the", "with", "from", "for", "per", "row", "rows",
+               "a", "an", "of", "in", "to", "on", "by", "not", "one", "two",
+               "its", "code", "work", "count", "make", "made", "any", "all",
+               "our", "his", "her", "that", "this", "into", "over", "then"}
+
+
+def _git(repo, *args, timeout=60):
+    try:
+        p = subprocess.run(["git"] + list(args), cwd=repo,
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return p.stdout if p.returncode == 0 else ""
+
+
+def _is_ancestor(repo, a, b) -> bool:
+    try:
+        p = subprocess.run(["git", "merge-base", "--is-ancestor", a, b],
+                           cwd=repo, capture_output=True, text=True,
+                           timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0
+
+
+def _words(text: str) -> set:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+            if len(w) >= 3 and w not in _STOP_WORDS}
+
+
+def _refs(repo) -> list:
+    out = []
+    for line in _git(repo, "for-each-ref", "--format=%(refname:short)",
+                     "refs/heads", "refs/remotes").splitlines():
+        name = line.strip()
+        if not name or name in _MAIN_REFS or name.endswith("/HEAD"):
+            continue
+        out.append(name)
+    return out
+
+
+def _subjects(repo) -> dict:
+    out = {}
+    for line in _git(repo, "log", "--all", "--format=%H%x1f%s").splitlines():
+        sha, _, subj = line.partition("\x1f")
+        if sha:
+            out[sha] = subj
+    return out
+
+
+def _refs_with(repo, sha) -> list:
+    got = _git(repo, "for-each-ref", "--contains", sha,
+               "--format=%(refname:short)").split()
+    return [r for r in got if r not in _MAIN_REFS and not r.endswith("/HEAD")]
+
+
+def _stacked_on(repo, branch, refs=None) -> str:
+    """The branch this one was cut from: its nearest ancestor ref, so the
+    queue reads in the order the branches have to land."""
+    refs = refs if refs is not None else _refs(repo)
+    best, best_n = "", None
+    for other in refs:
+        if other == branch or not _is_ancestor(repo, other, branch):
+            continue
+        try:
+            n = int(_git(repo, "rev-list", "--count",
+                         f"{other}..{branch}").strip() or 0)
+        except ValueError:
+            continue
+        if n <= 0:
+            continue
+        if best_n is None or n < best_n:
+            best, best_n = other, n
+    return best
+
+
+def _marker_relpath(file_part: str, repo: str) -> str:
+    """`solus/x.py` is `backend/solus/x.py` in git; `docs/y.md` is as it is."""
+    name = file_part.lstrip("/")
+    for prefix in ("backend/", ""):
+        if os.path.exists(os.path.join(repo, prefix + name)):
+            return prefix + name
+    return "backend/" + name
+
+
+def branch_map(gaps: list, repo=None) -> dict:
+    """row -> {'branches': [...], 'stacked': {branch: base}}.
+
+    The rule is the audit's own, applied to a branch instead of to this tree:
+    the row's `missing=` token is present in that branch's version of the file
+    the token names. That is a fact rather than a guess about a branch name,
+    so a row moves to the merge queue only when the work is really there.
+
+    A branch name or commit subject that names the row's number counts too,
+    because a row can be done in a way its marker does not capture.
+    """
+    repo = repo or REPO
+    refs = _refs(repo)
+    if not refs:
+        return {}
+    subjects = _subjects(repo)
+    ref_words = {r: _words(r) for r in refs}
+    out = {}
+    for g in gaps:
+        rid = str(g["row"])
+        num = re.compile(r"(?i)\brows?\s*#?%s\b(?!\d)" % re.escape(rid))
+        found = set()
+        for sha, subj in subjects.items():
+            if num.search(subj):
+                found.update(_refs_with(repo, sha))
+        found.update(r for r in refs if num.search(r))
+        token = str(g.get("missing") or "")
+        file_part, _, literal = token.partition("::")
+        if file_part and literal:
+            # a marker names the path the way the tree reads it; in git the
+            # same file is under backend/
+            rel = _marker_relpath(file_part, repo)
+            got = _git(repo, "grep", "-l", "--fixed-strings", literal,
+                       *refs, "--", rel)
+            for line in got.splitlines():
+                ref = line.split(":", 1)[0]
+                if ref in refs:
+                    found.add(ref)
+        found.discard("")
+        # a lead, not a verdict: a branch whose name or commits share two
+        # words with the row's feature that are rare across the branches.
+        # Row 89 was done a second time because nothing pointed at the
+        # branch that had it; this is that pointer, and it stays a lead
+        # because a shared word is not the work.
+        feat = _words(g.get("feature", ""))
+        score = {}
+        if feat:
+            for r in refs:
+                n = len(_rare(_words(r), ref_words) & feat)
+                if n >= 2:
+                    score[r] = max(score.get(r, 0), n)
+            for sha, subj in subjects.items():
+                n = len(_rare(_words(subj), ref_words) & feat)
+                if n < 2:
+                    continue
+                for r in _refs_with(repo, sha):
+                    score[r] = max(score.get(r, 0), n)
+        for r in found:
+            score.pop(r, None)
+        # two leads at most, the closest names first: a list where every row
+        # carries a branch name is a list nobody reads
+        leads = {r for r, _ in sorted(score.items(),
+                                      key=lambda kv: (-kv[1], kv[0]))[:2]}
+        if found or leads:
+            branches = sorted(found)
+            out[rid] = {"exact": bool(found), "branches": branches,
+                        "leads": sorted(leads),
+                        "stacked": {b: _stacked_on(repo, b, refs)
+                                    for b in branches}}
+    return out
+
+
+def _rare(words: set, ref_words: dict, limit: int = 4) -> set:
+    """The words that mean something: one that half the branches carry says
+    nothing about which branch does this row."""
+    out = set()
+    for w in words:
+        if sum(1 for ws in ref_words.values() if w in ws) <= limit:
+            out.add(w)
+    return out
+
+
+def gap_rows(rows: list, raw: dict | None = None, repo=None,
+             branches: bool = True) -> list:
     """Every behind row that carries a missing= marker, with its record.
 
     The marker lives in the row's HTML comment, which `cells()` strips, so
@@ -558,14 +742,40 @@ def gap_rows(rows: list, raw: dict | None = None) -> list:
             "pairs": info.get("pairs", ""),
             "points": round(100.0 * _POINTS_PER_WEIGHT * w / 227.0, 2),
         })
+    if branches:
+        found = branch_map(out, repo)
+        for g in out:
+            hit = found.get(str(g["row"]), {})
+            g["done_on"] = hit.get("branches") or []
+            g["stacked"] = hit.get("stacked") or {}
+            g["leads"] = hit.get("leads") or []
+    else:
+        for g in out:
+            g["done_on"], g["stacked"], g["leads"] = [], {}, []
     # the cheapest thing that moves the most weight comes first
     out.sort(key=lambda g: (-g["weight"], _SIZE_ORDER.get(g["size"], 1),
                             int(g["row"])))
     return out
 
 
-def write_gap_list(path: str, rows: list, raw: dict | None = None) -> int:
-    gaps = gap_rows(rows, raw)
+def open_gaps(gaps: list) -> list:
+    """The rows that are still work: a row a branch already does is a merge."""
+    return [g for g in gaps if not g.get("done_on")]
+
+
+def merge_queue(gaps: list) -> list:
+    """Done and unmerged, deepest stack first, so it reads in landing order."""
+    done = [g for g in gaps if g.get("done_on")]
+    return sorted(done, key=lambda g: (len((g.get("stacked") or {})
+                                          .get(g["done_on"][0], "").split("/")),
+                                       -g["weight"], int(g["row"])))
+
+
+def write_gap_list(path: str, rows: list, raw: dict | None = None,
+                   repo=None) -> int:
+    gaps = gap_rows(rows, raw, repo=repo)
+    open_ = open_gaps(gaps)
+    queue = merge_queue(gaps)
     lines = ["# The gap list, ranked",
              "",
              "Generated from the `missing=` markers in `docs/COMPARISON.md` by "
@@ -578,31 +788,61 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None) -> int:
              "wins come first. `points` is what the score gains if the row "
              "reaches a tie.",
              "",
+             "A row a branch already does is not in this table: it is in the "
+             "merge queue at the bottom, because it is a merge rather than new "
+             "work. A row whose branch is only a guess by its name carries a "
+             "`check first` note, and stays a gap until someone looks.",
+             "",
              "| # | Row | W | Lane | Size | +points | What is missing | "
              "Files | How it is proved |",
              "|---|---|---|---|---|---|---|---|---|"]
-    for i, g in enumerate(gaps, start=1):
+    for i, g in enumerate(open_, start=1):
         files = ", ".join("`%s`" % f for f in g["files"]) or "not named yet"
+        proof = g["proof"]
+        if g.get("leads"):
+            proof += " **check first:** `%s`" % "`, `".join(g["leads"][:2])
         lines.append(
             "| %d | %s %s | %d | %s | %s | +%s | `%s` | %s | %s |" % (
                 i, g["row"], _clip(g["feature"], 44), g["weight"], g["lane"],
-                g["size"], g["points"], g["missing"], files, g["proof"]))
+                g["size"], g["points"], g["missing"], files, proof))
     lines += ["", "## Rows that split, and rows that pair", ""]
-    for g in gaps:
+    for g in open_:
         if g["split"]:
             lines.append("- **Row %s splits**: %s." % (g["row"], g["split"]))
         if g["pairs"]:
             lines.append("- **Row %s pairs**: %s." % (g["row"], g["pairs"]))
-    small = sum(1 for g in gaps if g["size"] == "S")
-    med = sum(1 for g in gaps if g["size"] == "M")
-    big = sum(1 for g in gaps if g["size"] == "L")
-    total = round(sum(g["points"] for g in gaps), 1)
-    lines += ["", "%d gaps: %d small, %d medium, %d large. Closing all of them "
-                  "would move the score by +%s points." % (
-                      len(gaps), small, med, big, total), ""]
+    if queue:
+        lines += ["", "## Done, not merged: the integration queue", "",
+                  "These rows carry a `missing=` marker and a branch already "
+                  "does the work. They are not new work; they are merges, "
+                  "listed with what each branch is stacked on, so they land "
+                  "in order.", "",
+                  "| Row | W | Branch | Stacked on | What it closes |",
+                  "|---|---|---|---|---|"]
+        for g in queue:
+            branch = g["done_on"][0]
+            base = (g.get("stacked") or {}).get(branch) or "main"
+            more = (" (also: `%s`)" % "`, `".join(g["done_on"][1:])
+                    if len(g["done_on"]) > 1 else "")
+            lines.append("| %s %s | %d | `%s`%s | `%s` | `%s` |" % (
+                g["row"], _clip(g["feature"], 40), g["weight"], branch, more,
+                base, g["missing"]))
+    small = sum(1 for g in open_ if g["size"] == "S")
+    med = sum(1 for g in open_ if g["size"] == "M")
+    big = sum(1 for g in open_ if g["size"] == "L")
+    total = round(sum(g["points"] for g in open_), 1)
+    moved = round(sum(g["points"] for g in queue), 1)
+    lines += ["", "%d open gaps: %d small, %d medium, %d large. Closing all of "
+                  "them would move the score by +%s points." % (
+                      len(open_), small, med, big, total)]
+    if queue:
+        lines += ["%d row(s) are done on a branch and not merged, worth +%s "
+                  "points once merged: that is the integration queue above, "
+                  "not work to start." % (len(queue), moved)]
+    lines.append("")
     with open(path, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
-    return len(gaps)
+    return len(open_)
 
 
 def main() -> int:

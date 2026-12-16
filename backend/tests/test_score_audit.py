@@ -161,3 +161,75 @@ def test_every_behind_row_is_in_the_gap_list_with_a_record():
         assert g["lane"]
     order = [(-g["weight"], {"S": 0, "M": 1, "L": 2}[g["size"]]) for g in gaps]
     assert order == sorted(order)
+
+
+# ---------- a gap list that sees branches ----------
+
+def _git_repo(tmp_path):
+    """A repo with main, one feature branch that adds a token, and one
+    branch stacked on it."""
+    import subprocess
+    repo = str(tmp_path)
+    def g(*a):
+        subprocess.run(["git"] + list(a), cwd=repo, check=True,
+                       capture_output=True, text=True)
+    g("init", "-q", "-b", "main")
+    g("config", "user.email", "t@example.com")
+    g("config", "user.name", "t")
+    p = tmp_path / "backend" / "solus"
+    p.mkdir(parents=True)
+    (p / "x.py").write_text("def f():\n    pass\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "start")
+    g("checkout", "-q", "-b", "feat/key-pool")
+    (p / "x.py").write_text("def f():\n    pass\n\ndef rotate():\n    pass\n")
+    g("commit", "-qam", "key pool: rotate between interchangeable keys")
+    g("checkout", "-q", "-b", "feat/key-pool-2")
+    (p / "y.py").write_text("x = 1\n")
+    g("add", "-A")
+    g("commit", "-q", "-m", "follow on")
+    g("checkout", "-q", "main")
+    return repo
+
+
+def test_a_branch_that_carries_the_marker_is_done_not_a_gap(tmp_path):
+    repo = _git_repo(tmp_path)
+    gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
+             "missing": "solus/x.py::def rotate"}]
+    bm = A.branch_map(gaps, repo)
+    assert bm["89"]["exact"] is True
+    assert "feat/key-pool" in bm["89"]["branches"]
+    assert bm["89"]["stacked"]["feat/key-pool-2"] == "feat/key-pool"
+
+
+def test_a_branch_that_does_not_carry_the_marker_is_only_a_lead(tmp_path):
+    repo = _git_repo(tmp_path)
+    gaps = [{"row": "89", "feature": "Credential pool / multi-key rotation",
+             "missing": "solus/x.py::def nonexistent"}]
+    bm = A.branch_map(gaps, repo)
+    assert bm["89"]["exact"] is False and bm["89"]["branches"] == []
+    assert bm["89"]["leads"]
+
+
+def test_a_commit_subject_naming_the_row_counts_as_done(tmp_path):
+    import subprocess
+    repo = _git_repo(tmp_path)
+    subprocess.run(["git", "checkout", "-q", "-b", "fix/row-89"],
+                   cwd=repo, check=True, capture_output=True)
+    subprocess.run(["git", "commit", "-q", "--allow-empty", "-m",
+                    "row 89: a key pool for one provider"], cwd=repo,
+                   check=True, capture_output=True)
+    bm = A.branch_map([{"row": "89", "feature": "Credential pool",
+                        "missing": "solus/x.py::def nothing"}], repo)
+    assert bm["89"]["exact"] is True
+    assert "fix/row-89" in bm["89"]["branches"]
+
+
+def test_the_list_splits_work_from_the_merge_queue():
+    gaps = [{"row": "1", "done_on": [], "leads": [], "points": 0.5,
+             "weight": 1, "size": "S", "feature": "a"},
+            {"row": "2", "done_on": ["feat/x"], "stacked": {"feat/x": "main"},
+             "leads": [], "points": 1.0, "weight": 2, "size": "M",
+             "feature": "b"}]
+    assert [g["row"] for g in A.open_gaps(gaps)] == ["1"]
+    assert [g["row"] for g in A.merge_queue(gaps)] == ["2"]

@@ -98,6 +98,14 @@ drift apart:
 
 Closing all 25 would move the score by +9.9 points, from 43.0 to 52.9.
 
+The list also asks git, because a list that only reads the tree repeats work:
+a row whose `missing=` token is present in some branch's version of the file
+the token names is not a gap, it is a merge, and it moves to an integration
+queue that names the branch and what that branch is stacked on. A row whose
+branch only shares words with its feature is flagged as a lead to check
+first, and stays a gap until someone looks. On 2026-12-16 no row moved that
+way, and thirteen carry a lead.
+
 ## What is still uncheckable
 
 67 rows name nothing this command can resolve. They are listed at the end with
