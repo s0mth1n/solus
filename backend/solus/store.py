@@ -935,7 +935,7 @@ _VAGUE_WORDS = _CHANGE_WORDS | {
 # he reads back: his words are kept as he said them.
 _CUE_WORDS = frozenset(
     "no nope nah actually sorry wait correction oops make rather instead "
-    "for meant mean i".split())
+    "for meant mean i scratch".split())
 
 
 _RULE_CHANGE_WORDS = {"anymore", "not", "never", "no", "instead",
@@ -1151,6 +1151,21 @@ def _chat_label(chat: str) -> str:
     if c in ("app", "mobile"):
         return "the app"
     return c
+
+
+def _pair_key(text: str) -> list:
+    """The words two statements are compared on: the fact's key with the
+    discourse cues and change words taken out.
+
+    They say a fact is being CORRECTED, never what the fact is, so "actually
+    the gate code is 4418" is the same statement as "the gate code is 4418"
+    and has to pair with the row it corrects. It did not: the extra word made
+    the two keys different lengths, so neither row was paired, nothing was
+    dropped, and the older row won the ranking on its shorter text - the
+    answer led with the value he had just replaced (live 12-16). The row he
+    reads back keeps his words; only the comparison drops them."""
+    return [w for w in _fact_key(text).split()
+            if w not in _CUE_WORDS and w not in _CHANGE_WORDS]
 
 
 def _value_slot(text: str, tok: str) -> bool:
@@ -5127,7 +5142,7 @@ class Store:
         # rows and he can see the history, a wrong pairing shows him one row
         # and tells him a fact he does not have.
         _done = {_recall_id(r) for g in groups.values() for r in g}
-        keys = {_recall_id(r): _fact_key(str(r[1])).split() for r in rows}
+        keys = {_recall_id(r): _pair_key(str(r[1])) for r in rows}
         toks = {i: set(k) for i, k in keys.items()}
         for i, a in enumerate(rows):
             ia = _recall_id(a)
@@ -5236,8 +5251,8 @@ class Store:
         if (_recall_ts(new), _recall_id(new)) <= \
                 (_recall_ts(old), _recall_id(old)):
             return False
-        ka = _fact_key(str(old[1])).split()
-        kb = _fact_key(str(new[1])).split()
+        ka = _pair_key(str(old[1]))
+        kb = _pair_key(str(new[1]))
         if len(ka) < 3 or len(ka) != len(kb):
             return False
         diff = [i for i in range(len(ka)) if ka[i] != kb[i]]
@@ -5265,7 +5280,7 @@ class Store:
         for a in rows:
             if checked >= 2:
                 break
-            ka = _fact_key(str(a[1])).split()
+            ka = _pair_key(str(a[1]))
             if len(ka) < 3 or not _value_slot(str(a[1]), ka[-1]):
                 continue
             checked += 1
