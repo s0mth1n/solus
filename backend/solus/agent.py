@@ -1069,22 +1069,31 @@ def _own_text(text: str) -> str:
     return "\n".join(ln for ln, m in zip(lines, mask) if not m)
 
 
-def _without_our_claims(text: str, claims) -> str:
-    """The reply with OUR claiming sentences removed, and nothing else touched.
+def _correct_claims(text: str, claims, correction: str) -> str:
+    """The reply with OUR claiming clause replaced, and every other word kept.
 
-    Line by line, so a bullet keeps its bullet and a table keeps its rows: the
-    sentence is cut out of its own line and the rest of the reply is untouched.
-    Material lines are never edited - a quotation of the same words is his."""
+    NEVER DELETE (gate 12-17). A guard whose failure mode is "judges too much"
+    must not be able to remove his words: the first version cut whole sentences,
+    so "My landlord wrote to me and said the following." followed by a quotation
+    came back as the lead-in with his landlord's sentence gone and a false
+    statement about his reminders in its place. Here the claiming CLAUSE is
+    replaced where it stands and everything around it stays, so the worst case
+    is a clumsy sentence - which he can see and correct - rather than his
+    content vanishing.
+
+    Line by line, so a bullet keeps its bullet and a table keeps its rows, and a
+    material line (his quotation, a code block, a table) is never touched."""
     lines = str(text or "").splitlines()
     mask = _material_lines(text)
-    out = []
+    out, corrected = [], False
     for ln, m in zip(lines, mask):
         if not m:
             for c in claims:
                 if c and c in ln:
-                    ln = ln.replace(c, "", 1).rstrip()
+                    ln = ln.replace(c, correction if not corrected else "", 1)
+                    corrected = True
         out.append(ln)
-    return "\n".join(out).strip()
+    return "\n".join(out).strip() if corrected else str(text or "")
 
 
 class Solus:
@@ -21732,7 +21741,22 @@ class Solus:
                     return True
             return False
 
-        claims = [s for s in sents if _is_claim(s)]
+        # THE CLAUSE, NOT THE SENTENCE (gate 12-17): replacing a whole sentence
+        # takes words that were never a claim with it ("The rate is 5% and ..."
+        # lost the rate). _CLAUSE is the same boundary _is_claim already trusts,
+        # so the text replaced is exactly the text judged.
+        def _claim_clauses() -> list:
+            out = []
+            for _s in sents:
+                for _c in _CLAUSE.split(_s):
+                    if not _c.strip() or _SCHED_UNABLE.search(_c) \
+                            or _SCHED_PASSIVE.search(_c):
+                        continue
+                    if _REMINDER_CLAIM.search(_c) or _SCHED_CLAIM.search(_c):
+                        out.append(_c.strip())
+            return out
+
+        claims = _claim_clauses()
         if not claims:
             return reply     # every match described a reminder, none claimed
                              # a change to one
@@ -21790,10 +21814,6 @@ class Solus:
                            err=type(e).__name__)
         self.trace("reminder_claim_unbacked", claim=claim[:60], wm=wm,
                    now=sorted(now)[:6], wms=wms, nows=sorted(nows)[:6])
-        # the reply loses EVERY claim we made and nothing else: a reply that
-        # says it twice cannot come back with the false claim on screen
-        # followed by a denial of it, and his quoted material is never edited
-        out = _without_our_claims(reply, claims)
         line = ("That reminder change did not go through - your reminders "
                 "are unchanged.")
         if _anchor:
@@ -21801,7 +21821,13 @@ class Solus:
             _thing = _anchor.group(2).lower()
             line = (_anchor_ask(_rel, _thing)
                     + f" Tell me and I'll set the reminder {_rel} it.")
-        return (out + " " + line).strip() if out else line
+        # EVERY claim we made is replaced where it stands, and every other word
+        # of the reply stays: a reply that says it twice cannot come back with
+        # the false claim on screen followed by a denial of it, and nothing he
+        # gave us is ever deleted (gate 12-17: a guard that judges too much must
+        # not be able to remove his words)
+        out = _correct_claims(reply, claims, line)
+        return out or line
 
     def _claim_backed_by_store(self, claim: str) -> bool:
         """Does the store already hold what this sentence says?

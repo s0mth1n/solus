@@ -173,3 +173,48 @@ def test_the_guard_is_reached_by_the_real_reply_path(tmp_path):
             "the guard never ran on a real reply: " + repr(seen[-12:]))
     finally:
         srv.stop()
+
+
+# ---- the guard never deletes his words (gate 12-17) ----
+
+def test_a_quotation_after_a_full_stop_keeps_its_lead_in(tmp_path):
+    """An introduction does not have to end in a colon. "My landlord wrote to
+    me and said the following." then his sentence: the lead-in must survive and
+    nothing may be deleted to make room for the correction."""
+    app, srv = _app(tmp_path)
+    try:
+        lead = "My landlord wrote to me and said the following."
+        out = app._back_reminder_claim(lead + "\n\n" + CLAIM)
+        assert lead in out, "his lead-in was cut: " + out
+        assert "did not go through" in out, out
+    finally:
+        srv.stop()
+
+
+def test_a_claim_inside_a_sentence_replaces_only_that_clause(tmp_path):
+    """The clause goes and the rest of the sentence stays, exactly: a guard
+    whose failure mode is judging too much must not be able to remove words it
+    was not asked about."""
+    app, srv = _app(tmp_path)
+    try:
+        out = app._back_reminder_claim("The rate is 5% and " + CLAIM)
+        assert out == ("The rate is 5% and That reminder change did not go "
+                       "through - your reminders are unchanged."), out
+    finally:
+        srv.stop()
+
+
+def test_every_line_that_is_not_a_claim_comes_back_unchanged(tmp_path):
+    """Nothing is rebuilt: the reply keeps its own line breaks, its bullets and
+    its table rows byte for byte, with one clause swapped."""
+    app, srv = _app(tmp_path)
+    try:
+        reply = ("Intro line.\n\n- milk\n- " + CLAIM + "\n\n| a | b |\n"
+                 "| - | - |\n| 1 | 2 |\n\nClosing line.")
+        out = app._back_reminder_claim(reply)
+        for kept in ("Intro line.", "- milk", "| a | b |", "| 1 | 2 |",
+                     "Closing line."):
+            assert kept in out, kept + " was lost: " + out
+        assert "- That reminder change" in out, out
+    finally:
+        srv.stop()
