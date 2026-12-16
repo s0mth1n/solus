@@ -10627,6 +10627,7 @@ class Solus:
                 self.appapi.record_user(text)
             except Exception:
                 pass
+        _not_read = []
         if atts and not item.get("document_file_id"):
             # AN IMAGE IS A PHOTO, NOT A DOCUMENT (12-11). An app attachment
             # used to become a document unconditionally, so a photographed
@@ -10635,26 +10636,50 @@ class Solus:
             # taken. The vision lane already exists on the photo branch and
             # the capability lookup is already wired (agent.py:746); this is
             # only the routing. docread still owns every real document.
-            _ap = str(atts[0].get("path") or "")
-            _an = str(atts[0].get("name") or "")
-            _am = str(atts[0].get("mime") or "")
-            # the name AND the first bytes: a .jpg that is really a PDF is a
-            # document, and an iPhone photo named .HEIC is a picture the
-            # vision lane has to refuse by name rather than call "unsupported
-            # file type" (vision.read() gives the reason he can act on)
-            _head = b""
-            try:
-                with open(_ap, "rb") as _f:
-                    _head = _f.read(64)
-            except OSError:
-                pass
-            _is_img = (_am.startswith("image/")
-                       or vision.looks_like_image(_an, _head)
-                       or vision.looks_like_image(_ap, _head))
-            item = dict(item,
-                        **({"photo_file_id": "app:" + _ap} if _is_img
-                           else {"document_file_id": "app:" + _ap}),
-                        document_name=_an or "file")
+            #
+            # EVERY IMAGE IN THE MESSAGE, NOT THE FIRST (12-16): only atts[0]
+            # was ever looked at, so two receipts sent together were read as
+            # one - the second was dropped without a word, and the answer
+            # asked him where the other receipt was. The album lane already
+            # carries a list; this is the same list for the app path.
+            _imgs, _docs = [], []
+            for _a in atts:
+                _ap = str(_a.get("path") or "")
+                _an = str(_a.get("name") or "")
+                _am = str(_a.get("mime") or "")
+                # the name AND the first bytes: a .jpg that is really a PDF
+                # is a document, and an iPhone photo named .HEIC is a picture
+                # the vision lane has to refuse by name rather than call
+                # "unsupported file type" (vision.read() gives the reason he
+                # can act on)
+                _head = b""
+                try:
+                    with open(_ap, "rb") as _f:
+                        _head = _f.read(64)
+                except OSError:
+                    pass
+                if (_am.startswith("image/")
+                        or vision.looks_like_image(_an, _head)
+                        or vision.looks_like_image(_ap, _head)):
+                    _imgs.append("app:" + _ap)
+                else:
+                    _docs.append((_ap, _an))
+            if _imgs:
+                item = dict(item, photo_file_id=_imgs[0])
+                if len(_imgs) > 1:
+                    item["photo_file_ids"] = _imgs
+                    # the count in his own record, and the model's cue that
+                    # this is several pictures and not one
+                    text = (text + f" [album of {len(_imgs)} photo(s)]").strip()
+                    item["text"] = text
+                # a document cannot ride with the photos on this path: it is
+                # named afterwards rather than dropped in silence
+                _not_read = [n or "a file" for _p, n in _docs]
+            elif _docs:
+                item = dict(item, document_file_id="app:" + _docs[0][0],
+                            document_name=_docs[0][1] or "file")
+                # one document per message on this path
+                _not_read = [n or "a file" for _p, n in _docs[1:]]
 
         if item.get("voice_file_id"):
             self._mark(item, "voice")
@@ -10805,6 +10830,17 @@ class Solus:
                 await self._front_turn(text, reply_to=item["message_id"])
             finally:
                 await self.tg.typing_stop()
+        if _not_read:
+            # SAID PLAINLY, IN ONE LINE (12-16): what rode along and what did
+            # not, so he never has to guess which of his files was looked at.
+            # It covers both lanes: a file beside photos, and a second
+            # document in the same message.
+            _line = ("Not read: " + ", ".join(_not_read[:4])
+                     + (" and %d more" % (len(_not_read) - 4)
+                        if len(_not_read) > 4 else "")
+                     + ". Send that one on its own and I will read it.")
+            self.store.add_message(CHAT_SESSION, "assistant", _line)
+            await self._say(_line, reply_to=item.get("message_id"))
 
     _DAY_ASK = re.compile(
         r"(?i)^\s*(?:can|could|would|will|shall|should|may|might|do|does|"
