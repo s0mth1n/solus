@@ -106,3 +106,41 @@ def test_the_refusal_names_the_reason_not_a_generic_error(tmp_path):
         assert "pixels" in out and "redactor" in out, out
         assert SECRET not in out, out
     run_site(tmp_path, go)
+
+
+def test_the_refusal_has_a_way_forward_and_it_works(tmp_path):
+    """Type, refuse, reset, and the screenshot is taken again.
+
+    Without this the refusal was a dead end: nothing cleared the memory, so
+    every screenshot after the first type was refused for the rest of the
+    process and the sentence offering a fresh session promised nothing."""
+    async def go(b, base):
+        await B.run("browser_open", {"url": base + "/form"}, b, str(tmp_path))
+        state = await B.run("browser_state", {}, b, str(tmp_path))
+        node = int(re.search(r"\[(\d+)\] textbox", state).group(1))
+        await B.run("browser_type", {"id": node, "value": SECRET},
+                    b, str(tmp_path))
+        assert (await B.run("browser_screenshot", {}, b,
+                            str(tmp_path))).startswith("refusing")
+
+        said = await B.run("browser_reset", {}, b, str(tmp_path))
+        assert "reset" in said, said
+
+        # the page is gone, so open it again and the picture is allowed
+        await B.run("browser_open", {"url": base + "/form"}, b, str(tmp_path))
+        out = await B.run("browser_screenshot", {}, b, str(tmp_path))
+        assert out.endswith(".png"), out
+        assert os.path.isfile(os.path.join(str(tmp_path), out)), out
+    run_site(tmp_path, go)
+
+
+def test_the_refusal_names_the_tool_that_clears_it(tmp_path):
+    async def go(b, base):
+        await B.run("browser_open", {"url": base + "/form"}, b, str(tmp_path))
+        state = await B.run("browser_state", {}, b, str(tmp_path))
+        node = int(re.search(r"\[(\d+)\] textbox", state).group(1))
+        await B.run("browser_type", {"id": node, "value": SECRET},
+                    b, str(tmp_path))
+        out = await B.run("browser_screenshot", {}, b, str(tmp_path))
+        assert "browser_reset" in out, out
+    run_site(tmp_path, go)

@@ -490,7 +490,13 @@ class Browser(FormOps):
     async def reset(self):
         """Drop a wedged session and its process; the next call relaunches.
         Used when an action blew its deadline: half-answered CDP calls would
-        otherwise pile up behind the one that never returned."""
+        otherwise pile up behind the one that never returned.
+
+        This is the only place a page is genuinely destroyed, so it is the
+        only place the typed-value memory is cleared: a page that timed out
+        still displays what was typed, and clearing it on an ordinary call
+        would hand back a picture of it."""
+        self._typed = set()
         self._ax = None
         try:
             await self.close()
@@ -998,6 +1004,13 @@ class AutoBrowser:
         return b.ax if b is self.cdp else None
 
     async def reset(self):
+        """Drop the process and relaunch blank.
+
+        This is the only place a page is genuinely destroyed, so it is the
+        only place the typed-value memory is cleared: a page that timed out
+        still displays what was typed, and clearing it on an ordinary call
+        would hand back a picture of it."""
+        self._typed = set()
         await self.cdp.reset()
 
     async def close(self):
@@ -1071,6 +1084,10 @@ BROWSER_TOOLS = [
         "this over guessing CSS selectors. Numbers change after the page "
         "changes, so call it again then.", {}, []),
     _fn("browser_links", "List links on the open page.", {}, []),
+    _fn("browser_reset", "Start over with a blank browser: closes the page, "
+        "drops the session, and forgets any value typed into it. Use it when "
+        "a screenshot is refused, or when a flow is finished and the next one "
+        "should not inherit this page.", {}, []),
     _fn("browser_screenshot", "Save a PNG screenshot of the open page and "
         "return its file name.",
         {"full": {"type": "boolean"}}, []),
@@ -1231,7 +1248,8 @@ def _screenshot_refusal(b) -> str:
     return ("refusing to screenshot: this session typed a value into the page, "
             "and a screenshot is pixels, which the redactor cannot scrub. Use "
             "browser_state for this page - it passes through the boundary - or "
-            "start a new browser session, which forgets what was typed.")
+            "call browser_reset to start a blank session, which forgets what "
+            "was typed.")
 
 
 async def run(name: str, args: dict, b: Browser, out_dir: str = ".",
@@ -1482,6 +1500,9 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             rows = await b.links()
             return _wrap("\n".join(f"{t or '(no text)'} -> {u}" for t, u in rows)
                          or "(no links)", "browser")
+        if name == "browser_reset":
+            await b.reset()
+            return "browser session reset; a page opened now starts blank"
         if name == "browser_screenshot":
             why = _screenshot_refusal(b)
             if why:
