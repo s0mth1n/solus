@@ -9073,7 +9073,11 @@ class Solus:
                     else f"\nAnd {total - 10} more.")   # said, not silently cut
             return ("Files I can search:\n" + "\n".join(lines) + tail
                     + "\n/docs <words> finds a passage in them.")
-        hits = self.store.search_documents(query, limit=4)
+        from . import index as _index
+        if query.strip().lower() in ("vectors", "vector", "semantic",
+                                     "vector half", "embeddings"):
+            return _index.status(self.cfg)
+        hits = _index.retrieve(self.store, self.cfg, query, k=4)
         if not hits:
             return (f"Nothing in the files I have mentions {query!r}. "
                     "/docs lists what I can search.")

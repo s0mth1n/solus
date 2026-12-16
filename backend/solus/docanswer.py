@@ -81,13 +81,21 @@ def fts_query(text: str, most: int = 8) -> str:
     return " OR ".join('"%s"' % w.replace('"', "") for w in ws)
 
 
-def passages(store, question: str, limit: int = 6) -> list:
+def passages(store, question: str, limit: int = 6, cfg=None) -> list:
     """Passages that could answer the question, best first, each with its
-    document and page. The index does the ranking; this only asks it."""
+    document and page. The index does the ranking; this only asks it.
+
+    ONE SEAM (main 12-17): the question goes to solus/index.py, which answers
+    from the word index today and merges the vector half when an embedder is
+    configured. With none configured the answer is exactly the rows
+    store.search_documents returned before this existed."""
+    from . import index as _index
     q = fts_query(question)
     if not q:
         return []
     try:
+        if cfg is not None and _index.configured(cfg):
+            return list(_index.retrieve(store, cfg, q, k=limit) or [])
         return list(store.search_documents(q, limit=limit) or [])
     except Exception:            # noqa: BLE001 - an index that cannot answer
         return []
@@ -136,7 +144,7 @@ def ground(store, claim: str, question: str = "", limit: int = 8) -> dict:
 
 
 def answer(store, question: str, claims: list | None = None,
-           limit: int = 8) -> dict:
+           limit: int = 8, cfg=None) -> dict:
     """Ground the claims, or report what the documents do say.
 
     With claims: each comes back grounded (with file, page and the passage)
@@ -146,7 +154,7 @@ def answer(store, question: str, claims: list | None = None,
     """
     if not claims:
         return {"question": question,
-                "passages": passages(store, question, limit=limit),
+                "passages": passages(store, question, limit=limit, cfg=cfg),
                 "grounded": [], "refused": []}
     ok, no = [], []
     for c in claims:

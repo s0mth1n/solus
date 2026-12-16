@@ -109,6 +109,22 @@ def test_indexing_is_incremental(tmp_path):
     assert third["indexed"] == first["indexed"], (first, third)
 
 
+def test_a_vector_of_the_wrong_width_is_refused_at_the_write(tmp_path):
+    """A width the read cannot use must not be written: 2-number vectors in a
+    64-dim store are skipped by every search, so the index would look built
+    and answer nothing."""
+    st = _store(tmp_path)
+    docindex.index_document(st, _file(tmp_path), "lease.txt")
+    index.index_chunks(st, embed=syn_embed, model="wide")   # 64 numbers
+    docindex.index_document(st, _file(tmp_path, "rules.txt",
+                                      "Late payment carries a fee."),
+                            "rules.txt")        # one chunk with no vector yet
+    with pytest.raises(ValueError) as e:
+        index.index_chunks(st, embed=lambda texts: [[1.0, 0.0] for _ in texts],
+                           model="wide")
+    assert "2" in str(e.value) and "64" in str(e.value), str(e.value)
+
+
 def test_an_embedder_that_returns_the_wrong_number_of_vectors_is_refused(
         tmp_path):
     st = _store(tmp_path)
@@ -118,9 +134,10 @@ def test_an_embedder_that_returns_the_wrong_number_of_vectors_is_refused(
 
 
 def test_the_shipped_default_is_lexical_and_says_so(tmp_path):
-    """No model, no network: it matches a typo the porter tokenizer misses,
-    and it does not match a synonym. Both halves are asserted so nobody
-    mistakes it for the semantic embedder the row is really asking for."""
+    """No model, no network: it matches a typo the porter tokenizer misses, and
+    it ranks a synonym far below that near-miss rather than refusing it (with
+    one chunk in the index, top-k returns the nearest whatever its score). The
+    model label is what stops a reader mistaking it for a semantic embedder."""
     st = _store(tmp_path)
     docindex.index_document(st, _file(tmp_path), "lease.txt")
     index.index_chunks(st)                       # the shipped default
@@ -131,3 +148,61 @@ def test_the_shipped_default_is_lexical_and_says_so(tmp_path):
     # match, never the semantic hit the injected embedder gives
     syn = index.search(st, "money back", k=3)
     assert not syn or syn[0]["score"] < typo[0]["score"], (syn, typo)
+
+
+# ---- the flag: off by default, one seam ----
+
+def _cfg(tmp_path, name=""):
+    cfg = make_cfg(tmp_path, [])
+    cfg.doc_vectors_embedder = name
+    return cfg
+
+
+def test_the_flag_off_gives_exactly_todays_answer(tmp_path):
+    st, _ = _index(tmp_path)
+    cfg = _cfg(tmp_path)
+    for q in ("inspection", "refund", "nothingatall"):
+        assert index.retrieve(st, cfg, q, k=4) == \
+            st.search_documents(q, limit=4), q
+
+
+def test_a_configured_embedder_routes_to_hybrid(tmp_path, monkeypatch):
+    st, _ = _index(tmp_path)
+    monkeypatch.setitem(index.EMBEDDERS, "test-syn", syn_embed)
+    cfg = _cfg(tmp_path, "test-syn")
+    hits = index.retrieve(st, cfg, "money back", k=4)
+    assert hits, "the configured embedder did not reach the vector half"
+    assert hits[0]["page"] == 1
+    assert "refunded within fourteen days" in hits[0]["text"]
+    # the word index alone cannot do this, which is why the route matters
+    assert st.search_documents("money back", limit=4) == []
+
+
+def test_a_configured_name_this_build_does_not_have_says_so(tmp_path):
+    st, _ = _index(tmp_path)
+    cfg = _cfg(tmp_path, "some-provider-embedding")
+    assert index.retrieve(st, cfg, "inspection", k=4) == \
+        st.search_documents("inspection", limit=4)
+    assert "no embedder by that name" in index.status(cfg)
+    assert "not configured" in index.status(_cfg(tmp_path))
+
+
+def test_docs_answers_from_the_seam_and_says_when_vectors_are_off(tmp_path):
+    from test_core import make_app
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok."}]})
+    try:
+        docindex.index_document(app.store, _file(tmp_path), "lease.txt")
+        out = app._docs_text("inspection")
+        assert "lease.txt page 1" in out, out
+        assert "not configured" in app._docs_text("vectors")
+        app.cfg.doc_vectors_embedder = "test-syn"
+        index.EMBEDDERS["test-syn"] = syn_embed
+        try:
+            index.index_chunks(app.store, embed=syn_embed, model="test-syn")
+            said = app._docs_text("money back")
+            assert "lease.txt page 1" in said, said
+        finally:
+            index.EMBEDDERS.pop("test-syn", None)
+    finally:
+        srv.stop()

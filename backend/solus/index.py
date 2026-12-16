@@ -8,10 +8,15 @@ similarity finds a passage by meaning rather than by word.
 THE EMBEDDER IS A SEAM, NOT A MODEL. His box has no local embedding model,
 and a provider call per chunk is not something to do behind his back, so
 index_chunks takes any callable ``embed(list[str]) -> list[list[float]]``.
-The default shipped here is hashed character n-grams: honest, local, no
-network, and lexical - it matches a typo or a stem that FTS's porter
-tokenizer misses, not a synonym. With a semantic embedder plugged in, hybrid()
-is the whole row: FTS and vectors merged, one passage once, cited by page.
+The default shipped here is hashed character n-grams: local, no network, and
+lexical. It matches a typo or a stem that FTS's porter tokenizer misses; it
+does not understand a synonym. With one chunk in the index a synonym query
+still comes back with that chunk, because top-k returns the nearest whatever
+its score - the score is far below a near-miss's, and the vectors carry the
+model label so nothing downstream can mistake them for a semantic embedder's.
+Say it that way: "it ranks a synonym far below a typo", never "it refuses a
+synonym". With a semantic embedder plugged in, hybrid() is the whole row: FTS
+and vectors merged, one passage once, cited by page.
 """
 from __future__ import annotations
 
@@ -22,6 +27,45 @@ import time
 
 DIM = 256                 # the local embedder's width
 TABLE = "document_vectors"
+
+# THE CALLER'S SEAM (main 12-17). A vector half nothing calls is a module with
+# tests and no user: /docs and the documents tool ask here, this decides, and
+# with nothing configured the answer is exactly the word index it was before.
+# A configured name is looked up here; an unknown one is said out loud rather
+# than quietly answered with trigrams.
+def _registry() -> dict:
+    """The embedders this build can use. Provider-backed ones register in
+    EMBEDDERS when they exist; until then only the local default is named."""
+    return EMBEDDERS
+
+
+def configured(cfg) -> str:
+    """The embedder the owner configured, or "" for the word index."""
+    return str(getattr(cfg, "doc_vectors_embedder", "") or "").strip()
+
+
+def status(cfg) -> str:
+    """One line for "is the vector half on?", said as it is."""
+    name = configured(cfg)
+    if not name:
+        return ("The vector half is not configured, so answers come from the "
+                "word index: a question that shares no word with a passage "
+                "will miss it.")
+    if name not in _registry():
+        return (f"The vector half is configured as {name!r} and this build has "
+                "no embedder by that name, so answers come from the word "
+                "index.")
+    return (f"The vector half is on with {name!r}: answers merge the word "
+            "index and the vectors.")
+
+
+def retrieve(store, cfg, query: str, k: int = 5) -> list[dict]:
+    """The passages for a question: the word index, or both halves when an
+    embedder is configured. One place decides, so no caller can drift."""
+    name = configured(cfg)
+    if not name or name not in _registry():
+        return list(store.search_documents(query, limit=k) or [])
+    return hybrid(store, query, embed=_registry()[name], k=k, model=name)
 
 
 def _ensure(store) -> None:
@@ -70,6 +114,10 @@ def hashed_embedder(texts: list[str], dim: int = DIM) -> list[list[float]]:
     return out
 
 
+# the names a config may use, and the callable behind each
+EMBEDDERS = {"hashed-trigrams": hashed_embedder}
+
+
 def _stable_hash(s: str) -> int:
     """A hash that is the same in every process: Python's str hash is salted
     per run, so an index built in one run would not match a query in the
@@ -108,10 +156,28 @@ def index_chunks(store, embed=None, model: str = "hashed-trigrams",
             "left": max(0, len(rows) - done)}
 
 
+def _model_dim(store, model: str) -> int | None:
+    """The width this model's vectors already have in the store, if any."""
+    row = store.db.execute(
+        f"SELECT dim FROM {TABLE} WHERE model=? LIMIT 1", (model,)).fetchone()
+    return int(row["dim"]) if row else None
+
+
 def _put(store, chunk_id: int, document: str, model: str, vec) -> None:
     vec = [float(x) for x in vec]
     if not vec:
         raise ValueError("an embedder returned an empty vector")
+    # A SHAPE THE READ CANNOT USE IS REFUSED AT THE WRITE (main 12-17): a
+    # count mismatch was caught, a width mismatch was not - 2-number vectors
+    # written into a 64-dim store are stored happily and then skipped by every
+    # search, so the index looks built and answers nothing. Search failing
+    # closed is not enough; the write is where the two numbers can be named.
+    want = _model_dim(store, model)
+    if want is not None and want != len(vec):
+        raise ValueError(
+            f"the embedder returned {len(vec)}-number vectors and the "
+            f"{model!r} index holds {want}-number vectors: one model, one "
+            "width")
     store.db.execute(
         f"INSERT OR REPLACE INTO {TABLE}"
         " (chunk_id, document, model, dim, vec, ts) VALUES (?,?,?,?,?,?)",

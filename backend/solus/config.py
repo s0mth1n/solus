@@ -344,6 +344,11 @@ class Config:
     calendar_enabled: bool = True
     drive_enabled: bool = True
     docs_enabled: bool = True
+    # which embedder the document vector half uses (solus/index.py). Empty =
+    # off: answers come from the word index exactly as before, and nothing is
+    # embedded. A name this build does not know is said out loud rather than
+    # silently replaced with the local trigram embedder.
+    doc_vectors_embedder: str = ""
     deployment: str = ""         # where this runs, as a provisioned fact
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
@@ -758,6 +763,8 @@ def load(path: str) -> Config:
         calendar_enabled=bool(raw.get("services", {}).get("calendar", True)),
         drive_enabled=bool(raw.get("services", {}).get("drive", True)),
         docs_enabled=bool(raw.get("services", {}).get("docs", True)),
+        doc_vectors_embedder=str(
+            raw.get("doc_vectors_embedder", "") or "").strip(),
         deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
     )

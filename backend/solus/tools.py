@@ -4053,7 +4053,8 @@ def _documents(args, ctx, app):
     if isinstance(claims, str):
         claims = [claims]
     claims = [str(c).strip() for c in claims if str(c).strip()]
-    got = docanswer.answer(store, q, claims or None)
+    got = docanswer.answer(store, q, claims or None,
+                           cfg=getattr(ctx, "cfg", None))
     return docanswer.said(got)
 
 
