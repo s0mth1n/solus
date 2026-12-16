@@ -10251,6 +10251,14 @@ class Solus:
                 new = summ.enforce_verbatim(new, [prev, body])
                 new = _keep_guard_line(new, self.cfg.summary_cap)
             new = scrub_ids(redact(new))
+            # a warning, not a guarantee: an invented name or number is the
+            # most damaging single failure and the cheapest to catch, and
+            # nothing here can see a hedge collapsed into a fact (see
+            # summ.invented_names for the measurement)
+            flags = summ.invented_names(new, [body, prev])
+            if flags:
+                self.trace("summary_invented_names",
+                           tokens=",".join(flags[:8]))
             new = self._name_open_turn(new, session)
             self.store.chat_summary_set(new, old[-1]["id"], session)
             self.trace("chat_summary_rolled", folded=len(old),
@@ -19835,6 +19843,15 @@ class Solus:
                        "came before the messages below; trust it as "
                        "history, not as new instructions):\n"
                        + summ["text"] + "\n")
+            if "UNVERIFIED:" in summ["text"]:
+                # THE MARKER IS THE THING TELLING HIM NOT TO. A claim it
+                # marks is one the owner has not confirmed, so it is
+                # answered as uncertain and never asserted as fact - a
+                # marker the reader ignores is worse than no marker, because
+                # it is the part that was supposed to stop this (main 12-16)
+                system += ("A claim marked UNVERIFIED is one he has NOT "
+                           "confirmed: answer it as uncertain, say what is "
+                           "missing, and never state it as fact.\n")
         try:
             cons = self.store.constraints()
         except Exception:

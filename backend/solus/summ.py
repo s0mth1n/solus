@@ -89,6 +89,44 @@ def normalise_unverified(text: str) -> str:
     return "\n".join(out)
 
 
+_WORD = re.compile(r"[A-Za-z][A-Za-z'\-]*")
+_NUMBERISH = re.compile(r"[A-Za-z0-9][A-Za-z0-9:./\-]*\d[A-Za-z0-9:./\-]*")
+_NOT_CONTENT = {"i", "he", "she", "the", "unverified", "none", "ok",
+                "understood", "noted"}
+
+
+def invented_names(summary: str, sources: list, limit: int = 8) -> list:
+    """An invented-name-and-number warning, NOT a faithfulness check.
+
+    Names and numbers in the summary that appear nowhere in the messages it
+    summarised. Measured on seven scripted summaries: it catches an invented
+    weekday ("Saturday" for "friday") and an invented amount ("5000" for
+    "4000"), and it cannot see a hedge collapsed into a fact, a negation
+    dropped, a condition turned into a claim, or two facts merged - because
+    every word of those is a word the messages already contain. Token
+    presence is not meaning, so this must never be sold as one. It is worth
+    having because an invented date or number is the most damaging single
+    failure and the cheapest to catch."""
+    corpus = " ".join(str(s or "") for s in sources).lower()
+    words = set(re.findall(r"[a-z0-9']+", corpus))
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+|\n", str(summary or "")):
+        if not sentence.strip():
+            continue
+        toks = set()
+        for w in _WORD.findall(sentence):
+            if w[0].isupper() and w.lower() not in _NOT_CONTENT:
+                toks.add(w.lower())
+        for w in _NUMBERISH.findall(sentence):
+            toks.add(w.lower())
+        for t in sorted(toks):
+            if t not in words and t not in corpus and t not in out:
+                out.append(t)
+                if len(out) >= limit:
+                    return out
+    return out
+
+
 def strip_plans(text: str) -> str:
     out = []
     for ln in (text or "").splitlines():

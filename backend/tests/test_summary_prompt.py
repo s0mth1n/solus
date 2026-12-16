@@ -98,3 +98,81 @@ def test_the_doubt_line_has_one_spelling(tmp_path):
         assert "Unverified:" not in text
     finally:
         srv.stop()
+
+
+def _system_seen(app, text):
+    """The system prompt the front turn actually builds, captured at _chat:
+    no model call, so this pins the prompt and nothing else."""
+    seen = {}
+
+    async def capture(msgs, **kw):
+        if "system" not in seen:
+            seen["system"] = " ".join(str(m.get("content") or "")
+                                      for m in msgs
+                                      if m.get("role") == "system")
+        return {"role": "assistant", "content": "Sure.", "tool_calls": []}
+    app._chat = capture
+    from tests.test_core import run
+    run(app._handle_inner({"text": text, "message_id": 31, "chat_id": 5,
+                           "from_id": 7}))
+    return seen.get("system", "")
+
+
+def test_the_front_prompt_says_what_unverified_means(tmp_path):
+    """The marker is the thing telling the reader not to assert the claim. A
+    marker the reader ignores is worse than no marker."""
+    app, srv = _app(tmp_path, {"front": [{"content": "Sure."}] * 4,
+                               "memory": [{"content": "NOTHING"}] * 4,
+                               "quick": [{"content": "ok"}] * 4})
+    try:
+        app.store.chat_summary_set(
+            "He might fly on Friday.\n"
+            "UNVERIFIED: the flight day - he only said he thinks so", 1, "chat")
+        system = _system_seen(app, "when do I fly?")
+        assert "UNVERIFIED: the flight day" in system, \
+            "the summary never reached the prompt"
+        assert "answer it as uncertain" in system, \
+            "the front prompt does not say what UNVERIFIED means"
+        assert "never state it as fact" in system
+    finally:
+        srv.stop()
+
+
+def test_a_summary_without_the_marker_adds_no_instruction(tmp_path):
+    app, srv = _app(tmp_path, {"front": [{"content": "Sure."}] * 4,
+                               "memory": [{"content": "NOTHING"}] * 4,
+                               "quick": [{"content": "ok"}] * 4})
+    try:
+        app.store.chat_summary_set("He likes tea.", 1, "chat")
+        system = _system_seen(app, "hello")
+        assert "He likes tea." in system
+        assert "answer it as uncertain" not in system
+    finally:
+        srv.stop()
+
+
+def test_the_warning_catches_an_invented_name_or_number():
+    from solus import summ
+    msgs = ["i think mom's flight might be friday, not sure yet",
+            "don't book the 6am one", "book it only if it's under 4000",
+            "the booking ref is QX7741"]
+    assert "saturday" in summ.invented_names(
+        "Mom's flight is Saturday 6pm.", msgs)
+    assert "5000" in summ.invented_names(
+        "The price limit is 5000 rupees.", msgs)
+    assert summ.invented_names("Mom's flight is Friday 6pm.", msgs) == []
+    assert summ.invented_names(
+        "He thinks mom's flight might be Friday.\n"
+        "UNVERIFIED: the day - he only thinks so", msgs) == []
+
+
+def test_the_warning_cannot_see_a_hedge_collapsed_into_a_fact():
+    """Stated as a test because it is the boundary of the check, not a gap
+    somebody will find later: a hedge, a negation and a condition are all
+    made of words the messages already contain."""
+    from solus import summ
+    msgs = ["i think mom's flight might be friday, not sure yet",
+            "don't book the 6am one", "book it only if it's under 4000"]
+    assert summ.invented_names("Mom's flight is Friday 6pm.", msgs) == []
+    assert summ.invented_names("He wants the 6am flight booked.", msgs) == []
+    assert summ.invented_names("The price limit is 4000 rupees.", msgs) == []
