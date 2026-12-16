@@ -10220,14 +10220,18 @@ _UNIT = {"hour": 3600, "hr": 3600, "minute": 60, "min": 60, "day": 86400}
 
 
 def _relative_delta(when: str):
-    """Seconds to add to a job's own next fire, or None when the phrase is
-    not a relative move. Negative for "earlier"."""
+    """(seconds to add to the job's own next fire, whether he said how much),
+    or None when the phrase is not a relative move. Negative for "earlier".
+
+    A bare "later" carries no amount, and an hour would be a guess on a
+    value he acts on: the caller asks instead (owner call 12-17). The
+    second element is what tells it to ask."""
     m = _DELTA.match(str(when or "").strip().lower())
     if not m:
         return None
     amount, unit, word = m.group(1), m.group(2), m.group(3)
     if not amount:
-        amount, unit = "a", "hour"     # "later" alone is an hour
+        return 0.0, False
     n = _WORDS.get(amount)
     if n is None:
         try:
@@ -10235,7 +10239,7 @@ def _relative_delta(when: str):
         except ValueError:
             return None
     secs = n * _UNIT[unit]
-    return -secs if word in ("earlier", "sooner") else secs
+    return (-secs if word in ("earlier", "sooner") else secs), True
 
 
 def job_of(row) -> str:
@@ -10278,7 +10282,12 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     from .agent import _owner_str
     _delta = _relative_delta(when)
     if _delta is not None:
-        target = float(row["next_due"]) + _delta
+        secs, said_how_much = _delta
+        if not said_how_much:
+            return (f"error: later or earlier than what? Say \"an hour "
+                    f"later\", \"30 minutes earlier\", or a clock time, "
+                    f"and I will move {job_of(row)}. Nothing changed.")
+        target = float(row["next_due"]) + secs
         if target <= (now if now is not None else time.time()):
             return (f"error: that would put {job_of(row)} in the past. "
                     "Say a later time, or move it to a clock time.")
