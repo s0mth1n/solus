@@ -113,7 +113,6 @@ class Config:
     providers: list[Provider]
     data_dir: str = "./data"
     telegram_on: bool = False   # opt-in: telegram.enabled must be true
-    telegram_transport: str = "polling"   # polling (sandbox/phone) | webhook (Oracle deploy)
     telegram_unknown_senders: str = "silent"   # silent: strangers get
     # nothing at all (a deploy) | pair: an unknown DM gets a pairing code
     # WhatsApp Cloud API (12-16): off unless whatsapp.enabled is true, and it
@@ -541,7 +540,6 @@ def load(path: str) -> Config:
         telegram_on=(tg.get("enabled", False) is True
                      or os.environ.get("SOLUS_TG_ENABLED", "").lower()
                      in ("1", "true", "yes")),
-        telegram_transport=str(tg.get("transport", "polling")),
         telegram_unknown_senders=str(
             tg.get("unknown_senders", "silent")).strip().lower(),
         providers=providers,
