@@ -16,6 +16,7 @@ import pytest
 from solus import msgshape
 from solus.agent import _clean_visible
 from solus.msgshape import for_plain, for_whatsapp, split
+from solus.style import clean_reply
 from solus.telegram import _plain
 
 CODE = (
@@ -114,3 +115,26 @@ def test_the_stored_row_and_every_door_carry_the_code_as_written(tmp_path,
             srv.stop()
 
     run(go())
+
+
+INLINE = ("Run `ls src/**/*.py` and `def f(**kwargs)` now, **bold** off.")
+
+
+def test_a_span_in_backticks_is_code_too():
+    """A glob in backticks is the same bug as a glob in a fence: the rule
+    that strips emphasis must not reach inside the span."""
+    out = _clean_visible(INLINE)
+    assert "`ls src/**/*.py`" in out and "`def f(**kwargs)`" in out, out
+    assert "**bold**" not in out, out
+    wa = for_whatsapp(INLINE)
+    assert "`ls src/**/*.py`" in wa and "*bold*" in wa, wa
+    for fn in (for_plain, _plain):
+        t = fn(INLINE)
+        assert "ls src/**/*.py" in t and "def f(**kwargs)" in t, (fn, t)
+        assert "`" not in t and "**bold**" not in t, (fn, t)
+
+
+def test_an_emoji_a_snippet_prints_is_not_tone():
+    code = "```python\nprint('\U0001F642')\n```"
+    assert "\U0001F642" in clean_reply(code, "hi")
+    assert "\U0001F642" not in clean_reply("Done \U0001F642", "hi")

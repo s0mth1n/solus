@@ -17,6 +17,8 @@ _BOLD = re.compile(r"\*\*(.+?)\*\*")
 
 
 def clean_reply(reply: str, user_text: str = "") -> str:
+    from .msgshape import map_outside_fences
+
     out = reply or ""
     for _ in range(2):          # "Great question! Absolutely! ..."
         new = _OPENER.sub("", out, count=1)
@@ -26,12 +28,11 @@ def clean_reply(reply: str, user_text: str = "") -> str:
     if out and out[0].islower() and out is not reply:
         out = out[0].upper() + out[1:]
     if not _EMOJI.search(user_text or ""):
-        out = _EMOJI.sub("", out)
+        # an emoji printed by a snippet is part of the snippet, not tone
+        out = map_outside_fences(out, lambda t: _EMOJI.sub("", t))
     # the markers come off prose, never off code: a `#` at column zero is
     # a comment and `**kwargs` is a call, and this pass runs on every reply
     # before it is stored (12-16)
-    from .msgshape import map_outside_fences
-
     def markup_off(t: str) -> str:
         return _BOLD.sub(r"\1", _HEADER.sub("", t))
 
