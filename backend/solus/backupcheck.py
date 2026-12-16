@@ -8,15 +8,16 @@ what is in it, and says so in one line.
 
     python -m solus --backup-check <config>    one line, exit 1 if it is bad
 
-Nothing here touches the live data directory: the snapshot is copied to a
-temp dir, opened read-only there, and the temp dir is removed.
+The snapshot is opened where it lies, read-only (mode=ro), so the check
+cannot change it. It used to be copied to a temp dir first: that needs free
+space equal to the snapshot to answer one question, and on a box whose /tmp is
+memory-backed that is memory - a 2 GB database needed 2 GB to say whether it
+opens (12-16).
 """
 from __future__ import annotations
 
 import os
-import shutil
 import sqlite3
-import tempfile
 import time
 
 DAY = 86400.0
@@ -89,6 +90,13 @@ def newest(data_dir: str) -> str:
     return got[0]["path"] if got else ""
 
 
+def _busy(err: Exception) -> bool:
+    """Is this sqlite refusing because someone is writing, not because the
+    file is damaged?"""
+    said = str(err).lower()
+    return "locked" in said or "busy" in said
+
+
 def _counts(db_path: str) -> dict:
     con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5.0)
     try:
@@ -134,46 +142,44 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     born = (_stamp_epoch((kind or {}).get("stamp") or "")) or st.st_mtime
     out["age_days"] = round((time.time() - born) / DAY, 1)
     out["size_mb"] = round(st.st_size / (1024 * 1024), 2)
-    tmp = tempfile.mkdtemp(prefix="solus-backup-check-")
     try:
-        copy = os.path.join(tmp, "restored.db")
+        con = sqlite3.connect(f"file:{snap}?mode=ro", uri=True, timeout=5.0)
         try:
-            shutil.copy2(snap, copy)
-        except OSError as e:
-            out["error"] = f"the snapshot could not be copied: {e}"
-            return out
-        try:
-            con = sqlite3.connect(f"file:{copy}?mode=ro", uri=True,
-                                  timeout=5.0)
-            try:
-                check = con.execute("PRAGMA integrity_check").fetchone()[0]
-            finally:
-                con.close()
-        except sqlite3.Error as e:
+            check = con.execute("PRAGMA integrity_check").fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.OperationalError as e:
+        if _busy(e):
+            # being written is not being damaged: he is owed the difference,
+            # because only one of them is worth worrying about
+            out["error"] = ("it is being written right now, so I cannot "
+                            "check it - ask me again in a moment")
+        else:
             out["error"] = f"it will not open: {type(e).__name__}: {e}"
-            return out
-        if check != "ok":
-            out["error"] = f"its own integrity check says {check!r}"
-            return out
-        try:
-            out["rows"] = _counts(copy)
-        except sqlite3.Error as e:
-            out["error"] = f"it opens but will not read: {type(e).__name__}: {e}"
-            return out
-        # the memory files that belong to a weekly snapshot; a pre-migration
-        # copy is the database alone, so there is nothing to count
-        if out["kind"] == "snapshot":
-            stem = os.path.basename(snap)[len("solus-"):-len(".db")]
-            bdir = os.path.dirname(snap)
-            try:
-                out["memory_files"] = sum(
-                    1 for f in os.listdir(bdir) if f.startswith(stem + "-"))
-            except OSError:
-                out["memory_files"] = 0
-        out["ok"] = True
         return out
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+    except sqlite3.DatabaseError as e:
+        out["error"] = f"it will not open: {type(e).__name__}: {e}"
+        return out
+    if check != "ok":
+        out["error"] = f"its own integrity check says {check!r}"
+        return out
+    try:
+        out["rows"] = _counts(snap)
+    except sqlite3.Error as e:
+        out["error"] = f"it opens but will not read: {type(e).__name__}: {e}"
+        return out
+    # the memory files that belong to a weekly snapshot; a pre-migration
+    # copy is the database alone, so there is nothing to count
+    if out["kind"] == "snapshot":
+        stem = os.path.basename(snap)[len("solus-"):-len(".db")]
+        bdir = os.path.dirname(snap)
+        try:
+            out["memory_files"] = sum(
+                1 for f in os.listdir(bdir) if f.startswith(stem + "-"))
+        except OSError:
+            out["memory_files"] = 0
+    out["ok"] = True
+    return out
 
 
 def line(r: dict, stale_days: int = STALE_DAYS) -> str:
