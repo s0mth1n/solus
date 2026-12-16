@@ -73,6 +73,11 @@ def test_nothing_from_the_gap_is_dropped_without_being_named(tmp_path):
 def test_a_missed_schedule_runs_once_and_says_it_was_late(tmp_path):
     app, srv = _app(tmp_path)
     try:
+        # THIS TEST IS ABOUT A LATE RUN, NOT ABOUT QUIET HOURS (12-17): with
+        # the default 23-7 window the fire is deferred instead of running,
+        # so the run it looks for does not exist and the test was red for
+        # six hours a night and green the rest of the day.
+        app.cfg.quiet_start = app.cfg.quiet_end = 0
         now = time.time()
         sid = app.store.schedule_add(
             3600, now - 3 * 3600, "check the flights")
