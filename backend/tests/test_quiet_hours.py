@@ -116,3 +116,29 @@ def test_a_failed_morning_send_never_drops_them(tmp_path, monkeypatch):
         pass
     assert [h["text"] for h in app.store.held_all()] == ["held one"]
     srv.stop()
+
+
+def test_a_task_report_at_one_in_the_morning_is_held_then_batched_at_seven(
+        tmp_path, monkeypatch):
+    """A worker's report is neither urgent nor a reminder he set, so at 01:00
+    it is stored and read with the morning batch rather than sent.
+
+    This is the case the four delivery tests used to cover by accident: they
+    asserted a delivery and were red at night, and they now run with the window
+    off. The hold needs its own test, or nothing pins it.
+    """
+    app, srv = _app(tmp_path, monkeypatch, hour=1)
+    _run(app._autonomous_say("Task finished: the shopping list is written",
+                             kind="task"))
+    assert _texts(app) == []                     # nothing at 01:00
+    held = app.store.held_all()
+    assert [h["kind"] for h in held] == ["task"]
+    assert held[0]["text"].startswith("Task finished")
+
+    _set_hour(app, monkeypatch, 7)
+    assert _run(app._flush_held()) is True
+    said = _texts(app)
+    assert len(said) == 1                        # one batch, once
+    assert "the shopping list is written" in said[0]
+    assert app.store.held_all() == []             # and nothing left behind
+    srv.stop()

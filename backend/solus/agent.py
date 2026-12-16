@@ -21980,6 +21980,7 @@ class Solus:
             and _is_interactive_request(user_content)
         nudged = False
         empty_retries = 0
+        page_loads = []   # (url, ok, why) for every page load this turn
         salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
@@ -22137,7 +22138,9 @@ class Solus:
                         continue
                     return ("I couldn't get that done on the page. "
                             "Say it again?")
-                return msg["content"]
+                if page_loads and not any(ok for _u, ok, _w in page_loads):
+                    self.trace("front_load_failed_gate", n=len(page_loads))
+                return _front_page_gate(page_loads, msg["content"])
             msgs.append({"role": "assistant", "content": msg["content"],
                          "tool_calls": msg["tool_calls"]})
             repeated = False
@@ -22156,6 +22159,15 @@ class Solus:
                     out = await self._front_tool(call)
                     front_guard.page_action(
                         call["function"]["name"], not _tool_failed(out))
+                    if call["function"]["name"] in _PAGE_LOADS:
+                        try:
+                            _u = (json.loads(
+                                call["function"].get("arguments") or "{}")
+                                or {}).get("url", "")
+                        except Exception:
+                            _u = ""
+                        page_loads.append(
+                            (_u, not _tool_failed(out), str(out)))
                 msgs.append({"role": "tool", "tool_call_id": call["id"],
                              "content": out})
             if (msg["content"] or "").strip() and (_is_generic_ack(
@@ -22171,8 +22183,10 @@ class Solus:
             if repeated:
                 # stuck repeating: answer now from what the tools returned
                 self.trace("front_repeat_break")
-                return await self._front_forced_final(msgs)
-        return await self._front_forced_final(msgs)
+                return _front_page_gate(
+                    page_loads, await self._front_forced_final(msgs))
+        return _front_page_gate(
+            page_loads, await self._front_forced_final(msgs))
 
     async def _acquire_lease(self, wait: float) -> bool:
         """Take the browser lease, waiting up to `wait` seconds. Never
@@ -27733,6 +27747,11 @@ def _shorten(r: str, n: int) -> str:
 _BROWSER_READS = ("browser_state", "browser_links", "browser_screenshot",
                   "browser_tabs", "browser_downloads")
 
+# the tools that load a page: a turn where every one of them failed cannot
+# have read the page it talks about
+_PAGE_LOADS = ("browser_open", "browser_navigate", "browser_goto",
+               "browser_back", "browser_forward", "browser_reload")
+
 _ASKS_FOR_FACTS = re.compile(
     r"\b(numbers?|prices?|costs?|how (many|much)|contact|address|ratings?|"
     r"scores?|phone|email)\b", re.I)
@@ -32264,6 +32283,20 @@ _FAIL_SAY = re.compile(
     r"were unable|unable to|failed to|that address (?:doesn'?t|does not)|"
     r"(?:the|that) (?:site|page|domain|address) (?:doesn'?t|does not|"
     r"isn'?t|is not|won'?t)|no such (?:site|page|domain))\b", re.I)
+
+
+def _front_page_gate(loads: list, content: str) -> str:
+    """The answer, unless every page load this turn failed.
+
+    A front turn that ran out of steps after a failed load used to leave by
+    _front_forced_final, which is a second door past the same check: an answer
+    about a page nobody loaded is a claim with no receipt whichever exit it
+    takes. One failed load and a later good one is not this case.
+    """
+    if loads and (content or "").strip() \
+            and not any(ok for _u, ok, _w in loads):
+        return _finish_notice(_load_failure_text(loads[0][0], loads[-1][2]))
+    return content
 
 
 def _load_failure_text(url: str, out: str) -> str:
