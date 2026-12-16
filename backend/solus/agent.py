@@ -14729,10 +14729,6 @@ class Solus:
         silent again (main 12-10).
         """
         try:
-            text = self._claim_guard(text, reply_to)
-        except Exception as e:
-            self.trace("claim_guard_failed", err=str(e)[:200])
-        try:
             if "?" in str(text or ""):
                 self._record_ask(text, reply_to, path, asked=False,
                                  reacted=False)
@@ -14757,57 +14753,45 @@ class Solus:
         except Exception:
             pass
         try:
-            # a loose statement that disagrees with a dated row is not a
-            # silent pick: the one reply asks which day he means (main
-            # 12-11). Appended here because every reply leaves through
-            # this funnel, so no branch can answer past it.
-            _dc = self.store.take_date_conflict()
-            if _dc:
-                text = (str(text or "").rstrip() + " "
-                        + self._date_conflict_line(_dc)).strip()
-                self.trace("date_conflict_asked", old=_dc["old"][:60])
-        except Exception as e:
-            self.trace("date_conflict_failed", err=str(e)[:200])
-        try:
-            text = self._claim_guard(text, reply_to)
-        except Exception as e:
-            self.trace("claim_guard_failed", err=str(e)[:200])
-        try:
-            # a score is the number he quotes back a week later, so the check
-            # sits where the text leaves rather than where it was written: a
-            # card, a progress line and a reply are the same claim in a
-            # different envelope, and a path added later comes through here
-            from . import scoreline as _scoreline
-            text = _scoreline.guard_reply(text, self.store)
+            # every guard, in the one order solus/outgoing.py states, at the
+            # one place a text leaves: a card, a progress line, a caption and
+            # a reply all come through here, and each guard sees what the
+            # last one produced
+            from . import outgoing as _out
+            kind = "card" if kw.get("buttons") else "text"
+            text, changed = _out.apply(
+                text, _out.Ctx(app=self, reply_to=reply_to, kind=kind))
+            if changed:
+                self.trace("outgoing_guards", guards=",".join(changed),
+                           chars=len(str(text or "")))
         except Exception as e:         # noqa: BLE001 - never lose a reply
-            self.trace("score_guard_failed", err=str(e)[:200])
+            self.trace("outgoing_guards_failed", err=str(e)[:200])
         return await self.tg.send(text, reply_to=reply_to, **kw)
 
-    async def _say_document(self, path, caption="", **kw):
-        """A file leaves with a guarded caption: the words on a document are
-        text for him like any other, and they go out through the same check."""
-        from . import scoreline as _scoreline
+    def _caption(self, caption: str) -> str:
+        """The words on a file go through the same funnel a reply does."""
         try:
-            caption = _scoreline.guard_reply(caption, self.store)
+            from . import outgoing as _out
+            caption, changed = _out.apply(
+                caption, _out.Ctx(app=self, kind="caption"))
+            if changed:
+                self.trace("outgoing_guards", guards=",".join(changed),
+                           where="caption")
         except Exception as e:         # noqa: BLE001 - never lose a file
-            self.trace("score_guard_failed", err=str(e)[:200])
-        return await self.tg.send_document(path, caption=caption, **kw)
+            self.trace("outgoing_guards_failed", err=str(e)[:200])
+        return caption
+
+    async def _say_document(self, path, caption="", **kw):
+        return await self.tg.send_document(path, caption=self._caption(caption),
+                                           **kw)
 
     async def _say_photo(self, path, caption="", **kw):
-        from . import scoreline as _scoreline
-        try:
-            caption = _scoreline.guard_reply(caption, self.store)
-        except Exception as e:         # noqa: BLE001
-            self.trace("score_guard_failed", err=str(e)[:200])
-        return await self.tg.send_photo(path, caption=caption, **kw)
+        return await self.tg.send_photo(path, caption=self._caption(caption),
+                                        **kw)
 
     async def _say_voice(self, audio, ext, caption="", **kw):
-        from . import scoreline as _scoreline
-        try:
-            caption = _scoreline.guard_reply(caption, self.store)
-        except Exception as e:         # noqa: BLE001
-            self.trace("score_guard_failed", err=str(e)[:200])
-        return await self.tg.send_voice(audio, ext, caption=caption, **kw)
+        return await self.tg.send_voice(audio, ext,
+                                        caption=self._caption(caption), **kw)
 
     @staticmethod
     def _date_conflict_line(dc: dict) -> str:

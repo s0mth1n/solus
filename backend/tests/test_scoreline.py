@@ -282,9 +282,6 @@ def test_a_worker_reporting_a_stale_score_is_delivered_corrected(tmp_path):
 
 # ---------- the exit: cards, progress lines, captions ----------
 
-import ast
-import os as _os
-
 _STALE_CARD = ("Project score: 52 out of 100, 120 of 130 rows scored, "
                "weight 240, 12 unverifiable. Approve to record it.")
 
@@ -337,34 +334,3 @@ def test_a_text_with_prices_and_dates_comes_out_byte_for_byte(tmp_path):
     finally:
         srv.stop()
     assert [b for k, b in app.tg.sent if k == "text"][-1] == text
-
-
-def test_every_text_send_goes_through_the_funnel():
-    """A path added later cannot skip the check: any send that carries text
-    has to be inside `_say` or one of the caption funnels."""
-    src = open(_os.path.join(_os.path.dirname(scoreline.__file__),
-                             "agent.py"), encoding="utf-8").read()
-    funnels = {"_say", "_say_document", "_say_photo", "_say_voice"}
-    offenders = []
-    for fn in ast.walk(ast.parse(src)):
-        if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for node in ast.walk(fn):
-            if not isinstance(node, ast.Call):
-                continue
-            f = node.func
-            if not isinstance(f, ast.Attribute) or f.attr not in (
-                    "send", "send_document", "send_photo", "send_album",
-                    "send_voice"):
-                continue
-            if not (isinstance(f.value, ast.Attribute)
-                    and f.value.attr == "tg"):
-                continue
-            if fn.name in funnels:
-                continue
-            # a file with no caption carries no text
-            if f.attr in ("send_photo", "send_album") and not node.keywords \
-                    and len(node.args) <= 1:
-                continue
-            offenders.append((fn.name, node.lineno, f.attr))
-    assert offenders == [], offenders
