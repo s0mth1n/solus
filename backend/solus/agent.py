@@ -5307,6 +5307,23 @@ class Solus:
                             note = redact(f"{type(e).__name__}: {e}")[:200]
                             self.trace("schedule_error", id=sid,
                                        error=str(e)[:120])
+                            # SAID, NOT ONLY TRACED (main 12-16): the row said
+                            # error and the log said schedule_error, and he
+                            # heard nothing - a check he set simply did not
+                            # happen. One line, the job in his own words, and
+                            # what happens next. A repeat of the same failure
+                            # stays quiet, so a job on a short cadence cannot
+                            # turn into a stream.
+                            try:
+                                runs = self.store.schedule_runs(sid, 2)
+                                same = (len(runs) > 1
+                                        and runs[1]["status"] == "error"
+                                        and (runs[1]["note"] or "") == note)
+                                if not same:
+                                    await self._say(_schedule_fail_line(
+                                        r, note))
+                            except Exception:       # noqa: BLE001
+                                pass
                         finally:
                             self._schedule_runs.discard(sid)
                             try:
@@ -6255,7 +6272,17 @@ class Solus:
             parsed = _parse_when(when, self.cfg.timezone,
                                  now=self._local_now().timestamp())
         except _WhenError as e:
-            # read fine, cannot be used: name the reason
+            # read fine, cannot be used: name the reason.
+            #
+            # WHO SAYS IT (decided 12-16): the model does, not the product.
+            # The refusal is a tool result like every other, and the model is
+            # the one holding the turn - a product line here would repeat the
+            # answer whenever the model relays it. The backstop is
+            # _back_reminder_claim, which strips an unbacked "set/moved/
+            # cancelled" claim and says the change did not go through. That
+            # guard matches on the word "reminder", so if it is ever removed
+            # or widened past that word, this decision expires and the
+            # refusal must be spoken here instead.
             return f"error: {e}"
         if parsed is None:
             if re.fullmatch(
@@ -26605,6 +26632,20 @@ def _ago(seconds: float) -> str:
     if h < 48:
         return f"{h} h"
     return f"{h // 24} days"
+
+
+def _schedule_fail_line(row, err: str) -> str:
+    """What he hears when one of his own scheduled jobs dies.
+
+    Same shape as the maintenance sentence in _job_run, with the one
+    difference that matters: a one-shot does not run again, so it must not
+    say it will."""
+    name = str(row["text"] or "the scheduled check")[:80]
+    if row["cron"] or row["every_seconds"]:
+        return (f'Scheduled check "{name}" failed ({err}). It runs again on '
+                "its usual schedule.")
+    return (f'Scheduled check "{name}" failed ({err}). It will not run '
+            "again - set it again if you still need it.")
 
 
 def _is_reminder_text(text: str) -> bool:
