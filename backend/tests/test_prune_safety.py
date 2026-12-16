@@ -1,3 +1,4 @@
+import json
 import os
 import sys
 import time
@@ -157,6 +158,7 @@ def test_the_report_counts_the_rows_that_actually_survived(tmp_path):
             surviving_fact_sources & live_ids)
         assert result["kept_uncheckpointed_messages"] == 1
         assert result["messages"] == 1
+        assert json.loads(st.kv_get("last_prune_report")) == result
 
         run(app._command("/prune-report", {}))
         rendered = repr(app.tg.sent)
