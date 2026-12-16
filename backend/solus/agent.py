@@ -15189,35 +15189,40 @@ class Solus:
             # no note holds that word: fall through to the model, which
             # can still answer "remove what, exactly?"
         mcancel = _REMIND_CANCEL.match(text)
-        if mcancel:
+        mbucket = None if mcancel else _BUCKET_CANCEL.match(text)
+        if mcancel or mbucket:
             # A REMINDER IS NOT A TASK AND NOT A MEMORY ROW (main 12-17).
             # Driven with a model that does nothing: "cancel the stretch
             # reminder" said "Nothing running for that" while the reminder
             # sat in the store, and "delete the stretch reminder" was
             # answered as a memory deletion. A reminder he cannot stop is
             # the same shape as a watch he cannot stop.
-            words = _words(f"{mcancel.group('obj')} {mcancel.group('tail')}")
-            cands = [dict(r, _kind="reminder")
-                     for r in self.store.reminders_upcoming(20)]
-            try:
-                cands += [{"id": r["id"], "text": r["text"],
-                           "due": r["next_due"], "_kind": "schedule"}
-                          for r in self.store.db.execute(
-                              "SELECT id, text, next_due FROM schedules "
-                              "WHERE active=1").fetchall()]
-            except Exception:       # noqa: BLE001 - the reminders still are
-                pass
+            if mcancel:
+                words = _words(f"{mcancel.group('obj')} "
+                               f"{mcancel.group('tail')}")
+                bucket = ""
+            else:
+                # "cancel the morning one": a time of day, not a name. The
+                # move lane has read buckets for months; this one did not.
+                words, bucket = set(), mbucket.group(1).lower()
+            cands = self._set_things()
             mid = item.get("message_id")
-            hits = [c for c in cands if words & _words(c["text"])]
+            if bucket:
+                hits = [c for c in cands
+                        if _bucket_of(_tz_dt(c["due"],
+                                             self.cfg.timezone).hour) == bucket]
+            else:
+                hits = [c for c in cands if words & _words(c["text"])]
             if not cands:
-                line = "Nothing is waiting on that - no reminder is set."
+                line = "Nothing is waiting on that - nothing is set."
             elif not hits and len(cands) == 1:
                 # "cancel the reminder" with one live item names that one
                 hits = cands
             elif len(hits) > 1 or (not hits and len(cands) > 1):
                 shown = hits or cands
                 line = ('A few fit "' + " ".join(
-                    mcancel.group('obj').split() or ["reminder"])[:40] + '": '
+                    (mcancel.group('obj') if mcancel else bucket).split()
+                    or ["reminder"])[:40] + '": '
                     + "; ".join(
                         "'" + _clip(c["text"], 40) + "' at "
                         + _tz_dt(c["due"], self.cfg.timezone).strftime(
@@ -15234,23 +15239,32 @@ class Solus:
                 c = hits[0]
                 when = _tz_dt(c["due"], self.cfg.timezone).strftime(
                     "%a %-I:%M %p")
-                if c["_kind"] == "schedule":
-                    self.store.schedule_delete(c["id"])
-                else:
-                    self.store.db.execute(
-                        "DELETE FROM reminders WHERE id=?", (c["id"],))
-                    self.store.db.commit()
-                self.store.action_log(
-                    "reminder_cancel" if c["_kind"] == "reminder"
-                    else "schedule_cancel", c["id"])
-                line = (f"Cancelled the reminder '{_clip(c['text'], 60)}' "
-                        f"that was set for {when}. It will not fire.")
-                self.trace("reminder_cancelled_by_words", n=1)
+                self._set_thing_cancel(c)
+                line = (f"Cancelled the {'reminder' if c['kind'] == 'reminder' else 'job'}"
+                        f" '{_clip(c['text'], 60)}' that was set for {when}. "
+                        "It will not fire.")
+                self.trace("reminder_cancelled_by_words", n=1,
+                           kind=c["kind"])
             if line:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self._send_and_record(line, reply_to=mid)
                 return True
+        if _SET_ASK.match(text):
+            # ONE QUESTION, TWO TABLES (main 12-17). "what have I got set"
+            # got "ok" while a reminder and a job were both live: nothing
+            # read the two tables together, and no tool lists reminders at
+            # all. The split is what let the cancel lane miss them too.
+            mid = item.get("message_id")
+            tail = (_SET_ASK.match(text).group(1) or "").lower()
+            want = "tomorrow" if "tomorrow" in tail else (
+                "today" if "today" in tail else "")
+            line = self._set_things_line(want)
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", line)
+            await self._send_and_record(line, reply_to=mid)
+            self.trace("set_things_asked", day=want or "all")
+            return True
         mresched = _RESCHED_PLAIN.match(text)
         mmake = None if mresched else _MAKE_IT_PLAIN.match(text)
         if mresched or mmake:
@@ -19875,6 +19889,77 @@ class Solus:
                 # (a plain "no" is the one exception: no reaction)
                 self._react_pick(reply_to, reacts.CHAT)
 
+    def _set_things(self) -> list:
+        """EVERYTHING HE HAS SET, FROM BOTH TABLES (main 12-17).
+
+        A one-shot reminder lives in `reminders` and a scheduled job in
+        `schedules`. To him they are one question - what have I got set -
+        and two readers that each saw half of it is how the cancel lane came
+        to miss every reminder. Every reader goes through here, so a new one
+        cannot see half the answer either."""
+        out = []
+        try:
+            for r in self.store.reminders_upcoming(50):
+                out.append({"kind": "reminder", "id": r["id"],
+                            "text": r["text"], "due": r["due"],
+                            "repeat": ""})
+        except Exception:          # noqa: BLE001 - the jobs still answer
+            pass
+        try:
+            for r in self.store.db.execute(
+                    "SELECT id, text, next_due, every_seconds, cron "
+                    "FROM schedules WHERE active=1").fetchall():
+                every = r["every_seconds"]
+                rep = ""
+                if every:
+                    rep = "every " + _dur(every)
+                elif r["cron"]:
+                    rep = "repeating"
+                out.append({"kind": "schedule", "id": r["id"],
+                            "text": r["text"], "due": r["next_due"],
+                            "repeat": rep})
+        except Exception:          # noqa: BLE001 - the reminders still answer
+            pass
+        return sorted(out, key=lambda x: x["due"] or 0)
+
+    def _set_thing_cancel(self, thing: dict) -> None:
+        """Cancel one item from either table, the same way wherever it
+        lives: the caller never has to know which table it came from."""
+        if thing.get("kind") == "schedule":
+            self.store.schedule_delete(thing["id"])
+        else:
+            self.store.db.execute("DELETE FROM reminders WHERE id=?",
+                                  (thing["id"],))
+            self.store.db.commit()
+        self.store.action_log(
+            "reminder_cancel" if thing.get("kind") == "reminder"
+            else "schedule_cancel", thing["id"])
+
+    def _set_things_line(self, want_day: str = "") -> str:
+        """What he has set, in one answer, both tables."""
+        items = self._set_things()
+        tz = self.cfg.timezone
+        if want_day in ("today", "tomorrow"):
+            from datetime import timedelta
+            day = self._local_now().date() + (
+                timedelta(days=1) if want_day == "tomorrow"
+                else timedelta(days=0))
+            items = [i for i in items
+                     if i["due"] and _tz_dt(i["due"], tz).date() == day]
+        if not items:
+            return ("Nothing is set for tomorrow." if want_day == "tomorrow"
+                    else "Nothing is set for today." if want_day == "today"
+                    else "Nothing is set.")
+        lines = []
+        for i in items:
+            when = (_tz_dt(i["due"], tz).strftime("%a %-I:%M %p")
+                    if i["due"] else "no time")
+            rep = f", {i['repeat']}" if i["repeat"] else ""
+            lines.append(f"- {when}{rep}: {_clip(i['text'], 80)}")
+        head = ("Tomorrow" if want_day == "tomorrow"
+                else "Today" if want_day == "today" else "Set")
+        return head + ":\n" + "\n".join(lines)
+
     def _reminder_action_from(self, text: str):
         """The ACTION he wants to be reminded of, or None.
 
@@ -19983,8 +20068,12 @@ class Solus:
             rel = anchor.group(1).lower()
             thing = anchor.group(2).lower()
             self.trace("reminder_anchor_asked", rel=rel, thing=thing)
-            return (f"What time is your {thing}? Tell me and I'll set the "
-                    f"reminder {rel} it.")
+            # A QUESTION IN HIS LANGUAGE, NOT A FORM (main 12-17): "What
+            # time is your work?" is not something a person says. The
+            # common nouns get the verb a person would use, and everything
+            # else gets the plain question.
+            return (_anchor_ask(rel, thing)
+                    + f" Tell me and I'll set the reminder {rel} it.")
         due = time.time() + _tools._NO_TIME_DEFAULT_MIN * 60
         try:
             rid = self.store.reminder_add(
@@ -28805,6 +28894,70 @@ _RESCHED_PLAIN = re.compile(
     r"([\w][\w .-]*?)\s+(?:one\s+)?to\s+"
     r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*[.!]?\s*$",
     re.I)
+
+
+# "what have I got set", "what's on for tomorrow", "list my reminders":
+# one question over the reminders table and the schedules table (12-17)
+_SET_ASK = re.compile(
+    r"(?is)^\s*(?:what\s+(?:have\s+i\s+got|do\s+i\s+have|is)\s+"
+    r"(?:set|scheduled|on|coming\s+up)|"
+    r"what(?:'s|\s+is)\s+(?:on|set|scheduled|coming\s+up)|"
+    r"(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
+    r"(?:reminders?|schedules?|scheduled\s+(?:jobs?|things?))|"
+    r"my\s+(?:reminders?|schedules?)|what\s+am\s+i\s+tracking)"
+    r"(.*)$")
+
+# "cancel the morning one": a bucket, not a name (12-17)
+_BUCKET_CANCEL = re.compile(
+    r"(?is)^\s*(?:please\s+)?(?:cancel|delete|remove|drop|clear)\s+"
+    r"(?:the\s+|my\s+)?(morning|afternoon|evening|night|tonight)\s+"
+    r"one\s*[.!]?\s*$")
+
+
+# how to ask for the clock of the thing he anchored to, in words a person
+# uses: (before, after)
+_ANCHOR_ASK = {
+    "work": ("What time do you start work?",
+             "What time do you finish work?"),
+    "office": ("What time do you get to the office?",
+               "What time do you leave the office?"),
+    "flight": ("What time does your flight leave?",
+               "What time does your flight land?"),
+    "train": ("What time does your train leave?",
+              "What time does your train get in?"),
+    "bus": ("What time does your bus leave?",
+            "What time does your bus get in?"),
+    "gym": ("What time do you go to the gym?",
+            "What time do you finish at the gym?"),
+    "class": ("What time is your class?", "What time does your class end?"),
+    "lecture": ("What time is your lecture?",
+                "What time does your lecture end?"),
+    "exam": ("What time is your exam?", "What time does your exam end?"),
+    "interview": ("What time is your interview?",
+                  "What time does your interview end?"),
+    "appointment": ("What time is your appointment?",
+                    "What time does your appointment end?"),
+    "meeting": ("What time is your meeting?",
+                "What time does your meeting end?"),
+    "call": ("What time is your call?", "What time does your call end?"),
+}
+
+
+def _anchor_ask(rel: str, thing: str) -> str:
+    """The question to ask about the event he named, in his language."""
+    before, after = _ANCHOR_ASK.get(
+        thing, (f"What time is your {thing}?", f"What time is your {thing}?"))
+    return before if rel in ("before", "by", "until", "ahead of") else after
+
+
+def _bucket_of(hour: int) -> str:
+    if 5 <= hour < 12:
+        return "morning"
+    if 12 <= hour < 17:
+        return "afternoon"
+    if 17 <= hour < 21:
+        return "evening"
+    return "night"
 
 
 # a time he anchored to an event instead of a clock: "before my flight",

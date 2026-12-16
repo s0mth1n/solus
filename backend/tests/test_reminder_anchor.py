@@ -33,7 +33,7 @@ def test_before_a_flight_asks_for_the_time_instead_of_guessing(tmp_path):
     said, rows = _drive(
         tmp_path, "remind me to print my boarding pass before my flight")
     assert rows == [], said
-    assert any("flight" in t.lower() for t in said), said
+    assert any("does your flight leave" in t for t in said), said
     assert any("?" in t for t in said), said
     # and it never claims to be set
     assert not any("Set for" in t for t in said), said
@@ -42,4 +42,7 @@ def test_before_a_flight_asks_for_the_time_instead_of_guessing(tmp_path):
 def test_after_work_is_the_same_question(tmp_path):
     said, rows = _drive(tmp_path, "remind me to call the gym after work")
     assert rows == [], said
-    assert any("work" in t.lower() for t in said), said
+    # a verb a person would use, not a template: "What time is your work?"
+    # is a form, not a question (gate 12-17)
+    assert any("finish work" in t for t in said), said
+    assert not any("What time is your work" in t for t in said), said
