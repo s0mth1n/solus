@@ -2,11 +2,11 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `1a24b5d14d2a12f289a40a8b36a01ec9a56d6206`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `7f4bcb7e1fb05374eb73d81a938350c7cf6d432e`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
 
 ## What the number is
 
-**109.5** points over **106** scored rows carrying weight 225, which is **48.7** out of 100 (100 x 109.5 / 225). Solus ahead 11, tie 77, another agent ahead 18.
+**110.0** points over **106** scored rows carrying weight 225, which is **48.9** out of 100 (100 x 110.0 / 225). Solus ahead 11, tie 78, another agent ahead 17.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -14,16 +14,16 @@ Reproduce it with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.4** over 106 rows carrying weight 225.
+That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **48.7** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
 ## The arithmetic
 
-- 106 scored rows, total weight 225, points 109.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
-- 48.7 = 100 x 109.5 / 225.
+- 106 scored rows, total weight 225, points 110.0 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
+- 48.9 = 100 x 110.0 / 225.
 - The row count moves only when a row's weight or verdict moves. Rows 11, 87, 102 and 112 went to weight 0 in eca2df45: the count is 104 rather than 108 and the figure 45.5 rather than 44.7, with the points unchanged at 101.5. That is a re-score, not this audit's fix: the fix changes no row and no count. Commit 371ab375's message says the old audit produced the 104-row count, and it did not.
-- 10 behind rows carry a `missing=` marker, weight 17. Closing every one of them to a tie would add +3.8 points, from 48.7 to 52.5.
+- 9 behind rows carry a `missing=` marker, weight 16. Closing every one of them to a tie would add +3.6 points, from 48.9 to 52.5.
 
 ## Verdicts that moved, and what each rests on
 
@@ -33,7 +33,7 @@ When the audited number and the published number disagree, that is a finding and
 
 ## What each row's named test actually proves
 
-40 rows carry a claim marker; 15 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
+40 rows carry a claim marker; 16 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
 This pass did not run the proofs (`--no-prove`). The arithmetic above was computed from the table; no row's test was broken to see whether it goes red, so nothing here is evidence that any row's test can fail. The table below says so row by row rather than leaving it to this paragraph.
 
@@ -43,7 +43,7 @@ This pass did not run the proofs (`--no-prove`). The arithmetic above was comput
 
 ## The rows still behind, with a machine-checked gap
 
-10 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+9 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
@@ -53,7 +53,6 @@ This pass did not run the proofs (`--no-prove`). The arithmetic above was comput
 | 62 | 3 | `solus/tools.py::"image_generate"` - Tool count and breadth |
 | 63 | 1 | `solus/mcp.py::oauth` - MCP client |
 | 72 | 2 | `solus/tools.py::"image_generate"` - Image generation and vision input |
-| 77 | 1 | `solus/kanban.py::` - Kanban / projects / todo |
 | 78 | 1 | `solus/index.py::` - Document RAG / knowledge base |
 | 95 | 2 | `solus/delivery.py::` - Durable outbound delivery |
 | 107 | 2 | `backend/evals/scenarios.py::PARITY` - Test suite and evals |
@@ -131,3 +130,4 @@ These keep their published verdict. They are not evidence for the number; they a
 | 127 | 0 | Not comparable | a file, symbol, route or test in the tree that implements "Self-update check without model tokens" |
 | 128 | 2 | Tie | a file, symbol, route or test in the tree that implements "Web search provider choice" |
 | 129 | 1 | Iva ahead | a file, symbol, route or test in the tree that implements "Rich Telegram formatting (tables, checklists)" |
+| 130 | 0 | Hermes ahead | a file, symbol, route or test in the tree that implements "Projects and todos schema (split out of the old kanban row)" |
