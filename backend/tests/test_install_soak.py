@@ -27,7 +27,7 @@ def _soak_text(install=None) -> str:
     raise AssertionError("soak_check has no closing brace at column 0")
 
 
-def _box(tmp_path, answers_then_hangs: bool):
+def _box(tmp_path, answers_then_hangs: bool, spawn_child: bool = False):
     prefix = tmp_path / "opt" / "solus"
     (prefix / "venv" / "bin").mkdir(parents=True)
     (prefix / "backend").mkdir()
@@ -43,7 +43,17 @@ def _box(tmp_path, answers_then_hangs: bool):
     # a stand-in for the venv's python: answers the first call, then hangs
     py = prefix / "venv" / "bin" / "python"
     child_pid = tmp_path / "child.pid"
-    if answers_then_hangs:
+    if spawn_child and not answers_then_hangs:
+        # answers the soak's read and leaves a child behind that keeps
+        # breathing, so "still running" is a fact about a live process and not
+        # about a pid that happens to exist
+        beat = tmp_path / "beat"
+        py.write_text(
+            "#!/bin/sh\n"
+            f"( while :; do echo tick >> {beat}; sleep 0.2; done ) "
+            f">/dev/null 2>&1 & echo $! > {child_pid}\n"
+            "exit 0\n")
+    elif answers_then_hangs:
         py.write_text(
             "#!/bin/sh\n"
             f"n=$(cat {counter})\n"
@@ -63,12 +73,14 @@ def _box(tmp_path, answers_then_hangs: bool):
     return prefix, data, etc, holder
 
 
-def _run(tmp_path, answers_then_hangs, install=None):
-    prefix, data, etc, holder = _box(tmp_path, answers_then_hangs)
+def _run(tmp_path, answers_then_hangs, install=None, spawn_child=False,
+         health_timeout=2):
+    prefix, data, etc, holder = _box(tmp_path, answers_then_hangs, spawn_child)
     script = (
         "set -u\n"
         f"DATADIR={data}\nPREFIX={prefix}\nETC={etc}\nstartlog=''\n"
-        "SOLUS_SOAK_SECONDS=1\nSOLUS_SOAK_HEALTH_TIMEOUT=2\n"
+        "SOLUS_SOAK_SECONDS=1\n"
+        f"SOLUS_SOAK_HEALTH_TIMEOUT={health_timeout}\n"
         + _soak_text(install) + "\nsoak_check\n")
     try:
         p = subprocess.run(["bash", "-c", script], capture_output=True,
@@ -84,10 +96,28 @@ def test_a_service_that_answers_once_and_stops_is_caught(tmp_path):
     assert "has wedged" in p.stdout, p.stdout
 
 
-def test_the_kill_takes_the_child_too(tmp_path):
-    """A kill that ends the install and leaves the wedged thing running is
-    half a bound. The stand-in spawns a child that would outlive a plain kill;
-    afterwards that child must be GONE, not merely signalled."""
+def _gone(tmp_path, pid):
+    def _running(p):
+        """Alive and not a zombie: a defunct process is not running, and in a
+        container without a reaper it can sit there for a while."""
+        try:
+            with open(f"/proc/{p}/stat") as f:
+                return f.read().split(") ", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+
+    for _ in range(40):
+        if not _running(pid):
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_no_child_of_a_wedged_read_is_left_running(tmp_path):
+    """What this establishes: no child of the read is running when soak_check
+    returns. By which mechanism it died - the deadline's group kill or the
+    sweep after the wait - is not what this asserts; the test below is the one
+    that isolates the sweep."""
     p = _run(tmp_path, answers_then_hangs=True)
     assert p.returncode == 1, (p.returncode, p.stdout, p.stderr)
     pid_file = tmp_path / "child.pid"
@@ -102,12 +132,7 @@ def test_the_kill_takes_the_child_too(tmp_path):
         except OSError:
             return False
 
-    gone = False
-    for _ in range(40):
-        if not _running(pid):
-            gone = True
-            break
-        time.sleep(0.1)
+    gone = _gone(tmp_path, pid)
     if not gone:
         try:
             os.kill(pid, 9)
@@ -139,3 +164,27 @@ def test_a_change_in_the_installer_comes_through(tmp_path):
     p = _run(tmp_path, answers_then_hangs=False, install=copy)
     assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
     assert "MUTATED MARKER" in p.stdout, p.stdout
+
+
+def test_a_passing_read_still_leaves_no_child(tmp_path):
+    """The sweep's own test. The read ANSWERS here, so the deadline's killer
+    never fires (its deadline is 60s and this run takes about a second), and
+    the child can only be gone if the sweep after the wait did it."""
+    p = _run(tmp_path, answers_then_hangs=False, spawn_child=True,
+             health_timeout=60)
+    assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
+    beat = tmp_path / "beat"
+    assert beat.exists(), "the stand-in's child never started breathing"
+    # a live process keeps writing; a dead or defunct one cannot
+    first = len(beat.read_text().splitlines())
+    time.sleep(0.6)
+    second = len(beat.read_text().splitlines())
+    pid = int((tmp_path / "child.pid").read_text().strip())
+    if second > first:
+        try:
+            os.kill(pid, 9)
+        except ProcessLookupError:
+            pass
+    assert second == first, ("the child outlived a passing soak: it wrote "
+                             f"{second - first} more ticks after the soak "
+                             "returned")

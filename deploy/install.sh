@@ -151,13 +151,17 @@ soak_check() {
       --health "$ETC/config.yaml" ) &
   _hp=$!
   set +m
+  # the killer is its own group too, so the sleep it is sitting in dies with
+  # it instead of outliving the install and holding the caller's pipe open
+  set -m
   ( sleep "$_ht" 2>/dev/null
     kill -9 -- "-$_hp" 2>/dev/null || kill -9 "$_hp" 2>/dev/null ) &
   _killer=$!
+  set +m
   wait "$_hp" 2>/dev/null || _rc=$?
   # and once more when it did answer, so nothing it left behind survives
   kill -9 -- "-$_hp" 2>/dev/null || true
-  kill "$_killer" 2>/dev/null || true
+  kill -9 -- "-$_killer" 2>/dev/null || kill "$_killer" 2>/dev/null || true
   if [ "$_rc" != "0" ]; then
     printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \
       "$soak" "$_ht"
