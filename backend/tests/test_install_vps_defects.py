@@ -567,3 +567,29 @@ def test_a_box_whose_shell_really_fails_still_says_so(tmp_path):
     out = r.stdout + r.stderr
     assert "cannot be sandboxed" in out, out
     assert "the sandbox could not start" in out, out
+
+
+def test_the_documented_keyless_install_reaches_the_last_step(tmp_path):
+    """The README's install takes no provider key. Step 7's keep-list filter
+    exited 1 on an empty result, and with pipefail and set -e that aborted the
+    whole install silently at step 7 of 9 - a documented path that failed
+    halfway and said nothing (main 12-16)."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    for k in ("OPENROUTER_API_KEY", "NVIDIA_API_KEY", "NVIDIA_API_KEY_2",
+              "GROQ_API_KEY", "ZAI_API_KEY", "AMD_API_KEY", "KILO_API_KEY"):
+        env.pop(k, None)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "install: test run finished" in out, out
+    assert "no provider key was given" in out, out
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    assert manifest.read_text().splitlines()[0].startswith("# complete"), \
+        manifest.read_text()

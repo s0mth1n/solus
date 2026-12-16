@@ -136,6 +136,12 @@ unfinished() {
   printf '\ninstall: it did NOT finish.\n' >&2
   printf '  It stopped at step %s (%s), exit code %s.\n' \
     "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" "$rc" >&2
+  # WHAT ACTUALLY FAILED, not only where (main 12-16): a step that exits on a
+  # pipeline's status prints nothing of its own, so the last command bash ran
+  # is the only thing that says why.
+  if [ -n "${BASH_COMMAND:-}" ]; then
+    printf '  The command that failed: %s\n' "$(printf '%s' "$BASH_COMMAND" | cut -c1-200)" >&2
+  fi
   printf '  Nothing after that step ran, so this box is not ready to use yet.\n' >&2
   printf '  Fix what is printed above, then run this same command again: the\n' >&2
   printf '  code, the venv and his data are kept, and it continues from there.\n' >&2
@@ -788,11 +794,14 @@ PY
       env_given="$env_given $k"
     fi
   done
-  kept=$(sed -n 's/^\([A-Z][A-Z0-9_]*\)=.\(.*\)$/\1/p' "$envfile" 2>/dev/null \
+  # AN EMPTY KEEP-LIST IS A NO-OP, NOT AN ERROR (main 12-16). grep exits 1 when
+  # nothing matches, and with pipefail and set -e that turned a keyless install
+  # - the one the README documents - into a silent abort at step 7 of 9.
+  kept=$( { sed -n 's/^\([A-Z][A-Z0-9_]*\)=.\(.*\)$/\1/p' "$envfile" 2>/dev/null \
     | grep -vxF -f <(printf '%s\n' SOLUS_ENV_FILE SOLUS_TG_TOKEN \
         SOLUS_TG_ENABLED SOLUS_TG_ALLOWED_USERS SOLUS_SHELL_USER \
         SOLUS_WORKSPACE_ROOT SOLUS_REQUIRE_SANDBOX SOLUS_GIT_TOKEN_FILE) \
-    | tr '\n' ' ')
+    | tr '\n' ' '; } || true)
   if [ -n "${kept// /}" ]; then
     printf '  kept the keys already in the file (names only):%s\n' \
       "$(printf ' %s' $kept)"
