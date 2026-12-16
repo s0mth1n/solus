@@ -329,6 +329,24 @@ MIGRATIONS = [
 ]
 
 
+def _begin(db) -> None:
+    """BEGIN IMMEDIATE on a connection that may already be mid-transaction.
+
+    The store runs its statements without autocommit, so any write it made
+    since the last commit leaves an implicit transaction open - boot does,
+    and the undo then failed with "cannot start a transaction within a
+    transaction" on a store that had nothing wrong with it. That pending work
+    is the store's own and it is finished, so it is committed first: a
+    schema change must not share a transaction with statements it did not
+    issue and cannot roll back. Both directions go through here, because the
+    upgrade had the same shape and would have failed the same way on a
+    connection with work in flight."""
+    con = getattr(db, "_raw", db)
+    if getattr(con, "in_transaction", False):
+        db.execute("COMMIT")
+    db.execute("BEGIN IMMEDIATE")
+
+
 def _by_version() -> dict:
     return {m.version: m for m in MIGRATIONS}
 
@@ -363,7 +381,7 @@ def apply(db, db_path: str, data_dir: str, schema: str) -> dict:
                                      "a backup could not be taken")
             out["backup"] = path
         try:
-            db.execute("BEGIN IMMEDIATE")
+            _begin(db)
             m.up(db, schema)
             _set_version(db, m.version)
             db.execute("COMMIT")
@@ -403,7 +421,7 @@ def downgrade(db, db_path: str, data_dir: str) -> dict:
     if not path:
         raise MigrationError(found, m.name, "a backup could not be taken")
     try:
-        db.execute("BEGIN IMMEDIATE")
+        _begin(db)
         m.down(db, "")
         _set_version(db, found - 1)
         db.execute("COMMIT")

@@ -407,3 +407,51 @@ def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
     assert f"schema version {M.CURRENT}" in line[0]["message"], line[0]
     assert "added tasks.depth" in line[0]["message"], line[0]
     assert line[0]["level"] == "ok", line[0]
+
+
+# ---- a migration on a connection that is already mid-transaction --------
+
+class _Bare:
+    """The smallest thing migrations.apply needs: execute, and the raw
+    connection behind it, the same shape Store.db has."""
+
+    def __init__(self, con):
+        self._raw = con
+
+    def execute(self, sql, *args):
+        return self._raw.execute(sql, *args)
+
+
+def test_an_upgrade_runs_when_the_connection_has_pending_work(tmp_path):
+    """The store does not autocommit, so a write it made after the last
+    commit leaves an implicit transaction open. The upgrade then could not
+    take its own, and said "cannot start a transaction within a
+    transaction" instead of moving the store forward."""
+    data, path = _old_db(tmp_path)
+    con = sqlite3.connect(path)
+    try:
+        con.execute("INSERT INTO messages(session, role, content, ts) "
+                    "VALUES ('main', 'user', 'said after the last commit', "
+                    "2.0)")
+        assert con.in_transaction, "the write should leave a transaction open"
+        db = _Bare(con)
+        out = M.apply(db, path, data, SCHEMA)
+        assert out["to"] == M.CURRENT, out
+        assert M.version(db) == M.CURRENT
+    finally:
+        con.close()
+
+
+def test_an_undo_runs_when_the_connection_has_pending_work(tmp_path):
+    data, path = _old_db(tmp_path)
+    store = Store(data)
+    try:
+        store.db.execute(
+            "INSERT INTO memory(kind, text, ts) VALUES ('fact', 'pending', "
+            "1.0)")
+        assert store.db._raw.in_transaction, "boot should leave work open"
+        res = M.downgrade(store.db, path, data)
+        assert res["to"] == M.CURRENT - 1, res
+        assert M.version(store.db) == M.CURRENT - 1
+    finally:
+        store.close()
