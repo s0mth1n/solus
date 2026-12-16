@@ -17446,6 +17446,32 @@ class Solus:
         return (f"This card expired at {at}. Nothing happened - ask me again "
                 "if you still want it.")
 
+    def _open_card_for(self, command: str, kind: str):
+        """The card already on his screen for this exact command, or None.
+
+        ONE QUESTION, ONE CARD (12-17): the same command asked twice while a
+        card for it was still open put two identical cards in front of him,
+        and answering one left the other waiting until it expired. A second
+        ask waits on the card he already has instead.
+
+        Only command and code cards: a spend or a send card is a different
+        question even when the words match, and one tap must never approve
+        two payments.
+        """
+        if kind not in ("command", "code"):
+            return None
+        for pend in list(self.pending_approvals.values()):
+            if pend.get("answered") or pend.get("granted"):
+                continue
+            if (pend.get("kind") or "") != kind:
+                continue
+            if str(pend.get("command") or "") != str(command or ""):
+                continue
+            if self._approval_expired(pend):
+                continue
+            return pend
+        return None
+
     def _approval_close(self, tid) -> None:
         pend = self.pending_approvals.get(tid)
         if pend is not None:
@@ -17624,6 +17650,33 @@ class Solus:
         from .carddisplay import sanitize_command_for_display as _display
         quoted = "\n".join("> " + ln
                            for ln in _display(command).split("\n"))
+        # A SECOND ASK FOR THE SAME COMMAND RIDES THE CARD HE ALREADY HAS
+        # (12-17). It waits for that card's answer and gets the same one, so
+        # he is asked once and both callers learn the decision.
+        # a parked front turn must not ride someone else's card: it has to
+        # say it is waiting and free the lock, and only the path below does
+        twin = None if park_front else self._open_card_for(command, kind)
+        if twin is not None:
+            self.trace("approval_reused",
+                       card=(twin.get("card") or {}).get("id", ""),
+                       cmd=_redact_cut(command, 80))
+            status = "error"
+            try:
+                await asyncio.wait_for(twin["event"].wait(), timeout=600)
+            except asyncio.TimeoutError:
+                status = "timeout"
+            granted = bool(twin.get("granted"))
+            if not granted:
+                if twin.get("expired"):
+                    status = "expired"
+                elif status != "timeout":
+                    status = "superseded" if twin.get("superseded") else \
+                        "denied"
+            if granted:
+                status = "approved"
+            if outcome is not None:
+                outcome["status"] = status
+            return granted
         # a card that spends money or writes to something he owns has to name
         # the amount or the object, or it is not sent at all
         for need in needs:
@@ -17717,6 +17770,7 @@ class Solus:
             gate_id = ""
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
+            "kind": kind, "command": str(command or ""),
             # the card renders even on an instance with no config attached:
             # a missing attribute here raised inside _ask_approval and the
             # card was never sent at all (approval-hardening 12-16)

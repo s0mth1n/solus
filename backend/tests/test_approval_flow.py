@@ -311,3 +311,58 @@ def test_the_front_turn_says_unanswered_not_refused(tmp_path, monkeypatch):
     assert "did not approve" not in said, said
     assert "no answer" in said or "unanswered" in said, said
     srv.stop()
+
+
+def test_the_same_command_is_one_card_not_two(tmp_path, monkeypatch):
+    """He is not asked the same question twice (12-17).
+
+    The same command asked again while its card is open used to put a second
+    identical card in front of him, and answering one left the other waiting
+    until it expired. The second ask waits on the card he already has.
+    """
+    app, srv = _app(tmp_path, monkeypatch)
+    done = {}
+
+    async def go():
+        t1 = asyncio.create_task(app._ask_approval(
+            1, "chmod 777 out.txt", "k1", label="first", kind="command"))
+        await asyncio.sleep(0.2)
+        t2 = asyncio.create_task(app._ask_approval(
+            2, "chmod 777 out.txt", "k1", label="second", kind="command"))
+        await asyncio.sleep(0.3)
+        done["cards"] = len([b for k, b in app.tg.sent if k == "text"
+                             and "Okay to run this" in b])
+        tid = list(app.pending_approvals)[0]
+        await app._callback({"callback_id": "c1", "data": f"ap:{tid}",
+                             "message_id": 5})
+        done["answers"] = [await asyncio.wait_for(t, timeout=10)
+                           for t in (t1, t2)]
+    _run(go())
+    assert done["cards"] == 1, done["cards"]
+    assert done["answers"] == [True, True], done["answers"]
+    srv.stop()
+
+
+def test_two_spend_cards_are_never_merged(tmp_path, monkeypatch):
+    """A spend is a different question even when the words match: one tap
+    must never approve two payments (12-17)."""
+    app, srv = _app(tmp_path, monkeypatch)
+
+    async def go():
+        t1 = asyncio.create_task(app._ask_approval(
+            1, "checkout --total 4850", "", label="checkout", kind="spend",
+            amount="4,850 rupees", target="shop.example",
+            needs=("amount", "target")))
+        await asyncio.sleep(0.2)
+        t2 = asyncio.create_task(app._ask_approval(
+            2, "checkout --total 4850", "", label="checkout", kind="spend",
+            amount="4,850 rupees", target="shop.example",
+            needs=("amount", "target")))
+        await asyncio.sleep(0.3)
+        cards = len([b for k, b in app.tg.sent if k == "text"
+                     and "Spend 4,850 rupees" in b])
+        t1.cancel()
+        t2.cancel()
+        return cards
+    assert _run(go()) == 2
+    srv.stop()
