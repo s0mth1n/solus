@@ -64,14 +64,12 @@ LOOPS = {
         "label": "the poller",
         "does": "reads Telegram for new messages",
         "stale_s": 180, "wrapped": False},   # it has its own supervisor
-    "selfmon": {
-        "label": "the self-monitor",
-        "does": "checks the box itself and says when something is wrong",
-        "stale_s": 900, "wrapped": True, "optional": True},
-    "budget": {
-        "label": "the budget loop",
-        "does": "tracks spend against the cap and says when it is close",
-        "stale_s": 900, "wrapped": True, "optional": True},
+    # selfmon and budget used to be registered HERE as well, under the same
+    # two names, with different labels and shorter stale limits. The second
+    # pair below silently replaced them - Python keeps the last key - so
+    # those two entries never ran and their labels never appeared. Two loops
+    # sharing a name means a report about "selfmon" could be about the one
+    # that never runs, and a reader has no way to tell which (main 12-16).
     "reminder": {
         "label": "the reminder loop",
         "does": "kept for tests; the live one is the schedule runner",
