@@ -29,3 +29,28 @@ def test_deploy_check_reports_missing_token_and_keys(tmp_path, monkeypatch, caps
     capsys.readouterr()
     assert m.check(str(cfgp)) == 0
     assert "ok" in capsys.readouterr().out
+
+
+def test_deploy_check_parses_a_comma_separated_allowlist_and_reports_it(
+        tmp_path, monkeypatch, capsys):
+    """Two Telegram ids, one per account (owner 12-16). The deploy path must
+    take a comma-separated list and the preflight must say how many it
+    parsed, so a deploy cannot silently end up with one reachable id."""
+    from solus import __main__ as m
+    cfgp = tmp_path / "c.yaml"
+    cfgp.write_text(open("config.example.yaml").read().replace(
+        "data_dir:", "data_dir: " + str(tmp_path / "d") + " #", 1))
+    monkeypatch.setenv("SOLUS_TG_ENABLED", "1")
+    monkeypatch.setenv("SOLUS_TG_TOKEN", "x")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setenv("SOLUS_TG_ALLOWED_USERS", "5116359288,9122631700")
+    capsys.readouterr()
+    assert m.check(str(cfgp)) == 0
+    out = capsys.readouterr().out
+    assert "telegram allowlist: 2 id(s) parsed" in out, out
+    assert "5116359288" in out and "9122631700" in out
+    # spaces after the comma are fine too
+    monkeypatch.setenv("SOLUS_TG_ALLOWED_USERS", "5116359288, 9122631700")
+    capsys.readouterr()
+    assert m.check(str(cfgp)) == 0
+    assert "2 id(s) parsed" in capsys.readouterr().out

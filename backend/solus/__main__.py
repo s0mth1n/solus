@@ -56,6 +56,14 @@ def check(cfg_path: str) -> int:
         problems.append("telegram.allowed_users is empty and unknown senders "
                         "are ignored: set your numeric Telegram user id "
                         "(SOLUS_TG_ALLOWED_USERS=123456789)")
+    if cfg.telegram_on and cfg.allowed_users:
+        # THE ALLOWLIST IS THE ONE LINE THAT MUST NOT BE GUESSED (owner
+        # 12-16: two Telegram ids, one per account). Print what was parsed,
+        # so a deploy can see both ids arrived instead of discovering later
+        # that only the first one can talk to the bot.
+        ids = ", ".join(str(u) for u in cfg.allowed_users)
+        print(f"telegram allowlist: {len(cfg.allowed_users)} id(s) parsed "
+              f"({ids})")
     if not cfg.any_usable():
         problems.append("no provider has its key in the environment")
     try:

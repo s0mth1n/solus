@@ -15,7 +15,9 @@
 # the ones without a value are reported as the next thing to do):
 #   SOLUS_GIT_TOKEN    GitHub PAT, for cloning the private repo and updating
 #   SOLUS_TG_TOKEN     the BotFather bot token
-#   SOLUS_TG_USER_ID   the owner's numeric Telegram user id (the allowlist)
+#   SOLUS_TG_USER_ID   the owner's numeric Telegram user id, or several
+#                      comma-separated (one per account) - every id in
+#                      the list is on the allowlist
 #   SOLUS_BRANCH       branch to deploy (default main)
 #   OPENROUTER_API_KEY / NVIDIA_API_KEY / NVIDIA_API_KEY_2 / GROQ_API_KEY /
 #   ZAI_API_KEY        model provider keys, written to the env file
