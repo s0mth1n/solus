@@ -390,6 +390,68 @@ class VisionBusy(VisionUnavailable):
                      f"({provider or 'unknown'}, {self.wait:.0f}s)",)
 
 
+class VisionRefused(VisionUnavailable):
+    """The provider refused the request itself: a 4xx that says this call can
+    never succeed on it (payload too large, unsupported media, unprocessable
+    body).
+
+    Not a wait and not a flake. Retrying it turns a fast failure into a slow
+    one and ends in the same sentence, which is why the turn must not retry
+    this and must say the model would not take the file."""
+
+    def __init__(self, provider: str = "", status: int = 0, detail: str = ""):
+        super().__init__(provider)
+        self.status = int(status or 0)
+        self.detail = str(detail or "")[:300]
+        self.args = (f"the provider refused the image ({status})",)
+
+
+def vision_failure(provider: str, err: Exception) -> VisionUnavailable:
+    """The right exception for a failed vision call, from the provider's own
+    answer.
+
+    4xx that says the request will never work -> VisionRefused, never retried.
+    429 or 5xx -> VisionBusy carrying the wait the server asked for, so the
+    retry happens after that wait rather than one second later.
+    Anything else -> the plain failure the turn may retry once.
+
+    Before this, every one of those collapsed into VisionUnavailable(provider)
+    and VisionBusy was a class nobody constructed, so the retry read
+    getattr(_ve, "wait", 0), always got 0, and waited a second whatever the
+    server had said."""
+    status = 0
+    for obj in (err, getattr(err, "response", None)):
+        if obj is None:
+            continue
+        v = getattr(obj, "status", None)
+        if v is None:
+            v = getattr(obj, "status_code", None)
+        if v:
+            try:
+                status = int(v)
+            except (TypeError, ValueError):
+                status = 0
+            break
+    if isinstance(err, _RateLimited):
+        return VisionBusy(provider, wait=float(getattr(err, "retry_after", 0) or 0))
+    if status == 429:
+        resp = getattr(err, "response", None)
+        wait = 0.0
+        if resp is not None:
+            try:
+                wait = float(_retry_after_secs(resp))
+            except Exception:                              # noqa: BLE001
+                wait = 0.0
+        return VisionBusy(provider, wait=wait)
+    if 500 <= status <= 599:
+        return VisionBusy(provider, wait=float(getattr(err, "retry_after", 0)
+                                               or 0))
+    if 400 <= status <= 499:
+        return VisionRefused(provider, status=status,
+                             detail=str(getattr(err, "body", "") or err))
+    return VisionUnavailable(provider)
+
+
 # HOW MANY PROVIDER CALLS ONE PHOTO MAY COST, TOTAL (12-16). The photo turn
 # retries once on a provider error and the chain has its own in-place round,
 # so a failing photo could cost four calls before he was told anything. The
@@ -1482,7 +1544,14 @@ class LLM:
             # every provider that could have read the image failed at it. A
             # cooldown would park the turn on a wait that is not the reason,
             # and he would get silence (live 12-11, nim-vision 503).
-            raise VisionUnavailable(provider=providers[0].name) from last_err
+            _vf = vision_failure(providers[0].name, last_err)
+            # EVERY provider's answer, not only the last one: the exception
+            # the chain raises is the final provider's failure, so with one
+            # 503 and then a 400 the informative one is invisible. The reason
+            # table already holds each of them.
+            _vf.attempts = {q.name: str(self._down_reason.get(q.name, ""))[:200]
+                            for q in providers}
+            raise _vf from last_err
         if last_err:
             # a request the provider refused outright is not a wait: there
             # is nothing to wait for, and any number here becomes a
@@ -2384,7 +2453,9 @@ class LLM:
                     f"{p.name} {r.status_code} quota/billing")
             raise _AuthError(f"{p.name} {r.status_code}: bad API key")
         if r.status_code in (500, 502, 503, 504):
-            raise _ServerError(f"{p.name} {r.status_code}")
+            raise _ServerError(f"{p.name} {r.status_code}",
+                               status=r.status_code,
+                               retry_after=_retry_after_secs(r))
         if r.status_code == 400 and marked:
             # the endpoint may not take a cache breakpoint at all: remember
             # that, and send the same turn once more without one. This is a
@@ -2487,7 +2558,9 @@ class LLM:
                             f"{p.name} {r.status_code} quota/billing")
                     raise _AuthError(f"{p.name} {r.status_code}: bad API key")
                 if r.status_code in (500, 502, 503, 504):
-                    raise _ServerError(f"{p.name} {r.status_code}")
+                    raise _ServerError(f"{p.name} {r.status_code}",
+                               status=r.status_code,
+                               retry_after=_retry_after_secs(r))
                 if r.status_code == 400:
                     raise _classify_400(p.name, _err_body(p, text))
                 if r.status_code in (404, 409, 413, 422):
@@ -2876,7 +2949,14 @@ class _RateLimited(Exception):
 
 
 class _ServerError(Exception):
-    pass
+    """A 5xx from the provider. It carries the status and the Retry-After it
+    sent, because the vision path has to tell a 503 it may retry from a 413
+    it must not, and the wait the server asked for is the number to wait."""
+
+    def __init__(self, msg: str = "", status: int = 0, retry_after: float = 0.0):
+        super().__init__(msg)
+        self.status = int(status or 0)
+        self.retry_after = float(retry_after or 0.0)
 
 
 def _req_note(messages: list, e: Exception) -> str:

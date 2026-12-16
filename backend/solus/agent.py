@@ -181,6 +181,62 @@ def _clip(text: str, n: int) -> str:
     return cut.rstrip(" ,.;:-") + "\u2026"
 
 
+_DATA_URL = re.compile(r"data:[^\s,]{0,80};base64,[A-Za-z0-9+/=\s]{20,}", re.I)
+_B64_RUN = re.compile(r"[A-Za-z0-9+/]{60,}={0,2}")
+
+
+def _scrub_error(text, cap: int = 300) -> str:
+    """An error text with any encoded payload taken out before it is logged.
+
+    A provider that echoes the request back on a 400 puts the picture in the
+    message as a base64 data URL - "Invalid image data: data:image/jpeg;
+    base64,..." - and a log line is not a place his photo may land. This is
+    exactly the failure the vision log exists to surface, so the two meet by
+    construction, not by accident."""
+    t = _DATA_URL.sub("data:...;base64,<removed>", str(text))
+    t = _B64_RUN.sub("<removed>", t)
+    return t[:cap]
+
+
+def _vision_failure(exc) -> dict:
+    """Provider, HTTP status and the error text behind a vision failure.
+
+    VisionUnavailable carries only the provider name; the provider's own
+    error is chained as __cause__ (llm raises it `from last_err`). Without
+    this the log said a photo failed and nothing about why, which is how the
+    same failure gets debugged twice."""
+    if exc is None:
+        return {"provider": "", "status": "", "error": "no exception recorded"}
+    cause = getattr(exc, "__cause__", None) or exc
+    provider = str(getattr(exc, "provider", "")
+                   or getattr(cause, "provider", "") or "")
+    status = ""
+    for obj in (cause, exc):
+        for attr in ("status", "status_code", "code"):
+            v = getattr(obj, attr, None)
+            if v not in (None, "", 0):
+                status = str(v)
+                break
+        if status:
+            break
+    if not status:
+        resp = getattr(cause, "response", None)
+        if resp is not None:
+            status = str(getattr(resp, "status_code", "") or "")
+    try:
+        err = str(cause)
+    except Exception:                                      # noqa: BLE001
+        err = ""
+    seen = getattr(exc, "attempts", None)
+    out = {"provider": provider[:60], "status": status[:20],
+           "kind": type(cause).__name__[:40], "error": _scrub_error(err),
+           "timed_out": bool(getattr(exc, "timed_out", False))}
+    if isinstance(seen, dict) and seen:
+        out["attempts"] = "; ".join(
+            f"{k}={_scrub_error(v, 80)}" for k, v in list(seen.items())[:4])[:400]
+    return out
+
+
 def _reject_line(model: str, reason: str) -> str:
     """What he is told when the provider rejected the request itself.
 
@@ -19508,6 +19564,24 @@ class Solus:
             _te.timed_out = True
             raise _te from None
 
+    def _vision_busy_line(self, wait: int = 0) -> str:
+        """The reader is busy, not broken, and asked for longer than this turn
+        will hold. Saying "I could not read that image" here is the same lie in
+        a different place: the photo was fine and the reader needed longer."""
+        secs = f"about {int(wait)} seconds " if wait else "longer "
+        return ("The image reader is busy right now - it asked for " + secs +
+                "and I won't hold you that long. Send that photo again in a "
+                "minute and I'll read it.")
+
+    def _vision_refused_line(self) -> str:
+        """He gets this when the model refused the file itself, not when the
+        reader broke: a different fact, and only one of them is worth acting
+        on. "I could not read that image" tells him nothing he can do."""
+        return ("I couldn't read that image - the model would not take the "
+                "file itself, so retrying the same one will not help. Send a "
+                "smaller copy, or a screenshot of the part that matters, and "
+                "I'll read that.")
+
     def _vision_failed_line(self) -> str:
         """What he is told when the reader failed on a photo that was fine.
 
@@ -20218,6 +20292,8 @@ class Solus:
             # attempts, and it is spent inside the chain, where each provider
             # attempt is actually visible.
             _gave_up = False
+            _ve_last = None
+            _ve_first = None
             try:
                 with (vision_budget(2) if photo_id
                       else contextlib.nullcontext()):
@@ -20227,6 +20303,15 @@ class Solus:
                     except BudgetPaused:
                         raise
                     except VisionUnavailable as _ve:
+                        _ve_last = _ve
+                        if _ve_first is None:
+                            _ve_first = _ve
+                            # the provider's own error, recorded where it
+                            # happens: the second attempt can end on the
+                            # two-call budget instead, which says nothing
+                            # about why the first one failed
+                            self.trace("turn_vision_error", attempt=1,
+                                       **_vision_failure(_ve))
                         # ONE MORE ASK BEFORE HE IS TOLD ANYTHING (12-16).
                         # Fifteen measured runs of one photograph failed on
                         # four of them - spread across every size, on the
@@ -20240,16 +20325,35 @@ class Solus:
                             # a stall is not a flake: asking again buys the
                             # same twenty seconds, not a second chance
                             raise
-                        _w = finite_wait(min(max(float(getattr(
-                            _ve, "wait", 0) or 0), 1.0), 8.0))
+                        if type(_ve).__name__ == "VisionRefused":
+                            # the provider refused the request itself: the
+                            # same call cannot succeed a second time, and
+                            # retrying only turns a fast failure into a slow
+                            # one
+                            raise
+                        _wait = float(getattr(_ve, "wait", 0) or 0)
+                        if _wait > 8.0:
+                            # The server asked for longer than a photo turn
+                            # should sit still. Failing the photo here reads
+                            # to him as "the product cannot read my picture"
+                            # when the truth is that the reader needed longer,
+                            # so he is told that instead of being failed.
+                            self.trace("turn_vision_wait", wait=round(_wait, 1))
+                            _busy = self._vision_busy_line(round(_wait))
+                            self.store.add_message(CHAT_SESSION, "assistant",
+                                                   _busy)
+                            await self._say(_busy, reply_to=reply_to)
+                            return
+                        _w = finite_wait(min(max(_wait, 1.0), 8.0))
                         self.trace("turn_vision_retry", wait=round(_w, 1))
                         await asyncio.sleep(_w)
                         reply = direct or await self._vision_answer(
                             user_content, needs_vision)
             except BudgetPaused:
                 raise
-            except VisionUnavailable:
+            except VisionUnavailable as _ve2:
                 _gave_up = True
+                _ve_last = _ve2
             except NoVisionProvider:
                 # a photo with nothing that can see: say so, do not park.
                 # Parking would tell him to wait for a rate limit that will
@@ -20297,9 +20401,20 @@ class Solus:
                 # retry did not save it: one sentence he can act on, once,
                 # instead of silence (live 12-11: nim-vision 503, twenty
                 # cooling events, no reply at all)
+                # WHY IT FAILED, not just that it did. Live 12-17: a photo
+                # failed twice on the box and the trace said only
+                # "turn_vision_failed photo=true retried=true", so nobody
+                # could say whether it was a 5xx, a timeout, a 413 or the
+                # provider refusing the image, and the same failure had to
+                # be debugged twice.
                 self.trace("turn_vision_failed", photo=bool(photo_id),
-                           retried=bool(photo_id))
-                _vf = self._vision_failed_line()
+                           retried=bool(photo_id),
+                           final_error=str(getattr(_ve_last, "provider", "")
+                                           or "")[:60],
+                           **_vision_failure(_ve_first or _ve_last))
+                _vf = (self._vision_refused_line()
+                       if type(_ve_first or _ve_last).__name__ == "VisionRefused"
+                       else self._vision_failed_line())
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)
                 return

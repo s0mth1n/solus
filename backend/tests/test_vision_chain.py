@@ -85,11 +85,19 @@ def _texts(app):
 @pytest.mark.parametrize("mode", ["image_refused", "timeout"])
 def test_the_front_photo_turn_answers_a_chain_failure_with_the_shared_line(
         tmp_path, mode):
+    """A timeout is the reader failing on a photo that was fine: the shared
+    line. A 400 that says the request will never work is the model refusing
+    the file, which is a different fact and now a different sentence (12-17):
+    "I could not read that image" told him nothing he could act on."""
     app, srv = _app(tmp_path, mode)
     try:
         assert _turn(app, "what is this?"), "no reply"
         reply = _texts(app)[-1]
-        assert reply == app._vision_failed_line(), reply
+        if mode == "image_refused":
+            assert reply == app._vision_refused_line(), reply
+            assert "would not take the file" in reply, reply
+        else:
+            assert reply == app._vision_failed_line(), reply
     finally:
         srv.stop()
 
