@@ -577,3 +577,25 @@ def test_no_row_number_appears_twice_in_the_matrix():
     seen = [r[0] for r in rows]
     dupes = sorted({n for n in seen if seen.count(n) > 1})
     assert not dupes, f"row numbers scored twice: {dupes}"
+
+def test_a_conditional_absence_is_not_an_admission():
+    """Row 76 says restore_file "refuses plainly when there is no copy".
+
+    That is an assertion of presence, and matching the word "none" inside a
+    subordinate clause made the doubt line a false positive on the row that
+    had just been credited. Rewording the cell to dodge it would make the
+    document worse to satisfy a check, so the check learns the difference.
+    """
+    row = ["76", "File checkpoints", "restore_file puts back the copy taken "
+           "before a tool overwrites a file, and refuses plainly when there "
+           "is no copy", "", "Unknown", "Tie", "1 core.", "", "C"]
+    assert A.doubts([row]) == []
+
+
+def test_a_real_absence_in_a_later_sentence_still_flags():
+    """The other half: the fix must not become a way to silence the check."""
+    row = ["76", "File checkpoints", "restore_file puts back the copy taken "
+           "before a tool overwrites a file. No direct equivalent for Y.", "",
+           "Unknown", "Tie", "1 core.", "", "C"]
+    got = A.doubts([row])
+    assert len(got) == 1 and got[0]["row"] == "76"
