@@ -678,3 +678,45 @@ def test_a_proof_never_reads_the_shared_test_cache(tmp_path, monkeypatch):
         "a proof read the shared test cache and took a cached green for a "
         "file that fails: every proof row would come back vacuous")
     assert "fails here" in why or "failed" in why, why
+
+
+def test_the_matrix_keeps_its_rows_and_its_weight():
+    """A row that loses its cells leaves the denominator silently.
+
+    Row 78 lost five of its nine cells on 12-17 to a text replacement that ran
+    across the separators. The row stopped parsing, so the table lost a weight-1
+    Tie: 130 rows became 129 and weight 225 became 224 - and the headline guard
+    blessed it, because that guard recomputes the table from whatever parses and
+    compares the headline to that. Both sides moved together, so nothing failed.
+    These two constants are the part that does not move.
+    """
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "docs",
+                        "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    rows = A.rows_of(doc)
+    out = A.compute(rows, {r[0]: {"state": "backed"} for r in rows},
+                    downgrade=False)
+    assert len(rows) == 130, (
+        f"the matrix parses {len(rows)} rows, 130 expected: a row that loses "
+        "cells leaves the denominator without anything else noticing")
+    assert out["weight"] == 225, (
+        f"the matrix carries weight {out['weight']}, 225 expected")
+
+
+def test_every_row_in_the_gap_list_is_a_matrix_row():
+    """The gap list names rows by number; a number with no row is a claim that
+    the matrix no longer scores, and one with no row is how a row can go
+    missing from both places at once."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "docs",
+                        "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    matrix = {r[0] for r in A.rows_of(doc)}
+    listed = set()
+    for line in doc.splitlines():
+        m = re.match(r"^\| (\d+) [A-Z][^|]*\|", line)
+        if m and len(line.split(" | ")) < 9:
+            listed.add(m.group(1))
+    assert listed, "no gap-list rows found: the check is measuring nothing"
+    missing = sorted(listed - matrix, key=int)
+    assert not missing, (
+        f"gap list names rows the matrix does not score: {missing}")
