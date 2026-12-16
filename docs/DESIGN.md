@@ -1,6 +1,6 @@
 # Solus design notes
 
-Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), hosted always-on on a free sandbox, the live interface is a Telegram chat plus a WhatsApp Cloud API channel that is built and starts only once Meta's three credentials exist (docs/WHATSAPP.md; a dedicated number and Meta's free conversation allowance are the owner's to supply) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
+Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), always on under systemd on a headless Linux VPS he runs himself, the live interface is a Telegram chat plus a WhatsApp Cloud API channel that is built and starts only once Meta's three credentials exist (docs/WHATSAPP.md; a dedicated number and Meta's free conversation allowance are the owner's to supply) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
 
 ## 1. Capability parity
 
@@ -64,17 +64,22 @@ How Solus should act, tested as behaviors by the dogfood tester. Status is the h
 | An outside restatement never retires the owner's confirmed fact | Landed: tentative/agent wordings longer than a live owner row land ALONGSIDE it under their own trust (never supersede); the dream pass or the owner resolves. Tentative rows never supersede confirmed rows either |
 | Owner-explicit saves of personal codes | Landed, owner-approved 2026-12-08: when the owner's current turn says remember/save/note/store/keep/don't forget, even secret-shaped text is stored as confirmed. Workers and unprompted tool saves still refuse; extraction refusal is scoped to the secret-shaped sentence so adjacent facts survive; egress scans are unchanged, stored secrets never leave in replies |
 
-## 4. Deployment: hosted sandbox
+## 4. Deployment: his own VPS, under systemd
 
-Target: Solus is always on, like the owner's Instinct, on a free hosted
-sandbox. It is a pure chat agent: Telegram is the live interface; the
-WhatsApp Cloud API channel is built and off until its credentials exist
-(docs/WHATSAPP.md).
+Target: Solus is always on, like the owner's Instinct, on a headless Linux
+VPS he runs himself: one core, 512 MB of RAM, and the 1 GB swapfile
+deploy/install.sh creates when the machine reports less than 1.5 GB. The
+unit caps the agent at 350 MB of memory and 256 tasks so a spike cannot
+take the box down with it. No hosted sandbox and no free tier to keep
+alive. This is the deployment that exists; the runbook is
+docs/DEPLOY-VPS.md. <!--claim: hosted_on_his_own_vps | file=deploy/solus.service -->
+<!--claim: host_swap | code=deploy/install.sh::fallocate -l 1G -->
+<!--claim: deploy_runbook | file=docs/DEPLOY-VPS.md -->
 - Interfaces, as built: Telegram, and WhatsApp when configured. No app, no
 web UI, no local console.
 
 Topology:
-- One persistent backend process on the sandbox. Telegram is first-class:
+- One persistent backend process on the VPS. Telegram is first-class:
   the free bot API, long polling, already the main channel. WhatsApp goes
   through Meta's Cloud API (free monthly conversation quota) behind the
   same chat abstraction as Telegram; it needs a dedicated phone number
@@ -91,41 +96,39 @@ Topology:
 - Every flow is chat-native: worker reports arrive as messages, reminders
   fire as messages, the WhatsApp import starts by sending the export file
   to the chat and approves by replying, memory review is a chat command.
-  The old app HTTP API stays in the tree but is legacy, off by default in
-  the hosted build.
-- Resource envelope: the design target is 1 CPU core and 2 GB RAM, set by
-  the owner. The backend plus the worker sandbox must run comfortably
-  there: SQLite, no heavy services, bounded local concurrency (the
-  uncapped rule covers provider calls; local execution gets a config knob
-  sized for 2 GB). Oracle Always Free covers the target with headroom.
-  Google's e2-micro (1 GB) is below spec and Railway free (~0.5 GB) is
-  well below: degraded fallbacks where worker timeouts, memory limits and
-  local concurrency tune down via config, never the design target.
+  The old app HTTP API stays in the tree but is legacy, and app_api is
+  false by default in the config he runs.
+- Resource envelope, as it is on this host: one core and 512 MB, the 1 GB
+  swapfile above, and the unit's MemoryMax=350M with TasksMax=256.
+  limits.workers is 2, set by install.sh, because the providers do the
+  heavy lifting and this box cannot hold more. No browser here: an idle
+  headless Chromium does not fit, so browser_contexts_max stays 0 and the
+  browser tools decline and say why. This section used to design for
+  1 core / 2 GB on a free tier; the box above is what governs, and the
+  config knobs tune down to it instead of a bigger host being assumed.
+  <!--claim: host_memory_cap | code=deploy/solus.service::MemoryMax=350M -->
+  <!--claim: host_tasks_cap | code=deploy/solus.service::TasksMax=256 -->
+  <!--claim: host_workers | code=deploy/install.sh::workers: 2 -->
+  <!--claim: host_no_browser | code=README.md::No browser on a 512 MB box -->
 - Storage: SQLite plus files under one data directory. State stays
   portable: export is the db, config and memory files; moving providers
   is copy, configure, start. No provider-specific services.
-- Boot recovery on a remote sandbox: restarts, redeploys and idle reclaim
-  are routine. Everything in flight is in the db (queued turns, tasks,
-  imports, schedules), so a boot resumes or parks it. One systemd unit
+- Boot recovery on the VPS: restarts, reboots and upgrades are routine.
+  Everything in flight is in the db (queued turns, tasks, imports,
+  schedules), so a boot resumes or parks it. One systemd unit
   (solus.service, Restart=always) is the only OS-level piece.
 - The only inbound network surface is the WhatsApp webhook (Meta posts to
   us; verify the hub signature, plain HTTP never leaves the provider's TLS
   edge). Telegram is outbound-only long polling, so no public port is
   needed until WhatsApp is switched on.
-- Zero cost stands: free hosting tier only, free models only, no paid
-  add-ons. If a tier shrinks, the portable state makes migration an
-  afternoon, and the fallback tier config keeps Solus running meanwhile.
+- Zero cost on the agent side stands: free models only, no paid add-ons.
+  The host is his own box, not a free tier to keep alive, and the portable
+  state means a move stays an afternoon if the box ever changes.
 
-Host pick (research, verified 2026-12-08): Oracle A1 Always Free is the
-only free tier that meets the 1 core / 2 GB target continuously (2 OCPU
-and 12 GB actual, 10 TB egress, root). It is the target host. Reclamation
-needs no keep-alive scripts: idle means p95 CPU, network and memory all
-under 20% for 7 days, and a resident Python service with SQLite clears
-the memory bar on its own. Signup friction is operational, not design:
-India cards need Visa or Mastercard credit with international transactions
-and a matching billing address; rejections go through the support appeal.
-The portable-state requirement stands so any later move stays an
-afternoon.
+Host: his own VPS, sized as above. The host search that used to sit here
+looked for a free tier meeting 1 core / 2 GB; that target is gone, and
+docs/DEPLOY-VPS.md is what governs now. The portable-state requirement
+stands so any later move stays an afternoon.
 
 ## 5. Agent execution sandbox
 
