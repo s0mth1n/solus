@@ -102,32 +102,68 @@ def _front_schema(enabled=None):
     return tools.filter_tools(tools.FRONT_TOOLS, c)
 
 
+SCHEMA_LINE = 12500      # bytes, about 3000 tokens at four bytes a token
+
+
+def _schema_report(v) -> str:
+    """What the number is for, in the failure itself.
+
+    A ceiling that fails with "14368 > 11000" tells the next person nothing
+    about what to do. This names the tokens the line is really about, and the
+    tools that are taking the most of them, so the next move is a cut rather
+    than a bigger number."""
+    import json
+    size = len(json.dumps(v))
+    tokens = round(size / 4)
+    biggest = sorted(((len(json.dumps(t)), t["function"]["name"]) for t in v),
+                     reverse=True)[:5]
+    return (f"the front schema is {size} bytes, about {tokens} tokens paid on "
+            f"every front call; the line is {SCHEMA_LINE} bytes, about "
+            f"{round(SCHEMA_LINE / 4)} tokens. The largest tools in it are "
+            + ", ".join(f"{n} {b}B" for b, n in biggest)
+            + ". Move a tool the front does not need on every turn into "
+              "FRONT_ADMIN (one use_toolsets call away, prompts.py rule 19) "
+              "or say why the line itself should move.")
+
+
 def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
-    """The ceiling is a growth alarm, not a target.
+    """The ceiling is a token budget, not a target and not a snapshot.
 
-    The old bound said 5000 and had been red on main since before the people
-    group landed (the filtered front schema measured 7469), so it guarded
-    nothing. It is re-pinned here to the measured size plus 749 bytes of
-    headroom: 10251 today, 11000 as the line.
+    History, so the number is not re-derived by guesswork: it was pinned at
+    11000 on 12-16 as "measured 10251 plus 749 bytes of headroom", which is a
+    snapshot rather than a cost, and nine tools arrived in the day after
+    (recipes and manage_schedule at 09b0160e, then weather, convert,
+    date_math, documents and fact_history) so the line was passed by
+    accumulation and nobody decided anything. Measured 12-17 at 14368 bytes,
+    about 3592 tokens on every front call.
 
-    What that headroom actually allows, per group as measured inside the
-    schema: web 250, skills 464, ungrouped 1376, settings 1579, tasks 2025,
-    schedule 2098, people 2772, memory 5573. So the line lets ordinary edits to
-    existing tools through, and it also lets the two smallest groups in without
-    anyone deciding anything (web 250 + skills 464 = 714, inside the 749). Every
-    group of real size trips it: tasks, schedule, people, memory.
-
-    That is the intended reading, stated so it cannot be read as tighter than it
-    is: small additions are free, a group of any substance is a decision with a
-    new number. A bound whose stated reason is looser than its actual allowance
-    is the same defect as a row that reads covered and is not (main 12-16)."""
+    The line is now stated in what it is for: four bytes to a token, and
+    12500 bytes is about 3000 tokens of tool schema per front call. Getting
+    there was a decision, not an adjustment: the five memory diagnostics
+    (memory_refresh, memory_export, memory_age, memory_timeline, recall_why,
+    2334 bytes between them) moved to FRONT_ADMIN, where use_toolsets and
+    prompt rule 19 already reach them. That is 12024 bytes, about 3006
+    tokens, 476 bytes under the line. The people group was deliberately not
+    touched: filter_tools drops a group's tools entirely and a model cannot
+    ask for a group whose tools it has never seen, which is what broke "tell
+    Priya X" on 12-16.
+    """
     import json
     v = _front_schema()
     names = {t["function"]["name"] for t in v}
-    assert len(json.dumps(v)) < 11000
+    assert len(json.dumps(v)) < SCHEMA_LINE, _schema_report(v)
     # manage_schedule is front-visible since 12-16: managing his own jobs
     # is an ordinary chat request, not an admin action
     assert "manage_schedule" in names
+    # the memory diagnostics are one use_toolsets call away, not on every call
+    for gone in ("memory_refresh", "memory_export", "memory_age",
+                 "memory_timeline", "recall_why"):
+        assert gone not in names, (
+            f"{gone} is back in the front schema on every call; if it belongs "
+            "there, say so in FRONT_ADMIN's comment and move the line with a "
+            "reason")
+    # and the people group stays, for the reason in tools.py
+    assert "send_person" in names
     assert not names & {"commitment", "constraint", "memory_file",
                         "memory_update", "skills_admin", "list_schedules",
                         "device_status",
