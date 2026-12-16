@@ -198,8 +198,16 @@ def test_never_always_commands_do_not_get_standing_rule(tmp_path):
 
 
 def test_standing_rule_skips_second_ask(tmp_path):
-    app, srv = make_app(tmp_path, _approval_script())
-    app.store.rule_grant("shell:git push origin main")
+    # MANUAL MODE AND A NON-NETWORK COMMAND (12-16). A command that wants the
+    # network is carded on every call and its card carries no action key, so
+    # "Always" cannot be granted for one (f7b1e3b6); in smart mode every other
+    # carded command is keyless. The scenario this test pinned - a standing
+    # rule for "git push origin main" - is no longer a state the product can
+    # produce. Manual mode still asks about a medium command, and a keyed one
+    # still skips the card once the rule is there.
+    app, srv = make_app(tmp_path, _approval_script("git commit -m x"))
+    app.cfg.approval_mode = "manual"
+    app.store.rule_grant("shell:git commit")
     ordered_workers(app)
 
     async def go():
