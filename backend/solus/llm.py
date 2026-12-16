@@ -18,6 +18,7 @@ import random
 import time
 
 from .providerenv import label_for as _label_for
+from . import redact as _redact
 
 import httpx
 
@@ -436,6 +437,8 @@ class LLM:
                 "state": st["state"], "light": p.light, "vision": p.vision,
                 "context": p.context or None,
                 "price": self.price_hint(p),
+                "models": p.model_ids(),
+                "auth_style": p.auth_style or "bearer",
                 "reasoning_levels": list(p.reasoning_levels or []),
                 "pinned": st["pinned"], "served_last": st["served_last"],
                 "worker_ok": st["worker_ok"]})
@@ -1008,6 +1011,13 @@ class LLM:
 
         last_err: Exception | None = None
         for p in providers:
+            if not p.api_key() and not p.keyless:
+                # NOT CONFIGURED IS NOT A FAILURE: an entry with no key is
+                # skipped before it is called, so it takes no capacity and
+                # never earns a cooldown for a request it could not make.
+                # The app shows it as "no key" until one is saved.
+                self._down_reason[p.name] = f"no key ({p.api_key_env})"
+                continue
             boosted = False
             max_tokens = cap0
             for attempt in ((0,) if background else (0, 1)):
@@ -1653,9 +1663,7 @@ class LLM:
 
         r = await self._client.post(
             p.base_url.rstrip("/") + "/chat/completions",
-            headers=({"Authorization": f"Bearer {p.api_key()}"}
-                      if not p.keyless else {})
-                      | {"Content-Type": "application/json"},
+            headers=p.auth_headers() | {"Content-Type": "application/json"},
             json=body,
             timeout=p.timeout,
         )
@@ -1676,13 +1684,14 @@ class LLM:
         if r.status_code in (500, 502, 503, 504):
             raise _ServerError(f"{p.name} {r.status_code}")
         if r.status_code == 400:
-            raise _classify_400(p.name, r.text)
+            raise _classify_400(p.name, _err_body(p, r.text))
         if r.status_code in (404, 409, 413, 422):
+            body = _err_body(p, r.text)
             raise _RequestError(
-                f"{p.name} {r.status_code}: {r.text[:200]}",
-                r.status_code, r.text[:200])
+                f"{p.name} {r.status_code}: {body}", r.status_code, body)
         if r.status_code != 200:
-            raise _BadResponse(f"{p.name} {r.status_code}: {r.text[:200]}")
+            raise _BadResponse(
+                f"{p.name} {r.status_code}: {_err_body(p, r.text)}")
 
         try:
             data = r.json()
@@ -1744,9 +1753,7 @@ class LLM:
         n_chunks, dkeys, shapes = 0, {}, []
         async with self._client.stream(
                 "POST", p.base_url.rstrip("/") + "/chat/completions",
-                headers=({"Authorization": f"Bearer {p.api_key()}"}
-                          if not p.keyless else {})
-                | {"Content-Type": "application/json"},
+                headers=p.auth_headers() | {"Content-Type": "application/json"},
                 json=body,
                 timeout=p.timeout) as r:
             if r.status_code == 200 and first_byte is not None \
@@ -1769,13 +1776,15 @@ class LLM:
                 if r.status_code in (500, 502, 503, 504):
                     raise _ServerError(f"{p.name} {r.status_code}")
                 if r.status_code == 400:
-                    raise _classify_400(p.name, text)
+                    raise _classify_400(p.name, _err_body(p, text))
                 if r.status_code in (404, 409, 413, 422):
                     # permanent: never this request on this provider
+                    body = _err_body(p, text)
                     raise _RequestError(
-                        f"{p.name} {r.status_code}: {text[:200]}",
-                        r.status_code, text[:200])
-                raise _BadResponse(f"{p.name} {r.status_code}: {text[:200]}")
+                        f"{p.name} {r.status_code}: {body}",
+                        r.status_code, body)
+                raise _BadResponse(
+                    f"{p.name} {r.status_code}: {_err_body(p, text)}")
 
             if "text/event-stream" not in r.headers.get(
                     "content-type", ""):
@@ -2224,6 +2233,20 @@ _CONTENT_LEN_MARK = re.compile(
     r"(token|length|context|window).*(exceed|reduce|too|maximum|limit)|"
     r"(exceed|reduce|too long|maximum|limit).*(token|length|context|window)",
     re.I)
+
+
+def _err_body(p: Provider, text: str, limit: int = 200) -> str:
+    """A provider's own error text with the credential scrubbed.
+
+    Some providers echo the key they rejected ("invalid api key rc-..."),
+    and this text reaches the app's status lines, the trace and the logs,
+    so the entry's key is cut by exact value first, then the usual secret
+    patterns run over what is left."""
+    t = (text or "")[:limit]
+    key = "" if p.keyless else p.api_key()
+    if key:
+        t = t.replace(key, "[key]")
+    return _redact.redact(t)
 
 
 def _classify_400(pname: str, text: str) -> Exception:

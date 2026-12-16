@@ -25,6 +25,7 @@ CATALOG: list[tuple[str, str, str]] = [
     ("MISTRAL_API_KEY", "Mistral", "Major labs"),
     ("DEEPSEEK_API_KEY", "DeepSeek", "Major labs"),
     ("GROQ_API_KEY", "Groq", "Inference"),
+    ("AMD_API_KEY", "AMD Radeon Cloud", "Inference"),
     ("TOGETHER_API_KEY", "Together AI", "Inference"),
     ("FIREWORKS_API_KEY", "Fireworks", "Inference"),
     ("CEREBRAS_API_KEY", "Cerebras", "Inference"),
@@ -48,6 +49,10 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     "MISTRAL_API_KEY": ("mistral", "https://api.mistral.ai/v1"),
     "DEEPSEEK_API_KEY": ("deepseek", "https://api.deepseek.com/v1"),
     "GROQ_API_KEY": ("groq", "https://api.groq.com/openai/v1"),
+    # Token Factory: the free OpenAI-compatible endpoint on Radeon GPUs
+    # (rc- keys, daily point cap). Its /models is the source of truth for
+    # which model ids it serves today.
+    "AMD_API_KEY": ("amd", "https://developer.amd.com.cn/radeon/api/v1"),
     "TOGETHER_API_KEY": ("together", "https://api.together.xyz/v1"),
     "FIREWORKS_API_KEY": ("fireworks", "https://api.fireworks.ai/inference/v1"),
     "CEREBRAS_API_KEY": ("cerebras", "https://api.cerebras.ai/v1"),
@@ -56,6 +61,12 @@ ENDPOINTS: dict[str, tuple[str, str]] = {
     "MOONSHOT_API_KEY": ("moonshot", "https://api.moonshot.ai/v1"),
     "MINIMAX_API_KEY": ("minimax", "https://api.minimax.io/v1"),
     "PERPLEXITY_API_KEY": ("perplexity", "https://api.perplexity.ai"),
+}
+# env var -> (auth style, extra headers) for a provider that does not take
+# a bearer token. An entry made from one of these keys keeps that style, so
+# a catalog entry calls its endpoint the way the endpoint expects.
+ENDPOINT_AUTH: dict[str, tuple[str, dict]] = {
+    "ANTHROPIC_API_KEY": ("x_api_key", {"anthropic-version": "2023-06-01"}),
 }
 _NAMES = {n for n, _l, _g in CATALOG}
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
