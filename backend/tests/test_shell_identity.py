@@ -203,3 +203,44 @@ def test_the_scratch_is_shared_with_the_shell_user(monkeypatch, tmp_path):
     parent = os.stat(tmp_path / "out")
     assert parent.st_gid == grp.getgrnam(names[0]).gr_gid
     assert parent.st_mode & 0o2070 == 0o2070, oct(parent.st_mode)
+
+
+def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
+    """The store accepts secrets shorter than the redaction filter masks, while
+    the docs promise stored secrets are scrubbed. Doctor reports the count in
+    its normal output and never the names: this output can be captured or
+    forwarded and the name of a secret is itself information (main 12-16)."""
+    from solus import doctor, secrets
+    secrets.configure(str(tmp_path))
+    secrets.save("short-one", "abc", ["example.com"])
+    secrets.save("also-short", "abcde", ["example.com"])
+    secrets.save("long-enough", "abcdefghij", ["example.com"])
+    assert secrets.short_values() == 2
+
+    class _Cfg:
+        data_dir = str(tmp_path)
+        providers = []
+        telegram_on = False
+        app_api = False
+        timezone = "UTC"
+        shell_sandbox = False
+        shell_sandbox_required = False
+
+        def unkeyed(self):
+            return []
+
+        def any_usable(self):
+            return True
+
+        def __getattr__(self, name):        # any other check reads harmlessly
+            return lambda *a, **k: []
+
+    class _App:
+        cfg = _Cfg()
+    checks = doctor.doctor(_App(), "")["checks"]
+    line = next(c for c in checks if c["id"] == "secrets_short")
+    assert line["level"] == "warn"
+    assert "2 stored secrets" in line["message"], line
+    for name in ("short-one", "also-short", "long-enough"):
+        assert name not in line["message"], line
+    assert "captured or forwarded" in line["message"], line

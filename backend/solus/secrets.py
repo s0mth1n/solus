@@ -226,6 +226,32 @@ def delete(name: str) -> bool:
     return True
 
 
+# The shortest value the redaction filter will mask: it replaces runs of six
+# or more characters, so a secret shorter than that is stored and then printed
+# in the clear by anything that scrubs. Kept here so the doctor and the filter
+# cannot drift apart.
+REDACT_MIN = 6
+
+
+def short_values(limit: int = REDACT_MIN) -> int:
+    """How many stored secrets are shorter than the redaction filter masks.
+
+    A COUNT, NEVER A NAME (main 12-16): this is reported in doctor's normal
+    output, the CLI dispatch does not check operator identity, and stdout or
+    JSON can be captured or forwarded - so the output cannot be assumed private
+    to the operator, and the name of a secret is itself information about what
+    the person has.
+    """
+    n = 0
+    for entry in _load().values():
+        if not isinstance(entry, dict):
+            continue
+        value = str(entry.get("value") or "")
+        if value and len(value) < limit:
+            n += 1
+    return n
+
+
 def listing() -> list[dict]:
     """Names and hosts only."""
     return [{"name": n, "hosts": list(e.get("hosts") or [])}
