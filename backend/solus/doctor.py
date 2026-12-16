@@ -240,6 +240,115 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("lock", "ok", "The data folder is not in use.")
     except Exception:      # noqa: BLE001 - a check never fails the report
         pass
+    # the config file parses: the running process has a config, so this is
+    # about the file a restart will read
+    path = cfg_path or getattr(cfg, "_loaded_from", "")
+    if path:
+        raw = _raw_config(path)
+        if raw is None:
+            add("config_parse", "fail", f"{os.path.basename(path)} does not "
+                "parse, so the next start will not read it.",
+                "Fix the syntax the loader reports; the file was not touched.")
+        else:
+            add("config_parse", "ok", f"{os.path.basename(path)} parses.")
+    else:
+        add("config_parse", "skip", "There is no config file to check (this "
+            "instance was built in code).", "Nothing to fix.")
+    # the store opens and its pages are readable
+    db = os.path.join(cfg.data_dir, "solus.db")
+    if not os.path.exists(db):
+        add("store", "skip", "No database yet: the first start makes it.",
+            "Nothing to fix.")
+    else:
+        try:
+            import sqlite3
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+            try:
+                row = con.execute("PRAGMA quick_check(1)").fetchone()
+            finally:
+                con.close()
+            verdict = str(row[0]) if row else "unknown"
+            if verdict.lower() == "ok":
+                add("store", "ok", "The database opens and its pages check "
+                    "out.")
+            else:
+                add("store", "fail", f"The database reports {verdict[:80]!r} "
+                    "when opened read-only: some of his history may not read "
+                    "back.", "Restore the newest backup (data/backups); the "
+                    "doctor does not edit a store.")
+        except Exception as e:      # noqa: BLE001
+            add("store", "fail", f"The database will not open: "
+                f"{type(e).__name__}.", "Restore the newest backup "
+                "(data/backups); the doctor does not edit a store.")
+    # the audit trail is readable and well formed (this build keeps no hash
+    # chain, and the check says so instead of passing)
+    try:
+        import sqlite3
+        if os.path.exists(db):
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+            try:
+                rows = con.execute(
+                    "SELECT COUNT(*), SUM(actor IS NULL OR actor=''), "
+                    "SUM(action IS NULL OR action='') FROM audit"
+                ).fetchone()
+            finally:
+                con.close()
+            total, no_actor, no_action = (int(x or 0) for x in rows)
+            if no_actor or no_action:
+                add("audit", "fail", f"{no_actor + no_action} of {total} "
+                    "audit rows are missing who did it or what was done.",
+                    "Leave the table alone and report it; the audit log is "
+                    "his evidence.")
+            else:
+                add("audit", "ok", f"{total} audit rows, every one with an "
+                    "actor and an action.")
+        else:
+            add("audit", "skip", "No database yet, so no audit trail.",
+                "Nothing to fix.")
+    except Exception as e:      # noqa: BLE001
+        add("audit", "fail", f"The audit trail will not read: "
+            f"{type(e).__name__}.", "Report it; the doctor does not edit the "
+            "store.")
+    add("audit_chain", "skip", "This build keeps no hash chain over the "
+        "audit log, so there is nothing to verify.", "Nothing to fix.")
+    # the decoders a document or a voice note needs
+    try:
+        from . import docread  # noqa: F401
+        try:
+            import pypdf  # noqa: F401
+            add("decoders", "ok", "PDF text extraction is available (pypdf).")
+        except Exception:       # noqa: BLE001
+            add("decoders", "warn", "PDF text extraction needs pypdf, so a "
+                "PDF he sends is read as a picture only.",
+                "Install pypdf in the venv: pip install pypdf.")
+    except Exception:           # noqa: BLE001
+        add("decoders", "skip", "The document reader is not in this build.",
+            "Nothing to fix.")
+    # the speech engines a voice reply needs
+    try:
+        from . import tts
+        eng = tts.engine(cfg)
+        if eng:
+            add("tts", "ok", f"Voice replies can speak ({eng}).")
+        else:
+            add("tts", "skip", "No speech engine is set up, so a voice reply "
+                "falls back to text.", "Nothing to fix.")
+    except Exception as e:      # noqa: BLE001
+        add("tts", "skip", f"The speech engine could not be checked "
+            f"({type(e).__name__}).", "Nothing to fix.")
+    # the sandbox a shell command runs in
+    try:
+        from . import shellrun
+        if shellrun.bwrap_available():
+            add("sandbox", "ok", "Shell commands run inside bubblewrap.")
+        else:
+            add("sandbox", "warn", "Shell commands run with plain limits, no "
+                "bubblewrap sandbox.",
+                "Install bubblewrap on the host (apt install bubblewrap) or "
+                "turn the shell off.")
+    except Exception as e:      # noqa: BLE001
+        add("sandbox", "skip", f"The sandbox could not be checked "
+            f"({type(e).__name__}).", "Nothing to fix.")
 
     # providers and keys
     unkeyed = cfg.unkeyed()
@@ -420,7 +529,8 @@ def doctor(app, cfg_path: str = "") -> dict:
     return {"ok": "fail" not in levels,
             "summary": {"fail": levels.count("fail"),
                         "warn": levels.count("warn"),
-                        "ok": levels.count("ok")},
+                        "ok": levels.count("ok"),
+                        "skip": levels.count("skip")},
             "checks": checks}
 
 
@@ -585,47 +695,22 @@ def repair(app, cfg_path: str = "") -> list[dict]:
             ok("lock", f"removed stale solus.pid (pid {pid} is not running)")
     except OSError as e:
         bad("lock", e)
-    # config values with an obvious default
-    raw = _raw_config(cfg_path)
-    if raw is not None:
-        fixes = []
-        mode = raw.get("approval_mode")
-        if mode is not None and str(mode).strip().lower() not in _APPROVAL:
-            fixes.append((None, "approval_mode", "smart"))
-        for sec, key, default in _PORT_KEYS:
-            block = raw.get(sec)
-            if isinstance(block, dict) and key in block:
-                v = block[key]
-                if isinstance(v, bool) or not isinstance(v, int) \
-                        or not 1 <= v <= 65535:
-                    fixes.append((sec, key, default))
-        if fixes:
+    # stale temp files a crash left behind: provably ours, provably safe
+    # (every writer here writes <name>.tmp then renames it)
+    try:
+        cut = time.time() - 86400
+        for name in os.listdir(cfg.data_dir):
+            if not name.endswith((".tmp", ".setting-tmp", ".doctor-tmp")):
+                continue
+            p = os.path.join(cfg.data_dir, name)
             try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    text = f.read()
-                file_mode = os.stat(cfg_path).st_mode & 0o777
+                if os.path.isfile(p) and os.path.getmtime(p) < cut:
+                    os.remove(p)
+                    ok("tmp:" + name, f"removed stale {name}")
             except OSError as e:
-                text, file_mode = None, 0
-                for sec, key, _ in fixes:
-                    bad(f"config:{sec + '.' if sec else ''}{key}", e)
-            for sec, key, default in (fixes if text is not None else ()):
-                cid = f"config:{sec + '.' if sec else ''}{key}"
-                new = _set_scalar(text, sec, key, default)
-                if new is None:
-                    bad(cid, "key not found in the file; set it by hand")
-                    continue
-                text = new
-                ok(cid, f"{os.path.basename(cfg_path)}: {key} -> {default}")
-            if text is not None and any(d["ok"] for d in done
-                                        if d["id"].startswith("config:")):
-                try:
-                    tmp = cfg_path + ".doctor-tmp"
-                    with open(tmp, "w", encoding="utf-8") as f:
-                        f.write(text)
-                    os.chmod(tmp, file_mode or 0o600)
-                    os.replace(tmp, cfg_path)
-                except OSError as e:
-                    bad("config", e)
+                bad("tmp:" + name, e)
+    except OSError as e:
+        bad("tmp", e)
     return done
 
 

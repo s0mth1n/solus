@@ -905,6 +905,10 @@ class Solus:
             self.trace("pdf_renderer_check_failed", err=type(e).__name__)
         await self._boot_recovery()
         self._validate_skills()
+        # the doctor runs at boot too, in the background: it must never
+        # delay the first turn, and a failure is worth a line in the trace
+        # (and one message when it is new) rather than a silent pass
+        self._spawn(self._doctor_boot())
         from . import modelcaps
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
@@ -3615,6 +3619,31 @@ class Solus:
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
             await asyncio.sleep(wait)
+
+    async def _doctor_boot(self) -> None:
+        """One doctor pass at boot, off the critical path. Traces the
+        failures, tells him once when the set of failures is new, and never
+        repairs anything by itself: a boot that silently changes files is
+        worse than one that says what is wrong."""
+        try:
+            from . import doctor as _doctor
+            rep = await asyncio.to_thread(_doctor.doctor, self)
+            bad = [c for c in rep["checks"] if c["level"] == "fail"]
+            self.trace("doctor_boot", fails=len(bad),
+                       warns=rep["summary"]["warn"],
+                       skips=rep["summary"].get("skip", 0))
+            sig = "|".join(sorted(c["id"] for c in bad))
+            if bad and self.store.kv_get("doctor_fails") != sig:
+                self.store.kv_set("doctor_fails", sig)
+                lines = "\n".join(f"- {c['message']} {c['fix']}".strip()
+                                   for c in bad[:3])
+                if await self._say("A self-check failed at boot:\n" + lines):
+                    self.store.add_message(CHAT_SESSION, "assistant",
+                                           "A self-check failed at boot.")
+            elif not bad and self.store.kv_get("doctor_fails"):
+                self.store.kv_set("doctor_fails", "")
+        except Exception as e:      # noqa: BLE001 - never breaks a boot
+            self.trace("doctor_boot_failed", err=type(e).__name__)
 
     async def _watch_loop(self) -> None:
         """URL watches (idea: OpenFuse Goals & Tracking): rule-based checks,

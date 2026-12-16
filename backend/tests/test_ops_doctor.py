@@ -58,10 +58,10 @@ def test_doctor_reports_and_repairs_the_safe_ones(tmp_path, monkeypatch,
     assert data.is_dir() and (data / "out").is_dir() and (data / "backups").is_dir()
     assert (data.stat().st_mode & 0o777) == 0o700
     text = cfg.read_text()
-    assert "approval_mode: smart   # typo" in text     # the comment survives
-    assert "app_port: 8787" in text
+    # his config values are never touched (12-16): report-only now
+    assert "approval_mode: smartt   # typo" in text
+    assert "app_port: 99999" in text
     assert "# my config, comments matter" in text
-    assert "timezone: Asia/Calcutta" in text           # untouched keys stay
     # and the report is clean afterwards
     assert doctor.main(str(cfg)) == 0
 
@@ -170,7 +170,8 @@ def test_json_output_carries_the_report_and_the_repairs(tmp_path, monkeypatch,
     doc = json.loads(capsys.readouterr().out)
     assert doc["ok"] is True and "checks" in doc and "summary" in doc
     ids = {r["id"] for r in doc["repaired"]}
-    assert {"data_dir", "config:approval_mode", "config:services.app_port"} <= ids
+    assert "data_dir" in ids
+    assert not [i for i in ids if i.startswith("config:")]   # never his values
 
 
 def test_a_bad_timezone_is_reported_but_not_guessed(tmp_path, monkeypatch,
