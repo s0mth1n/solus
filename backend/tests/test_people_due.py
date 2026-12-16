@@ -249,7 +249,13 @@ def test_the_front_door_stores_the_follow_up(tmp_path):
     calls the person tool, and the fact has to land with the day he named.
     Every other test here calls people.follow_up directly, which is why none
     of them could have noticed a front path that never reached the tool."""
+    # person lives in the "people" group, which the front block leaves off,
+    # so the turn asks for the group before it asks for the tool - the same
+    # use_toolsets call the front prompt tells it to make. Without it the
+    # call is refused and this test would measure the group, not the door.
+    people_on = sorted(tools.front_default_toolsets() | {"people"})
     script = {"front": [
+        {"tool_calls": [("use_toolsets", {"enable": people_on})]},
         {"tool_calls": [("person", {"op": "followup", "name": "Suresh",
                                     "text": "ask about the deposit",
                                     "due": "friday"})]},
