@@ -13,7 +13,13 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
+import pytest
+
 import score_audit as A
+
+# the audit copies the tree and runs real test files: a slow machine must
+# not manufacture a red, so the whole file gets headroom rather than a cap
+pytestmark = pytest.mark.timeout(300)
 
 
 def test_a_cell_names_its_artefacts():
@@ -137,6 +143,24 @@ def test_a_test_that_goes_red_when_its_code_is_broken_is_proven():
     got = A.prove_row(A.markers_of(line), {})
     assert got["result"] == "proven", got
     assert "test_risk.py" in got["detail"]
+
+
+def test_a_closed_gap_is_out_of_date_and_not_missing():
+    """A `missing=` marker asserts an absence. Once the token is in the tree
+    the row is out of date, not wrong, and it must not be counted as a gap:
+    that read a closed gap as an open one and understated the score."""
+    line = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
+            '<!--claim: row_92 | missing=solus/llm.py::def chat --> |')
+    a = A.audit_row("y", {}, False, line)
+    assert a["state"] == "out-of-date", a
+    assert a["missing"] == [], a["missing"]
+    assert a["closed"] and "llm.py" in a["closed"][0]
+    # a gap that is still open is the row being right about the absence
+    line2 = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
+             '<!--claim: row_92 | missing=solus/nothing_xyz.py::nope --> |')
+    b = A.audit_row("y", {}, False, line2)
+    assert b["state"] == "backed", b
+    assert b["closed"] == []
 
 
 def test_a_marker_naming_code_that_is_not_there_is_missing():

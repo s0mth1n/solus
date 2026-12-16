@@ -246,9 +246,17 @@ def _literal_present(path: str, literal: str) -> bool:
     return literal in src
 
 
-def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
-    """[] when every marker on the row resolves, else the reasons."""
-    bad = []
+def resolve_marker(m: dict, test_cache: dict,
+                   run_tests: bool) -> tuple:
+    """(reasons the claim fails, reasons the row is out of date).
+
+    A `missing=` marker asserts an absence. When the token it names is in the
+    tree the row is not wrong about the code, it is out of date: the gap
+    closed and the row needs a re-score. Counting that as "missing" made the
+    audit call a closed gap a gap, which understated the score and filled the
+    gap list with work that was already done.
+    """
+    bad, closed = [], []
     if "missing" in m:
         # a behind row names the token whose appearance would close the gap.
         # The claim is that it is NOT there: if it is, the row is out of date
@@ -256,9 +264,8 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
         for spec in m["missing"]:
             path, _, literal = spec.partition("::")
             if _literal_present(path, literal):
-                bad.append(f"the gap is closed: {path} now has {literal!r}; "
-                           f"re-score this row")
-        return bad
+                closed.append(f"{path} now has {literal!r}")
+        return bad, closed
     for spec in m.get("code", []):
         path, _, literal = spec.partition("::")
         full = _repo_path(path)
@@ -292,7 +299,7 @@ def resolve_marker(m: dict, test_cache: dict, run_tests: bool) -> list:
                 bad.append(why)
         elif _repo_path(rel) is None:
             bad.append(f"{rel} does not exist")
-    return bad
+    return bad, closed
 
 
 _MUT = "AUDITMUT"
@@ -397,8 +404,11 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     named = named_in(solus_cell)
     missing = []
     marks = markers_of(line) if line else []
+    closed = []
     for m in marks:
-        missing += resolve_marker(m, test_cache, run_tests)
+        got_bad, got_closed = resolve_marker(m, test_cache, run_tests)
+        missing += got_bad
+        closed += got_closed
     for f in named["files"]:
         if find_file(f) is None:
             missing.append(f"{f} is not in the tree")
@@ -424,8 +434,9 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     checkable = bool(marks or named["files"] or named["symbols"]
                      or named["routes"] or named["config"] or named["tests"])
     return {"named": named, "missing": missing, "tests": tests,
-            "checkable": checkable,
+            "checkable": checkable, "closed": closed,
             "state": ("missing" if missing else
+                      "out-of-date" if closed else
                       "backed" if checkable else "unverified")}
 
 
@@ -1208,7 +1219,17 @@ def main() -> int:
                       if absent else
                       "a file, symbol, route or test in the tree that "
                       "implements \"%s\"" % row[FEATURE][:60])})
+    closed_rows = []
+    for k, v in audited.items():
+        if v["state"] != "out-of-date":
+            continue
+        row = [r for r in rows if r[0] == k][0]
+        closed_rows.append({"row": k, "w": weight_of(row[FIT]),
+                            "feature": row[FEATURE][:58],
+                            "why": "; ".join(v["closed"])[:200]})
+    closed_rows.sort(key=lambda x: int(x["row"]))
     out = {"published": published, "audited": audited_score, "moved": moved,
+           "closed": closed_rows,
            "proofs": proofs, "claimed": claimed, "named": named,
            "doubts": doubts(rows),
            "unverified": unverified,
@@ -1252,10 +1273,13 @@ def _behind_with_markers(rows: list, lines_by_row: dict, out: dict) -> list:
     doc on the next run and nowhere else.
     """
     scored = {r["row"]: r for r in out["published"]["rows"]}
+    closed = {c["row"] for c in out.get("closed") or []}
     behind = []
     for r in rows:
         got = scored.get(r[0])
         if not got or got["verdict"] in ("Tie", "Solus ahead"):
+            continue
+        if r[0] in closed:
             continue
         line = lines_by_row.get(r[0], "")
         m = re.search(r"missing=([^|]*?)\s*(?:\||-->)", line)
@@ -1360,6 +1384,18 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
         L.append(f"| {b['row']} | {b['w']} | `{b['token']}` - {b['feature']} |")
     if not behind:
         L.append("| - | - | nothing behind names a checkable token |")
+    L += ["", "## Rows whose gap has closed and needs a re-score", "",
+          f"{len(out.get('closed') or [])} rows carry a `missing=` marker "
+          "naming a token that is now in the tree. They are not counted as "
+          "gaps: the capability arrived. Until each is re-scored it keeps the "
+          "verdict it was published with, which understates it.", "",
+          "| Row | W | Feature | The token that is now there |",
+          "|---|---|---|---|"]
+    if out.get("closed"):
+        for c in out["closed"]:
+            L.append(f"| {c['row']} | {c['w']} | {c['feature']} | {c['why']} |")
+    else:
+        L.append("| - | - | nothing behind has closed its gap | - |")
     L += ["", "## Rows that claim nothing checkable", "",
           "These keep their published verdict. They are not evidence for the "
           "number; they are the part of it this command cannot stand behind. "
@@ -1434,6 +1470,14 @@ def _verify(text: str, nums: dict) -> list:
             if proof_rows and proof_rows.count(word) != nums.get(key):
                 bad.append(f"the table has {proof_rows.count(word)} {word} "
                            f"rows, the run computed {nums.get(key)}")
+
+    closed_m = re.search(r"^(\d+) rows carry a `missing=` marker naming a "
+                         r"token that is now in the tree", text, re.M)
+    closed_rows = len(re.findall(r"^\| \d+ \| \d+ \| .+ \| .+now has", 
+                                 text, re.M))
+    if closed_m and int(closed_m.group(1)) != closed_rows:
+        bad.append(f"the prose says {closed_m.group(1)} closed gaps and the "
+                   f"table has {closed_rows}")
 
     rows_in_table = len(re.findall(r"^\| \d+ \| \d+ \| `", text, re.M))
     w_in_table = sum(int(x) for x in
