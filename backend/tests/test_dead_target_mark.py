@@ -24,7 +24,7 @@ def _tg(tmp_path, monkeypatch, error, calls):
     return tg, srv
 
 
-def test_a_marked_target_costs_one_call_not_the_retry_budget(
+def test_a_marked_target_costs_one_attempt_and_no_retry_budget(
         tmp_path, monkeypatch):
     calls = []
     tg, srv = _tg(tmp_path, monkeypatch, "403 chat not found", calls)
@@ -33,8 +33,11 @@ def test_a_marked_target_costs_one_call_not_the_retry_budget(
         assert tg.target_dead(), "the mark was not recorded"
         calls.clear()
         asyncio.run(tg.send("second answer"))
-        # one attempt, plus the plain-text fallback: two calls, where it
-        # used to be six. No retry budget is spent on a known-dead target.
+        # ONE ATTEMPT, NOT A RETRY BUDGET. The send is still attempted, and
+        # that is deliberate: it is what lets a target that comes back to
+        # life clear its own mark on the next reply. What the mark buys is
+        # that the retry budget is skipped (one call plus the plain-text
+        # fallback, where it used to be six), not that the send stops.
         assert len(calls) <= 2, calls
     finally:
         srv.stop()
@@ -260,5 +263,25 @@ def test_a_failed_send_writes_its_own_row_dead_now(tmp_path, monkeypatch):
         assert rows, "no delivery row was written"
         assert rows[0]["state"] == "dead", rows[0]
         assert "dead target" in (rows[0]["error"] or ""), rows[0]
+    finally:
+        srv.stop()
+
+
+def test_the_deliveries_list_shows_the_dead_row_under_the_head(tmp_path,
+                                                              monkeypatch):
+    """The message queued at the moment of death is in the LIST, not the log.
+
+    He reads /deliveries, so the row that says a message died has to be in the
+    same answer as the head line that says why - otherwise the head line
+    explains a death whose message he cannot find.
+    """
+    app, srv, tg, said = _marked_app(tmp_path, monkeypatch)
+    try:
+        asyncio.run(tg.send("the answer he will never get"))
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        text = said[-1]
+        assert "marked dead" in text, text
+        assert "FAILED" in text, text
+        assert "dead target" in text or "chat not found" in text, text
     finally:
         srv.stop()

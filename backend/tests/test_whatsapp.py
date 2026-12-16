@@ -122,7 +122,13 @@ class FakeGraph:
             out = json.dumps({"id": "media-1"}).encode()
         else:
             status = self.statuses.pop(0) if self.statuses else 200
-            out = (json.dumps({"error": {"message": "boom"}}).encode()
+            msg = "boom"
+            if isinstance(status, (tuple, list)):
+                # (status, message): a dead number is recognised by Meta's
+                # own code in the message, so the test has to be able to send
+                # one (row 12)
+                status, msg = status[0], str(status[1])
+            out = (json.dumps({"error": {"message": msg}}).encode()
                    if status >= 400 else
                    json.dumps({"messages": [{"id": "wamid.out"}]}).encode())
         writer.write((f"HTTP/1.1 {status} X\r\nContent-Type: {ctype}"
@@ -495,3 +501,77 @@ def test_config_turns_the_channel_on_and_keeps_it_on_loopback(tmp_path):
     cfg.whatsapp_host = "0.0.0.0"
     with pytest.raises(ValueError):
         cfg.validate()
+
+
+# ---------- the dead mark, the same record as the Telegram door (row 12) ----------
+
+def test_a_dead_number_is_marked_once_with_its_reason(tmp_path, monkeypatch):
+    """Four failures leave ONE mark, with its first ts and the reason.
+
+    The WhatsApp door used to keep its own copy of this: a different key, no
+    reason, rewritten on every failure. It is the same record as the Telegram
+    door now, written once.
+    """
+    monkeypatch.setattr(wa, "SEND_BACKOFF", 0.01)
+
+    async def go():
+        graph = await FakeGraph([(400, "131026 Message undeliverable")] * 12).start()
+        monkeypatch.setattr(wa, "GRAPH", f"http://127.0.0.1:{graph.port}")
+        ch, _, st = make(tmp_path)
+        ch.to = OWNER
+        try:
+            for n in ("one", "two", "three", "four"):
+                await ch.send(n)
+            first = ch.dead_target_info()
+            assert first, "a permanent failure did not mark the number"
+            assert first["why"], "the mark carries no reason"
+            for n in ("five", "six"):
+                await ch.send(n)
+            assert ch.dead_target_info()["ts"] == first["ts"], \
+                "the mark was rewritten"
+            assert ch.dead_target_info()["why"] == first["why"]
+        finally:
+            await ch.close()
+            await graph.stop()
+    run(go())
+
+
+def test_a_transient_failure_marks_nothing(tmp_path, monkeypatch):
+    """A 429 or a timeout is not a dead number, and must not look like one."""
+    monkeypatch.setattr(wa, "SEND_BACKOFF", 0.01)
+
+    async def go():
+        graph = await FakeGraph([(429, "130429 rate limit"),
+                                 (500, "temporarily unavailable"),
+                                 (504, "timeout")]).start()
+        monkeypatch.setattr(wa, "GRAPH", f"http://127.0.0.1:{graph.port}")
+        ch, _, _ = make(tmp_path)
+        ch.to = OWNER
+        try:
+            await ch.send("transient")
+            assert ch.target_dead() is False
+        finally:
+            await ch.close()
+            await graph.stop()
+    run(go())
+
+
+def test_a_working_send_clears_the_mark(tmp_path, monkeypatch):
+    monkeypatch.setattr(wa, "SEND_BACKOFF", 0.01)
+
+    async def go():
+        graph = await FakeGraph([(400, "131026 Message undeliverable")] * 3
+                                + [200]).start()
+        monkeypatch.setattr(wa, "GRAPH", f"http://127.0.0.1:{graph.port}")
+        ch, _, _ = make(tmp_path)
+        ch.to = OWNER
+        try:
+            await ch.send("first")
+            assert ch.target_dead(), "the number was not marked"
+            got = await ch.send("second")
+            assert got == 1
+            assert ch.target_dead() is False, "a working send left it marked"
+        finally:
+            await ch.close()
+            await graph.stop()
+    run(go())
