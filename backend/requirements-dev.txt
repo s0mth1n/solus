@@ -5,4 +5,13 @@ pytest-timeout
 # Test-only: tests/test_mcp_oauth.py and the MCP SDK path need the official
 # SDK. Runtime keeps it optional (see requirements.txt): a box with no MCP
 # server configured installs nothing for it and imports nothing from it.
-mcp>=2.3
+#
+# The bound is not decoration. mcp 2.x moved its HTTP client to httpx2 (the
+# Pydantic-stewarded continuation of httpx) and types streamable_http_client's
+# http_client as httpx2.AsyncClient, which is why solus/mcp_sdk.py imports
+# httpx2 and why `import httpx` there would be the bug. 2.3 is the version
+# measured on this box; the cap keeps a future major from changing that client
+# type again without test_a_real_streamable_http_server_through_the_sdk
+# failing first. Without the test this bound would be a comment that looks
+# like a guarantee.
+mcp>=2.3,<3

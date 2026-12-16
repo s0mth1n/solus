@@ -345,3 +345,70 @@ def test_a_declined_question_reaches_the_server_as_a_decline(tmp_path):
     # the server is told no, and it says so; no booking is invented
     assert "Booked for" not in text
     assert is_error or "No booking" in text or "declin" in text.lower()
+
+
+def test_a_real_streamable_http_server_through_the_sdk():
+    """The else branch in mcp_sdk._open, which nothing has ever entered.
+
+    Every other real-server test in this file is stdio. This starts an
+    MCPServer on loopback over streamable HTTP and connects the SDK client to
+    it, so the httpx2 client, the streamable transport and the session open on
+    that path run here instead of being assumed. An SDK old enough to predate
+    the httpx to httpx2 move fails on this line, and because start() wraps the
+    whole open in one except it would report "could not connect" - a wrong
+    cause for a right failure, which is what this test is for.
+    """
+    pytest.importorskip("mcp")
+    pytest.importorskip("uvicorn")
+    import socket
+    import threading
+    import time
+
+    import uvicorn
+    from mcp.server.mcpserver import MCPServer
+
+    srv = MCPServer("httpdemo")
+
+    @srv.tool()
+    def echo(text: str) -> str:
+        """Echo the text back."""
+        return "echo:" + text
+
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()
+
+    app = srv.streamable_http_app(host="127.0.0.1")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
+                                           log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    tools = text = is_error = None
+    try:
+        deadline = time.time() + 20
+        while not server.started and time.time() < deadline:
+            time.sleep(0.05)
+        assert server.started, "the streamable-http server never came up"
+
+        cfg = mcp.ServerCfg(name="httpdemo", transport="http",
+                            url="http://127.0.0.1:%d/mcp" % port)
+
+        async def go():
+            client = mcp_sdk.make(cfg)
+            await client.start()
+            try:
+                found = await client.list_tools()
+                said, err = await client.call_tool("echo", {"text": "hi"})
+            finally:
+                await client.close()
+            return found, said, err
+
+        tools, text, is_error = run(go())
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+    assert [t["name"] for t in tools] == ["echo"]
+    assert text == "echo:hi"
+    assert is_error is False
