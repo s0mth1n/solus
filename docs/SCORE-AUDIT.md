@@ -18,7 +18,7 @@ When the audited number and the published number disagree, that is a finding and
 
 - 108 scored rows, total weight 227, points 101.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
 - 44.7 = 100 x 101.5 / 227.
-- 21 behind rows carry a `missing=` marker, weight 37. Closing every one of them to a tie would add +8.1 points, from 44.7 to 52.8.
+- 20 behind rows carry a `missing=` marker, weight 36. Closing every one of them to a tie would add +7.9 points, from 44.7 to 52.6.
 
 ## Verdicts that moved, and what each rests on
 
@@ -26,7 +26,7 @@ No row moved on this run.
 
 ## The rows still behind, with a machine-checked gap
 
-21 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
+20 behind rows carry a `missing=` marker: the token whose appearance would close the gap. The audit checks that the token really is absent, so a row that claims a gap it does not have is caught.
 
 | Row | W | Gap, as a checkable token |
 |---|---|---|
@@ -38,7 +38,6 @@ No row moved on this run.
 | 18 | 2 | `solus/store.py::rrf` - Recall: FTS5 porter bm25 + lexical bridge + time-window +  |
 | 60 | 1 | `solus/providerenv.py::def rotate` - Credential proxy outside the agent process |
 | 62 | 3 | `solus/tools.py::"image_generate"` - Tool count and breadth |
-| 63 | 1 | `solus/mcp.py::oauth` - MCP client |
 | 68 | 1 | `solus/store.py::skill_usage` - Skills: bundled, learned, imported, curated |
 | 72 | 2 | `solus/tools.py::"image_generate"` - Image generation and vision input |
 | 77 | 1 | `solus/kanban.py::` - Kanban / projects / todo |
