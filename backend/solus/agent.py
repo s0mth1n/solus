@@ -15803,9 +15803,10 @@ class Solus:
         # used to carry its own list and the list held the HOST default, so
         # an ask naming /storage/emulated/0/Solus matched no root off the
         # phone and fell through - to the inventory, to a chat-line delete,
-        # to a worker. A name that carries the folder's own name is treated
-        # as his folder too, so a platform that moves the folder needs no
-        # change here.
+        # to a worker. shellrun.folder_roots() is that list in one place and
+        # carries the Android default, the host default, the mount and the
+        # live root, so this guard and every other one ask it rather than
+        # each keeping a copy that can drift.
         _roots = shellrun.folder_roots()
         named = []
         for _p in re.findall(r"(/[^\s'\"|;&<>()]+)", text):
@@ -15868,9 +15869,11 @@ class Solus:
                                         path="workspace_ask_failed")
             return True
         self.store.add_message(CHAT_SESSION, "user", text)
-        await self._send_and_record(
-            "On it: " + os.path.basename(target) + " in your Solus folder.",
-            reply_to=mid, path="workspace_ask_started")
+        # ONE ASK, ONE REPLY (main 12-17): delegate() already answered with
+        # its own working line, which names the same file. This used to add a
+        # second line - "On it: <file> in your Solus folder." - so a single
+        # ask got two acknowledgements, and the second read as though another
+        # handler had taken the ask.
         self.trace("workspace_ask", target=target[:120])
         return True
 
