@@ -2132,6 +2132,44 @@ def _scratch(ctx) -> str | None:
 _WDIR = re.compile(r"w\d+([/\\]|$)")
 
 
+def _commonpath(a: str, b: str) -> str | None:
+    """os.path.commonpath on two ABSOLUTE paths, or None when it cannot tell.
+
+    THE GUARDS FAIL CLOSED (main 12-16). Two things were wrong with calling
+    commonpath directly: it was handed a path nobody had normalised, so a
+    relative one raised ValueError and the guard returned None - allowed; and
+    the ValueError was caught and treated as "nothing to see", so the failure
+    direction was permission. A guard that raises and then permits is a guard
+    that fails open, and the fact that another guard also covers the chokepoint
+    is luck, not design. Callers deny when this returns None.
+    """
+    try:
+        return os.path.commonpath([os.path.abspath(a), os.path.abspath(b)])
+    except (ValueError, TypeError, OSError):
+        return None
+
+
+def _resolve(ctx, path, base: str = "") -> str | None:
+    """The path a guard should judge: absolute, with a relative one taken from
+    the data root - which is where a worker names out/... from - or None when
+    it cannot be resolved at all (bytes, a NUL, anything not path-shaped)."""
+    try:
+        p = os.fspath(path)
+        if isinstance(p, bytes):
+            return None
+        if not os.path.isabs(p):
+            p = os.path.join(base or ctx.data_path("."), p)
+        return os.path.abspath(p)
+    except (TypeError, ValueError, OSError):
+        return None
+
+
+def _unjudgeable(what: str) -> str:
+    """The denial a guard gives when it cannot judge the path at all."""
+    return (f"denied: I can't check {what} - it is not a path I can resolve, "
+            "and a path I can't check is not one I'll touch.")
+
+
 def _write_root(ctx, path: str) -> str:
     """A worker's writes land in its per-task scratch (S7), whether the
     path names out/... or is a bare relative name that would otherwise
@@ -2142,15 +2180,18 @@ def _write_root(ctx, path: str) -> str:
         return path
     root = ctx.data_path(".")
     out_root = ctx.data_path("out")
-    try:
-        if os.path.commonpath([scr, path]) == scr:
-            return path      # already rerooted into this scratch
-        if os.path.commonpath([out_root, path]) == out_root:
-            return os.path.join(scr, os.path.relpath(path, out_root))
-        if os.path.commonpath([root, path]) == root:
-            return os.path.join(scr, os.path.relpath(path, root))
-    except ValueError:
-        pass
+    # the same normalisation as the guards: a relative path here used to raise
+    # and fall through un-rerooted, which is how a bare name landed in the
+    # data root (SB-7). The guards deny anything this cannot judge.
+    full = _resolve(ctx, path)
+    if full is None:
+        return path          # the guards deny anything that cannot be judged
+    if _commonpath(scr, full) == os.path.abspath(scr):
+        return path          # already rerooted into this scratch
+    if _commonpath(out_root, full) == os.path.abspath(out_root):
+        return os.path.join(scr, os.path.relpath(full, out_root))
+    if _commonpath(root, full) == os.path.abspath(root):
+        return os.path.join(scr, os.path.relpath(full, root))
     return path
 
 
@@ -2164,18 +2205,18 @@ def _private_guard(ctx, path: str) -> str | None:
     if scr is None:
         return None                 # the front is the owner's own context
     root = os.path.abspath(ctx.data_path("."))
-    full = os.path.abspath(path)
-    try:
-        if os.path.commonpath([root, full]) != root:
-            return None
-    except ValueError:
+    full = _resolve(ctx, path)
+    if full is None:
+        return _unjudgeable("that path")
+    c_root = _commonpath(root, full)
+    if c_root is None:
+        return _unjudgeable("that path")      # cannot tell: deny, do not allow
+    if c_root != root:
         return None
     for allow in (os.path.abspath(scr), os.path.abspath(ctx.data_path("out"))):
-        try:
-            if os.path.commonpath([allow, full]) == allow:
-                return None
-        except ValueError:
-            pass
+        if _commonpath(allow, full) == allow:
+            return None
+        # an allow-list entry that cannot be compared is not an allow
     return ("denied: that path is inside the app's own data folder. A "
             "worker may read its own scratch folder and the shared output "
             "folder, and nothing else there.")
@@ -2191,13 +2232,24 @@ def _scratch_guard(ctx, path: str) -> str | None:
     # that is: it moved under the workspace (main 12-16), so comparing against
     # the data dir would have let one worker name another's folder directly
     out_root = os.path.dirname(os.path.abspath(scr))
-    try:
-        if os.path.commonpath([out_root, os.path.abspath(path)]) != out_root \
-                or os.path.commonpath([scr, path]) == scr:
-            return None
-    except ValueError:
+    # normalised, and a path the comparison cannot handle is DENIED rather
+    # than allowed (main 12-16): a relative path used to raise here and reach
+    # the return that permits. A relative path is taken from the DATA ROOT,
+    # which is what every caller of this guard already does - read_path() and
+    # ctx.data_path() both resolve there - while the root it is JUDGED against
+    # is the scratch's parent, because the scratch moved under the workspace.
+    # Those two are different questions and combining them wrongly is how the
+    # relative spelling would have slipped through.
+    full = _resolve(ctx, path)
+    if full is None:
+        return _unjudgeable("that path")
+    c_out = _commonpath(out_root, full)
+    c_scr = _commonpath(scr, full)
+    if c_out is None or c_scr is None:
+        return _unjudgeable("that path")
+    if c_out != out_root or c_scr == os.path.abspath(scr):
         return None
-    rel = os.path.relpath(path, out_root).replace(os.sep, "/")
+    rel = os.path.relpath(full, out_root).replace(os.sep, "/")
     if _WDIR.match(rel):
         return ("denied: that is another worker's scratch folder; "
                 "isolation keeps each job's files to itself (S7).")
