@@ -808,6 +808,21 @@ WORKER_TOOLS = [
         {"op": {"type": "string", "enum": ["set", "get", "del", "list"]},
          "key": {"type": "string"}, "value": {"type": "string"}},
         ["op"]),
+    _fn("image_generate",
+        "Make an image from a description and deliver it as a file. Use it "
+        "when he asks for a picture, drawing, illustration or image. The "
+        "provider needs no key and is free, and its free tier allows ONE "
+        "image every 45 seconds per network: a call inside that window comes "
+        "back with the wait to give him, never a provider error.",
+        {"prompt": {"type": "string",
+                    "description": "What the image shows, in plain words."},
+         "aspect_ratio": {"type": "string",
+                          "description": "1:1 (default), 16:9, 9:16, 4:3, "
+                                         "or 3:4."},
+         "count": {"type": "integer",
+                   "description": "How many images, 1 to 3. Each one takes a "
+                                  "45-second slot on the free tier."}},
+        ["prompt"]),
 ]
 
 
@@ -1084,7 +1099,7 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files",
-              "pdf", "file_done", "verify_code"},
+              "pdf", "image_generate", "file_done", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "verify"},
     "memory": {"remember", "recall", "people_audit", "recall_why",
@@ -1206,7 +1221,7 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "file_done"}
+READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done"}
 # a worker names the access it lacks; the front never does (keeps the
 # front schema lean)
 WORKER_ONLY = {"need_access"}
@@ -6826,6 +6841,115 @@ def _is_audit_mark(text: str) -> bool:
                           r"\bare left out\b|\bof the \d+ rows\b", t))
 
 
+# The free image provider: no account, no key, and one image every 45 seconds
+# per network on its free tier. Measured on his box 12-16: 200 with a real
+# JPEG, and a second call inside the window answered 402 FREE_LIMIT.
+_IMAGE_HOST = "https://image.pollinations.ai/prompt/"
+_IMAGE_SIZES = {"1:1": (1024, 1024), "16:9": (1344, 768), "9:16": (768, 1344),
+                "4:3": (1152, 864), "3:4": (864, 1152)}
+_IMAGE_SLOT_S = 45                 # the free tier's per-network slot
+_IMAGE_MAX_BYTES = 12 * 1024 * 1024
+_IMAGE_DEADLINE = 100.0            # one image, whole call
+
+
+async def _image_generate(args, ctx, app):
+    """An image from a description, from a provider that needs no key.
+
+    A refused slot is a WAIT, never an error and never a retry loop: hammering
+    a free endpoint gets the network blocked, and then the tool is worse than
+    absent. So the provider's own words are read (402 FREE_LIMIT, 503 busy)
+    and the line he gets says how long to leave it.
+    """
+    import base64 as _b64
+    prompt = " ".join(str(args.get("prompt") or "").split())
+    if not prompt:
+        return "error: image_generate needs a prompt."
+    ratio = str(args.get("aspect_ratio") or "1:1").strip()
+    w, h = _IMAGE_SIZES.get(ratio, _IMAGE_SIZES["1:1"])
+    try:
+        count = int(args.get("count") or 1)
+    except (TypeError, ValueError):
+        count = 1
+    count = max(1, min(3, count))
+    # THE SLOT IS THE PROVIDER'S NUMBER, NOT OURS, so it is a setting rather
+    # than a constant: cfg.image_slot_s exists so the spacing can be tested at
+    # a one-second slot instead of costing the suite 45 seconds a call, and so
+    # a provider that changes its free tier is a config edit and not a patch.
+    slot = _IMAGE_SLOT_S
+    try:
+        slot = float(getattr(getattr(app, "cfg", None), "image_slot_s",
+                             _IMAGE_SLOT_S) or _IMAGE_SLOT_S)
+    except (TypeError, ValueError):
+        slot = _IMAGE_SLOT_S
+    made, wait_line = [], ""
+    for i in range(count):
+        url = (_IMAGE_HOST + urllib.parse.quote(prompt)
+               + f"?width={w}&height={h}&nologo=true")
+        try:
+            r = await asyncio.wait_for(_get_with_retry(url, timeout=90),
+                                       timeout=_IMAGE_DEADLINE)
+        except (asyncio.TimeoutError, TimeoutError):
+            wait_line = ("The free image provider did not answer in time. "
+                         "Nothing was made; ask me again in a minute.")
+            break
+        except Exception as e:                # noqa: BLE001 - a line, not a crash
+            wait_line = ("The free image provider could not be reached "
+                         f"({type(e).__name__}). Nothing was made.")
+            break
+        body = getattr(r, "content", b"") or b""
+        ctype = str((getattr(r, "headers", {}) or {}).get("content-type", ""))
+        if r.status_code != 200 or not ctype.startswith("image/"):
+            why = _image_refusal(body)
+            wait_line = why
+            break
+        if len(body) > _IMAGE_MAX_BYTES:
+            wait_line = ("The free image provider returned something too "
+                         "large to keep. Nothing was made.")
+            break
+        name = "image-%d%s.jpg" % (int(time.time()), "" if count == 1
+                                   else "-%d" % (i + 1))
+        path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(body)
+        if ctx is not None and path not in ctx.files:
+            ctx.files.append(path)
+        made.append(os.path.basename(path))
+        if i + 1 < count:
+            # the next slot: the free tier counts per network, so waiting is
+            # the only way a second image is not refused. One second over the
+            # slot, because a call landing exactly on the boundary is a
+            # refused call.
+            await asyncio.sleep(max(0.0, slot) + 1)
+    if not made:
+        return wait_line or "error: nothing was made."
+    line = ("made " + ", ".join(made) + f" ({w}x{h})")
+    if wait_line:
+        line += ". " + wait_line
+    return line
+
+
+def _image_refusal(body: bytes) -> str:
+    """The provider's refusal, as the wait he should be given."""
+    msg = ""
+    try:
+        j = json.loads(body.decode("utf-8", "replace"))
+        msg = str(((j or {}).get("error") or {}).get("message") or "")
+    except Exception:                     # noqa: BLE001 - not json, no matter
+        msg = ""
+    low = msg.lower()
+    if "free_limit" in low or "free limit" in low or "every 45" in low:
+        return ("The free image provider allows one image every 45 seconds, "
+                "and this one came inside that window. Give it a minute and "
+                "ask again; nothing was charged and nothing was made.")
+    if "limit" in low or "busy" in low or "unavailable" in low:
+        return ("The free image provider is at its limit right now. Give it "
+                "a minute and ask again; nothing was charged and nothing was "
+                "made.")
+    return ("The free image provider refused this one, so nothing was made. "
+            "Ask again in a minute.")
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -9427,6 +9551,7 @@ _IMPLS = {
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "web_research": _web_research,
+    "image_generate": _image_generate,
     "pdf": _pdf,
     "file_done": _file_done,
     "set_reminder": _set_reminder,
