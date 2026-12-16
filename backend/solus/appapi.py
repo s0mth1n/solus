@@ -170,7 +170,11 @@ _REASONS = {200: "OK", 202: "Accepted", 400: "Bad Request", 409: "Conflict",
 # still needs the token.
 
 def _consent_path(path: str) -> bool:
-    return path.startswith(("/c/", "/s/")) and len(path) > 3
+    # /f/ is the enrolment page (row 56). Checked before widening: the only
+    # thing served under /f/ is the factor enrolment page, which is the one
+    # route that shows an otpauth seed, so it belongs behind the same
+    # token-only rule as the other two rather than the app's token.
+    return path.startswith(("/c/", "/s/", "/f/")) and len(path) > 3
 
 
 _CONSENT_CSS = (
@@ -840,7 +844,7 @@ class AppAPI:
                     res = self.on_approval(
                         str(g["card"]), out == "approved",
                         "once" if out == "approved" else "deny",
-                        reason or None)
+                        reason or None, via="page")
                     if asyncio.iscoroutine(res):
                         await res
                 except Exception:          # noqa: BLE001 - the decision is
