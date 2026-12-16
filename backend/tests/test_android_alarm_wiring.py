@@ -76,7 +76,10 @@ def test_the_agent_can_see_the_wake_and_arm_the_next_one():
     src = _read("app/src/main/kotlin/dev/solus/app/a11y/"
                 "SolusAccessibilityService.kt")
     assert re.search(r'"arm"\s*->', src), "no arm method on the socket"
-    assert "Alarms.report(this)" in src, "ping does not report the wake"
+    # the receiver of the builder lambda is the builder, so the call names the
+    # service explicitly; either spelling is the same call
+    assert re.search(r"Alarms\.report\(this(@SolusAccessibilityService)?\)", src), \
+        "ping does not report the wake"
     recv = _read("app/src/main/kotlin/dev/solus/app/a11y/AlarmReceiver.kt")
     assert "Alarms.record(c)" in recv, "a fire is not recorded"
     # recorded before anything that can fail, so a fire is never invisible
