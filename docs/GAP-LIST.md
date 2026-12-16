@@ -24,6 +24,19 @@ A row a branch already does is not in this table: it is in the merge queue at th
 
 - **Row 8 splits**: five commands: /branch, /retry, /usage, /compress, /goal. Each is small; they are five pieces of work, not one.
 
+## Found in dogfood, not in the matrix
+
+Two gaps the day-fact pass turned up that no matrix row covers. They are hand-added here, so the table above (regenerated from `COMPARISON.md`) does not own them, and they carry no score points because no behind row closes with them.
+
+| # | Row | W | Lane | Size | +points | What is missing | Files | How it is proved |
+|---|---|---|---|---|---|---|---|---|
+| D1 | A clock time with no weekday is not stored | 2 | C | S | +0.00 | `solus/agent.py::_day_fact_time_only` | `solus/agent.py`, `solus/store.py` | "the flight from pune is at 6pm" (no weekday) stores "the flight from pune is at 6pm"; today it stores nothing and the model answers; a chat test |
+| D2 | A correction with no cue is not caught when it names more | 1 | C | S | +0.00 | `solus/agent.py::_CORRECTION_CUE` | `solus/agent.py` | "dinner with sam and priya is on saturday, not friday" retires the friday row; today both rows stay live because the trailing negation is not a cue; a chat test |
+
+D1: the day composer only runs on a sentence carrying a weekday, so a time on its own is dropped. The row that exists without it is the one he trusts, which is why it is worth a row of its own rather than a note.
+
+D2: the composer lets a correction cue replace a row whose subject is shorter or fuller than the new one, but the cue list is words at the start of the sentence ("actually", "move", "instead of"). A negation at the end ("..., not friday") says the same thing and is not on the list. Widening the list on instinct is what this row is for instead.
+
 ## Done, not merged: the integration queue
 
 These rows carry a `missing=` marker and a branch already does the work. They are not new work; they are merges, listed with what each branch is stacked on, so they land in order.
