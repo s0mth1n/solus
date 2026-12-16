@@ -275,12 +275,13 @@ FRONT_TOOLS = [
         "What a stored fact says now and what it used to say: the live row, "
         "then each row it replaced, with the day it stopped being live and "
         "the rule that decided it. Use it when he asks what he said before, "
-        "or whether something changed.",
+        "or whether something changed. Leave topic out to list what changed "
+        "in the last day.",
         {"topic": {"type": "string",
                    "description": "Words that name the fact, e.g. shoot."},
          "limit": {"type": "integer",
                    "description": "How many matching facts (default 4)."}},
-        ["topic"]),
+        []),
     _fn("people_audit", "Check the people table against his real chat: the "
         "names he uses that it does not know, and the entries that are not "
         "people. A join is headed by a person only when this table knows "
@@ -855,9 +856,9 @@ WORKER_TOOLS = [
     _fn("fact_history",
         "What a stored fact says now and what it used to say: the live row, "
         "then each row it replaced, with the day it stopped being live and "
-        "the rule that decided it.",
+        "the rule that decided it. No topic: what changed in the last day.",
         {"topic": {"type": "string"}, "limit": {"type": "integer"}},
-        ["topic"]),
+        []),
     _fn("people_audit", "Names he uses that the people table does not know, "
         "and entries that are not people.", {}, []),
     _fn("recall", "Search memory. all=true lists a joined line's facts "
@@ -2273,12 +2274,20 @@ def _fact_history(args, ctx, app):
     """
     from . import facthistory as _fh
     topic = str(args.get("topic") or "").strip()
-    if not topic:
-        return "error: say which fact to look up"
     try:
         limit = max(1, min(int(args.get("limit") or 4), 10))
     except (TypeError, ValueError):
         limit = 4
+    if not topic:
+        # no topic is "what changed lately", which is the same rows read the
+        # other way round: he asks "what did you change" far more often than
+        # he names the thing he means
+        # limit is how many rows he sees, here as everywhere else: the
+        # recent path used to get limit*2, so limit=2 showed four rows while
+        # the schema said two (gate, 12-17)
+        hours = 24
+        return _fh.render_recent(_fh.recent(ctx.store, hours=hours,
+                                            limit=limit), hours)
     rows = _fh.chains(ctx.store, topic, limit=limit)
     return _fh.render(rows, topic)
 
