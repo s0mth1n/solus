@@ -8298,15 +8298,22 @@ class Solus:
             name = named[0]
             copies = [p for p in kept if os.path.basename(p) == name]
             if len(copies) > 1:
-                unique = {}
-                for path in copies:
-                    unique.setdefault(_sha_of(path) or path, path)
-                if len(unique) == 1:
+                # A COPY WE COULD NOT READ IS NOT A DIFFERENT COPY (main
+                # 12-17): the path stood in for the hash when the read failed,
+                # so two identical files this process could not open were held
+                # as different work and he was told the run produced different
+                # copies. The action stays the same - nothing goes out when we
+                # cannot tell them apart - but the reason now says which it was.
+                differ, unreadable = _same_name_ambiguity(copies)
+                if not differ:
                     kept = [p for p in kept if p not in copies or p == copies[0]]
                 else:
                     res["ambiguous_artifact"] = name
+                    if unreadable:
+                        res["ambiguous_unreadable"] = True
                     kept = []
-                    self.trace("same_name_artifacts_held", id=tid, n=len(copies))
+                    self.trace("same_name_artifacts_held", id=tid,
+                               n=len(copies), unreadable=unreadable)
         if pdfask and len(kept) > 1:
             # one request, one deliverable: a working note, a findings.txt
             # or an intermediate prose file beside the document is input
@@ -8713,8 +8720,8 @@ class Solus:
             res = self._apply_replacement(tid, res)
             name = res.get("ambiguous_artifact")
             if name:
-                line = (f"This run produced different copies of {name}. "
-                        "I couldn't tell which was the result, so I didn't send them.")
+                line = _ambiguous_artifact_line(
+                    name, bool(res.get("ambiguous_unreadable")))
                 await self._say(line, reply_to=origin)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 self._react_pick(origin, reacts.FAILED, failure=True)
@@ -35954,6 +35961,39 @@ def _sha_of(path: str) -> str:
             return hashlib.sha256(f.read()).hexdigest()
     except OSError:
         return ""
+
+
+def _same_name_ambiguity(copies) -> tuple:
+    """(do the copies differ, could we read them all).
+
+    The empty string _sha_of returns on a failed read used to fall through to
+    the path, so an unreadable copy keyed by its own name and every unreadable
+    pair read as different work (main 12-17).
+    """
+    unique = {}
+    unreadable = False
+    for path in copies:
+        h = _sha_of(path)
+        if not h:
+            unreadable = True
+            h = "unreadable:" + str(path)
+        unique.setdefault(h, path)
+    return (len(unique) > 1, unreadable)
+
+
+def _ambiguous_artifact_line(name: str, unreadable: bool = False) -> str:
+    """What the run established, and only that (main 12-17).
+
+    "This run produced different copies" is true when the copies hashed
+    differently. It was also said when a copy could not be read at all, which
+    blames the run for a read failure and leaves him looking for a difference
+    that may not exist.
+    """
+    if unreadable:
+        return (f"This run left more than one copy of {name} and I couldn't "
+                "read them to compare, so I didn't send them.")
+    return (f"This run produced different copies of {name}. I couldn't tell "
+            "which was the result, so I didn't send them.")
 
 
 def _change_claim_unsupported(ask: str, base: str, text: str,
