@@ -27001,9 +27001,17 @@ def _oversize_line(name: str, size: int, limit: int) -> str:
     "too big", and never a size rounded down to nothing."""
     def _mb(n: float) -> str:
         return f"{n:.0f}MB" if abs(n - round(n)) < 0.05 else f"{n:.1f}MB"
-    return (f"{name} is {_mb(size / 1048576)} and this channel takes up to "
-            f"{_mb(limit / 1048576)} in one message, so it cannot go as a "
-            f"single file.")
+    size_s, limit_s = _mb(size / 1048576), _mb(limit / 1048576)
+    if size_s == limit_s:
+        # ONE BYTE OVER READS AS A CONTRADICTION IF BOTH ROUND THE SAME WAY
+        # ("it is 50MB and this channel takes up to 50MB, so it cannot go as
+        # a single file"). Measured 12-16 at a 2MB cap: 2,097,153 bytes gave
+        # exactly that sentence. No precision in MB can show one byte, so it
+        # says which side of the cap the file is on instead of inventing it.
+        return (f"{name} is just over the {limit_s} this channel takes in one "
+                "message, so it cannot go as a single file.")
+    return (f"{name} is {size_s} and this channel takes up to {limit_s} in "
+            "one message, so it cannot go as a single file.")
 def _read_scope_line(meta: dict) -> str:
     """What was read, in one bracket the model sees: pages 1-30 of 300, or
     the first 20,000 characters of a 4.7MB file and about 1,129 rows of
