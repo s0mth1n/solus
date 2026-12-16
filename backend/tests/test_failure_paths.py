@@ -160,7 +160,10 @@ def test_real_drip_stream_is_capped_and_falls_over(tmp_path, monkeypatch):
     and fall over to the next provider."""
     # prove the real httpx, not the research-loop stub that buffers whole
     # bodies and can never exercise a live stream (parent 12-08)
-    assert "site-packages" in (httpx.__file__ or ""), httpx.__file__
+    # a real installed httpx, not a patched one: Debian installs into
+    # dist-packages, so this guard used to stop the test on every Debian box
+    assert any(d in (httpx.__file__ or "")
+               for d in ("site-packages", "dist-packages")), httpx.__file__
     monkeypatch.setattr(L, "_CALL_GRACE", 1)
     drip = DripServer()
     ok_body = {"choices": [{"message": {"content": "second"},
@@ -387,7 +390,8 @@ def test_loop_freeze_during_drip_dumps_and_recovers(tmp_path, monkeypatch):
     must dump stacks during the freeze, and once the loop unfreezes the
     turn must end instead of hanging past its cap forever."""
     import threading
-    assert "site-packages" in (httpx.__file__ or "")
+    assert any(d in (httpx.__file__ or "")
+               for d in ("site-packages", "dist-packages")), httpx.__file__
     monkeypatch.setattr(L, "_CALL_GRACE", 1)
     drip = DripServer()
     ok_body = {"choices": [{"message": {"content": "second"},
