@@ -10010,8 +10010,16 @@ def _fires_in(row, start: float, end: float, tz) -> bool:
 
 
 def _list_schedules(args, ctx, app):
+    """EVERYTHING HE HAS SET, BOTH TABLES (main 12-17): a one-shot reminder
+    lives in `reminders` and a job in `schedules`, and a list that shows one
+    of them is a list he cannot act on - the same split that made "cancel
+    the morning one" miss every reminder."""
     rows = ctx.store.schedules_all()
-    if not rows:
+    try:
+        rem = ctx.store.reminders_upcoming(20)
+    except Exception:                  # noqa: BLE001 - jobs still answer
+        rem = []
+    if not rows and not rem:
         return "no scheduled jobs"
     tz = getattr(ctx.cfg, "timezone", None)
     try:
@@ -10050,6 +10058,19 @@ def _list_schedules(args, ctx, app):
                 out.append("   before that " + _run_line(runs[1]))
         else:
             out.append("   never run yet")
+    if rem:
+        out.append("One-shot reminders waiting:")
+        for r in rem:
+            try:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+                when = datetime.fromtimestamp(
+                    r["due"], ZoneInfo(str(getattr(ctx.cfg, "timezone", "")
+                                           or "UTC"))).strftime(
+                                               "%a %-I:%M %p")
+            except Exception:          # noqa: BLE001 - the text still helps
+                when = "?"
+            out.append(f"   {r['text']} at {when}")
     return "\n".join(out) + paused_note
 
 
