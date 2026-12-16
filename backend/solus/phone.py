@@ -5,7 +5,8 @@ Two transports, one tool family `phone_*`:
   from a file at call time (never kept in code, config or logs).
 - Solus app: JSON lines on 127.0.0.1:7788, one request per connection:
   {"id", "method", "params"} -> {"id", "ok", "result"|"error"}. Methods:
-  ping, tree, tap, swipe, text, global, screenshot, launch, stop, awake.
+  ping, tree, tap, swipe, text, global, screenshot, launch, stop, awake,
+  arm, display, display_ask, frame, display_tap.
 
 Element refs and risk gating are ported from mika (github.com/wangzan101/mika,
 Apache-2.0, Copyright wangzan101). CHANGED from the original, in Python:
@@ -29,6 +30,7 @@ worker tool list and route `phone_*` names to `await app.phone.call(name, args)`
 from __future__ import annotations
 
 import asyncio
+import base64
 import itertools
 import json
 import os
@@ -600,7 +602,8 @@ class AppSocket:
 
     METHODS = ("ping", "tree", "tap", "swipe", "text", "global",
                "screenshot", "launch", "stop", "awake", "apps",
-               "locked", "unlock", "relock")
+               "locked", "unlock", "relock",
+               "arm", "display", "display_ask", "frame", "display_tap")
 
     def __init__(self, host: str = SOCK_HOST, port: int = SOCK_PORT,
                  timeout: float = 15.0, token_file: str = ""):
@@ -680,6 +683,9 @@ def tools() -> list[dict]:
         _fn("phone_global", "System action: back, home, recents, "
             "notifications.", {"action": {"type": "string"}}, ["action"]),
         _fn("phone_screenshot", "Take a screenshot; returns a file path.", {}),
+        _fn("phone_frame", "Read one frame from a screen-capture session, for "
+            "an app that exposes no accessibility nodes. Nothing is kept, and "
+            "the frame is not described: do not claim to have seen it.", {}),
         _fn("phone_launch", "Open an app by name (Clock, Messages, Chrome) "
             "or package name. Several packages are tried when a name fits "
             "more than one.",
@@ -995,6 +1001,31 @@ class PhoneTools:
             if bad:
                 return f"error: {act} failed: {bad}"
             return f"did {act}"
+        if name == "phone_frame":
+            res = await s.call("frame")
+            if not isinstance(res, dict):
+                return "error: the phone returned no frame"
+            # a session that is not granted is a state, not a fault: the app
+            # sends the line that names his tap, and it is passed on as it is
+            why = str(res.get("refusal") or "")
+            if why:
+                return why
+            png = res.get("png")
+            if not isinstance(png, str) or not png:
+                return "error: the frame came back empty"
+            try:
+                raw = base64.b64decode(png)
+            except Exception:            # noqa: BLE001 - a bad payload is a fact
+                return "error: the frame was not valid base64"
+            try:
+                from . import vision
+                img = vision.read(raw)
+            except Exception as e:       # noqa: BLE001 - refused images say why
+                return f"error: the frame was not a readable image: {e}"
+            w = int(img.get("width") or res.get("width") or 0)
+            h = int(img.get("height") or res.get("height") or 0)
+            return (f"one frame, {w}x{h}, read once and dropped. Nothing on it "
+                    "is described here, so do not say what the screen shows.")
         if name == "phone_screenshot":
             res = await s.call("screenshot")
             bad = _bad_result(res)
