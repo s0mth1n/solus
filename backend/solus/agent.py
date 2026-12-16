@@ -138,6 +138,30 @@ def _gap_lines(store, limit: int = 10) -> list:
     return out
 
 
+def _cause_words(exc: BaseException) -> str:
+    """What went wrong, in words a person reads.
+
+    THE CLASS NAME IS FOR THE LOG (main 12-16). A failure line reached him as
+    "AllProvidersDown: all providers unavailable, retry in 5s (every key is rate
+    limited right now ...)": everything after the colon was written for a
+    person, and the first word was written for a log, so a man reads a crash.
+    The trace keeps the type; he gets the sentence after it, and a type with
+    nothing to say behind it gets a plain sentence rather than its own name.
+    """
+    try:
+        msg = str(exc or "").strip()
+    except Exception:       # noqa: BLE001 - a broken __str__ says nothing
+        msg = ""
+    if msg:
+        return msg[:200]
+    return {
+        "AllProvidersDown": "every model was rate limited at once",
+        "BudgetPaused": "the budget for this is spent",
+        "TimeoutError": "it took too long",
+        "OSError": "the disk or the system refused",
+    }.get(type(exc).__name__, "it did not say why")
+
+
 def _clip(text: str, n: int) -> str:
     """Shorten at a word edge with an ellipsis, never mid-word."""
     text = " ".join(str(text or "").split())
@@ -1312,8 +1336,9 @@ class Solus:
         if now - said.get(type(exc).__name__, 0.0) < self.BG_FAIL_SAY_S:
             return
         said[type(exc).__name__] = now
-        self._say_soon("A background job failed (" + err + "). I have logged "
-                       "it; everything else is still running.")
+        self._say_soon("A background job failed (" + _cause_words(exc)
+                       + "). I have logged it; everything else is still "
+                       "running.")
 
     def _tt(self) -> tuple:
         """The per-turn bookkeeping maps. Test agents built with
@@ -3596,9 +3621,9 @@ class Solus:
             self.trace("job_error", job=job["name"], err=str(e)[:120])
             label = self.JOB_LABELS.get(job["name"],
                                         job.get("name") or "A scheduled job")
-            self._say_soon(label + " failed (" + err + "). Nothing else was "
-                           "affected, and it runs again on its usual "
-                           "schedule.")
+            self._say_soon(label + " failed (" + _cause_words(e) + "). "
+                           "Nothing else was affected, and it runs again on "
+                           "its usual schedule.")
         finally:
             self.store.kv_set(flag, "")
 
@@ -4518,7 +4543,8 @@ class Solus:
                     self.store.kv_set(f"loop_down:{name}", err)
                     await self._poll_say(
                         (label[0].upper() + label[1:]) + " has died " +
-                        str(fails) + " times in a row (" + err + "), so I "
+                        str(fails) + " times in a row (" + _cause_words(e)
+                        + "), so I "
                         "have stopped restarting it. It " +
                         (spec.get("does") or "that work") + "; check the "
                         "log for " + name + " and restart me.")
@@ -4526,9 +4552,9 @@ class Solus:
                 if fails == 1:
                     self.store.kv_set(f"loop_down:{name}", err)
                     await self._poll_say(
-                        (label[0].upper() + label[1:]) + " stopped (" + err +
-                        "). I am restarting it; everything else keeps "
-                        "running.")
+                        (label[0].upper() + label[1:]) + " stopped ("
+                        + _cause_words(e) + "). I am restarting it; "
+                        "everything else keeps running.")
                 wait = self.LOOP_BACKOFF[min(fails,
                                              len(self.LOOP_BACKOFF)) - 1]
                 await asyncio.sleep(wait)
@@ -7513,11 +7539,24 @@ class Solus:
                         _body = reason
                     _body = tools.neutralize_untrusted(
                         _clean_visible(_body))
-                    _note = ("" if re.search(
-                        r"(?i)\b(document|pdf|file|attached|spreadsheet)\b",
-                        _body) else
-                        " No document came out of that run; what it found is "
-                        "above.")
+                    # THE NOTE IS ABOUT A REPORT, NOT ABOUT A FAILURE
+                    # (main 12-16). It says what the run could not carry, so it
+                    # only belongs beside a report that ran: a failure line
+                    # reached him as "AllProvidersDown: ... No document came
+                    # out of that run; what it found is above." - a sentence
+                    # about findings that never existed, which is the same
+                    # defect as a false claim, quieter.
+                    _note = ""
+                    _reads_as_failure = re.search(
+                        r"(?i)\b(unavailable|rate limited|timed out|failed|"
+                        r"couldn'?t|could not|error|stopped|denied|refused)\b",
+                        _body)
+                    if (_substantive and not _pdfdrops and not _reads_as_failure
+                            and not re.search(
+                                r"(?i)\b(document|pdf|file|attached|spreadsheet)"
+                                r"\b", _body)):
+                        _note = (" No document came out of that run; what it "
+                                 "found is above.")
                     if _note and _body and _body[-1] not in ".!?":
                         _body += "."
                     await self._say(_body + _note, reply_to=origin)
