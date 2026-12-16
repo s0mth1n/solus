@@ -1,0 +1,312 @@
+"""Schema versions: the store moves forward one numbered migration at a time.
+
+The store already added columns as it went, blindly, on every open. That has
+no version, no order and no way back. This gives it all three:
+
+  * the database records its schema version in `PRAGMA user_version`
+  * every change is a numbered migration, applied in order, once, each inside
+    its own transaction
+  * a migration that fails rolls back and leaves the store at the version it
+    was, naming the migration and the error
+  * a store written by a newer build refuses to open with one plain line,
+    instead of being half-mangled by an older one
+  * a migration that changes data takes a verified backup first, and says
+    where it is
+  * only the last migration has a way down; anything further needs a restore
+
+Nothing here runs on the turn path: it runs once, on open.
+"""
+from __future__ import annotations
+
+import os
+import re
+import sqlite3
+import time
+
+CURRENT = 3          # the schema version this build writes
+
+
+class MigrationError(Exception):
+    """A migration failed. The store is at `version` and says which one."""
+
+    def __init__(self, version: int, name: str, error: str):
+        self.version = version
+        self.name = name
+        self.error = error
+        super().__init__(
+            f"schema migration {version} ({name}) failed: {error}. "
+            f"The store is still at version {version - 1} and nothing in it "
+            f"was changed by that migration.")
+
+
+class TooNew(Exception):
+    """The database was written by a newer build than this one."""
+
+    def __init__(self, found: int, known: int = CURRENT):
+        self.found = found
+        self.known = known
+        super().__init__(
+            f"this database is at schema version {found}, and this build "
+            f"knows {known}. Open it with the build that wrote it, or "
+            f"restore a backup; this build will not touch it.")
+
+
+class NeedRestore(Exception):
+    """A downgrade further than the last migration: restore instead."""
+
+    def __init__(self, to: int, backup: str = ""):
+        self.to = to
+        self.backup = backup
+        msg = (f"there is no down path to schema version {to}: only the last "
+               f"migration can be undone. Restore the database instead")
+        msg += f" (the newest pre-migration backup is {backup})." if backup \
+            else "."
+        super().__init__(msg)
+
+
+# ------------------------------------------------------------------ helpers
+def version(db) -> int:
+    try:
+        return int(db.execute("PRAGMA user_version").fetchone()[0])
+    except (sqlite3.Error, TypeError):
+        return 0
+
+
+def _set_version(db, v: int) -> None:
+    # PRAGMA does not take a bound parameter
+    db.execute(f"PRAGMA user_version={int(v)}")
+
+
+def _columns(db, table: str) -> set:
+    try:
+        return {str(r[1]) for r in db.execute(f"PRAGMA table_info({table})")}
+    except sqlite3.Error:
+        return set()
+
+
+def backup(db_path: str, data_dir: str, tag: str) -> str:
+    """A verified copy of the database before a migration that changes data.
+    sqlite's own backup API, so a WAL with uncommitted pages is consistent.
+    Returns the path, or '' when it could not be made (the caller then
+    refuses to migrate, rather than migrating without a way back)."""
+    bdir = os.path.join(data_dir, "backups")
+    try:
+        os.makedirs(bdir, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        dst = os.path.join(bdir, f"pre-migration-{tag}-{stamp}.db")
+        src = sqlite3.connect(db_path)
+        try:
+            out = sqlite3.connect(dst)
+            try:
+                src.backup(out)
+            finally:
+                out.close()
+        finally:
+            src.close()
+        probe = sqlite3.connect(dst)
+        try:
+            ok = probe.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        finally:
+            probe.close()
+        if not ok:
+            return ""
+        return dst
+    except (sqlite3.Error, OSError):
+        return ""
+
+
+def has_data(db) -> bool:
+    """Does this database hold anything worth copying? A brand-new store
+    (just created from SCHEMA) has nothing to lose, so a data migration on
+    it does not take a backup; a store with rows in it always does."""
+    for table in ("messages", "tasks", "memory", "audit", "daily_notes"):
+        try:
+            row = db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+        except sqlite3.Error:
+            continue
+        if row:
+            return True
+    return False
+
+
+def newest_backup(data_dir: str) -> str:
+    bdir = os.path.join(data_dir, "backups")
+    try:
+        names = sorted(f for f in os.listdir(bdir)
+                       if f.startswith("pre-migration-") and f.endswith(".db"))
+    except OSError:
+        return ""
+    return os.path.join(bdir, names[-1]) if names else ""
+
+
+# ----------------------------------------------------------------- migration 1
+def _baseline(db, schema: str) -> None:
+    """Adopt whatever is there: any column the current schema declares but a
+    stored table lacks is added with its declared DDL. CREATE TABLE IF NOT
+    EXISTS (already run before this) covers new tables; this covers new
+    columns on tables that predate them, which is what every old solus.db
+    needs before any later migration can touch it."""
+    for block in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);",
+                            schema, re.S):
+        table, body = block
+        have = _columns(db, table)
+        if not have:
+            continue
+        for line in body.splitlines():
+            ddl = line.split("--")[0].strip().rstrip(",").strip()
+            if not ddl:
+                continue
+            col = ddl.split()[0]
+            if col.upper() in ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK"):
+                continue
+            if col in have:
+                continue
+            try:
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl}")
+            except sqlite3.OperationalError:
+                # very old row sets: NOT NULL columns need a default
+                db.execute(f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
+    # the search index is derived: rebuild it for rows that predate it
+    try:
+        db.execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
+    except sqlite3.Error:
+        pass
+
+
+# ----------------------------------------------------------------- migration 2
+def _delivered(db, schema: str = "") -> None:
+    """tasks.delivered: before this column existed, the done path delivered
+    inline. Marking old done tasks delivered keeps the new outbox from
+    re-sending work he asked for days ago."""
+    if "delivered" not in _columns(db, "tasks"):
+        return
+    db.execute("UPDATE tasks SET delivered=1 WHERE status='done'")
+
+
+# ----------------------------------------------------------------- migration 3
+def _ack_sent(db, schema: str = "") -> None:
+    """tasks.ack_sent: pre-upgrade tasks were never acked through the new
+    path, so announcing them at boot would be a burst of lines."""
+    if "ack_sent" not in _columns(db, "tasks"):
+        return
+    db.execute("UPDATE tasks SET ack_sent=1")
+
+
+def _ack_sent_down(db, schema: str = "") -> None:
+    """Undoing 3 makes the ack path treat old tasks as unacked again, which
+    costs a burst of lines at the next boot. It loses no data, which is why
+    it is the one that has a way down."""
+    if "ack_sent" in _columns(db, "tasks"):
+        db.execute("UPDATE tasks SET ack_sent=0")
+
+
+# ------------------------------------------------------------------- the list
+class Migration:
+    def __init__(self, version: int, name: str, up, *, data: bool = False,
+                 down=None, what: str = ""):
+        self.version = version
+        self.name = name
+        self.up = up
+        self.data = data
+        self.down = down
+        self.what = what
+
+
+MIGRATIONS = [
+    Migration(1, "baseline", _baseline, data=False, what=(
+        "add every column the current schema declares that the stored "
+        "table lacks, and rebuild the derived memory index")),
+    Migration(2, "tasks.delivered", _delivered, data=True, what=(
+        "mark tasks already done as delivered, so the outbox does not "
+        "re-send them")),
+    Migration(3, "tasks.ack_sent", _ack_sent, data=True, down=_ack_sent_down,
+              what="mark pre-upgrade tasks as acked, so a boot is not a "
+                   "burst of announcements"),
+]
+
+
+def _by_version() -> dict:
+    return {m.version: m for m in MIGRATIONS}
+
+
+def pending(found: int) -> list:
+    return [m for m in MIGRATIONS if m.version > found]
+
+
+# --------------------------------------------------------------------- apply
+def apply(db, db_path: str, data_dir: str, schema: str) -> dict:
+    """Bring the store to CURRENT. Returns {from, to, applied, backup,
+    failed}. Raises TooNew before touching anything."""
+    found = version(db)
+    if found > CURRENT:
+        raise TooNew(found)
+    todo = pending(found)
+    out = {"from": found, "to": found, "applied": [], "backup": "",
+           "failed": None}
+    if not todo:
+        return out
+    for m in todo:
+        # a data migration takes a verified backup first; if the backup
+        # cannot be made, the migration does not run. A brand-new database
+        # has nothing to lose, so it is not copied.
+        if m.data and has_data(db):
+            path = backup(db_path, data_dir, f"v{m.version}")
+            if not path:
+                out["failed"] = {"version": m.version, "name": m.name,
+                                 "error": "no backup could be taken, so the "
+                                          "migration did not run"}
+                raise MigrationError(m.version, m.name,
+                                     "a backup could not be taken")
+            out["backup"] = path
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            m.up(db, schema)
+            _set_version(db, m.version)
+            db.execute("COMMIT")
+        except Exception as e:      # noqa: BLE001
+            try:
+                db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            # the rollback puts the version back with the data it had
+            err = f"{type(e).__name__}: {e}"
+            out["failed"] = {"version": m.version, "name": m.name,
+                             "error": err}
+            raise MigrationError(m.version, m.name, err)
+        out["applied"].append({"version": m.version, "name": m.name,
+                               "what": m.what})
+        out["to"] = m.version
+    return out
+
+
+def downgrade(db, db_path: str, data_dir: str) -> dict:
+    """Undo the last migration, and only the last one. Anything further is a
+    restore, said plainly."""
+    found = version(db)
+    if found == 0:
+        raise NeedRestore(0, newest_backup(data_dir))
+    m = _by_version().get(found)
+    if m is None or m.down is None:
+        raise NeedRestore(found - 1, newest_backup(data_dir))
+    path = backup(db_path, data_dir, f"down-v{found}")
+    if not path:
+        raise MigrationError(found, m.name, "a backup could not be taken")
+    try:
+        db.execute("BEGIN IMMEDIATE")
+        m.down(db, "")
+        _set_version(db, found - 1)
+        db.execute("COMMIT")
+    except Exception as e:      # noqa: BLE001
+        try:
+            db.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        raise MigrationError(found, m.name, f"{type(e).__name__}: {e}")
+    return {"from": found, "to": found - 1, "backup": path,
+            "undone": m.name}
+
+
+def describe() -> list[dict]:
+    return [{"version": m.version, "name": m.name, "what": m.what,
+             "data": m.data, "has_down": m.down is not None}
+            for m in MIGRATIONS]

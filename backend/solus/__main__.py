@@ -3,6 +3,7 @@
 Also: python -m solus doctor [config] [--fix] [--json] for the self-check
 and its safe repairs, --check for the deploy preflight, --health for the
 deploy health line, --budget for what the box is using against its bounds,
+--migrations for the schema version list,
 --smoke for the end-to-end deploy path."""
 
 from __future__ import annotations
@@ -227,6 +228,15 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--migrations" in sys.argv:
+        # the schema version list, in order, with what each migration does
+        from . import migrations as migrations_mod
+        for row in migrations_mod.describe():
+            print(f"{row['version']:>3}  {row['name']:<18}"
+                  f"{'data' if row['data'] else 'ddl ':<5}"
+                  f"{'down' if row['has_down'] else '    '}  {row['what']}")
+        print(f"current: {migrations_mod.CURRENT}")
+        sys.exit(0)
     if "--budget" in sys.argv:
         # what the box is using and the rule each store obeys, one line each
         from . import budget as budget_mod
@@ -237,4 +247,11 @@ if __name__ == "__main__":
         # the deploy path end to end with a fake token and a mocked model
         from . import smoke as smoke_mod
         sys.exit(smoke_mod.main())
-    asyncio.run(amain())
+    try:
+        asyncio.run(amain())
+    except Exception as e:      # noqa: BLE001
+        from . import migrations
+        if isinstance(e, migrations.TooNew):
+            print(str(e))
+            sys.exit(1)
+        raise

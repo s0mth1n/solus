@@ -516,7 +516,14 @@ def main(cfg_path: str, as_json: bool = False, now: float | None = None) -> int:
     except Exception as e:      # noqa: BLE001
         print(f"budget: config: {type(e).__name__}: {str(e)[:160]}")
         return 1
-    store = Store(cfg.data_dir)
+    try:
+        store = Store(cfg.data_dir)
+    except Exception as e:      # noqa: BLE001
+        from .migrations import TooNew
+        if isinstance(e, TooNew):
+            print(str(e))
+            return 1
+        raise
     try:
         if as_json:
             print(json.dumps({"measure": measure(store, cfg.data_dir),

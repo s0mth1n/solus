@@ -897,6 +897,7 @@ class Store:
         self.loop_warnings: list = []
         self.recovered_from = None        # set when a damaged db was set aside
         self.restored_backup = None       # snapshot name the restore came from
+        self.migration = None             # what migrations.apply did on open
         self.data_dir = data_dir
         path = os.path.join(data_dir, "solus.db")
         try:
@@ -990,47 +991,28 @@ class Store:
         self.db.executescript(SCHEMA)
 
     def _migrate(self) -> None:
-        """Upgrade old databases in place: any column the current schema
-        declares but the stored table lacks is added with its declared DDL.
-        CREATE TABLE IF NOT EXISTS covers new tables; this covers new
-        columns on existing tables, so an old solus.db never breaks an
-        upgrade."""
-        for block in re.findall(
-            r"CREATE TABLE IF NOT EXISTS (\w+) \((.*?)\);", SCHEMA,
-                re.S):
-            table, body = block
-            have = {r["name"] for r in
-                    self.db.execute(f"PRAGMA table_info({table})")}
-            if not have:
-                continue  # fresh table, just created from SCHEMA
-            for line in body.splitlines():
-                ddl = line.split("--")[0].strip().rstrip(",").strip()
-                if not ddl:
-                    continue
-                col = ddl.split()[0]
-                if col.upper() in ("PRIMARY", "FOREIGN", "UNIQUE", "CHECK"):
-                    continue
-                if col not in have:
-                    try:
-                        self.db.execute(
-                            f"ALTER TABLE {table} ADD COLUMN {ddl}")
-                        if table == "tasks" and col == "delivered":
-                            # pre-upgrade done tasks were delivered by the
-                            # old inline path: never re-deliver them
-                            self.db.execute(
-                                "UPDATE tasks SET delivered=1"
-                                " WHERE status='done'")
-                        elif table == "tasks" and col == "ack_sent":
-                            # pre-upgrade tasks were never acked through this
-                            # path: announcing them at boot would be a burst
-                            # of lines for work he asked for hours ago
-                            self.db.execute("UPDATE tasks SET ack_sent=1")
-                    except sqlite3.OperationalError:
-                        # very old row sets: NOT NULL columns need a default
-                        self.db.execute(
-                            f"ALTER TABLE {table} ADD COLUMN {ddl} DEFAULT ''")
-        # backfill the FTS index for rows that predate it
-        self.db.execute("INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
+        """Bring an old database forward through the numbered migrations in
+        migrations.py: one at a time, in order, each in its own transaction,
+        with the version recorded in the database. A migration that fails
+        rolls back and leaves the store where it was; a store written by a
+        newer build refuses to open (TooNew) rather than being mangled by
+        this one. `self.migration` carries what happened, including the
+        backup a data migration took."""
+        from . import migrations
+        path = os.path.join(self.data_dir, "solus.db")
+        try:
+            self.migration = migrations.apply(self.db, path, self.data_dir,
+                                              SCHEMA)
+        except migrations.TooNew:
+            raise
+        except migrations.MigrationError as e:
+            self.migration = {"from": migrations.version(self.db),
+                              "to": migrations.version(self.db),
+                              "applied": [], "backup": "",
+                              "failed": {"version": e.version,
+                                         "name": e.name,
+                                         "error": e.error}}
+            raise
 
     # ---- chat history ----
 
