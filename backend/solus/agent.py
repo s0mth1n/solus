@@ -10355,6 +10355,20 @@ class Solus:
         and two statements that never landed)."""
         q = (text or "").strip()
         self._day_note = ""
+        self._day_decline = ""
+        if tools.looks_secret(q):
+            # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH THE NUMBER IN
+            # THE ROW (PARITY C6, 12-16): "my card number 4111 1111 1111
+            # 1111 expires on friday" composed a fact and wrote it. The
+            # guard that refuses secrets lives on the extraction path, not
+            # here, so this path never saw it. Nothing is stored, the number
+            # never reaches a trace, and the reply says so instead of
+            # quietly keeping half his sentence.
+            self._day_decline = (
+                "I won't store that - it has a card number in it. Keep it "
+                "out of chat and I'll treat it as unsaid.")
+            self.trace("day_fact_refused", why="secret", text="[redacted]")
+            return None
         if self._day_fact_refuse(q):
             # an ask or an instruction naming a day: the model answers it,
             # nothing is stored as a fact
@@ -10365,7 +10379,11 @@ class Solus:
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
         if not m:
-            return None
+            # A TIME WITH NO WEEKDAY IS STILL A FACT HE STATED (gap
+            # D1): "the flight from pune is at 6pm" used to reach the
+            # model and store nothing, so the row he trusts never
+            # carried the time.
+            return self._time_fact(q, msg_id)
         subject = re.sub(r"(?i)\s+(?:is|was|are|will be|scheduled|set|"
                          r"moved|pushed|now)$", "",
                          " ".join(m.group(1).split())).strip(" .,'")
@@ -10441,7 +10459,7 @@ class Solus:
             return line
         new_key = _subj_key(subject)
         cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q))
+                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q))
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
             " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
@@ -10454,8 +10472,15 @@ class Solus:
                 # "the board meeting". A shortened subject retires it
                 # only when he said so ("move", "instead of", "actually").
                 same = old_key == new_key
+                _new_w = set(new_key.split())
+                _old_w = set(old_key.split())
+                # a cue replaces a row whether the new subject is the
+                # shorter one ("move the board meeting") or the fuller
+                # one ("dinner with sam and priya ..., not friday"):
+                # both are him correcting the row he had, and only a cue
+                # opens it (main 12-16)
                 short = bool(cue) and old_key != new_key and \
-                    set(new_key.split()) < set(old_key.split())
+                    (_new_w < _old_w or _old_w < _new_w)
             else:
                 words = set(re.findall(r"[a-z0-9]+", low))
                 same = bool(new_key) and all(
@@ -10485,6 +10510,70 @@ class Solus:
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
         self.trace("day_fact", text=line[:60])
+        return line
+
+    def _time_fact(self, text: str, msg_id=None):
+        """A stated time on its own: "<subject> is at <time>". The same
+        guard as the day composer - an ask or an instruction naming a time
+        is not a fact - and the same store, so a restated time is a
+        correction rather than a second row (gap D1)."""
+        q = (text or "").strip()
+        self._day_decline = ""
+        if tools.looks_secret(q):
+            self._day_decline = (
+                "I won't store that - it has a card number in it. Keep it "
+                "out of chat and I'll treat it as unsaid.")
+            self.trace("time_fact_refused", why="secret", text="[redacted]")
+            return None
+        if self._day_fact_refuse(q):
+            self.trace("time_fact_refused", why="ask_or_instruction",
+                       text=q[:60])
+            return None
+        if re.search(r"(?i)\bevery\b|\beach\b", q):
+            return None         # a recurring ask, not a fact
+        if re.search(r"(?i)\bremind\b", q):
+            return None         # the reminder is a schedule, not a fact
+        if _DAY_ANY.search(q):
+            return None         # the day composer owns this one
+        m = _TIME_ONLY.match(q)
+        if not m:
+            return None
+        subject = " ".join(m.group(1).split()).strip(" .,'")
+        if not subject or subject.split()[0].lower() in (
+                "he", "she", "i", "they", "we", "you", "it", "there"):
+            return None
+        if self._subject_refuses(subject):
+            self.trace("time_fact_refused", why="subject",
+                       text=subject[:60])
+            return None
+        _ct = re.sub(r"(?i)\s*(a|p)\.m\.", r"\1m", m.group(2))
+        _ct = re.sub(r"\s+", "", _ct).lower()
+        _qdet = re.sub(
+            r"(?i)^(?:(?:no|nah|nope|actually|wait|sorry|ok|okay|so|and|"
+            r"but|also|then|now|just)[\s,]+)+", "", q).strip()
+        _dm = re.match(r"(?i)^(the|this|that|my|his|her|their|our|your)\s+",
+                       _qdet)
+        if _dm and not re.match(
+                r"(?i)^(?:my|his|her|their|our|your|the|this|that|a|an)\b",
+                subject):
+            subject = _dm.group(1).lower() + " " + subject
+        _first = (subject.split() or [""])[0].lower()
+        _has_det = bool(re.match(
+            r"(?i)^(?:the|a|an|my|his|her|their|our|your)\b", subject)) \
+            or _first.endswith("'s") or _first.endswith("s'")
+        _art = "" if _has_det else "the "
+        _toks = [w for w in subject.split()
+                 if w.lower() not in ("the", "a", "an", "my", "his", "her",
+                                      "their", "our", "your", "its")]
+        _prep = re.search(r"(?i)\b(?:of|to|for|about|with|from|in|at)\b",
+                          subject)
+        _head = (_toks[0] if (_prep and _toks) else
+                 (subject.split() or [""])[-1]).lower()
+        _plural = _head.endswith("s") and not _head.endswith("ss")
+        line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
+        self.store.remember("fact", line, source="chat", log_action=True,
+                            source_message_id=msg_id)
+        self.trace("time_fact", text=line[:60])
         return line
 
     def _find_local_file(self, name: str) -> str:
@@ -11274,6 +11363,13 @@ class Solus:
         if isinstance(text, str) and _MOVE_DAY.search(text):
             mid = item.get("message_id")
             line = self._day_fact(text, mid)
+            _decline = getattr(self, "_day_decline", "") or ""
+            if _decline and not line:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _decline)
+                await self._send_and_record(_decline, reply_to=mid)
+                self.trace("secret_refused_plain")
+                return True
             _also = re.search(r"(?i)\bremind", text or "")
             if line and not _also:
                 out = ("Noted - " + line + "." + (self._day_note or ""))
@@ -13473,6 +13569,13 @@ class Solus:
                     _day_line = self._day_fact(text, reply_to)
                 except Exception:
                     _day_line = None
+            _decline = getattr(self, "_day_decline", "") or ""
+            if _decline and not _day_line:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", _decline)
+                await self._say(_decline, reply_to=reply_to)
+                self.trace("secret_refused_plain")
+                return
             if _day_line and _pure_day_statement(text):
                 # a day statement is answered with the one line that was
                 # stored, never with the model's account of how many
@@ -27748,6 +27851,13 @@ _DAY_STATEMENT = re.compile(
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+_TIME_ONLY = re.compile(
+    r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
+    r"([a-z0-9][\w' -]{2,40}?)\s+"
+    r"(?:is|are|was|starts|begins|happens)?\s*"
+    r"(?:at|by|around|about)\s+"
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))"
+    r"\s*[.!]?$")
 _ROW_SUBJ = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|a\s+|an\s+)?"
     r"(.+?)\s+(?:is|are|was|were)\s+(?:on|set for|scheduled for)\s+")
@@ -27789,7 +27899,8 @@ def _pure_day_statement(text: str) -> bool:
     t = (text or "").strip()
     if not t or "?" in t or len(t.split()) > 12:
         return False
-    return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t))
+    return bool(_MOVE_DAY.search(t) or _DAY_STATEMENT.search(t)
+                or _TIME_ONLY.match(t))
 
 
 _INSTRUCTION_START = re.compile(
@@ -28324,6 +28435,14 @@ _RULE_CUE = re.compile(
 _NOTE_CUE = re.compile(
     r"(?i)\b(?:note that|note down|make a note(?: that)?|jot down|"
     r"write down|remember that)\b")
+# A NEGATION AT THE END IS A CUE TOO (gap D2): "dinner with sam and
+# priya is on saturday, not friday" says the same thing as "actually"
+# at the front, and the cue list only knew about the front. Without it
+# the friday row stayed live beside the saturday one.
+_CORR_TAIL = re.compile(
+    r"(?i)\bnot\s+(?:on\s+|the\s+)?(?:monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday)\b[\s.!]*$")
+
 _CORRECTION_CUE = re.compile(
     r"(?i)\b(no,? wait|wait,? no|actually|i meant|correction|"
     r"sorry,? (?:it'?s|its|i meant)|not \d|make that|scratch that|"
