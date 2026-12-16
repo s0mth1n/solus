@@ -56,6 +56,14 @@ API_VERSION = os.environ.get("SOLUS_WA_API_VERSION", "v21.0").strip("/")
 HOST = "127.0.0.1"
 PORT = 8790
 PATH = "/webhook"
+_MB = 1024 * 1024
+# Meta's documented caps per media type, from the Cloud API media reference
+# (read 12-16): image 5MB, audio 16MB, video 16MB, document 100MB, animated
+# sticker 500KB. They differ, so each is declared rather than one number
+# standing for all of them.
+MEDIA_LIMITS = {"image": 5 * _MB, "audio": 16 * _MB, "video": 16 * _MB,
+                "document": 100 * _MB, "sticker": 500 * 1024}
+
 OUTBOX_CAP = 20    # messages kept for a later retry
 OUTBOX_KEY = "wa_outbox"
 OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
@@ -593,6 +601,14 @@ class WhatsApp:
     def _auth(self) -> dict:
         return {"Authorization": f"Bearer {self.creds.access_token}"}
 
+    # the biggest file this door takes in one message: the document cap,
+    # which is what `_file_limit` on the agent reads. Media that has its own
+    # cap asks `file_limit_for`.
+    file_limit = MEDIA_LIMITS["document"]
+
+    def file_limit_for(self, kind: str) -> int:
+        return MEDIA_LIMITS.get(str(kind or ""), self.file_limit)
+
     def _recipient(self) -> str:
         return WA_TO.get() or self.to
 
@@ -742,6 +758,35 @@ class WhatsApp:
     async def _deliver_item(self, item: dict) -> bool:
         from .msgshape import for_whatsapp
         from .telegram import outgoing_text
+        if item.get("kind") == "voice":
+            path = str(item.get("path") or "")
+            try:
+                with open(path, "rb") as f:
+                    audio = f.read()
+            except OSError:
+                return False
+            mid = await self._upload(audio, "audio/ogg",
+                                     os.path.basename(path) or "voice.ogg")
+            if not mid:
+                return False
+            got = await self._send_media("audio", {"id": mid})
+            if got:
+                self._forget_temp(path)
+            return bool(got)
+        if item.get("kind") == "photo":
+            path = str(item.get("path") or "")
+            try:
+                with open(path, "rb") as f:
+                    data = f.read()
+            except OSError:
+                return False
+            name = os.path.basename(path)
+            mid = await self._upload(data, _mime(name), name)
+            if not mid:
+                return False
+            got = await self._send_media("image", {"id": mid},
+                                         str(item.get("caption") or ""))
+            return bool(got)
         if item.get("kind") == "doc":
             ok = await self._send_document_once(
                 item.get("path", ""), item.get("caption", ""),
@@ -915,6 +960,17 @@ class WhatsApp:
     async def _send_document_once(self, path: str, caption: str,
                                   shown: str) -> bool:
         try:
+            size = os.path.getsize(path)
+        except OSError as e:
+            print(f"[whatsapp] cannot read {shown}: {e.strerror}",
+                  flush=True)
+            return False
+        if size > self.file_limit:
+            print(f"[whatsapp] {shown} is {size / _MB:.0f}MB and this channel "
+                  f"takes up to {self.file_limit / _MB:.0f}MB in one message, "
+                  "so it cannot go as a single file", flush=True)
+            return False
+        try:
             with open(path, "rb") as f:
                 data = f.read()
         except OSError as e:
@@ -937,22 +993,43 @@ class WhatsApp:
                   f"{e.strerror}", flush=True)
             return None
         name = os.path.basename(str(path))
+        cap = self.file_limit_for("image")
+        if len(data) > cap:
+            print(f"[whatsapp] {name} is {len(data) / _MB:.1f}MB and this "
+                  f"channel takes up to {cap / _MB:.0f}MB as an image, so it "
+                  "cannot go as a single photo", flush=True)
+            return None
         mid = await self._upload(data, _mime(name), name)
         if not mid:
+            self._queue({"kind": "photo", "path": str(path),
+                         "caption": caption})
             return None
         return await self._send_media("image", {"id": mid}, caption)
 
     async def send_voice(self, audio: bytes, ext: str = "ogg",
                          caption: str = "", reply_to=None) -> bool:
+        """A voice note. A failed upload rides the same outbox as a failed
+        message: retried, ledgered, and said once when it dies (12-16)."""
         if not audio:
             return False
         mid = await self._upload(audio, "audio/ogg", f"voice.{ext or 'ogg'}")
-        if not mid:
-            return False
-        got = await self._send_media("audio", {"id": mid})
-        if got and caption:
-            await self._send_text(caption)
-        return bool(got)
+        if mid:
+            got = await self._send_media("audio", {"id": mid})
+            if got and caption:
+                await self._send_text(caption)
+            if got:
+                return True
+        path = ""
+        try:
+            with tempfile.NamedTemporaryFile(
+                    delete=False, suffix="." + (ext or "ogg")) as f:
+                f.write(audio)
+                path = f.name
+        except OSError:
+            path = ""
+        if path:
+            self._queue({"kind": "voice", "path": path, "caption": caption})
+        return False
 
     async def send_album(self, paths, caption: str = "",
                          reply_to=None) -> None:
@@ -1061,6 +1138,15 @@ class ChannelTG:
 
     def _wa_turn(self) -> bool:
         return (CHANNEL.get() or self.channel_now()) == "whatsapp"
+
+    @property
+    def file_limit(self) -> int:
+        """The cap of the door in play: the two channels take different
+        sizes, and the number in the message has to be the one checked
+        (12-16)."""
+        if self._wa_turn():
+            return self._wa.file_limit
+        return int(getattr(self._real, "file_limit", 0) or 0)
 
     async def send(self, text, reply_to=None, buttons=None):
         if self._wa_turn():
