@@ -1651,7 +1651,7 @@ class Solus:
         t.add_done_callback(self._spawn_done)
         return t
 
-    def _hold_task(self, name: str, coro) -> asyncio.Task:
+    def _hold_task(self, name: str, coro, oneshot: bool = False) -> asyncio.Task:
         """Start a long-lived task and keep hold of it, by name.
 
         TWO WAYS A LOOP STOPS WITHOUT A WORD (main 12-17), both closed here:
@@ -1669,13 +1669,13 @@ class Solus:
             pass
         self.__dict__.setdefault("_named_tasks", {})[name] = task
 
-        def _done(t, _name=name):
-            self._task_stopped(_name, t)
+        def _done(t, _name=name, _oneshot=oneshot):
+            self._task_stopped(_name, t, _oneshot)
 
         task.add_done_callback(_done)
         return task
 
-    def _task_stopped(self, name: str, task) -> None:
+    def _task_stopped(self, name: str, task, oneshot: bool = False) -> None:
         """A long-lived task ended: say it by name, whatever the reason.
 
         The cancellation of a shutdown is not news. Anything else is: a
@@ -1683,7 +1683,12 @@ class Solus:
         running, are both a feature that stopped, and neither is visible
         anywhere unless this line is written (main 12-17)."""
         try:
-            self.__dict__.get("_named_tasks", {}).pop(name, None)
+            # ONLY IF THIS IS THE TASK THAT ENDED (gate, 12-17): a loop that
+            # restarts under the same name would otherwise be deregistered by
+            # its predecessor's callback, and the live task would look gone.
+            held = self.__dict__.get("_named_tasks", {})
+            if held.get(name) is task:
+                held.pop(name, None)
         except Exception:       # noqa: BLE001 - a registry is never load-bearing
             pass
         try:
@@ -1699,6 +1704,10 @@ class Solus:
         if exc is not None:
             self.trace("task_died", task=name,
                        err=f"{type(exc).__name__}: {exc}"[:200])
+            return
+        if oneshot:
+            # a startup step that finishes is not a loop that stopped
+            self.trace("task_finished", task=name)
             return
         self.trace("task_returned", task=name,
                    stopping=bool(self._stopping))
@@ -2100,17 +2109,21 @@ class Solus:
         loops.append(self._hold_task("loop:stall_watch",
                                      self._loop_stall_watch()))
         if self.appapi is not None:
-            loops.append(self.appapi.serve())
+            loops.append(self._hold_task("loop:appapi", self.appapi.serve()))
         if getattr(self, "gateway", None) is not None:
             # guarded: an enabled gateway that cannot start says so once and
             # leaves the turn path alone (the gateway is an extension)
-            loops.append(self.gateway.serve_guarded(self))
+            loops.append(self._hold_task("loop:gateway",
+                                         self.gateway.serve_guarded(self)))
         if getattr(self, "mcp", None) is not None and self.mcp.configured:
-            loops.append(self._mcp_start())
+            # a startup step, not a loop: its return is its normal end
+            loops.append(self._hold_task("startup:mcp", self._mcp_start(),
+                                         oneshot=True))
         if getattr(self, "wa", None) is not None:
             # guarded: a webhook that cannot bind says so once and leaves the
             # turn path alone (the same rule as the key gateway)
-            loops.append(self.wa.serve_guarded(self))
+            loops.append(self._hold_task("loop:webhook",
+                                         self.wa.serve_guarded(self)))
         # ARMED BEFORE THE LOOPS START (main 12-16): the dump has to be
         # available on the process that wedges, so it is installed on the way
         # in and never depends on a loop reaching a healthy state.
@@ -5111,6 +5124,16 @@ class Solus:
                 self.trace("poll_returned_alone", n=fails)
                 self.store.kv_set("poll_last_error",
                                   "the poll loop returned on its own")
+                # NOT A STALL (gate, 12-17): the stall watch measures from
+                # the last completed round-trip, so a 120 s return-alone
+                # backoff with an older last_ok tripped POLL_STALL_S and said
+                # "Telegram stopped answering, so I dropped that connection"
+                # - a cause the code never established - and cancelled a
+                # poll task that had already ended. The baseline moves with
+                # every attempt, so a wait between attempts is a wait, and
+                # only a wedged round-trip reads as a stall.
+                self.__dict__["_poll_last_ok_mono"] = time.monotonic()
+                self.store.kv_set("poll_fail_streak", str(fails))
                 if fails >= self.POLL_MAX_FAILS:
                     self.store.kv_set("poll_stopped",
                                       "the poll loop returned on its own")
@@ -5124,11 +5147,14 @@ class Solus:
                     return
                 wait = self.POLL_BACKOFF[min(fails,
                                              len(self.POLL_BACKOFF)) - 1]
+                self.store.kv_set("poll_backoff", str(int(wait)))
                 if fails == 1:
                     self.store.kv_set("poll_down", "1")
                     await self._poll_say(
                         "My Telegram poller stopped on its own. I am "
                         "restarting it; everything else keeps running.")
+                self._loop_waiting("poll", "the next retry after a return, "
+                                   + str(int(wait)) + "s out")
                 self.trace("poll_retry_in", n=fails, seconds=int(wait))
                 await asyncio.sleep(wait)
                 continue
