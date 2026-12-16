@@ -9574,6 +9574,13 @@ async def _set_reminder(args, ctx, app):
         # "at 12:30am" threw the "every day" away, so a daily reminder
         # became one reminder. The reminder lane supplies the object and,
         # when he named no time at all, the default - never a cadence.
+        # THE SECOND LAYER OF THE CADENCE (see the deterministic reminder path
+        # in agent.py). This one recovers the cadence from his own words when
+        # the caller passed no `when`; the front turn also passes it. Two
+        # layers, so deleting either alone keeps the suite green - the test
+        # that guards the property reds only when both are gone. That is
+        # deliberate: a resolved recurrence must not be able to land as a
+        # one-shot by any single route.
         _rec = _ag._recurrence_from_turn(_t)
         if _rec:
             when = _rec

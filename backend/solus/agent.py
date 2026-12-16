@@ -24241,6 +24241,15 @@ class Solus:
                     "id": "det_reminder", "type": "function",
                     "function": {"name": "set_reminder",
                                  "arguments": json.dumps(
+                                     # THE CADENCE IS PROTECTED TWICE, on
+                                     # purpose: this argument carries it, and
+                                     # set_reminder recovers it from his words
+                                     # when a caller omits it. Deleting either
+                                     # one alone leaves the suite green - the
+                                     # acceptance test reds only when BOTH are
+                                     # gone - so a reader tidying one of them
+                                     # will see no red and should read this
+                                     # before deciding it is redundant.
                                      {"text": _obj,
                                       "when": _det_when})}})
                 _det_line = str(_det_out or "")
