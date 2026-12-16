@@ -271,7 +271,9 @@ def test_page_answers_the_card_once_and_only_on_yes(tmp_path):
 
     seen = []
 
-    def on_approval(aid, yes, choice=None, reason=None):
+    def on_approval(aid, yes, choice=None, reason=None, via=None):
+        # `via` is where the answer came from (row 56): the page says "page"
+        # so the card can tell the code's answer from a tap's
         seen.append((aid, yes, choice))
         return {"choice": choice}
 
@@ -308,7 +310,7 @@ def test_page_deny_never_calls_the_action(tmp_path):
 
     async def go():
         api, _ = make(tmp_path,
-                      on_approval=lambda aid, yes, c=None, r=None:
+                      on_approval=lambda aid, yes, c=None, r=None, via=None:
                       seen.append((aid, yes)))
         await api.start()
         g = consent.open_gate("approve", "pay the invoice",

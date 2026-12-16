@@ -3749,8 +3749,40 @@ class Solus:
 
     _CHOICES = ("once", "session", "always", "deny")
 
+    def _may_grant(self, tid, pend: dict, via: str) -> str:
+        """THE ONE PREDICATE EVERY PATH THAT CLEARS A CARD MUST ASK.
+
+        A card that needs a second factor is cleared by one thing only: the
+        page that asked for the code, because that is the only surface the
+        conversation that asked for the command cannot read or supply. Five
+        other paths could set granted, each carrying its own copy of the
+        answer, and three of them knew nothing about the factor at all - the
+        Telegram tap, /approve, and the app API. A rule with five copies and
+        two readers is not a rule.
+
+        Returns "" when this path may grant, else the line to say instead.
+        """
+        if not (pend or {}).get("needs_factor"):
+            return ""
+        # the page is the surface the code was typed on, and a waiter that
+        # later reads the row it wrote is granting the same answer, not a
+        # second one
+        if via == "page" or (pend or {}).get("page_ok"):
+            return ""
+        link = ""
+        try:
+            from . import consent as _cns3
+            _g = _cns3.get(str((pend or {}).get("gate") or "")) or {}
+            link = str(_g.get("link") or "")
+        except Exception:                  # noqa: BLE001 - the line still says it
+            link = ""
+        line = ("This one cannot be undone, so a tap here is not enough. "
+                "Open the card's link and enter the 6-digit code from your "
+                "authenticator")
+        return line + (":\n" + link if link else ".")
+
     def _app_approval(self, aid: str, yes: bool, choice: str | None = None,
-                      reason: str | None = None):
+                      reason: str | None = None, via: str = "app"):
         """App answered an approval event: same effect as the Telegram tap.
         choice: once | session | always | deny. session allows that action
         key until restart; always saves the standing rule (same as the
@@ -3782,6 +3814,18 @@ class Solus:
             why = (redact(reason.strip())[:300]
                    if (not yes and isinstance(reason, str) and reason.strip())
                    else None)
+            try:
+                _parked_card = json.loads(row["card"])
+            except Exception:
+                _parked_card = {}
+            if yes:
+                _why = self._may_grant(tid, {"needs_factor": bool(
+                    _parked_card.get("needs_factor")),
+                    "gate": _parked_card.get("gate", "")}, via)
+                if _why:
+                    self.trace("grant_refused_needs_factor", card=tid,
+                               via=via + "-store")
+                    return {"needs_factor": True, "why": _why}
             if not self.store.approval_answer(f"ap-{tid}", yes, choice, why):
                 return "answered"
             try:
@@ -3811,6 +3855,14 @@ class Solus:
             return _out
         if pend.get("answered"):
             return "answered"       # first answer is final (API: 409)
+        if yes:
+            # THE APP IS A THIRD DOOR TO THE SAME CARD (row 56). It asked
+            # nothing about the factor, so a gated delete could be cleared
+            # from the app with no code at all.
+            _why = self._may_grant(tid, pend, via)
+            if _why:
+                self.trace("grant_refused_needs_factor", card=tid, via=via)
+                return {"needs_factor": True, "why": _why}
         pend["answered"] = True     # before any await: no second answer
         if choice not in self._CHOICES:
             choice = None
@@ -3818,6 +3870,10 @@ class Solus:
             yes, choice = False, "deny"
         elif choice is None:
             choice = "once"
+        if via == "page":
+            # the code was typed on the page; the waiter that reads the row
+            # is granting that same answer, not a second one
+            pend["page_ok"] = True
         key = pend.get("action_key") or ""
         _asked_rule = yes and choice in ("session", "always")
         if yes and choice in ("session", "always") and not key:
@@ -16688,8 +16744,18 @@ class Solus:
             await self.tg.answer_callback(item["callback_id"],
                                           "Already answered")
             return
-        pend["answered"] = True     # latch before the first await
         approve = m.group(1) == "ap"
+        if approve:
+            # THE TAP IS THE PATH THE FACTOR EXISTS TO STOP (row 56): the
+            # button is in the conversation that asked for the command.
+            _why = self._may_grant(tid, pend, "tap")
+            if _why:
+                await self.tg.answer_callback(item["callback_id"],
+                                              "Needs your code")
+                await self._say(_why, reply_to=item.get("message_id"))
+                self.trace("grant_refused_needs_factor", card=tid, via="tap")
+                return
+        pend["answered"] = True     # latch before the first await
         pend["granted"] = approve
         pend["choice"] = "deny" if not approve else "once"
         label = "Denied"
@@ -17696,6 +17762,13 @@ class Solus:
         if pend.get("answered"):
             await self._say(f"Task {tid} was already answered.")
             return
+        if approve:
+            _why = self._may_grant(tid, pend, "command")
+            if _why:
+                await self._say(_why)
+                self.trace("grant_refused_needs_factor", card=tid,
+                           via="command")
+                return
         pend["answered"] = True
         pend["granted"] = approve
         pend["choice"] = "always" if (approve and "always" in parts[2:]
@@ -18218,25 +18291,13 @@ class Solus:
         pend = self.pending_approvals.get(tid)
         if not pend:
             return False
-        if pend.get("needs_factor") and via != "page":
+        _why = self._may_grant(tid, pend, via) if granted else ""
+        if _why:
             # THE CARD ALONE IS NOT CONSENT (row 56). Approving from the
             # conversation that asked is the tap this gate exists to stop
             # being enough, so it says what is missing instead of granting.
-            _g = {}
-            try:
-                from . import consent as _cns2
-                _g = _cns2.get(str(pend.get("gate") or "")) or {}
-            except Exception:             # noqa: BLE001
-                _g = {}
-            _line = ("This one cannot be undone, so a tap here is not "
-                     "enough. Open the card's link and enter the 6-digit code "
-                     "from your authenticator")
-            if _g.get("link"):
-                _line += ":\n" + str(_g["link"])
-            else:
-                _line += "."
-            await self._say(_line, reply_to=mid)
-            self.trace("approval_needs_factor", card=tid, via=via)
+            await self._say(_why, reply_to=mid)
+            self.trace("grant_refused_needs_factor", card=tid, via=via)
             return True
         if pend.get("answered"):
             await self._say("That card is already answered.", reply_to=mid)
@@ -18600,6 +18661,12 @@ class Solus:
                 "remember_why": (no_remember or ""),
                 "smart_denied": False}
         card.update(self._card_extra(extra))
+        # THE STORED CARD CARRIES THE RULE (row 56). An answer can arrive in
+        # another process, from the app, over the parked row alone; without
+        # these two fields that process has no way to know this card needs a
+        # code or where its page is.
+        card["needs_factor"] = bool(needs_factor)
+        card["gate"] = ""
         # A one-time link answers this same card from anywhere (see
         # solus/consent.py). The card id and the exact command are bound into
         # the gate, so the link clears this action and nothing else, and it
@@ -18657,7 +18724,8 @@ class Solus:
         try:
             self.store.approval_open(
                 card["id"], owner,
-                {**card, "text": text, "action_key": action_key or ""})
+                {**card, "text": text, "action_key": action_key or "",
+                 "needs_factor": bool(needs_factor), "gate": gate_id})
         except Exception as e:       # noqa: BLE001 - never lose the ask
             self.trace("approval_row_failed", err=str(e)[:120])
         if _awaiter is not None:
@@ -18800,6 +18868,15 @@ class Solus:
                 continue
             pend = self.pending_approvals.get(int(str(aid)[3:] or 0)) or {}
             if row["status"] == "approved":
+                # THE SIXTH GRANT SITE: it has no policy of its own, so it
+                # asks the same predicate. A row approved by the page passes
+                # (page_ok); one written by anything that skipped the rule
+                # does not.
+                _why = self._may_grant(aid, pend, "poll")
+                if _why:
+                    pend["granted"] = False
+                    pend["reason"] = _why
+                    return
                 pend["granted"] = True
                 pend["choice"] = row["choice"] or "once"
             elif row["status"] in ("denied", "timeout", "cancelled"):
@@ -28709,12 +28786,41 @@ class Solus:
             _prot = protect.shell_mentions_protected(_code)
             if _prot:
                 tier = risk.HIGH
-            if _prot or risk.needs_ask(tier, self.cfg.approval_mode):
+            # THE SAME BYTES ARE THE SAME DOOR (row 56). `rm -rf ~/notes` as
+            # a shell command demanded a code; the identical bytes inside
+            # execute_code(language="bash") raised a card a tap cleared, with
+            # the same launcher and the same data dir underneath. A second
+            # spelling of a command is not a second rule.
+            _factor = False
+            _flink = ""
+            if tier != risk.BLOCK:
+                try:
+                    from . import secondfactor as _sf3
+                    _factor = _sf3.gates(_code, self.cfg.data_dir)
+                    if _factor and not _sf3.enrolled():
+                        _flink = _sf3.enrol_link(self)
+                except Exception:      # noqa: BLE001 - no factor, no delete
+                    _factor, _flink = True, ""
+                if _factor and not _sf3.enrolled():
+                    _note_not_run(self, ctx, f"{_lang}:\n{_code}",
+                                  "refused: no second factor")
+                    _line = ("denied: this deletes something that cannot be "
+                             "brought back, and I ask for a code from your "
+                             "authenticator before that. No authenticator is "
+                             "set up yet.")
+                    if _flink:
+                        _line += (" Set one up here, it takes a minute: "
+                                  + _flink)
+                    else:
+                        _line += (" Ask him to set one up, and say plainly "
+                                  "that nothing was deleted.")
+                    return _line
+            if _factor or _prot or risk.needs_ask(tier, self.cfg.approval_mode):
                 _asked = {}
                 try:
                     granted = await self._ask_approval(
                         task_id, f"{_lang}:\n{_code}", "", tier=tier,
-                        kind="code", outcome=_asked)
+                        kind="code", outcome=_asked, needs_factor=_factor)
                 except ApprovalTooLong:
                     return ("error: the code is too long to approve, so it "
                             "was not run. Shorten it or split it into "
