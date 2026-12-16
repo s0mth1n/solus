@@ -69,6 +69,8 @@ ENDPOINT_AUTH: dict[str, tuple[str, dict]] = {
     "ANTHROPIC_API_KEY": ("x_api_key", {"anthropic-version": "2023-06-01"}),
 }
 _NAMES = {n for n, _l, _g in CATALOG}
+# the store's own bookkeeping key, never a provider
+_ROTATED = "_rotated"
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 
 
@@ -115,6 +117,11 @@ class ProviderEnv:
         except (OSError, ValueError):
             return {}
 
+    def _rotated(self) -> set:
+        """Names whose current value was set HERE, so the store outranks a
+        stale copy in the deploy environment (see load_into_env)."""
+        return set(self._load().get(_ROTATED) or ())
+
     def _save(self, d: dict) -> None:
         tmp = self.path + ".tmp"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -123,12 +130,31 @@ class ProviderEnv:
         os.replace(tmp, self.path)
 
     def load_into_env(self) -> None:
-        """At start: keys the app saved, unless the real environment has one."""
+        """At start: every key we can see is registered for redaction, and the
+        app's saved value wins where it is a rotation.
+
+        A ROTATION BEATS THE ENVIRONMENT (main 12-16). The rule used to be
+        "the real environment wins", which is right for a key the deployment
+        set and wrong for one rotated here: the deploy file still carries the
+        old key, so the next restart silently put the old credential back in
+        use and the rotation looked like it had worked. A name is only marked
+        rotated when the app itself set it, so the deployment's key still wins
+        everywhere else.
+
+        EVERY KEY IS REGISTERED, whichever place it came from (main 12-16).
+        Only the saved ones were, so a key that came from the environment was
+        never scrubbed and any tool that printed it printed it in the clear."""
+        rotated = self._rotated()
         for k, v in self._load().items():
-            if isinstance(v, str) and v:
+            if k.startswith("_") or not isinstance(v, str) or not v:
+                continue
+            redact.register_secret(v)
+            if k in rotated or not os.environ.get(k):
+                os.environ[k] = v
+        for k in list(rotated) + list(_NAMES):
+            v = os.environ.get(k)
+            if v:
                 redact.register_secret(v)
-                if not os.environ.get(k):
-                    os.environ[k] = v
 
     def listing(self) -> list[dict]:
         saved = self._load()
@@ -159,11 +185,26 @@ class ProviderEnv:
         if len(value) < 8 or len(value) > 512 or re.search(r"\s", value):
             raise ProviderEnvError(400, "that does not look like an API key")
         d = self._load()
+        old = d.get(name) or os.environ.get(name)
         d[name] = value
+        # a rotation is remembered as one, so the next start does not hand the
+        # old credential back from the environment
+        rot = set(d.get(_ROTATED) or ())
+        rot.add(name)
+        d[_ROTATED] = sorted(rot)
         self._save(d)
+        if old and old != value:
+            # the value being replaced is still a credential and may still be
+            # echoed by a log line or a stale row; keep it scrubbed
+            redact.register_secret(old)
         redact.register_secret(value)
         os.environ[name] = value
         return {"env": name, "set": True, "hint": mask(value)}
+
+    def rotate(self, name, value) -> dict:
+        """Set a key and mark it as this app's, so it outranks the deploy
+        environment at the next start. Same write path as `set`."""
+        return self.set(name, value)
 
     def delete(self, name) -> dict:
         name = self._check_name(name)
