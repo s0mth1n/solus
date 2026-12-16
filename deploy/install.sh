@@ -938,19 +938,47 @@ fi
 systemctl restart solus
 printf '  started; waiting for the long poll (up to 3 minutes: a cold boot\n'
 printf '  installs dependencies and can be slow on a thin network)\n'
+# A boot that is working but slow is not a failure; a boot that has said
+# nothing for two minutes is. So the clock is reset by every new line the
+# service writes, and the wait gives up on silence rather than on a total the
+# box was always going to exceed: the cold boot on the proof box took three and
+# a half minutes, which no fixed window I pick will be right about.
 up=0
-for _ in $(seq 1 "${SOLUS_UP_WAIT:-180}"); do
-  if journalctl -u solus --no-pager -n 200 2>/dev/null | grep -q 'solus up'; then
-    up=1; break
+seen=""
+quiet=0
+elapsed=0
+QUIET_MAX=${SOLUS_UP_QUIET:-120}      # seconds of silence before giving up
+HARD_MAX=${SOLUS_UP_MAX:-900}         # a ceiling, for a crash loop that talks
+last=""
+while [ "$elapsed" -lt "$HARD_MAX" ]; do
+  log=$(journalctl -u solus --no-pager -n 200 2>/dev/null || true)
+  if printf '%s' "$log" | grep -q 'solus up'; then up=1; break; fi
+  if [ "$log" != "$seen" ]; then
+    seen="$log"
+    quiet=0
+    last=$(printf '%s\n' "$log" | tail -1)
+  else
+    quiet=$((quiet + 1))
   fi
+  if [ "$quiet" -ge "$QUIET_MAX" ]; then break; fi
   if ! systemctl is-active --quiet solus; then break; fi
+  if [ $((elapsed % 30)) -eq 0 ] && [ "$elapsed" -gt 0 ]; then
+    printf '  still booting: %ss in, last line: %s\n' "$elapsed" "${last:-none}"
+  fi
   sleep 1
+  elapsed=$((elapsed + 1))
 done
 if [ "$up" != "1" ]; then
   # An empty "Last lines:" after a long wait tells the person nothing, and it
   # happened on a real box: the journal had nothing for the unit, so the old
   # message printed a header and then silence. Say what was actually read.
-  printf '\ninstall: the service did not reach "solus up" within 3 minutes.\n'
+  if [ "$quiet" -ge "$QUIET_MAX" ]; then
+    printf '\ninstall: the service went quiet. Nothing new for %ss after %ss.\n' \
+      "$quiet" "$elapsed"
+  else
+    printf '\ninstall: the service was still starting after %ss, and never\n' "$elapsed"
+    printf 'reached "solus up".\n'
+  fi
   printf 'That line is the long poll starting, and without it nothing answers him.\n'
   printf '\nthe unit, as systemd sees it:\n'
   systemctl status solus --no-pager -l 2>&1 | tail -12 || true

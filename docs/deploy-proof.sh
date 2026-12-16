@@ -379,6 +379,34 @@ tail -4 /root/proof-4-uninstall.log
 need "test ! -d $DATA" "the data dir is gone after --purge"
 need "test ! -d $ETC" "the config dir is gone after --purge"
 
+say "STEP 7: a cold install of THIS build, from nothing"
+# The first install above installs the OLD revision, so its boot has none of
+# this build's lines and cannot say where a slow cold boot goes. This one does:
+# the box was just purged, so this is the same cold start with the new code.
+cd "$SRC" && git checkout -q "$NEW_BR"
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
+    NVIDIA_API_KEY=sk-proof-not-a-real-key \
+    bash deploy/install.sh > /root/proof-5-cold.log 2>&1
+rc_cold=$?
+echo "cold install exit: $rc_cold (0 expected)"
+[ "$rc_cold" = "0" ] && ok "a cold install of this build finished" \
+  || { bad "a cold install of this build failed (exit $rc_cold)"; tail -30 /root/proof-5-cold.log; }
+grep -q '\[boot\] starting' /root/proof-5-cold.log \
+  && ok "the boot says which step it is on" \
+  || bad "no [boot] lines: the cold boot cannot be read from the log"
+grep -q '\[boot\] starting the long poll' /root/proof-5-cold.log \
+  && ok "it reached the long poll" || bad "the boot never reached the long poll"
+grep -q 'solus up' /root/proof-5-cold.log && ok "it came up" || bad "it never said solus up"
+grep -q 'no channel can reach it' /root/proof-5-cold.log \
+  && ok "the fake token is reported as a channel problem, not a failed install" \
+  || bad "no channel warning in the cold install"
+need "systemctl is-active --quiet solus" "the service is active after the cold install"
+echo "--- where the cold boot spent its time"
+grep -n '\[boot\]' /root/proof-5-cold.log | head -12
+echo "--- it leaves this box installed, so the sandbox and tool proofs can run next"
+
 say "RESULT"
 echo "FAILED=$FAILED   FINDINGS=$FINDINGS"
 echo "0 failed means every check passed; a FINDING is a decision, not a failure."

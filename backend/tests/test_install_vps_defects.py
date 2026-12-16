@@ -329,11 +329,48 @@ def test_a_service_that_never_comes_up_says_what_it_read(tmp_path):
           'exec "$@"\n')
     env = _env(tmp_path, repo, bin_dir)
     env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    env["SOLUS_UP_WAIT"] = "2"            # do not sit through three minutes
+    env["SOLUS_UP_QUIET"] = "2"          # do not sit through two minutes of silence
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
                        text=True, timeout=300)
     out = r.stdout + r.stderr
     assert r.returncode != 0, out
-    assert "did not reach" in out, out
+    assert "went quiet" in out, out
     assert "the journal has no lines for solus" in out, out
     assert "run this command again" in out, out
+
+
+def test_the_wait_gives_up_on_silence_not_on_a_total(tmp_path):
+    """A boot that is working but slow is not a failure. The clock resets on
+    every new line; only silence gives up. A fixed window is always wrong on
+    some box, and it was wrong on ours."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    # a journal that keeps producing new lines and never says "solus up":
+    # progress without success must not be treated as silence
+    counter = tmp_path / "n"
+    _shim(bin_dir, "journalctl", textwrap.dedent(f"""\
+        #!/bin/sh
+        n=$(cat {counter} 2>/dev/null || echo 0)
+        n=$((n + 1))
+        echo "$n" > {counter}
+        i=1
+        while [ "$i" -le "$n" ]; do echo "[boot] step $i"; i=$((i + 1)); done
+        exit 0
+    """))
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")
+    env["SOLUS_UP_QUIET"] = "3"          # silence that would give up
+    env["SOLUS_UP_MAX"] = "6"            # the ceiling, reached because it talks
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "still starting after" in out, out
+    assert "went quiet" not in out, out
