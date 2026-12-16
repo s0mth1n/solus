@@ -5298,7 +5298,15 @@ class Solus:
                                 continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
-                        # job starts hold for quiet hours; reminders fire
+                        # job starts hold for quiet hours; reminders fire.
+                        # THE SLOT IS SPENT, NOT MOVED (owner call 12-17):
+                        # a job deferred out of quiet hours fires once at
+                        # the end of them, and its next slot is the
+                        # following day's. Keeping today's slot as well
+                        # would make a daily 23:30 job run at 07:00 and
+                        # again at 23:30 the same day - two runs for one
+                        # day, which is a worse answer than one late one.
+                        # Do not "fix" this into a same-day re-fire.
                         self.store.schedule_defer(sid, self._quiet_end(now))
                         continue
                     if not self.store.schedule_fired(
