@@ -275,35 +275,32 @@ def test_at_6pm_is_a_one_off_not_a_daily(tmp_path):
 
 
 def test_bare_hour_means_today_pm_while_it_is_ahead(tmp_path):
-    """Captest15 tweak: 'at 4' with 4pm still ahead means 4pm today,
-    said out loud - never a question. Once it has passed, ask."""
-    import time as _t
-    from solus import agent as ag
-    from solus.agent import _parse_when
+    """A bare hour with that hour still ahead means today, said out loud;
+    once it has passed, ask.
 
-    class FakeTime:
-        def __init__(self, epoch):
-            self.epoch = epoch
-        def time(self):
-            return self.epoch
-        def localtime(self, *a):
-            return _t.localtime(*(a or (self.epoch,)))
-        def mktime(self, tup):
-            return _t.mktime(tup)
+    THE CLOCK IS HANDED IN, NOT READ (12-16): this used to fake the module's
+    time and assert against it, so the answer depended on what o'clock the
+    suite was run at - it failed every evening after four, on every head
+    including main, because the parse read the wall clock past the fake.
+    _parse_when takes `now`, so the test passes the two moments it is about
+    and the assertion tests the rule instead of the hour of the run."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from solus.agent import _WhenError, _parse_when
 
-    real = ag.time
-    try:
-        # 2026-12-09 10:00 local: 4pm is ahead
-        ag.time = FakeTime(_t.mktime((2026, 12, 9, 10, 0, 0, 0, 0, -1)))
-        every, due, cron = _parse_when("at 4", "Asia/Calcutta")
-        assert every is None and cron is None
-        assert _t.localtime(due).tm_hour == 16
-        assert _t.localtime(due).tm_mday == 9
-        # 2026-12-09 18:00 local: 4pm has passed - ask, never guess
-        ag.time = FakeTime(_t.mktime((2026, 12, 9, 18, 0, 0, 0, 0, -1)))
-        assert _parse_when("at 4", "Asia/Calcutta") is None
-    finally:
-        ag.time = real
+    tz = ZoneInfo("Asia/Calcutta")
+
+    def at(hour):
+        return datetime(2026, 12, 9, hour, 0, tzinfo=tz).timestamp()
+
+    every, due, cron = _parse_when("at 4", "Asia/Calcutta", now=at(10))
+    assert every is None and cron is None
+    landed = datetime.fromtimestamp(due, tz)
+    assert (landed.hour, landed.minute) == (16, 0), landed
+    assert landed.day == 9, landed
+    # 4pm has passed: ask, never guess
+    with pytest.raises(_WhenError):
+        _parse_when("at 4", "Asia/Calcutta", now=at(18))
 
 
 def test_a_bare_hour_follows_the_faked_date_not_the_real_one():
