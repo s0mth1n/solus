@@ -31,6 +31,20 @@ services:
 public_base_url: ""
 consent_ttl_minutes: 15         # how long an unanswered link stays open
 
+# The key gateway: ONE owner for the model keys (docs/KEY-GATEWAY.md).
+# Every instance points its provider at this instead of holding the raw keys,
+# so parallel instances share one pool and one set of cooldowns instead of
+# each burning its own copy of the same per-account ceiling.
+#   cd backend && python3 -m solus.gateway --config config.yaml
+gateway:
+  enabled: false                 # true = serve the OpenAI-compatible key pool
+  host: 127.0.0.1                # loopback; put a tunnel in front for another box
+  port: 8788
+  token_env: SOLUS_GATEWAY_TOKEN # optional bearer the instances send
+  probe: true                    # ask each key which models it can call at start
+  account_rpm: 40                # the published per-ACCOUNT ceiling, not per key
+  account_rpd: 10000
+
 # Provider chain, tried in order. On 429 a provider cools down and the next
 # one takes the turn. Any OpenAI-compatible /chat/completions endpoint works.
 # rpm/tpm/rpd/tpd enforce a budget YOU set locally. rpm 0 means unknown: the
@@ -78,6 +92,35 @@ providers:
     cooldown_429: 60
     timeout: 90
     first_byte_timeout: 12
+  # A FOUR-KEY POOL (the shape the gateway is built for): one entry per key,
+  # `account:` names the ceiling each key shares. Keys under one account are
+  # ONE 40 RPM tier, so two keys on one account are not twice the capacity.
+  # With gateway.enabled above, the gateway is what serves these; an instance
+  # points at http://127.0.0.1:8788/v1 instead of holding the keys itself.
+  # - name: nim-pool-a1
+  #   base_url: https://integrate.api.nvidia.com/v1
+  #   api_key_env: NIM_KEY_1
+  #   account: nim-personal                  # same account as nim-pool-a2
+  #   model: nvidia/nemotron-3.5-lightning-30b-a3b
+  #   context: 131072
+  # - name: nim-pool-a2
+  #   base_url: https://integrate.api.nvidia.com/v1
+  #   api_key_env: NIM_KEY_2
+  #   account: nim-personal
+  #   model: nvidia/nemotron-3.5-lightning-30b-a3b
+  #   context: 131072
+  # - name: nim-pool-b1
+  #   base_url: https://integrate.api.nvidia.com/v1
+  #   api_key_env: NIM_KEY_3
+  #   account: nim-second                    # its own ceiling
+  #   model: nvidia/nemotron-3.5-lightning-30b-a3b
+  #   context: 131072
+  # - name: nim-pool-b2
+  #   base_url: https://integrate.api.nvidia.com/v1
+  #   api_key_env: NIM_KEY_4
+  #   account: nim-second
+  #   model: nvidia/nemotron-3.5-lightning-30b-a3b
+  #   context: 131072
   - name: nim-vision                       # photos: proven vision fallback
     base_url: https://integrate.api.nvidia.com/v1
     api_key_env: NVIDIA_API_KEY
