@@ -19779,6 +19779,56 @@ class Solus:
             return reply
         if _TURN_REMINDER.get() or getattr(self, "_reminder_acked", False):
             return reply          # a reminder is already set for this turn
+        # A MOMENT HE NAMED IS A TIME HE GAVE (main 12-17): "around dinner",
+        # "this evening", "bedtime" are not "no time", and the sixty-minute
+        # default turned every one of them into an hour from now while
+        # keeping his phrase in the text. Resolve the moment he named, set
+        # it there, and say which hour and which day it chose.
+        part = _tools._PART_OF_DAY.search(turn)
+        if part:
+            got = None
+            try:
+                got = _parse_when(part.group(0), self.cfg.timezone,
+                                  now=self._local_now().timestamp())
+            except _WhenError:      # "that moment has passed": ask instead
+                got = None
+            except Exception:       # noqa: BLE001 - never cost him the turn
+                got = None
+            if got and got[1]:
+                due = got[1]
+                try:
+                    rid = self.store.reminder_add(
+                        due, body,
+                        msg_id=getattr(self, "_current_msg_id", None))
+                except Exception:   # noqa: BLE001 - never lose the reply
+                    return reply
+                _TURN_REMINDER.set(True)
+                self.trace("reminder_part_of_day", id=rid,
+                           phrase=part.group(0)[:20])
+                same_day = (_tz_dt(due, self.cfg.timezone).date()
+                            == self._local_now().date())
+                day = "today" if same_day else "tomorrow"
+                # ONE CLOCK FORMAT (the same reason the reminder ack was
+                # fixed): the hour he is told here and the hour in every
+                # other reminder line must be the same string
+                return (f"Set for {self._clock_hm(due)} {day} "
+                        f"({part.group(0).lower()}). "
+                        f"Say the word and I'll move it.")
+            # the moment he named could not be placed: leave it to the
+            # model rather than handing him an hour he did not ask for
+            return reply
+        # AN EVENT HE NAMED IS A TIME HE MEANT (main 12-17): "before my
+        # flight", "after work". Nothing here can read the flight, and the
+        # sixty-minute default quietly made it an hour from now and said it
+        # was set - the reminder then arrives hours off the thing it was
+        # for. Ask for the clock in one line; never claim it is set.
+        anchor = _EVENT_ANCHOR.search(turn)
+        if anchor:
+            rel = anchor.group(1).lower()
+            thing = anchor.group(2).lower()
+            self.trace("reminder_anchor_asked", rel=rel, thing=thing)
+            return (f"What time is your {thing}? Tell me and I'll set the "
+                    f"reminder {rel} it.")
         due = time.time() + _tools._NO_TIME_DEFAULT_MIN * 60
         try:
             rid = self.store.reminder_add(
@@ -27058,6 +27108,33 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         if _due <= _now and _day == _today:
             _due += 86400        # a part of day already behind us today
         return None, _due, None
+    # A PART OF DAY ON ITS OWN IS A TIME HE GAVE (main 12-17). "around
+    # dinner", "this evening", "bedtime", "after lunch" name a moment
+    # without a clock and without a day; every one of them parsed to
+    # nothing, so the reminder fell to the sixty-minute default and kept his
+    # phrase in its text - the wrong-hour class again. The hour for the
+    # moment is ours, the day is today unless that hour has passed, and the
+    # reply names both so he can move it (the same ruling that governs
+    # "friday morning"). "before"/"after" shift it half an hour. "tonight"
+    # is NOT in this list: a bare "tonight" is a day with no clock, which
+    # asks for the time (owner ruling, pinned in test_past_today_reason).
+    m = re.match(
+        r"(?:(around|about|at|by|for|before|after|around about)\s+)?"
+        r"(?:this\s+|the\s+)?"
+        r"(morning|afternoon|evening|night|noon|midday|lunchtime|"
+        r"lunch|dinner|dinnertime|supper|breakfast|bedtime)\s*$", w)
+    if m and not re.match(r"(?:tomorrow|today)\b", w):
+        hh = _PART_OF_DAY_H.get(m.group(2))
+        if hh is not None:
+            mm = 0
+            if m.group(1) == "before":
+                hh, mm = (hh - 1, 30) if hh else (0, 0)
+            elif m.group(1) == "after":
+                mm = 30
+            due = _mk(0, hh, mm)
+            if due <= _now:
+                due = _mk(1, hh, mm)
+            return None, due, None
     # a relative day with a clock: 'tomorrow at 5pm', 'today at 11pm',
     # 'tonight at 9pm'. The 'at' is optional because the weekday rule below
     # already accepts it and "tomorrow at 5pm" is the most natural way to say
@@ -27192,7 +27269,12 @@ _TIME_TOKEN = re.compile(r"(?i)\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
 
 _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "night": 20, "tonight": 20, "noon": 12,
-                  "lunchtime": 13, "midday": 12}
+                  "lunchtime": 13, "midday": 12,
+                  # the moments people name with no clock at all (12-17):
+                  # one table, so "around dinner" and "friday dinner" cannot
+                  # land on different hours
+                  "lunch": 13, "dinner": 20, "dinnertime": 20, "supper": 20,
+                  "breakfast": 8, "bedtime": 22}
 
 
 def _check_back_due(phrase: str, tz: str, now: float | None = None):
@@ -28502,6 +28584,15 @@ _RESCHED_PLAIN = re.compile(
     r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s*[.!]?\s*$",
     re.I)
 
+
+# a time he anchored to an event instead of a clock: "before my flight",
+# "after work", "by the meeting" (main 12-17)
+_EVENT_ANCHOR = re.compile(
+    r"(?i)\b(before|after|by|until|ahead of)\s+"
+    r"(?:the\s+|my\s+|your\s+)?"
+    r"(flight|train|bus|meeting|call|interview|appointment|class|lecture|"
+    r"exam|work|office|gym|match|game|movie|show|wedding|party|doctor|"
+    r"dentist|pickup|pick-up|drop-off)\b")
 
 _REMIND_CANCEL = re.compile(
     r"(?is)^\s*(?:please\s+|ok(?:ay)?[,\s]+|hey[,\s]+)?"

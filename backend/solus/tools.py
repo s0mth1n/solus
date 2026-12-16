@@ -8643,7 +8643,8 @@ _NO_TIME_DEFAULT_MIN = 60
 
 # a part of day he gave in place of an hour ("friday morning")
 _PART_OF_DAY = re.compile(
-    r"(?i)\b(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b")
+    r"(?i)\b(morning|afternoon|evening|night|tonight|noon|midday|lunchtime|"
+    r"lunch|dinner|dinnertime|supper|breakfast|bedtime)\b")
 
 
 _REMIND_CUE = re.compile(
