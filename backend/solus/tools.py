@@ -743,7 +743,8 @@ WORKER_TOOLS = [
         "Start a command that takes minutes in the background: it keeps "
         "running after this turn, its output goes to a log file, and it is "
         "sandboxed exactly like a command run in the turn. Use "
-        "command_status to check it and stop_command to stop it.",
+        "command_status to check it, list_commands to see everything that is "
+        "running, and stop_command to stop one.",
         {"command": {"type": "string"}}, ["command"]),
     _fn("command_status",
         "How is a background command going: running or finished, exit status, "
@@ -751,6 +752,11 @@ WORKER_TOOLS = [
     _fn("stop_command",
         "Stop a background command and its children, and say how it ended.",
         {"id": {"type": "string"}}, ["id"]),
+    _fn("list_commands",
+        "What is running in the background right now, and how the rest ended: "
+        "each job with its id, its state and its command. Use this instead of "
+        "guessing an id, and after a restart to see what survived.",
+        {}, []),
     _fn("read_file", "Read a text file in the data directory, or under "
         "/sdcard when all-files access is on.",
         {"path": {"type": "string"}}, ["path"]),
@@ -1262,7 +1268,8 @@ TOOLSETS = {
               "pdf", "image_generate", "restore_file", "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
-              "command_status", "stop_command", "verify", "wasm_tool"},
+              "command_status", "stop_command", "list_commands", "verify",
+              "wasm_tool"},
     "memory": {"remember", "recall", "fact_history", "people_audit",
                "recall_why",
                "memory_age",
@@ -2852,6 +2859,11 @@ async def _command_status(args, ctx, app):
     if not bgjob.is_id(jid):
         return "error: give the id of a background command (the number I gave you when it started)"
     return bgjob.render(bgjob.status(jid, data_dir=_bg_data_dir(ctx)))
+
+
+async def _list_commands(args, ctx, app):
+    from . import bgjob
+    return bgjob.render_list(bgjob.overview(_bg_data_dir(ctx)))
 
 
 async def _stop_command(args, ctx, app):
@@ -10598,6 +10610,7 @@ _IMPLS = {
     "execute_code": _execute_code,
     "start_command": _start_command,
     "command_status": _command_status,
+    "list_commands": _list_commands,
     "stop_command": _stop_command,
     "verify_code": _verify_code,
     "explain_command": _explain_command,
