@@ -503,8 +503,10 @@ def test_a_reminder_ask_names_only_the_action_it_stores(tmp_path):
 
 
 def test_the_reminder_line_uses_his_zone_not_the_box_clock(tmp_path):
-    """THE ONLY TEST IN THIS FILE THAT GUARDS THE CLOCK. Treat it as
-    load-bearing, not as one of three similar tests.
+    """THE ONLY TEST IN THIS FILE THAT GUARDS THE RENDERED CLOCK. Treat it
+    as load-bearing, not as one of the similar tests around it. (The other
+    zone-aware tests here - the stored-time ones - stayed green under the
+    mutation, so they do not guard it either: this one is the guard.)
 
     The two tests above are red on a box in UTC and were green on one in
     IST for exactly this reason: the line is rendered in the owner's zone.
