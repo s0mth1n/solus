@@ -8534,13 +8534,21 @@ class Solus:
             keys.append(key)
         if not fresh:
             return
+        # NO RECORD IS NOT THE SAME AS DID NOT HAPPEN (main 12-17). The scan
+        # knows a waiting event has no ending after it, and that the boot came
+        # later. It does not know the piece was still waiting at the instant
+        # of the restart, and it does not know the tap never landed: a
+        # completion whose line was lost in the crash reads exactly like one
+        # that never happened, and "so it never went through" told him the
+        # second when it might be the first.
         if len(fresh) == 1:
             line = ("One thing did not finish: it was waiting for your tap "
-                    "when I restarted, so it never went through.")
+                    "before the restart and nothing says it went through, so "
+                    "I can't tell whether it did.")
         else:
             line = (f"{len(fresh)} things did not finish: they were waiting "
-                    "for your tap when I restarted, so they never went "
-                    "through.")
+                    "for your tap before the restart and nothing says they "
+                    "went through, so I can't tell whether they did.")
         # SAY FIRST, THEN MARK (12-17): marking inside the loop meant a death
         # between the mark and the line left the next boot silent about an
         # orphan it had already recorded as said - the same silent loss this
@@ -13532,9 +13540,16 @@ class Solus:
         mid = item.get("message_id")
         self._mark_gone_reported(str(target.get("path") or ""))
         name = os.path.basename(str(target.get("path") or "")) or "that file"
-        out = (f"{name} is no longer on disk, so I can't {verb} it. It was "
-               "there when I saved it and it has been moved or deleted "
-               "since.")
+        # THE HISTORY IS NOT OBSERVED (main 12-17). "It was there when I
+        # saved it and it has been moved or deleted since" was built from one
+        # stat: the code knows the path holds nothing now, and nothing about
+        # what happened to it - a different data dir, a wiped volume, a folder
+        # this process cannot see, a rename, or a deletion all read the same,
+        # and "when I saved it" is not true of a file he sent us. The sentence
+        # says the state and leaves the causes as what they are: unknown.
+        out = (f"{name} is no longer on disk, so I can't {verb} it. I don't "
+               "know whether it was moved, renamed or removed. If you have it "
+               "somewhere else, send me that.")
         self.store.add_message(CHAT_SESSION, "user", text)
         self.store.add_message(CHAT_SESSION, "assistant", out)
         await self._send_and_record(out, reply_to=mid, path="referent_gone")
