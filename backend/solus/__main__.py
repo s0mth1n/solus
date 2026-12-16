@@ -210,6 +210,17 @@ async def amain() -> None:
         store.close()
 
 
+class _NullStore:
+    """The kv a one-off command needs when there is no data dir to read: it
+    remembers nothing, so the answer is "everything". """
+
+    def kv_get(self, k, default=""):
+        return default
+
+    def kv_set(self, k, v):
+        return None
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
         # solus doctor [config] [--fix] [--json]: the checks, and the safe
@@ -242,6 +253,7 @@ if __name__ == "__main__":
         from . import config as config_mod
         from .store import Store
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        store = None
         try:
             cfg = config_mod.load(_a[0] if _a else "config.yaml")
             store = Store(cfg.data_dir)
@@ -250,11 +262,14 @@ if __name__ == "__main__":
             if isinstance(e, TooNew):
                 print(str(e))
                 sys.exit(1)
-            raise
+            # no config, no store: still answer from the changelog, with no
+            # memory of what he saw (everything newer than nothing)
+            store = _NullStore()
         try:
             print(releases.whats_new_text(store, mark=True))
         finally:
-            store.close()
+            if hasattr(store, "close"):
+                store.close()
         sys.exit(0)
     if "--migrations" in sys.argv:
         # the schema version list, in order, with what each migration does
