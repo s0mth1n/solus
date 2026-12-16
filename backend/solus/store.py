@@ -4333,6 +4333,16 @@ class Store:
         # that needs both ("who do I chase about the invoice before the
         # 20th") has both in one place.
         rows, _via = self._expand_people(rows, limit)
+        # A QUESTION THAT NAMES THE VALUE HE REPLACED STILL GETS TOLD SO
+        # (live 12-16): the numbered fetch keeps only the rows carrying every
+        # number he typed, which is what keeps "the meeting room is 4" and
+        # "the meeting room is 5" apart - and is also what dropped the row
+        # that replaced his gate code, so "gate code 4417" came back as the
+        # answer with no hint that he had changed it. The sibling is put back
+        # here, where the conflict pass can pair it and the answer says which
+        # value he holds now. Two properties, one guard; the fix is at the
+        # surface that reads, not the write that stores.
+        rows = rows + self._named_value_siblings(query, rows)
         # TWO VALUES FOR ONE THING ARE NOT TWO FACTS: the winner stays, the
         # other one is named by its date and not offered as current
         _conf = self._conflicts(rows)
@@ -4937,6 +4947,73 @@ class Store:
                     self._deliberate(win, src.get(_recall_id(win), "")),
                     self._deliberate(lose, src.get(_recall_id(lose), "")),
                     _recall_ts(win) >= _recall_ts(lose)))
+        return out
+
+    @staticmethod
+    def _value_supersedes(old, new) -> bool:
+        """True when `new` states a different value for the same subject as
+        `old`, and is the later of the two.
+
+        The test is the one the conflict pass uses: the two facts share every
+        word but the last, the last one differs, and in both rows that last
+        word sits in a value slot - after a copula ("the gate code IS 4417")
+        or a time cue, never after the noun ("milestone 3"). That is what
+        makes this a replacement rather than two numbered things."""
+        if _recall_id(old) == _recall_id(new):
+            return False
+        if (_recall_ts(new), _recall_id(new)) <= \
+                (_recall_ts(old), _recall_id(old)):
+            return False
+        ka = _fact_key(str(old[1])).split()
+        kb = _fact_key(str(new[1])).split()
+        if len(ka) < 3 or len(ka) != len(kb):
+            return False
+        diff = [i for i in range(len(ka)) if ka[i] != kb[i]]
+        if diff != [len(ka) - 1]:
+            return False
+        j = diff[0]
+        return bool(_value_slot(str(old[1]), ka[j])
+                    and _value_slot(str(new[1]), kb[j]))
+
+    def _named_value_siblings(self, query: str, rows: list) -> list:
+        """Live rows that replaced a row the question named by its value.
+
+        "gate code 4417" names the old code, so the numbered fetch keeps that
+        row and drops its sibling; the pair then never reaches the conflict
+        pass. The subject words alone ("gate code") do find both, so they are
+        searched again and a later row with the same subject and a different
+        value is handed back for pairing. Bounded, and only when the question
+        actually carried a number."""
+        nums = re.findall(r"\d+", query or "")
+        if not nums or not rows:
+            return []
+        named = [r for r in rows
+                 if any(re.search(r"(?<!\d)%s(?!\d)" % re.escape(n),
+                                  str(r[1])) for n in nums)]
+        if not named:
+            return []
+        words = [w for w in re.findall(r"\w+", query or "")
+                 if len(w) > 2 and w.lower() not in self._QUERY_STOP]
+        if not words:
+            return []
+        fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        try:
+            cand = self.db.execute(
+                "SELECT m.id, m.text, m.status, m.ts, m.trust FROM "
+                "vault_fts f JOIN memory m ON m.id=CAST(f.ref AS INTEGER) "
+                "WHERE vault_fts MATCH ? AND f.source='memory' AND "
+                "m.superseded_by IS NULL ORDER BY bm25(vault_fts) LIMIT 12",
+                (fts_q,)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+        seen = {_recall_id(r) for r in rows}
+        out = []
+        for c in cand:
+            if _recall_id(c) in seen:
+                continue
+            if any(self._value_supersedes(a, c) for a in named):
+                out.append(c)
+                seen.add(_recall_id(c))
         return out
 
     def _older_versions(self, rows: list) -> set:
