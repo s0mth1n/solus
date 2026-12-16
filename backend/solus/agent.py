@@ -5925,19 +5925,45 @@ class Solus:
         been copied yet. The first pass waits one interval so a fresh start is
         quiet.
         """
-        from . import downloads as _dl
-        from . import shellrun as _sr
         await asyncio.sleep(DOWNLOADS_EVERY_S)
         while not self._stopping:
-            try:
-                if not self.paused:
-                    for one in _dl.sweep(self.cfg.data_dir,
-                                         _sr.workspace_root()):
-                        self.trace("download_arrived", name=one["name"][:60],
-                                   size=one["size"])
-            except Exception as e:      # noqa: BLE001 - never stop the loop
-                self.trace("downloads_error", err=str(e)[:100])
+            await self._downloads_pass()
             await asyncio.sleep(DOWNLOADS_EVERY_S)
+
+    async def _downloads_pass(self) -> None:
+        """One sweep, and the beat that says it happened.
+
+        A SWEEP THAT DOES ITS JOB IS PROGRESS (main 12-17). This loop never
+        beat, so the watchdog's age for it was the uptime: on his box a file
+        was copied into his folder at 21:02:16 (download_arrived, size 56,
+        0660) and loop_stall_repeat fired 0.36 s later with age=420, climbing
+        240 to 450 and never resetting, seven times since the install. The age
+        was not measuring the loop at all - it was measuring the process, and
+        it produced message 120 ("still running but has done nothing ...
+        there is nothing for you to do") about a loop that was working.
+
+        The count is traced, not fed to _loop_work: that flag is what the
+        watchdog reads to stay quiet about a loop that found nothing to do,
+        and a loop that has stopped turning would then be silent forever,
+        because its last pass found nothing. The beat is the difference
+        between working-and-quiet and dead; the count is only information.
+        """
+        self._beat("downloads")
+        copied = 0
+        try:
+            if not self.paused:
+                from . import downloads as _dl
+                from . import shellrun as _sr
+                for one in _dl.sweep(self.cfg.data_dir,
+                                     _sr.workspace_root()):
+                    copied += 1
+                    self.trace("download_arrived", name=one["name"][:60],
+                               size=one["size"])
+        except Exception as e:      # noqa: BLE001 - never stop the loop
+            self.trace("downloads_error", err=str(e)[:100])
+        self.trace("downloads_pass", copied=copied)
+        self._loop_waiting("downloads", "the next downloads sweep",
+                           seconds=DOWNLOADS_EVERY_S)
 
     async def _selfmon_loop(self) -> None:
         """Watch the box's own health and say something only when the answer
