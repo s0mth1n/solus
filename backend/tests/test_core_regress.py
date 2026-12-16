@@ -306,34 +306,139 @@ def test_scheduled_or_unknown_task_delivery_has_no_bogus_reply_to(tmp_path):
     srv.stop()
 
 
-def test_two_risky_calls_in_one_step_both_get_asked(tmp_path):
-    """A model can emit two risky tool calls in one turn: neither may be
-    run unasked, and no ask may be silently orphaned."""
-    marker = tmp_path / "ran.txt"
+def _watch(app, monkeypatch):
+    """Record the asks, the cards and the commands that really ran, in order.
+
+    THREE THINGS THIS DOES NOT DO, each of them a bug this test had:
+    - it does not decide a card is on screen by searching app.tg.sent for the
+      card text. That list is history: the first card stays in it forever, so
+      after the first ask every later tick looked like a card, and the tick
+      that landed between two asks tapped an empty pending_approvals and the
+      coroutine raised StopIteration. A detector that reads history instead of
+      the current state fails for a reason unrelated to what it tests.
+    - it does not take "did not run" from a marker file. A command that names
+      a path outside the shell's own space is refused before any card, so a
+      marker under pytest's tmp_path proves the path rule fired, not that an
+      approval held the command back.
+    - it does not tap a key it has not read from the live dict.
+    """
+    from solus import shellrun
+    events = []
+    orig_run = shellrun.run
+
+    def run_hook(cmd, *a, **k):
+        events.append(("run", str(cmd)))
+        return orig_run(cmd, *a, **k)
+    monkeypatch.setattr(shellrun, "run", run_hook)
+
+    orig_ask = app._ask_approval
+
+    async def ask_hook(task_id, command, *a, **k):
+        events.append(("ask", str(command)))
+        return await orig_ask(task_id, command, *a, **k)
+    app._ask_approval = ask_hook
+
+    orig_send = app.tg.send
+
+    async def send_hook(text, *a, **k):
+        if "Okay to run this" in str(text):
+            events.append(("card", str(text)))
+        return await orig_send(text, *a, **k)
+    app.tg.send = send_hook
+    return events
+
+
+async def _drive(app, events, answer="deny"):
+    """Tap each live approval once, in the order they appear."""
+    tapped = set()
+    await app.handle({"text": "ship both", "message_id": 1})
+    for _ in range(500):
+        tasks = app.store.tasks()
+        if tasks and tasks[0]["status"] != "running":
+            return
+        pend = [k for k in app.pending_approvals if k not in tapped]
+        if pend:
+            key = pend[0]
+            tapped.add(key)
+            events.append(("tap", answer, key))
+            verb = "ap" if answer == "approve" else "deny"
+            # THE TAP CARRIES THE CARD'S OWN ID (main 12-11)
+            await app.handle({"callback_id": "c",
+                              "data": f"{verb}:{key}", "message_id": 70})
+        await asyncio.sleep(0.05)
+    raise AssertionError("task stuck on an orphaned approval: "
+                         + repr(app.store.tasks()))
+
+
+def test_two_risky_calls_in_one_step_both_get_asked(tmp_path, monkeypatch):
+    """A model can emit two risky tool calls in one turn: each is asked, in
+    the model's order, and neither runs when both are denied."""
     script = _delegate() + [
         {"tool_calls": [("shell", {"command": "git push origin a"}),
-                        ("shell", {"command": f"git push origin b; touch {marker}"})]},
+                        ("shell", {"command": "git push origin b"})]},
         {"content": "Pick skip. Did not run them."}]
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
+    events = _watch(app, monkeypatch)
 
-    async def go():
-        await app.handle({"text": "ship both", "message_id": 1})
-        tid = None
-        for _ in range(500):
-            tasks = app.store.tasks()
-            if tasks:
-                tid = tasks[0]["id"]
-                if tasks[0]["status"] != "running":
-                    break
-                if any("Okay to run this" in t for t in _texts(app)):
-                    # THE TAP CARRIES THE CARD'S OWN ID (main 12-11)
-                    await app.handle({"callback_id": "c",
-                                      "data": f"deny:{next(iter(app.pending_approvals))}",
-                                      "message_id": 70})
-            await asyncio.sleep(0.05)
-        assert app.store.tasks()[0]["status"] != "running", \
-            f"task stuck on an orphaned approval: {_texts(app)}"
-    run(asyncio.wait_for(go(), 60))
+    run(asyncio.wait_for(_drive(app, events, "deny"), 60))
+    asked = [e[1] for e in events if e[0] == "ask"]
+    cards = [e for e in events if e[0] == "card"]
+    ran = [e[1] for e in events if e[0] == "run"]
+    assert asked == ["git push origin a", "git push origin b"], asked
+    assert len(cards) == 2, cards
+    assert ran == [], ran
+    assert app.store.tasks()[0]["status"] != "running"
+    srv.stop()
+
+
+def test_two_risky_calls_each_run_only_after_its_own_approval(tmp_path,
+                                                              monkeypatch):
+    """The approve path: the second command may not start while the first
+    card is still the one being answered, and each command runs once, after
+    its own card."""
+    script = _delegate() + [
+        {"tool_calls": [("shell", {"command": "git push origin a"}),
+                        ("shell", {"command": "git push origin b"})]},
+        {"content": "Pick both. Ran them."}]
+    app, srv = make_app(tmp_path, script)
+    ordered_workers(app)
+    events = _watch(app, monkeypatch)
+
+    run(asyncio.wait_for(_drive(app, events, "approve"), 60))
+    shape = [(e[0], e[1] if e[0] in ("ask", "run") else "") for e in events]
+    asks = [e[1] for e in events if e[0] == "ask"]
+    ran = [e[1] for e in events if e[0] == "run"]
+    cards = [e[1] for e in events if e[0] == "card"]
+    assert asks == ["git push origin a", "git push origin b"], asks
+    assert len(cards) == 2, cards
+    assert ran == ["git push origin a", "git push origin b"], ran
+    # a run sits after a CARD THAT SHOWED THAT COMMAND, not merely after an
+    # ask: an ask that returns granted without sending anything is the
+    # second call running unasked, and counting asks cannot see it
+    for i, e in enumerate(events):
+        if e[0] == "run":
+            shown = [c[1] for c in events[:i] if c[0] == "card"]
+            assert any(e[1] in c for c in shown), (e, shape)
+    srv.stop()
+
+
+def test_a_command_out_of_reach_gets_no_card(tmp_path, monkeypatch):
+    """The shape the old test leaned on without saying so: a command that
+    names a path outside the shell's own space is refused before any card.
+    No card, no run, and the task still ends."""
+    marker = tmp_path / "ran.txt"
+    script = _delegate() + [
+        {"tool_calls": [("shell",
+                         {"command": f"git push origin b; touch {marker}"})]},
+        {"content": "Pick skip. Did not run it."}]
+    app, srv = make_app(tmp_path, script)
+    ordered_workers(app)
+    events = _watch(app, monkeypatch)
+
+    run(asyncio.wait_for(_drive(app, events, "deny"), 60))
+    assert [e for e in events if e[0] == "card"] == [], events
+    assert [e for e in events if e[0] == "run"] == [], events
     assert not marker.exists()
+    assert app.store.tasks()[0]["status"] != "running"
     srv.stop()
