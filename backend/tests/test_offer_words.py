@@ -118,3 +118,36 @@ def test_a_question_still_falls_to_the_offline_line(tmp_path):
 
 
 _ORIG_DOWN = offline.every_provider_down
+
+
+# ---- the real notice, not a kv the test set itself (main 12-16) ----
+#
+# Case 16 from the acceptance sweep: the notice said "Say the word and I'll
+# rerun it", and "ok" got a thumbs-up and nothing else, because the ids were
+# written in the except branch of the downtime block instead of where the
+# promise is made. Every test above sets the kv itself, so none of them
+# could see it. These two go through _boot_recovery.
+
+def test_the_rerun_offer_is_recorded_where_the_notice_is_made(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
+                                   "worker": [{"content": "done"}] * 2})
+    tid = app.store.task_create(
+        "One-page monsoon history PDF",
+        "Write a one-page history of the monsoon in India as a PDF", 1)
+    app.store.task_finish(tid, "interrupted", "restart", [])
+    said = []
+    orig = app.tg.send
+
+    async def cap(*a, **k):
+        said.append(a[0] if a else k.get("text"))
+        return await orig(*a, **k)
+
+    app.tg.send = cap
+    run(app._boot_recovery())
+    notice = [t for t in said if t]
+    assert any("Say the word and I'll rerun it" in t for t in notice), notice
+    # the promise and the record are written by the same code
+    assert json.loads(app.store.kv_get("rerun_offer", "[]")) == [tid]
+    _send(app, "ok")
+    srv.stop()
+    assert _monsoon(app) == 2, [t["title"] for t in app.store.tasks()]

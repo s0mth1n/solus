@@ -5,6 +5,17 @@ Structure carries the promises the prompt only asks for:
 - no narration: nothing streams; only final text is ever sent
 - one ack: delegate_task returns a handle, the rule is one line after it
 - results land as one short line plus the actual files, never a bare path
+
+TWO QUESTIONS ABOUT A YES, AND THEY ARE NOT THE SAME QUESTION (12-16).
+Where the question is "is he agreeing?", ask _is_yes / _is_no: the strict
+forms, a leading yes token with the thing to do after it ("yeah go ahead",
+"ok submit"), and the word the last line asked for by name ("go", "send",
+"done"). Where the question is "is this message NOTHING BUT a yes?", ask
+_only_a_yes: the strict pattern alone. The second is for the places that
+must not turn an agreement into a task, a duplicate or a revived old job -
+"yeah go ahead with the deck" agrees and asks for something, and treating it
+as a bare yes is how an instruction gets swallowed. Widening those three to
+_is_yes would be the same class of bug from the other side.
 """
 
 from __future__ import annotations
@@ -12010,7 +12021,7 @@ class Solus:
         cands = [c for c in (pend.get("cands") or []) if c.get("path")]
         phrase = str(pend.get("phrase") or "")
         t = (text or "").strip()
-        if _NO_PLAIN.match(t):
+        if self._is_no(t):
             self.store.kv_del("pending_delete")
             out = "Okay - I've left everything as it is."
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -12018,7 +12029,7 @@ class Solus:
             await self._send_and_record(out, reply_to=mid,
                                         path="delete_cancelled")
             return True
-        if _YES_PLAIN.match(t):
+        if _YES_PLAIN.match(t) or self._is_yes(t):
             if len(cands) == 1:
                 return await self._delete_resolved(cands[0], mid, text)
             if cands:
@@ -12623,8 +12634,8 @@ class Solus:
             except Exception:
                 _pd = {}
             fresh = time.time() - float(_pd.get("ts") or 0) < 600
-            yes = _YES_PLAIN.match(text)
-            if fresh and (yes or _NO_PLAIN.match(text)):
+            yes = bool(_YES_PLAIN.match(text) or self._is_yes(text))
+            if fresh and (yes or self._is_no(text)):
                 self.store.kv_set("pending_destructive", "")
                 mid = item.get("message_id")
                 self.store.add_message(CHAT_SESSION, "user", text)
@@ -12646,7 +12657,7 @@ class Solus:
                     self.store.add_message(CHAT_SESSION, "assistant", line)
                     await self._send_and_record(line, reply_to=mid)
                 return True
-            if not fresh or not (yes or _NO_PLAIN.match(text)):
+            if not fresh or not (yes or self._is_no(text)):
                 self.store.kv_set("pending_destructive", "")
         if _DID_ASK.match(text):
             # dogfood 12-09: "what did you just do for me?" said nothing
@@ -14156,6 +14167,34 @@ class Solus:
             nums = {int(m.group(1)) for m in
                     re.finditer(r"(?:^|\s)(\d{1,2})[.)]\s", last)}
         return n if n in nums and len(nums) >= 2 else 0
+
+    def _without_lead_yes(self, text: str) -> str:
+        """The message with a leading yes taken off.
+
+        "yeah go ahead write the one page history" carries two words of yes
+        and then his instruction. Comparing the whole message against a task
+        counts the yes words as content, and the overlap falls under the
+        duplicate threshold - so an identical task started a second time
+        (12-16). The comparison runs on what he is asking for."""
+        t = (text or "").strip()
+        rest = t
+        while True:
+            m = _AFFIRMATIVE_HEAD.match(rest)
+            if not m:
+                break
+            rest = rest[m.end():].strip(" ,.")
+        return rest
+
+    def _only_a_yes(self, text: str) -> bool:
+        """Whether the message is nothing but a yes - no instruction of its
+        own.
+
+        The strict pattern, never _is_yes: this is the question the places
+        that must not build a task, a duplicate or a revival out of an
+        agreement are asking, and "yeah go ahead with the deck" answers the
+        other question, not this one (12-16)."""
+        t = (text or "").strip()
+        return bool(_AFFIRMATIVE.match(t) or _FRESH_YES.match(t))
 
     def _is_no(self, text: str) -> bool:
         """Whether he is saying no: the strict forms, a prefix form, or the
@@ -18695,7 +18734,7 @@ class Solus:
         """Content words in a new task's title/brief that come from recent
         older tasks (finished, stopped or interrupted) but are absent from
         the owner's current message: the sign of a revived old task."""
-        if not cur or _AFFIRMATIVE.match(cur.strip()):
+        if not cur or self._only_a_yes(cur):
             return set()
         mine = _words(cur)
         old: set[str] = set()
@@ -19000,7 +19039,7 @@ class Solus:
             mid = self._current_msg_id
             if mid in self._cancelled_msgs:
                 return "stop: he cancelled this request. Reply with nothing."
-            if _AFFIRMATIVE.match(cur.strip()) or _FRESH_YES.match(cur.strip()):
+            if self._only_a_yes(cur):
                 tw = _words(title)
                 if not brief.strip() or brief.strip().lower() == \
                         cur.strip().lower() or (tw and tw <= _words(cur)):
@@ -19868,12 +19907,13 @@ class Solus:
         """Before the model runs: is this message the same as the stored
         text of a running or recently finished task?"""
         t = cur.strip()
-        if not t or _AFFIRMATIVE.match(t) or _FRESH_YES.match(t) \
+        if not t or self._only_a_yes(t) \
                 or _AGAIN.search(t) or t.startswith("/"):
             return None
         if _CHANGE_CUE.search(t):
             return None       # a change request is never a duplicate
-        mine = _words(_clean_title(t))
+        _asked = self._without_lead_yes(t)
+        mine = _words(_clean_title(_asked or t))
         if len(mine) < 3:
             return None
         my_scales = _scales(t)
@@ -24484,6 +24524,12 @@ _AFFIRMATIVE = re.compile(
 # the shape his typing actually takes. The tail is capped at six words so a
 # yes that opens a new instruction of its own ("ok now make the ppt with the
 # new numbers and send it") is still read as an instruction.
+# The same leading yes, with no cap: used to take the yes off before his
+# instruction is compared against a task.
+_AFFIRMATIVE_HEAD = re.compile(
+    r"^\s*(?:do it|yes|yeah|yep|yup|go ahead|ok(?:ay)?|sure|haan|ha|"
+    r"kar ?do|go for it|sounds good|let'?s do it|please do)\b[\s,]*", re.I)
+
 _AFFIRMATIVE_LEAD = re.compile(
     r"^\s*(?:do it|yes|yeah|yep|yup|go ahead|ok(?:ay)?|sure|haan|ha|"
     r"kar ?do|go for it|sounds good|let'?s do it|please do)\b"
