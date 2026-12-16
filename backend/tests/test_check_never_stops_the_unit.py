@@ -46,6 +46,40 @@ def _drive(monkeypatch, tmp_path, kind, reason):
     return entry.check(str(tmp_path / "config.yaml"))
 
 
+def test_a_measured_leak_is_said_even_when_bwrap_is_installed(
+        monkeypatch, tmp_path, capsys):
+    """The silent start: with bubblewrap on PATH and the probe saying the
+    confinement did not hold, --check printed "ok" and exited 0 with nothing
+    about the sandbox at all."""
+    monkeypatch.setattr(entry.config_mod, "load", lambda p: _cfg(tmp_path))
+    monkeypatch.setattr(shellrun, "bwrap_available", lambda: True)
+    monkeypatch.setattr(shellrun, "sandbox_kind", lambda: "")
+    monkeypatch.setattr(shellrun, "sandbox_reason",
+                        lambda: "the sandbox let a test write outside itself")
+    rc = entry.check(str(tmp_path / "config.yaml"))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "write outside itself" in out, out
+    assert out.strip() != "ok", out
+
+
+def test_a_crashed_check_is_not_a_pass(monkeypatch, tmp_path, capsys):
+    """The outer except swallowed the error, problems stayed empty, and the
+    preflight printed "ok" - the same output as a healthy sandbox."""
+    monkeypatch.setattr(entry.config_mod, "load", lambda p: _cfg(tmp_path))
+    monkeypatch.setattr(shellrun, "bwrap_available", lambda: True)
+
+    def _boom():
+        raise RuntimeError("the probe went sideways")
+
+    monkeypatch.setattr(shellrun, "sandbox_kind", _boom)
+    rc = entry.check(str(tmp_path / "config.yaml"))
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "could not be completed" in out and "RuntimeError" in out, out
+    assert out.strip() != "ok", out
+
+
 @pytest.mark.parametrize("kind,reason", [
     ("ran", "the sandbox ran and a write inside it did not land"),
     ("missing", "bubblewrap is not installed"),

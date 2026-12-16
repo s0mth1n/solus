@@ -152,7 +152,12 @@ def check(cfg_path: str) -> int:
         problems.append(f"data dir not writable: {cfg.data_dir} ({e.strerror})")
     try:
         from . import shellrun
-        if not shellrun.bwrap_available():
+        # THE GUARD IS THE CONFIG, NOT THE BINARY (main 12-16). This whole
+        # block sat under `if not bwrap_available()`, so on a box WITH
+        # bubblewrap and a probe that said the confinement did not hold,
+        # --check printed "ok" and exited 0 with nothing about the sandbox:
+        # the silent start, which is worse than a refusal.
+        if True:
             # WHICH OF THE THREE IT WAS (main 12-16): bubblewrap missing, the
             # probe could not run, or the probe ran and the confinement did
             # not hold. One sentence for all three sends someone hunting for
@@ -190,8 +195,14 @@ def check(cfg_path: str) -> int:
             else:
                 print("note: no sandbox in force (" + _why + "), so a shell "
                       "command runs unconfined")
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as e:      # noqa: BLE001 - never break a boot
+        # A CRASHED CHECK IS NOT A PASS (main 12-16): this swallowed the
+        # error, problems stayed empty, and check() printed "ok" and exited 0
+        # - the same output as a healthy sandbox. Say what happened instead.
+        print(f"note: the sandbox check could not be completed "
+              f"({type(e).__name__}: {str(e)[:120]}), so nothing is known "
+              "about the shell here; the service starts and a shell command "
+              "is refused")
     for p in problems:
         print(p)
     if not problems:

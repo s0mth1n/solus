@@ -464,7 +464,11 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 if not use_drop:
                     global _DROP_FAILED
                     _DROP_FAILED = True
-                    detail = "drop_failed: " + said_now
+                    # only when there WAS a prefix to drop: "drop_failed: "
+                    # with nothing after it read as a failed drop that never
+                    # happened (gate, 12-16)
+                    detail = "drop_failed" + ((": " + said_now)
+                                              if said_now else "")
                 elif not use_proc:
                     detail = "no_proc"
                 result = (True, "", detail, not use_proc)
