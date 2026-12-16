@@ -10108,7 +10108,12 @@ class Solus:
                 r"\b(?:to|as|with|from)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)*)",
                 ask or ""):
             add(nm, [nm])
-        today = now or _dt.date.today()
+        # HIS DATE, NOT THE BOX'S (12-16). This is the date a correction
+        # is checked against, so it has to be the same date the day fact
+        # composed from; date.today() is the process zone and the live box
+        # runs UTC, so for five and a half hours every evening the verifier
+        # expected a different Saturday from the one the fact stored.
+        today = now or self._local_now().date()
         alow = (ask or "").lower()
         target = None
         for i, wd in enumerate(_DAY_NAMES):
