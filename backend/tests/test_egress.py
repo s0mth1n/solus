@@ -87,6 +87,21 @@ def test_a_shell_command_cannot_open_its_own_socket(tmp_path):
 
 def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
         tmp_path, monkeypatch):
+    """The box cannot prove a sandbox, and the network command is refused.
+
+    Which refusal this is depends on the ordering, and the ordering is the
+    product's: an unprovable box asks the sandbox question first, with or
+    without an approval, because there is no confinement to pair a network
+    path with and so nothing to approve. The approval refusal belongs to a
+    box that can prove its sandbox; the test below pins both sentences and the
+    order between them.
+
+    On the old ordering (f37067b5 and before) the approval came first, and
+    this test was reaching the wrong gate while asserting this one. It is also
+    why a two-call test here has to be careful with network_ok: it is set for
+    one call and cleared in the finally, and _front_net_ok is consumed once,
+    so holding it across two calls is a state the product never holds.
+    """
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
@@ -95,9 +110,56 @@ def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
     out = _tool("shell", {"command": "curl -s https://example.com"}, ctx)
     assert "refused" in out and "cannot prove its sandbox" in out
     assert "web_fetch" in out                       # the way forward, named
+    # the approval is for THAT call and is cleared after it (agent.py sets
+    # network_ok around one tool call), so a later command runs with none:
+    # reuse of the approved ctx here without this line made a plain echo look
+    # like a network command and get the sandbox refusal, which is an artefact
+    # of the test, not a defect
+    ctx.network_ok = False
     # and a command that needs no network still runs on that box
     ok = _tool("shell", {"command": "echo still-works"}, ctx)
     assert "still-works" in ok
+
+
+def test_the_order_of_the_two_refusals_is_the_product_order(
+        tmp_path, monkeypatch):
+    """A box with no provable sandbox answers the sandbox question, not the
+    approval one: there is nothing to approve, because there is no confinement
+    to pair a network path with. A provable box answers the approval question
+    instead. Each refusal names its own reason and never the other's, so
+    swapping the order reds here rather than reading fine in review.
+    """
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "unavailable",
+                                 "reason": "launcher_missing", "launcher": ""})
+    unprovable = _tool("shell", {"command": "curl -s https://example.com"},
+                       _ctx(tmp_path / "unprovable"))
+    assert "cannot prove its sandbox" in unprovable
+    assert "approved" not in unprovable
+    assert "Nothing was run" in unprovable
+
+    # and the same box WITH an approval for the call is still refused, by the
+    # guard inside the runner: that is the one that keeps an approved network
+    # command off the host's own network, and it is asserted here because
+    # nothing else in this file reaches it. Deleting the guard leaves the rest
+    # of the file green, which is exactly why it needs a test.
+    approved_ctx = _ctx(tmp_path / "unprovable-approved")
+    approved_ctx.network_ok = True
+    guarded = _tool("shell", {"command": "curl -s https://example.com"},
+                    approved_ctx)
+    assert "126" in guarded and "cannot prove its sandbox" in guarded
+    assert "Nothing was run" in guarded
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "passed", "reason": "", "launcher": ""})
+    provable = _tool("shell", {"command": "curl -s https://example.com"},
+                     _ctx(tmp_path / "provable"))
+    assert "approved" in provable and "needs the network" in provable
+    assert "cannot prove its sandbox" not in provable
+    assert "Nothing was run" in provable
+
 
 
 # ---- escape 2: a redirect off the declared host -------------------------
