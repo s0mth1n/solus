@@ -328,6 +328,13 @@
       "query": "who is my landlord",
       "expect": "f-landlord-said",
       "why": "the wording his real store holds, which the word index can answer - the twin of the semantic probe"
+    },
+    {
+      "id": "ate-typo",
+      "shape": "typo",
+      "query": "where did i ate",
+      "expect": "f-eat",
+      "why": "the question says ate, and porter makes that the same token as at, so without the query-side rule this matches every fact that states a time or a place - the class the bridge fix closed, kept in the set so it cannot come back unseen"
     }
   ],
   "controls": [
@@ -349,5 +356,10 @@
       "query": "when is my sisters birthday",
       "why": "no sister was ever recorded"
     }
+  ],
+  "history": [
+    "The first version of this set had one landlord question, against a fact that deliberately dropped the word: \"Ravi owns the flat and he fixes the water pump\". It read as a recall gap, and his real store words that fact \"Ravi is my landlord and he fixes the water pump\", which recall answers at rank 1 - so the set was measuring the fixture's wording, not recall.",
+    "That question was REPLACED, not quietly deleted: landlord-who went, and two came in - landlord-who-said, the same question in the wording his store holds, which hits at rank 1; and shopkeeper-who-semantic-probe, the no-shared-word probe under a name that says what it is, with a subject that has no twin in the store so it cannot be fixed by rewording.",
+    "The count moved by exactly that one question (18 -> 19) and the failing count did not move: two questions miss, the semantic probe and the typo, and both stay."
   ]
 }
