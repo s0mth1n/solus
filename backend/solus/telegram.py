@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import time
 
 from collections import deque
@@ -133,6 +134,13 @@ class Telegram:
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
+        # words a failed send kept: they go out again as soon as the
+        # channel answers, with a line that says what happened (12-16).
+        # Kept in the store, not in memory: a restart is exactly when an
+        # undelivered message is most likely to be lost.
+        self._outbox: list[str] = self._load_outbox()
+        self._outbox_note = bool(self._outbox)
+        self._flushing = False
         self.chat_id: int | None = None
         if store:
             saved = store.kv_get("tg_chat_id")
@@ -238,6 +246,11 @@ class Telegram:
 
     async def setup(self) -> None:
         """Bot identity + slash-command menu. Called once at startup."""
+        # anything a failed send kept before the last restart goes out now
+        try:
+            await self._flush_outbox()
+        except Exception:          # noqa: BLE001 - boot never fails on this
+            pass
         try:
             me = await self._post("getMe")
             self.bot_username = me.get("username", "")
@@ -690,7 +703,7 @@ class Telegram:
                 for label, data in buttons]]}
             # raw: no markdown stripping either, so backticks, __x__, ** and
             # a leading # reach the owner exactly as they will run
-            chunks = _cap_chunks(_split(text))
+            chunks = _split(text)
             for k, chunk in enumerate(chunks):
                 payload = self._threaded(
                     {"chat_id": target, "text": chunk})
@@ -706,7 +719,8 @@ class Telegram:
         # Split the scrubbed source once (fence-aware, length-capped), then
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
-        for chunk, plain_text in _rendered(text):
+        pairs, overflow = _rendered_split(text)
+        for chunk, plain_text in pairs:
             payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
@@ -725,6 +739,21 @@ class Telegram:
             # the next backwards-pointing message is appended to this one
             self._last_mid = last_id
             self._last_text = text[:4000]
+        if overflow:
+            # past the burst cap the answer is not truncated: the rest is
+            # sent as the follow-up it is (12-16)
+            for part in overflow:
+                self._queue(part)
+        if last_id is None:
+            # every attempt failed: the words are kept, not swallowed, and
+            # they go out with a line saying so as soon as a send works
+            if text.strip():
+                self._queue(text)
+            self._outbox_note = True
+            print(f"[send] kept for a later retry: {len(text)} chars",
+                  flush=True)
+        else:
+            await self._flush_outbox()
         return last_id
 
     async def leave_chat(self, chat_id: int) -> bool:
@@ -743,12 +772,211 @@ class Telegram:
         if not str(text or "").strip():
             raise RuntimeError("nothing to send")
         last = None
-        for chunk in _cap_chunks(_split(str(text))):
+        for chunk in _cap_chunks(_split(str(text)))[0]:
             res = await self._post("sendMessage",
                                    json={"chat_id": int(chat_id),
                                          "text": chunk})
             last = res.get("message_id") if res else None
         return last
+    def undelivered(self) -> int:
+        """How many messages are waiting to be sent again."""
+        return len(self._outbox)
+
+    def _load_outbox(self) -> list:
+        if not self._store:
+            return []
+        try:
+            items = json.loads(self._store.kv_get(OUTBOX_KEY) or "[]")
+        except Exception:          # noqa: BLE001 - a bad blob is not a crash
+            return []
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                if it.strip():
+                    out.append({"kind": "text", "text": it})
+            elif isinstance(it, dict) and it.get("kind"):
+                out.append(it)
+        return out[-OUTBOX_CAP:]
+
+    def _save_outbox(self) -> None:
+        if not self._store:
+            return
+        try:
+            self._store.kv_set(OUTBOX_KEY, json.dumps(self._outbox))
+        except Exception:          # noqa: BLE001 - never lose a reply to this
+            pass
+
+    def _queue(self, item) -> None:
+        """Keep one message or file for a later retry, bounded so a wedged
+        send cannot grow the queue without end."""
+        if isinstance(item, str):
+            item = {"kind": "text", "text": item}
+        item.setdefault("attempts", 0)
+        item.setdefault("next_at", 0.0)
+        if self._store and not item.get("id"):
+            try:
+                summary = (str(item.get("text") or "")
+                           or str(item.get("name") or "")
+                           or os.path.basename(str(item.get("path") or "")))
+                item["id"] = self._store.delivery_add(
+                    "telegram", item.get("kind", "text"),
+                    summary.strip().split("\n")[0][:120] or "(file)")
+            except Exception:      # noqa: BLE001 - the ledger never blocks a send
+                pass
+        self._outbox.append(item)
+        if len(self._outbox) > OUTBOX_CAP:
+            dropped = len(self._outbox) - OUTBOX_CAP
+            self._outbox = self._outbox[dropped:]
+            print(f"[send] outbox full: dropped {dropped} oldest item(s)",
+                  flush=True)
+        self._save_outbox()
+
+    @staticmethod
+    def _forget_temp(path: str) -> None:
+        """A queued file is deleted once it has gone through, and only
+        then: while it is queued it is the only copy (12-16)."""
+        try:
+            root = os.path.realpath(tempfile.gettempdir())
+            real = os.path.realpath(str(path))
+            if real.startswith(root + os.sep) and os.path.isfile(real):
+                os.unlink(real)
+        except OSError:
+            pass
+
+    async def _flush_outbox(self, force: bool = False) -> None:
+        """Send what a failed attempt kept, with one line that says so.
+
+        Each item retries with backoff and is marked dead after
+        OUTBOX_TRIES: a target that never answers gets one plain line, not
+        a loop (12-16)."""
+        if self._flushing or not self._outbox or self.chat_id is None:
+            return
+        self._flushing = True
+        try:
+            now = time.time()
+            due = [it for it in self._outbox
+                    if force or float(it.get("next_at") or 0) <= now]
+            if not due:
+                return
+            if self._outbox_note and due[0] is self._outbox[0]:
+                res = await self._post_quiet(
+                    "sendMessage", json=self._threaded(
+                        {"chat_id": self.chat_id,
+                         "text": "One message didn't get through earlier. "
+                                 "Here it is:"}))
+                if res is None:
+                    await self._after_failure(self._outbox[0],
+                                              "lead-in failed")
+                    return
+                self._outbox_note = False
+            for item in list(due):
+                if item not in self._outbox:
+                    continue
+                ok = await self._deliver_item(item)
+                if ok:
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    self._settle_sent(item)
+                    continue
+                await self._after_failure(item, "send failed")
+                return                  # one failure stops the pass
+        finally:
+            self._flushing = False
+
+    async def _deliver_item(self, item: dict) -> bool:
+        if item.get("kind") == "doc":
+            ok = await self._send_document_once(
+                item.get("path", ""), item.get("caption", ""),
+                item.get("name") or os.path.basename(
+                    str(item.get("path", ""))))
+            if ok:
+                self._forget_temp(item.get("path", ""))
+            return ok
+        pairs, overflow = _rendered_split(item.get("text", ""))
+        sent = False
+        for chunk, plain_text in pairs:
+            res = await self._post_quiet(
+                "sendMessage", json=self._threaded(
+                    {"chat_id": self.chat_id, "text": chunk,
+                     "parse_mode": "HTML"}))
+            if res is None:
+                res = await self._post_quiet(
+                    "sendMessage", json=self._threaded(
+                        {"chat_id": self.chat_id,
+                         "text": plain_text[:4000]}))
+            if res is None:
+                return False
+            sent = True
+        if overflow:
+            for part in overflow:
+                self._queue({"kind": "text", "text": part})
+        return sent
+
+    async def _after_failure(self, item: dict, error: str) -> None:
+        """Count the failure; past the last attempt the message is dead and
+        said once, never retried again."""
+        self._failed_attempt(item, error)
+        if int(item.get("attempts") or 0) >= OUTBOX_TRIES:
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(item)
+
+    def _failed_attempt(self, item: dict, error: str) -> None:
+        item["attempts"] = int(item.get("attempts") or 0) + 1
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        item["next_at"] = time.time() + delay
+        self._save_outbox()
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_attempt(did, error,
+                                             item["next_at"])
+            except Exception:      # noqa: BLE001
+                pass
+
+    def _settle_sent(self, item: dict) -> None:
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_sent(did)
+            except Exception:      # noqa: BLE001
+                pass
+
+    async def _mark_dead(self, item: dict) -> None:
+        """A message that never went through is said once, then left.
+
+        The line itself is queued when it cannot go out now, so he hears it
+        when the channel comes back - and a notice that dies is never
+        announced again, or a dead target would say so forever (12-16)."""
+        did = item.get("id")
+        if self._store and did:
+            try:
+                self._store.delivery_dead(did, "gave up after retries")
+            except Exception:      # noqa: BLE001
+                pass
+        if item.get("notice"):
+            return
+        summary = (str(item.get("text") or "")
+                   or str(item.get("name") or "a file")).strip()
+        summary = summary.split("\n")[0][:80]
+        line = (f"I couldn't deliver this: {summary}. "
+                "It is in the delivery log, so nothing is lost.")
+        res = await self._post_quiet(
+            "sendMessage", json=self._threaded(
+                {"chat_id": self.chat_id, "text": line}))
+        if res is None:
+            self._queue({"kind": "text", "text": line, "notice": True})
+
+    def deliveries(self, state: str | None = None, limit: int = 20) -> list:
+        """The ledger he can open: what was sent, what is pending, what
+        failed."""
+        if not self._store:
+            return []
+        try:
+            return self._store.delivery_rows(state, limit)
+        except Exception:          # noqa: BLE001
+            return []
 
     async def send_document(self, path: str, caption: str = "",
                             name: str | None = None) -> bool:
@@ -760,14 +988,32 @@ class Telegram:
             return False
         filename = (str(name or "").strip()
                     or os.path.basename(path))[:120]
-        with open(path, "rb") as f:
-            await self._post(
-                "sendDocument",  # via quiet retry
-                data=self._threaded(
-                    {"chat_id": str(self.chat_id),
-                     "caption": caption[:1000]}),
-                files={"document": (filename, f)},
-            )
+        if await self._send_document_once(path, caption, filename):
+            return True
+        # a file he asked for is worth more than a sentence: it rides the
+        # same outbox as a failed message and goes out behind the same line
+        # (12-16)
+        self._queue({"kind": "doc", "path": str(path),
+                     "name": filename, "caption": caption})
+        return False
+
+    async def _send_document_once(self, path: str, caption: str,
+                                  filename: str) -> bool:
+        try:
+            with open(path, "rb") as f:
+                res = await self._post_quiet(
+                    "sendDocument",
+                    data=self._threaded(
+                        {"chat_id": str(self.chat_id),
+                         "caption": (caption or "")[:1000]}),
+                    files={"document": (filename, f)},
+                )
+        except OSError as e:
+            print(f"[send] cannot read {filename}: {e.strerror}", flush=True)
+            return False
+        if res is None:
+            print(f"[send] sendDocument failed: {filename}", flush=True)
+            return False
         return True
 
     async def send_voice(self, audio: bytes, ext: str = "ogg",
@@ -1124,18 +1370,20 @@ def _md_to_html(text: str) -> str:
 
 
 TG_LIMIT = 4096   # Telegram's hard per-message character cap
-MAX_CHUNKS = 10    # past this, end with a truncation note instead of flooding
+MAX_CHUNKS = 10    # past this, the rest follows as its own delivery
+OUTBOX_CAP = 20    # messages kept for a later retry; a wedged send is bounded
+OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
+OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
+OUTBOX_KEY = "tg_outbox"
 
 
-def _cap_chunks(sources: list[str]) -> list[str]:
-    """Cap the message count: a longer reply keeps its head and ends with
-    a note that the rest was dropped."""
+def _cap_chunks(sources: list[str]) -> tuple[list[str], list[str]]:
+    """(this burst, the rest). A reply longer than the cap is not
+    truncated and nothing is dropped: the tail is handed back so the caller
+    can deliver it after the burst (12-16)."""
     if len(sources) <= MAX_CHUNKS:
-        return sources
-    dropped = len(sources) - MAX_CHUNKS + 1
-    note = (f"[truncated: reply too long, {dropped} more part(s) "
-            "not sent]")
-    return sources[:MAX_CHUNKS - 1] + [note]
+        return sources, []
+    return sources[:MAX_CHUNKS], sources[MAX_CHUNKS:]
 
 
 def _cap_sources(source: str) -> list[str]:
@@ -1157,17 +1405,24 @@ def _cap_sources(source: str) -> list[str]:
     return out
 
 
-def _rendered(text: str) -> list:
-    """(html, plain) pairs per message: the rich chunk and the same words
-    stripped, so a parse rejection can fall back without losing anything."""
+def _rendered_split(text: str) -> tuple[list, list[str]]:
+    """(pairs for this burst, source parts that did not fit it).
+
+    Each pair is the rich chunk and the same words stripped, so a parse
+    rejection can fall back without losing anything. The parts past
+    MAX_CHUNKS are returned rather than dropped, so a long answer is split
+    and delivered, never truncated (12-16)."""
     text = text.replace("\x00", "")   # NUL breaks the API and the stash
-    out = []
     sources = []
     for source in _split(scrub_ids(text)):
         sources.extend(_cap_sources(source))
-    for src in _cap_chunks(sources):
-        out.append((_md_to_html(src), _plain(src)))
-    return out
+    head, rest = _cap_chunks(sources)
+    return [(_md_to_html(src), _plain(src)) for src in head], rest
+
+
+def _rendered(text: str) -> list:
+    """(html, plain) pairs per message, for callers that send one burst."""
+    return _rendered_split(text)[0]
 
 
 def _rich(text: str) -> list[str]:

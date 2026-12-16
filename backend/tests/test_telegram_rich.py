@@ -253,13 +253,18 @@ def test_arithmetic_and_globs_are_not_italic():
     assert _md_to_html("*real* _italic_") == "<i>real</i> <i>italic</i>"
 
 
-def test_chunk_cap_truncates_with_a_note():
-    chunks = _rich("word " * 9000)          # ~45k chars, > 10 messages
-    assert len(chunks) == 10
-    assert "truncated" in chunks[-1]
-    for c in chunks:
-        assert len(c) <= 4096
-        assert tags_balanced(c)
+def test_a_reply_past_the_burst_cap_is_kept_not_truncated():
+    """Ten messages go out now and the rest follows: nothing is dropped and
+    the owner is never told a part of his answer does not exist (12-16)."""
+    from solus.telegram import MAX_CHUNKS, _rendered_split
+    head, rest = _rendered_split("word " * 9000)      # ~45k chars
+    assert len(head) == MAX_CHUNKS and rest, (len(head), len(rest))
+    joined = " ".join(h for h, _ in head)
+    assert "truncated" not in joined
+    for html, plain in head:
+        assert len(html) <= 4096
+        assert tags_balanced(html)
+    assert _rich("word " * 9000) == [h for h, _ in head]
 
 
 def test_buttons_ride_on_the_last_chunk_only():

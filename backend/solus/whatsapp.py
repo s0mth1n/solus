@@ -36,6 +36,7 @@ import hashlib
 import hmac
 import json
 import os
+import tempfile
 import re
 import time
 
@@ -55,6 +56,10 @@ API_VERSION = os.environ.get("SOLUS_WA_API_VERSION", "v21.0").strip("/")
 HOST = "127.0.0.1"
 PORT = 8790
 PATH = "/webhook"
+OUTBOX_CAP = 20    # messages kept for a later retry
+OUTBOX_KEY = "wa_outbox"
+OUTBOX_TRIES = 6   # attempts before a message is marked dead, not retried
+OUTBOX_BACKOFF = 30.0   # seconds; doubles per attempt, capped at an hour
 
 MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
 MAX_HEADER = 16 * 1024
@@ -236,6 +241,11 @@ class WhatsApp:
             timeout=httpx.Timeout(30.0, connect=15.0))
         self._server = None
         self._stopping = False
+        # a send that failed after its retries is kept here and goes out
+        # with a line saying so as soon as the channel answers. Store-backed:
+        # a restart is when an undelivered message is most likely lost.
+        self._outbox: list[str] = self._load_outbox()
+        self._flushing = False
         self._tasks: set = set()
         self._seq = 0
         self._seen: dict = {}
@@ -424,6 +434,11 @@ class WhatsApp:
 
     async def start(self) -> None:
         self._stopping = False
+        # anything a failed send kept before the last restart goes out now
+        try:
+            await self._flush_outbox()
+        except Exception:          # noqa: BLE001 - boot never fails on this
+            pass
         self._server = await asyncio.start_server(
             self._client_cb, self.host, self.port)
         if self.port == 0:
@@ -614,8 +629,185 @@ class WhatsApp:
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
         from .msgshape import for_whatsapp
-        return await self._send_text(
+        mid = await self._send_text(
             for_whatsapp(redact_literals(outgoing_text(text))))
+        if mid is None:
+            if str(text or "").strip():
+                self._queue(str(text))
+            print(f"[whatsapp] kept for a later retry: {len(text)} chars",
+                  flush=True)
+        else:
+            await self._flush_outbox()
+        return mid
+
+    def undelivered(self) -> int:
+        """How many messages are waiting to be sent again."""
+        return len(self._outbox)
+
+    def _load_outbox(self) -> list:
+        if not self.store:
+            return []
+        try:
+            items = json.loads(self.store.kv_get(OUTBOX_KEY) or "[]")
+        except Exception:          # noqa: BLE001 - a bad blob is not a crash
+            return []
+        out = []
+        for it in items:
+            if isinstance(it, str):
+                if it.strip():
+                    out.append({"kind": "text", "text": it})
+            elif isinstance(it, dict) and it.get("kind"):
+                out.append(it)
+        return out[-OUTBOX_CAP:]
+
+    def _save_outbox(self) -> None:
+        if not self.store:
+            return
+        try:
+            self.store.kv_set(OUTBOX_KEY, json.dumps(self._outbox))
+        except Exception:          # noqa: BLE001 - never lose a reply to this
+            pass
+
+    def _queue(self, item) -> None:
+        """Keep one message or file for a later retry, bounded so a wedged
+        send cannot grow the queue without end."""
+        if isinstance(item, str):
+            item = {"kind": "text", "text": item}
+        item.setdefault("attempts", 0)
+        item.setdefault("next_at", 0.0)
+        if self.store and not item.get("id"):
+            try:
+                summary = (str(item.get("text") or "")
+                           or str(item.get("name") or "")
+                           or os.path.basename(str(item.get("path") or "")))
+                item["id"] = self.store.delivery_add(
+                    "whatsapp", item.get("kind", "text"),
+                    summary.strip().split("\n")[0][:120] or "(file)")
+            except Exception:      # noqa: BLE001 - the ledger never blocks
+                pass
+        self._outbox.append(item)
+        if len(self._outbox) > OUTBOX_CAP:
+            dropped = len(self._outbox) - OUTBOX_CAP
+            self._outbox = self._outbox[dropped:]
+            print(f"[whatsapp] outbox full: dropped {dropped} oldest",
+                  flush=True)
+        self._save_outbox()
+
+    @staticmethod
+    def _forget_temp(path: str) -> None:
+        """A queued file is deleted once it has gone through, and only
+        then: while it is queued it is the only copy (12-16)."""
+        try:
+            root = os.path.realpath(tempfile.gettempdir())
+            real = os.path.realpath(str(path))
+            if real.startswith(root + os.sep) and os.path.isfile(real):
+                os.unlink(real)
+        except OSError:
+            pass
+
+    async def _flush_outbox(self, force: bool = False) -> None:
+        """Send what a failed attempt kept, with one line that says so.
+
+        The same rule as the Telegram door: backoff per attempt, and a
+        message marked dead after the last attempt rather than retried
+        forever (12-16)."""
+        if self._flushing or not self._outbox:
+            return
+        self._flushing = True
+        try:
+            now = time.time()
+            due = [it for it in self._outbox
+                    if force or float(it.get("next_at") or 0) <= now]
+            if not due:
+                return
+            mid = await self._send_text(
+                "One message didn't get through earlier. Here it is:")
+            if mid is None:
+                await self._after_failure(due[0], "lead-in failed")
+                return
+            for item in list(due):
+                if item not in self._outbox:
+                    continue
+                ok = await self._deliver_item(item)
+                if ok:
+                    self._outbox.remove(item)
+                    self._save_outbox()
+                    self._settle_sent(item)
+                    continue
+                await self._after_failure(item, "send failed")
+                return                  # one failure stops the pass
+        finally:
+            self._flushing = False
+
+    async def _deliver_item(self, item: dict) -> bool:
+        from .msgshape import for_whatsapp
+        from .telegram import outgoing_text
+        if item.get("kind") == "doc":
+            ok = await self._send_document_once(
+                item.get("path", ""), item.get("caption", ""),
+                item.get("name") or os.path.basename(
+                    str(item.get("path", ""))))
+            if ok:
+                self._forget_temp(item.get("path", ""))
+            return ok
+        mid = await self._send_text(for_whatsapp(
+            redact_literals(outgoing_text(item.get("text", "")))))
+        return mid is not None
+
+    async def _after_failure(self, item: dict, error: str) -> None:
+        item["attempts"] = int(item.get("attempts") or 0) + 1
+        delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)), 3600.0)
+        item["next_at"] = time.time() + delay
+        self._save_outbox()
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_attempt(did, error, item["next_at"])
+            except Exception:      # noqa: BLE001
+                pass
+        if item["attempts"] >= OUTBOX_TRIES:
+            if item in self._outbox:
+                self._outbox.remove(item)
+            self._save_outbox()
+            await self._mark_dead(item)
+
+    def _settle_sent(self, item: dict) -> None:
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_sent(did)
+            except Exception:      # noqa: BLE001
+                pass
+
+    async def _mark_dead(self, item: dict) -> None:
+        """A message that never went through is said once, then left. The
+        line is queued when it cannot go out now, and a notice that dies is
+        never announced again (12-16)."""
+        did = item.get("id")
+        if self.store and did:
+            try:
+                self.store.delivery_dead(did, "gave up after retries")
+            except Exception:      # noqa: BLE001
+                pass
+        if item.get("notice"):
+            return
+        summary = (str(item.get("text") or "")
+                   or str(item.get("name") or "a file")).strip()
+        summary = summary.split("\n")[0][:80]
+        line = (f"I couldn't deliver this: {summary}. It is in the delivery "
+                "log, so nothing is lost.")
+        mid = await self._send_text(line)
+        if mid is None:
+            self._queue({"kind": "text", "text": line, "notice": True})
+
+    def deliveries(self, state: str | None = None, limit: int = 20) -> list:
+        """The ledger he can open: what was sent, pending, or failed."""
+        if not self.store:
+            return []
+        try:
+            return self.store.delivery_rows(state, limit)
+        except Exception:          # noqa: BLE001
+            return []
 
     async def _send_text(self, text: str) -> int | None:
         to = self._recipient()
@@ -708,19 +900,33 @@ class WhatsApp:
         got = await self._retry("send", lambda: self._post(body))
         return self._remember(caption or name) if got is not None else None
 
-    async def send_document(self, path: str, caption: str = "") -> None:
+    async def send_document(self, path: str, caption: str = "",
+                            name: str | None = None) -> bool:
+        """One document, under the name he reads. False means it did not
+        land, and the file is queued so it goes when a send works."""
+        shown = (str(name or "").strip()
+                 or os.path.basename(str(path)))[:120]
+        if await self._send_document_once(path, caption, shown):
+            return True
+        self._queue({"kind": "doc", "path": str(path),
+                     "name": shown, "caption": caption})
+        return False
+
+    async def _send_document_once(self, path: str, caption: str,
+                                  shown: str) -> bool:
         try:
             with open(path, "rb") as f:
                 data = f.read()
         except OSError as e:
-            print(f"[whatsapp] cannot read {os.path.basename(str(path))}: "
-                  f"{e.strerror}", flush=True)
-            return None
-        name = os.path.basename(str(path))
-        mid = await self._upload(data, _mime(name), name)
+            print(f"[whatsapp] cannot read {shown}: {e.strerror}",
+                  flush=True)
+            return False
+        mid = await self._upload(data, _mime(shown), shown)
         if not mid:
-            return None
-        return await self._send_media("document", {"id": mid}, caption, name)
+            print(f"[whatsapp] upload failed: {shown}", flush=True)
+            return False
+        got = await self._send_media("document", {"id": mid}, caption, shown)
+        return bool(got)
 
     async def send_photo(self, path: str, caption: str = "", *a, **k) -> None:
         try:
@@ -794,17 +1000,30 @@ class WhatsApp:
     async def edit_message(self, message_id, text: str,
                            verbatim: bool = False) -> int | None:
         """The same rule the other door follows, in the shape this channel
-        has: a milestone line that closes, or a card that resolves, is
-        rewritten for him. Cloud API has no edit, so the corrected line is
-        sent when its words actually changed - never a duplicate of what he
-        already has."""
+        has. Cloud API has no edit - one operation, POST /messages, and no
+        way to change a message already sent - so a closeout is said in the
+        shortest honest way: the words the line gained, not the whole line
+        again (12-16). A line that gained nothing says nothing."""
         text = str(text or "").strip()
         if not text:
             return None
-        if self._out.get(message_id) == text:
+        old = self._out.get(message_id)
+        if old == text:
             return None                  # already says this: nothing to send
         if verbatim:
             return await self._send_text(text)
+        head, _, gained = text.partition(" - ")
+        if old and gained and old.startswith(head):
+            # the line that closed is the first sentence of what he read:
+            # "Researching that now" closes the receipt that goes on to say
+            # when the result will come (12-16)
+            tail = gained.strip(" \t-\u2013\u2014:.,")
+            if not tail:
+                return None              # the edit changed nothing to say
+            line = tail[0].upper() + tail[1:]
+            if not line.endswith("."):
+                line += "."
+            return await self._send_text(line)
         return await self.send(text)
 
     async def setup(self) -> None:
@@ -849,10 +1068,10 @@ class ChannelTG:
                                        buttons=buttons)
         return await self._real.send(text, reply_to=reply_to, buttons=buttons)
 
-    async def send_document(self, path, caption=""):
+    async def send_document(self, path, caption="", name=None):
         if self._wa_turn():
-            return await self._wa.send_document(path, caption)
-        return await self._real.send_document(path, caption)
+            return await self._wa.send_document(path, caption, name=name)
+        return await self._real.send_document(path, caption, name=name)
 
     async def send_photo(self, path, caption="", *a, **k):
         if self._wa_turn():

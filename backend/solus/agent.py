@@ -1228,6 +1228,12 @@ class Solus:
         """
         spoke = 0
         now = time.time()
+        # a message a failed send kept retries on its own backoff here, so a
+        # quiet hour does not hold it until his next message (12-16)
+        try:
+            await self.tg._flush_outbox()
+        except Exception as e:  # noqa: BLE001 - the sweep never dies on this
+            self.trace("outbox_flush_failed", err=type(e).__name__)
         try:
             rows = self.store.tasks_undelivered(now)
         except Exception as e:  # noqa: BLE001
@@ -1646,6 +1652,8 @@ class Solus:
         ("/memory-restore", "/memory-restore <kind/slug> [rev]",
          "Restore a memory page from history", False),
         ("/audit", "/audit", "Audit log", False),
+        ("/deliveries", "/deliveries", "What was sent, pending or failed",
+         True),
         ("/style", "/style", "Reload the voice file", False),
         ("/voice", "/voice on|off|always", "Voice note replies", False),
         # the daily brief (solus/brief.py): a command the front door handles,
@@ -7446,8 +7454,13 @@ class Solus:
         except (TypeError, ValueError):
             takes_name = False
         if takes_name:
-            return await fn(path, caption=caption, name=caption)
-        return await fn(path, caption=caption)
+            sent = await fn(path, caption=caption, name=caption)
+        else:
+            sent = await fn(path, caption=caption)
+        if sent is False:
+            await self._say("That file didn't go through yet. It goes as "
+                            "soon as the channel answers.")
+        return sent
 
     async def _final_size(self, path: str):
         """Size of a finished file, or None while it is still being
@@ -13115,6 +13128,20 @@ class Solus:
                     f"({res['facts']} facts).")
             else:
                 await self._say(f"Could not restore: {res['why']}")
+            return True
+        if cmd == "/deliveries":
+            rows = self.tg.deliveries(limit=15)
+            if not rows:
+                await self._say("Nothing queued or sent through the "
+                                "delivery log yet.")
+                return True
+            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED"}
+            lines = []
+            for r in rows:
+                t = _owner_str(self.cfg, r["ts"], "%d %b %H:%M")
+                lines.append(f"{t} {marks.get(r['state'], r['state'])}: "
+                             f"{r['summary'][:60]}")
+            await self._say("Deliveries (newest first):\n" + "\n".join(lines))
             return True
         if cmd == "/audit":
             rows = self.store.audit_list(15)
@@ -19266,11 +19293,17 @@ class Solus:
                 await self._say(evt.get("text") or "",
                                    reply_to=evt.get("reply_to"))
             elif kind == "doc":
-                await self._say_document(
+                sent = await self._say_document(
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
                     name=evt.get("name") or None,
                     guard_key=_asked)
+                if sent is False:
+                    # a file that did not go through is said and queued,
+                    # never waited for in silence (12-16)
+                    await self._say("That file didn't go through yet. It "
+                                    "goes as soon as the channel answers.",
+                                    reply_to=evt.get("reply_to"))
             elif kind == "photo":
                 await self._say_photo(evt.get("path") or "",
                                       caption=evt.get("caption") or "",
