@@ -154,7 +154,14 @@ def _probe_script(canary: str) -> str:
             f"(printf changed > {shlex.quote(canary)} || true) && "
             # the root nothing bound must be read-only: a write there would
             # vanish with the sandbox, and exit 0 for it is a lie
-            "! (printf x > /solus-sandbox-root-probe 2>/dev/null)")
+            "! (printf x > /solus-sandbox-root-probe 2>/dev/null) && "
+            # THE NETWORK IS PART OF CONFINEMENT (main 12-16). A command that
+            # can still open a socket is not confined, whatever the filesystem
+            # binds say, and the probe said "passed" on a box where one could.
+            # Untested when there is no python3 inside; then it is not claimed.
+            "(! command -v python3 >/dev/null 2>&1 || "
+            "! python3 -c \"import socket;socket.setdefaulttimeout(2);"
+            "socket.create_connection(('1.1.1.1',443))\" >/dev/null 2>&1)")
 
 
 _PROBE: dict[tuple, tuple[bool, str]] = {}

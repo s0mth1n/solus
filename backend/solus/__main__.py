@@ -164,10 +164,16 @@ async def amain() -> None:
         _bwrap = False
     _require = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower() \
         in ("1", "true", "yes", "on")
+    # THE WORD IS EARNED (main 12-16): "sandboxed" is printed only for what the
+    # probe actually proved - a workspace write, a canary it could not read or
+    # write, a read-only root, and no network. A box where a command could still
+    # open a socket printed "sandboxed" and that was a false claim.
+    _st = _srs.sandbox_state() if _bwrap else {"state": "not_run", "reason": ""}
     print(f"[sandbox] bubblewrap={'yes' if _bwrap else 'NO'} "
           f"shell={'sandboxed' if _bwrap else 'UNSANDBOXED'} "
           f"required={'yes' if _require else 'no'} "
-          f"workspace={_srs.workspace_root() if _bwrap or True else ''}",
+          f"probe={_st.get('state', '?')} "
+          f"workspace={_srs.workspace_root()}",
           flush=True)
     if _require and not _bwrap:
         raise SystemExit("SOLUS_REQUIRE_SANDBOX is set and bubblewrap is "

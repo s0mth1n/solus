@@ -186,3 +186,15 @@ def test_a_read_outside_the_workspace_is_not_available_inside():
         os.makedirs(ws)
         rc, note, out = _go(f"cat {secret}", ws)
         assert rc != 0 and "private" not in out
+
+
+def test_the_probe_checks_the_network_too():
+    """A command that can still open a socket is not confined, whatever the
+    filesystem binds say. The proof box passed this probe while a shell
+    command reached the network, and the app then said "sandboxed"."""
+    from solus import sandbox
+    script = sandbox._probe_script("/tmp/canary")
+    assert "create_connection" in script
+    assert "1.1.1.1" in script
+    # and it is skipped, not failed, where there is no python3 to ask
+    assert "command -v python3" in script
