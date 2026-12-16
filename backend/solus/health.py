@@ -117,12 +117,49 @@ def _telegram(cfg, last_poll, probe: bool = True) -> dict:
     return out
 
 
+def _whatsapp(cfg, data_dir: str) -> dict:
+    """Is the WhatsApp channel on, does it have its three secrets, and is
+    Meta reaching the webhook. Names of fields only, never values."""
+    out = {"enabled": bool(getattr(cfg, "whatsapp_on", False)),
+           "credentials": "missing", "missing": [],
+           "allowlist": 0, "webhook": f"{cfg.whatsapp_host}:"
+                                      f"{cfg.whatsapp_port}{cfg.whatsapp_path}"}
+    try:
+        from . import whatsapp as wa_mod
+        creds = wa_mod.load_credentials(cfg)
+        out["missing"] = list(creds.missing)
+        out["allowlist"] = len(creds.allowed)
+        out["credentials"] = "set" if creds.ready else "missing"
+    except Exception:            # noqa: BLE001 - health never raises
+        out["credentials"] = "unreadable"
+    last = _kv_float(data_dir, "wa_last_webhook")
+    if last:
+        out["last_webhook_age_s"] = round(max(0.0, time.time() - last), 1)
+    return out
+
+
+def _kv_float(data_dir: str, key: str) -> float | None:
+    db = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(db):
+        return None
+    try:
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
+        try:
+            row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
+        finally:
+            con.close()
+        return float(row[0]) if row else None
+    except (sqlite3.Error, TypeError, ValueError):
+        return None
+
+
 def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     cfg = config_mod.load(cfg_path)
     providers = _providers(cfg)
     with_key = [p for p in providers if p["key"] in ("set", "keyless")]
     lock = lock_state(cfg.data_dir)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
+    wa = _whatsapp(cfg, cfg.data_dir)
     problems = []
     if lock != "held":
         problems.append(f"process is not running (data-dir lock {lock})")
@@ -134,6 +171,12 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             and tg["unknown_senders"] == "silent":
         problems.append("telegram allowlist is empty and unknown senders are "
                         "ignored, so nobody can reach the bot")
+    if wa["enabled"] and wa["credentials"] != "set":
+        problems.append("whatsapp is on but its credentials are not: missing "
+                        + ", ".join(wa["missing"] or ["them"]))
+    if wa["enabled"] and wa["credentials"] == "set" and not wa["allowlist"]:
+        problems.append("whatsapp has no allowed numbers, so every sender is "
+                        "a stranger and the channel answers nobody")
     return {"ok": not problems, "problems": problems,
             "process": {"state": "up" if lock == "held" else "down",
                         "pid": (_pid(cfg.data_dir) if lock == "held" else None),
@@ -141,7 +184,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                         "data_dir": cfg.data_dir},
             "providers": {"count": len(providers), "with_key": len(with_key),
                           "items": providers},
-            "telegram": tg}
+            "telegram": tg,
+            "whatsapp": wa}
 
 
 def render(h: dict) -> str:
@@ -157,12 +201,23 @@ def render(h: dict) -> str:
                       if "last_poll_age_s" in tg else ", no poll yet"))
     else:
         tg_line = "off"
+    wa = h.get("whatsapp") or {}
+    if wa.get("enabled"):
+        wa_line = (f"{wa['credentials']}"
+                   + (f" (missing {', '.join(wa['missing'])})"
+                      if wa.get("missing") else "")
+                   + f", allowlist {wa['allowlist']}, webhook {wa['webhook']}"
+                   + (f", last webhook {wa['last_webhook_age_s']}s ago"
+                      if "last_webhook_age_s" in wa else ", no webhook yet"))
+    else:
+        wa_line = "off"
     lines = [f"process:   {p['state']}"
              + (f" (pid {p['pid']})" if p.get("pid") else "")
              + f", data dir {p['data_dir']}",
              f"providers: {prov['with_key']}/{prov['count']} with a key"
              + (f" ({names})" if names else ""),
-             f"telegram:  {tg_line}"]
+             f"telegram:  {tg_line}",
+             f"whatsapp:  {wa_line}"]
     for problem in h["problems"]:
         lines.append(f"problem:   {problem}")
     lines.append("status:    ok" if h["ok"] else "status:    FAILED")

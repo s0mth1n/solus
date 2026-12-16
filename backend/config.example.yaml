@@ -11,6 +11,18 @@ telegram:
   token_env: SOLUS_TG_TOKEN     # env var holding the BotFather token
   allowed_users: []                  # optional: your Telegram user ID(s). Empty: the bot gives you a pairing code, approve it in the app.
 
+# WhatsApp (Meta Cloud API). Off unless enabled, and it only starts when its
+# three credentials are in the secret store - SOLUS_WA_PHONE_NUMBER_ID,
+# SOLUS_WA_ACCESS_TOKEN, SOLUS_WA_APP_SECRET in the env file, or the Messaging
+# page's WhatsApp entry. Nothing about it lives in this file except the switch
+# and the allowlist. See docs/WHATSAPP.md.
+whatsapp:
+  enabled: false
+  allowed_numbers: []           # E.164; SOLUS_WA_ALLOWED_NUMBERS adds to these
+  host: 127.0.0.1               # loopback only: a TLS proxy or tunnel publishes it
+  port: 8790
+  path: /webhook
+
 # Domain policy for every fetch and page open. Deny wins; a rule covers its
 # subdomains. Empty allow means any public host. SOLUS_NET_ALLOW / SOLUS_NET_DENY
 # (comma lists) add to these.

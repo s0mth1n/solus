@@ -1,0 +1,891 @@
+"""WhatsApp Cloud API transport: Meta posts in, text and media out.
+
+Why this file. DESIGN.md names WhatsApp as the second channel and the README
+named it as the live interface the code did not have. This is a transport, not
+a second agent: a verified message becomes an `item` in the same shape the
+Telegram poller produces and goes to `agent.handle`, the shared front door.
+Burst merge, the claim guard, memory, workers and approvals are the code that
+already exists.
+
+What Meta needs from the owner (docs/WHATSAPP.md): a Meta app with the
+WhatsApp product, a dedicated phone number, the public webhook URL, and three
+values we hold - the phone number id, an access token and the app secret. The
+verify token is one he makes up. With the three missing the channel does not
+start: `register()` returns None, one line names what is missing (names, never
+values), and the agent runs exactly as it did before.
+
+Security:
+  * every POST is checked against X-Hub-Signature-256: HMAC-SHA256 over the
+    raw body with the app secret. No secret means no channel, so an unsigned
+    request can never be accepted.
+  * a sender not on the allowlist gets nothing and is logged with the number
+    and the time, never the text - the same shape as Telegram's stranger
+    line, so a wrong allowlist entry is one log line to find.
+  * values never leave the process: logs name fields, never contents.
+
+Replies go to the number of the turn being answered (a contextvar, so two
+allowed numbers cannot cross). A background report with no turn behind it
+goes to the number that last wrote, which is the single owner.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextvars
+import hashlib
+import hmac
+import json
+import os
+import re
+import time
+
+from dataclasses import dataclass, field
+
+import httpx
+
+from .redact import redact_literals
+from .visible import strip_placeholders
+
+# The Graph API base. SOLUS_WA_GRAPH points the client at a stand-in (the
+# tests' fake Cloud API); production never sets it.
+GRAPH = os.environ.get("SOLUS_WA_GRAPH",
+                       "https://graph.facebook.com").rstrip("/")
+API_VERSION = os.environ.get("SOLUS_WA_API_VERSION", "v21.0").strip("/")
+
+HOST = "127.0.0.1"
+PORT = 8790
+PATH = "/webhook"
+
+MAX_BODY = 2 * 1024 * 1024        # a webhook bigger than this is refused
+MAX_HEADER = 16 * 1024
+TEXT_LIMIT = 4000                 # Cloud API body cap is 4096; keep a margin
+CAPTION_LIMIT = 1024
+SEND_TRIES = 3                    # a failed send is retried, never dropped
+SEND_BACKOFF = 1.0                # seconds before the second try, doubled
+SEEN_MAX = 1000                   # wamid -> id map kept for redelivery
+BUTTON_MAX = 3                    # Cloud API allows three reply buttons
+BUTTON_TITLE = 20                 # and their titles are short
+
+# the fields Meta gives us; the first three are the ones that must exist
+ENV_KEYS = {
+    "phone_number_id": "SOLUS_WA_PHONE_NUMBER_ID",
+    "access_token": "SOLUS_WA_ACCESS_TOKEN",
+    "app_secret": "SOLUS_WA_APP_SECRET",
+    "verify_token": "SOLUS_WA_VERIFY_TOKEN",
+}
+REQUIRED = ("phone_number_id", "access_token", "app_secret")
+
+# which transport answers: "" is the default one, set per turn by the
+# channel that took the message in (the same idea as mirror._APP_ORIGIN)
+CHANNEL: contextvars.ContextVar = contextvars.ContextVar(
+    "solus_channel", default="")
+# the WhatsApp number this turn is answered on
+WA_TO: contextvars.ContextVar = contextvars.ContextVar(
+    "solus_wa_to", default="")
+
+
+def digits(number) -> str:
+    """A phone number as comparable digits: 'REDACTED' and
+    'REDACTED' are the same person."""
+    return re.sub(r"\D+", "", str(number or ""))
+
+
+def normalize_allowed(values) -> list[str]:
+    out: list[str] = []
+    for v in values or []:
+        d = digits(v)
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def _mime(name: str) -> str:
+    import mimetypes
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _graph_err(r) -> str:
+    """Meta's own error text, never the request: the token rides a header."""
+    try:
+        obj = r.json()
+        err = (obj or {}).get("error") or {}
+        return str(err.get("message") or obj)[:160]
+    except Exception:              # noqa: BLE001
+        return str(r.text or "")[:160]
+
+
+@dataclass
+class Credentials:
+    phone_number_id: str = ""
+    access_token: str = ""
+    app_secret: str = ""
+    verify_token: str = ""
+    allowed: list[str] = field(default_factory=list)
+
+    @property
+    def missing(self) -> list[str]:
+        return [k for k in REQUIRED if not getattr(self, k)]
+
+    @property
+    def ready(self) -> bool:
+        return not self.missing
+
+
+def load_credentials(cfg) -> Credentials:
+    """The three secrets and the allowlist, in the order the Telegram token
+    already uses: the environment file first (systemd's EnvironmentFile),
+    then the app's own secret store - the Messaging page's WhatsApp entry,
+    which is write-only and 0600. Never config.yaml, never the repo.
+
+    The allowlist is merged from config.yaml `whatsapp.allowed_numbers`,
+    SOLUS_WA_ALLOWED_NUMBERS and the Messaging page, exactly as Telegram's
+    ids merge its file and its env var."""
+    store = None
+    try:
+        from .messaging import Messaging
+        store = Messaging(cfg.data_dir)
+    except Exception:              # noqa: BLE001 - no store means env only
+        store = None
+
+    def field(key: str) -> str:
+        v = (os.environ.get(ENV_KEYS[key]) or "").strip()
+        if v:
+            return v
+        if store is None:
+            return ""
+        try:
+            return str(store.secret("whatsapp", key) or "").strip()
+        except Exception:          # noqa: BLE001 - unreadable is empty
+            return ""
+
+    allowed = list(getattr(cfg, "whatsapp_allowed", None) or [])
+    for part in (os.environ.get("SOLUS_WA_ALLOWED_NUMBERS") or "").split(","):
+        if part.strip():
+            allowed.append(part.strip())
+    if store is not None:
+        try:
+            for part in (store.secret("whatsapp", "allowed_numbers")
+                         or "").split(","):
+                if part.strip():
+                    allowed.append(part.strip())
+        except Exception:          # noqa: BLE001
+            pass
+    return Credentials(
+        phone_number_id=field("phone_number_id"),
+        access_token=field("access_token"),
+        app_secret=field("app_secret"),
+        verify_token=field("verify_token"),
+        allowed=normalize_allowed(allowed))
+
+
+def signature_ok(body: bytes, header: str, app_secret: str) -> bool:
+    """Meta signs the raw request body with the app secret. An empty secret
+    never verifies: an unsigned request is not a message from Meta."""
+    if not app_secret or not header:
+        return False
+    want = "sha256=" + hmac.new(app_secret.encode("utf-8"), body or b"",
+                                hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, str(header).strip().lower())
+
+
+def messages_of(payload: dict) -> list[dict]:
+    """Every `messages[]` entry in a webhook body, in order. A status
+    callback carries none: delivery receipts are not turns."""
+    out: list[dict] = []
+    for entry in (payload or {}).get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            for msg in value.get("messages") or []:
+                if isinstance(msg, dict) and msg.get("id"):
+                    out.append(msg)
+    return out
+
+
+def _chunks(text: str, limit: int = TEXT_LIMIT) -> list[str]:
+    """Split on a line boundary where one is close enough, so a long reply
+    is not cut mid-word."""
+    text = str(text or "")
+    out = []
+    while len(text) > limit:
+        cut = text.rfind("\n", 0, limit)
+        if cut < limit // 2:
+            cut = text.rfind(" ", 0, limit)
+        if cut < limit // 2:
+            cut = limit
+        out.append(text[:cut].rstrip())
+        text = text[cut:].lstrip()
+    if text:
+        out.append(text)
+    return out
+
+
+class WhatsApp:
+    """One WhatsApp number, one owner: the webhook listener and the client
+    that answers on it. The methods mirror the Telegram transport's, so the
+    agent never learns which channel it is talking to."""
+
+    def __init__(self, creds: Credentials, store=None, on_message=None,
+                 host: str = HOST, port: int = PORT, path: str = PATH):
+        self.creds = creds
+        self.store = store
+        self.on_message = on_message
+        self.host = host
+        self.port = int(port)
+        self.path = path or PATH
+        self._client = httpx.AsyncClient(
+            timeout=httpx.Timeout(30.0, connect=15.0))
+        self._server = None
+        self._stopping = False
+        self._tasks: set = set()
+        self._seq = 0
+        self._seen: dict = {}
+        self._last_bad = 0.0
+        self.to = ""                  # the number that last wrote
+        self.chat_id = None           # the agent reads it; WA has no chat id
+        self.thread_id = None
+        self.bot_username = ""
+        if store is not None:
+            try:
+                self._seq = int(store.kv_get("wa_seq", "0") or 0)
+                self._seen = json.loads(store.kv_get("wa_seen", "{}") or "{}")
+            except Exception:      # noqa: BLE001 - a bad row is an empty map
+                self._seq, self._seen = 0, {}
+            if not isinstance(self._seen, dict):
+                self._seen = {}
+
+    # ---- identity ----
+
+    @property
+    def allowed(self) -> set:
+        return set(self.creds.allowed)
+
+    def message_id_for(self, wamid: str) -> int:
+        """A stable int per wamid. The front door keys its dedupe, its
+        reactions and its pending writes on ints (Telegram's ids), and Meta
+        retries a webhook for days, so the same wamid must map to the same
+        id across restarts."""
+        if not wamid:
+            self._seq += 1
+            return self._seq
+        got = self._seen.get(wamid)
+        if got:
+            return int(got)
+        self._seq += 1
+        self._seen[wamid] = self._seq
+        if len(self._seen) > SEEN_MAX:
+            for k in list(self._seen)[:len(self._seen) - SEEN_MAX]:
+                self._seen.pop(k, None)
+        if self.store is not None:
+            try:
+                self.store.kv_set("wa_seq", str(self._seq))
+                self.store.kv_set("wa_seen", json.dumps(self._seen))
+            except Exception:      # noqa: BLE001 - dedupe is best effort
+                pass
+        return self._seq
+
+    # ---- logging (numbers and times, never contents) ----
+
+    def _note_stranger(self, number: str) -> None:
+        when = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime())
+        print(f"[whatsapp] stranger message from={number or 'unknown'} "
+              f"at={when} (not on the allowlist: ignored)", flush=True)
+
+    def _note_unsupported(self, kind: str, number: str) -> None:
+        when = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime())
+        print(f"[whatsapp] unsupported message type={kind or 'unknown'} "
+              f"from={number or 'unknown'} at={when} (ignored)", flush=True)
+
+    def _note_bad_signature(self, peer: str) -> None:
+        """One line a minute at most: a probe should not become a log flood."""
+        now = time.time()
+        if now - self._last_bad < 60:
+            return
+        self._last_bad = now
+        when = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(now))
+        print(f"[whatsapp] unsigned or badly signed POST from={peer} "
+              f"at={when} (refused)", flush=True)
+
+    def _note_webhook(self) -> None:
+        """A health check reads this from the store: proof Meta is reaching
+        the webhook, at most one write every 20s."""
+        if self.store is None:
+            return
+        now = time.time()
+        if now - getattr(self, "_webhook_note", 0.0) < 20:
+            return
+        self._webhook_note = now
+        try:
+            self.store.kv_set("wa_last_webhook", f"{now:.3f}")
+        except Exception:              # noqa: BLE001 - health is never the job
+            pass
+
+    # ---- inbound ----
+
+    def inbound(self, payload: dict) -> list[dict]:
+        """The webhook body as front-door items. Strangers are dropped here,
+        before anything is stored or answered."""
+        out: list[dict] = []
+        for msg in messages_of(payload):
+            number = digits(msg.get("from"))
+            if number not in self.allowed:
+                self._note_stranger(number)
+                continue
+            item = self.item_for(msg, number)
+            if item is not None:
+                out.append(item)
+        return out
+
+    def item_for(self, msg: dict, number: str) -> dict | None:
+        """One Cloud API message in the shape `agent.handle` already takes
+        (the same keys the Telegram poller sets)."""
+        kind = str(msg.get("type") or "")
+        wamid = str(msg.get("id") or "")
+        item = {"text": "", "message_id": self.message_id_for(wamid),
+                "source": "whatsapp", "wa_id": number,
+                "wa_message_id": wamid}
+        if kind == "text":
+            item["text"] = str((msg.get("text") or {}).get("body")
+                               or "").strip()
+            return item
+        if kind in ("image", "sticker"):
+            media = msg.get(kind) or {}
+            item["photo_file_id"] = "wa:" + str(media.get("id") or "")
+            item["text"] = str(media.get("caption") or "").strip() or (
+                "What is in this photo?" if kind == "image"
+                else "What is in this sticker?")
+            return item
+        if kind in ("voice", "audio"):
+            media = msg.get(kind) or {}
+            item["voice_file_id"] = "wa:" + str(media.get("id") or "")
+            item["voice_duration"] = int(media.get("duration") or 0)
+            item["voice_mime"] = media.get("mime_type") or "audio/ogg"
+            return item
+        if kind == "document":
+            doc = msg.get("document") or {}
+            item["document_file_id"] = "wa:" + str(doc.get("id") or "")
+            item["document_name"] = doc.get("filename") or "file"
+            item["text"] = str(doc.get("caption") or "").strip()
+            return item
+        if kind == "button":
+            b = msg.get("button") or {}
+            item["text"] = str(b.get("text") or "").strip()
+            if b.get("payload"):
+                # a tapped reply button is the owner answering a card: the
+                # same callback path a Telegram button tap takes
+                item["callback_id"] = str(b["payload"])
+                item["data"] = str(b["payload"])
+            return item
+        if kind == "interactive":
+            inter = msg.get("interactive") or {}
+            br = inter.get("button_reply") or inter.get("list_reply") or {}
+            if not br.get("id"):
+                self._note_unsupported("interactive", number)
+                return None
+            item["callback_id"] = str(br["id"])
+            item["data"] = str(br["id"])
+            item["text"] = str(br.get("title") or "").strip()
+            return item
+        if kind == "reaction":
+            return None               # a tapback is not a turn
+        self._note_unsupported(kind, number)
+        return None
+
+    async def _dispatch(self, item: dict) -> None:
+        """One turn, on the channel that took it in. The contextvar is set
+        inside the task, so overlapping turns never share a recipient."""
+        self.to = item.get("wa_id") or self.to
+        token = CHANNEL.set("whatsapp")
+        to_token = WA_TO.set(item.get("wa_id") or "")
+        try:
+            if self.store is not None:
+                try:
+                    if not self.store.claim_message(item["message_id"]):
+                        print("[whatsapp] duplicate delivery dropped",
+                              flush=True)
+                        return
+                except Exception:  # noqa: BLE001 - dedupe is best effort
+                    pass
+            await self.on_message(item)
+        except Exception as e:         # noqa: BLE001 - one turn never kills
+            print(f"[whatsapp] turn failed: {type(e).__name__}: "
+                  f"{str(e)[:160]}", flush=True)
+        finally:
+            WA_TO.reset(to_token)
+            CHANNEL.reset(token)
+
+    # ---- the webhook ----
+
+    async def start(self) -> None:
+        self._stopping = False
+        self._server = await asyncio.start_server(
+            self._client_cb, self.host, self.port)
+        if self.port == 0:
+            self.port = self._server.sockets[0].getsockname()[1]
+
+    async def serve(self) -> None:
+        if self._server is None:
+            await self.start()
+        try:
+            while not self._stopping:
+                await asyncio.sleep(0.5)
+        finally:
+            await self.stop()
+
+    async def serve_guarded(self, app=None) -> None:
+        """An enabled channel that cannot start says so once and leaves the
+        turn path alone, like the key gateway."""
+        try:
+            await self.start()
+        except Exception as e:         # noqa: BLE001
+            print(f"[whatsapp] webhook did not start on {self.host}:"
+                  f"{self.port}: {type(e).__name__}: {str(e)[:160]}",
+                  flush=True)
+            return
+        print(f"[whatsapp] webhook listening on http://{self.host}:"
+              f"{self.port}{self.path}", flush=True)
+        await self.serve()
+
+    async def stop(self) -> None:
+        self._stopping = True
+        if self._server is not None:
+            self._server.close()
+            self._server = None
+        for t in list(self._tasks):
+            t.cancel()
+        self._tasks.clear()
+
+    async def close(self) -> None:
+        await self.stop()
+        await self._client.aclose()
+
+    async def _client_cb(self, reader, writer) -> None:
+        peer = (writer.get_extra_info("peername") or ("?",))[0]
+        try:
+            try:
+                method, target, headers, body = await asyncio.wait_for(
+                    self._read_request(reader), 30)
+            except asyncio.TimeoutError:
+                return await self._send(writer, 408, "text/plain", b"timeout")
+            path = target.split("?", 1)[0]
+            if path.rstrip("/") != self.path.rstrip("/"):
+                return await self._send(writer, 404, "text/plain",
+                                        b"not found")
+            if method == "GET":
+                return await self._handshake(target, writer)
+            if method != "POST":
+                return await self._send(writer, 405, "text/plain",
+                                        b"method not allowed")
+            if not signature_ok(body, headers.get("x-hub-signature-256", ""),
+                                self.creds.app_secret):
+                self._note_bad_signature(peer)
+                return await self._send(writer, 403, "text/plain",
+                                        b"bad signature")
+            try:
+                payload = json.loads(body.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                return await self._send(writer, 400, "text/plain", b"bad json")
+            # ack first: Meta gives the webhook five seconds and a turn can
+            # take minutes
+            await self._send(writer, 200, "text/plain", b"EVENT_RECEIVED")
+            self._note_webhook()
+            for item in self.inbound(payload):
+                t = asyncio.create_task(self._dispatch(item))
+                self._tasks.add(t)
+                t.add_done_callback(self._tasks.discard)
+        except (ConnectionError, asyncio.IncompleteReadError):
+            pass
+        except Exception as e:         # noqa: BLE001
+            print(f"[whatsapp] webhook error: {type(e).__name__}: "
+                  f"{str(e)[:160]}", flush=True)
+        finally:
+            try:
+                writer.close()
+            except Exception:          # noqa: BLE001
+                pass
+
+    async def _handshake(self, target: str, writer) -> None:
+        """Meta's subscription check: echo hub.challenge when the verify
+        token matches, refuse otherwise."""
+        from urllib.parse import parse_qs, urlsplit
+        q = parse_qs(urlsplit(target).query)
+        mode = (q.get("hub.mode") or [""])[0]
+        token = (q.get("hub.verify_token") or [""])[0]
+        challenge = (q.get("hub.challenge") or [""])[0]
+        if mode != "subscribe":
+            return await self._send(writer, 400, "text/plain", b"bad mode")
+        if not self.creds.verify_token or not hmac.compare_digest(
+                token, self.creds.verify_token):
+            print("[whatsapp] handshake refused: verify token does not match",
+                  flush=True)
+            return await self._send(writer, 403, "text/plain", b"bad token")
+        await self._send(writer, 200, "text/plain",
+                         challenge.encode() or b"ok")
+
+    async def _read_request(self, reader):
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = await reader.read(4096)
+            if not chunk:
+                raise ConnectionError("closed")
+            head += chunk
+            if b"\r\n\r\n" not in head and len(head) > MAX_HEADER:
+                raise ConnectionError("headers too large")
+        raw, _, rest = head.partition(b"\r\n\r\n")
+        lines = raw.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) != 3:
+            raise ConnectionError("bad request line")
+        headers = {}
+        for ln in lines[1:]:
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        try:
+            n = int(headers.get("content-length", "0") or 0)
+        except ValueError:
+            raise ConnectionError("bad content-length")
+        if n < 0 or n > MAX_BODY:
+            raise ConnectionError("body too large")
+        while len(rest) < n:
+            chunk = await reader.read(min(65536, n - len(rest)))
+            if not chunk:
+                raise ConnectionError("closed")
+            rest += chunk
+        return parts[0].upper(), parts[1], headers, rest[:n]
+
+    async def _send(self, writer, status: int, ctype: str, data: bytes) -> None:
+        reasons = {200: "OK", 400: "Bad Request", 403: "Forbidden",
+                   404: "Not Found", 405: "Method Not Allowed",
+                   408: "Request Timeout"}
+        head = (f"HTTP/1.1 {status} {reasons.get(status, 'Error')}\r\n"
+                f"Content-Type: {ctype}\r\nContent-Length: {len(data)}\r\n"
+                f"Connection: close\r\n\r\n")
+        writer.write(head.encode() + data)
+        await writer.drain()
+
+    # ---- outbound ----
+
+    def _base(self) -> str:
+        return f"{GRAPH}/{API_VERSION}"
+
+    def _auth(self) -> dict:
+        return {"Authorization": f"Bearer {self.creds.access_token}"}
+
+    def _recipient(self) -> str:
+        return WA_TO.get() or self.to
+
+    async def _retry(self, what: str, fn):
+        """A send that fails is retried with backoff, never dropped: the
+        words were already produced and he is waiting for them."""
+        delay = SEND_BACKOFF
+        for attempt in range(1, SEND_TRIES + 1):
+            try:
+                return await fn()
+            except Exception as e:     # noqa: BLE001
+                if attempt == SEND_TRIES:
+                    print(f"[whatsapp] {what} failed after {SEND_TRIES} "
+                          f"tries: {type(e).__name__}: {str(e)[:160]}",
+                          flush=True)
+                    return None
+                await asyncio.sleep(delay)
+                delay *= 2
+        return None
+
+    async def _post(self, payload: dict) -> dict:
+        url = f"{self._base()}/{self.creds.phone_number_id}/messages"
+        r = await self._client.post(url, json=payload, headers=self._auth())
+        if r.status_code >= 400:
+            raise RuntimeError(f"graph {r.status_code}: {_graph_err(r)}")
+        return r.json()
+
+    async def send(self, text, reply_to=None, buttons=None) -> int | None:
+        """One reply, as text or as up to three reply buttons."""
+        text = strip_placeholders(str(text or "").replace("\x00", ""))
+        if buttons:
+            return await self._send_buttons(text, buttons)
+        from .telegram import outgoing_text
+        return await self._send_text(redact_literals(outgoing_text(text)))
+
+    async def _send_text(self, text: str) -> int | None:
+        to = self._recipient()
+        if not to or not text:
+            return None
+        if not any(c.isalnum() or c == "?" for c in text):
+            return None               # emoji-only text is never a reply
+        last = None
+        for chunk in _chunks(text):
+            last = await self._retry("send", lambda c=chunk: self._post({
+                "messaging_product": "whatsapp",
+                "recipient_type": "individual",
+                "to": to,
+                "type": "text",
+                "text": {"preview_url": False, "body": c},
+            }))
+            if last is None:
+                return None
+        return 1 if last is not None else None
+
+    async def _send_buttons(self, text: str, buttons) -> int | None:
+        """Approval cards. Cloud API takes three buttons with short titles;
+        anything else goes as text naming the labels, so a card is never
+        silently dropped."""
+        flat = list(buttons or [])
+        if flat and not isinstance(flat[0], (tuple, list)):
+            flat = [(str(flat[0]), str(flat[0]))]
+        flat = [(str(b[0]), str(b[1])) for b in flat if len(b) == 2]
+        to = self._recipient()
+        if not to or not flat:
+            return None
+        if len(flat) > BUTTON_MAX or any(len(l) > BUTTON_TITLE
+                                        for l, _ in flat):
+            return await self._send_text(
+                text + "\n\n" + " / ".join(l for l, _ in flat))
+        payload = {
+            "messaging_product": "whatsapp",
+            "recipient_type": "individual",
+            "to": to,
+            "type": "interactive",
+            "interactive": {
+                "type": "button",
+                "body": {"text": (text or "?")[:1024]},
+                "action": {"buttons": [
+                    {"type": "reply",
+                     "reply": {"id": d[:256], "title": l}} for l, d in flat]},
+            },
+        }
+        got = await self._retry("send", lambda: self._post(payload))
+        return 1 if got is not None else None
+
+    async def _upload(self, data: bytes, mime: str, name: str) -> str | None:
+        url = f"{self._base()}/{self.creds.phone_number_id}/media"
+
+        async def go():
+            r = await self._client.post(
+                url, data={"messaging_product": "whatsapp", "type": mime},
+                files={"file": (name, data, mime)}, headers=self._auth())
+            if r.status_code >= 400:
+                raise RuntimeError(f"graph {r.status_code}: {_graph_err(r)}")
+            return (r.json() or {}).get("id")
+
+        return await self._retry("upload", go)
+
+    async def _send_media(self, kind: str, payload: dict, caption: str = "",
+                          name: str = "") -> int | None:
+        to = self._recipient()
+        if not to:
+            return None
+        body = {"messaging_product": "whatsapp",
+                "recipient_type": "individual", "to": to, "type": kind,
+                kind: dict(payload)}
+        if caption and kind in ("image", "document"):
+            body[kind]["caption"] = caption[:CAPTION_LIMIT]
+        if name and kind == "document":
+            body[kind]["filename"] = name
+        got = await self._retry("send", lambda: self._post(body))
+        return 1 if got is not None else None
+
+    async def send_document(self, path: str, caption: str = "") -> None:
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            print(f"[whatsapp] cannot read {os.path.basename(str(path))}: "
+                  f"{e.strerror}", flush=True)
+            return None
+        name = os.path.basename(str(path))
+        mid = await self._upload(data, _mime(name), name)
+        if not mid:
+            return None
+        return await self._send_media("document", {"id": mid}, caption, name)
+
+    async def send_photo(self, path: str, caption: str = "", *a, **k) -> None:
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError as e:
+            print(f"[whatsapp] cannot read {os.path.basename(str(path))}: "
+                  f"{e.strerror}", flush=True)
+            return None
+        name = os.path.basename(str(path))
+        mid = await self._upload(data, _mime(name), name)
+        if not mid:
+            return None
+        return await self._send_media("image", {"id": mid}, caption)
+
+    async def send_voice(self, audio: bytes, ext: str = "ogg",
+                         caption: str = "", reply_to=None) -> bool:
+        if not audio:
+            return False
+        mid = await self._upload(audio, "audio/ogg", f"voice.{ext or 'ogg'}")
+        if not mid:
+            return False
+        got = await self._send_media("audio", {"id": mid})
+        if got and caption:
+            await self._send_text(caption)
+        return bool(got)
+
+    async def send_album(self, paths, caption: str = "",
+                         reply_to=None) -> None:
+        """Cloud API has no album: the pictures go one by one, the caption
+        on the first."""
+        first = True
+        for p in paths or []:
+            await self.send_photo(p, caption if first else "")
+            first = False
+
+    async def file_bytes(self, file_id: str) -> bytes:
+        """Media in: resolve the media id to its URL, then fetch it with the
+        same token. Ids arrive as 'wa:<id>' from the inbound item."""
+        mid = str(file_id or "")
+        if mid.startswith("wa:"):
+            mid = mid[3:]
+        r = await self._client.get(f"{self._base()}/{mid}",
+                                   headers=self._auth())
+        if r.status_code >= 400:
+            raise RuntimeError(f"graph {r.status_code}: {_graph_err(r)}")
+        url = (r.json() or {}).get("url")
+        if not url:
+            raise RuntimeError("graph returned no media url")
+        got = await self._client.get(url, headers=self._auth(), timeout=60)
+        got.raise_for_status()
+        return got.content
+
+    # ---- the rest of the transport surface: no-ops, never errors ----
+
+    async def react(self, message_id, emoji="\U0001f440") -> None:
+        return None
+
+    async def typing(self) -> None:
+        return None
+
+    def typing_start(self) -> None:
+        return None
+
+    async def typing_stop(self) -> None:
+        return None
+
+    async def answer_callback(self, callback_id: str, text: str = "") -> None:
+        return None
+
+    async def edit_message(self, message_id, text: str,
+                           verbatim: bool = False) -> None:
+        return None
+
+    async def setup(self) -> None:
+        return None
+
+
+class ChannelTG:
+    """The agent keeps talking to one `tg` object. When WhatsApp is running,
+    a turn that came in on WhatsApp is answered on WhatsApp; everything else
+    keeps going where it went before. Same wrapper idea as mirror.MirrorTG,
+    which does this for the app's stream."""
+
+    def __init__(self, real, wa: WhatsApp, default: str = "telegram"):
+        self._real = real
+        self._wa = wa
+        self._default = default if default in ("telegram", "whatsapp") \
+            else "telegram"
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+    def _wa_turn(self) -> bool:
+        return (CHANNEL.get() or self._default) == "whatsapp"
+
+    async def send(self, text, reply_to=None, buttons=None):
+        if self._wa_turn():
+            return await self._wa.send(text, reply_to=reply_to,
+                                       buttons=buttons)
+        return await self._real.send(text, reply_to=reply_to, buttons=buttons)
+
+    async def send_document(self, path, caption=""):
+        if self._wa_turn():
+            return await self._wa.send_document(path, caption)
+        return await self._real.send_document(path, caption)
+
+    async def send_photo(self, path, caption="", *a, **k):
+        if self._wa_turn():
+            return await self._wa.send_photo(path, caption, *a, **k)
+        return await self._real.send_photo(path, caption, *a, **k)
+
+    async def send_voice(self, audio, ext="ogg", caption="", reply_to=None):
+        if self._wa_turn():
+            return await self._wa.send_voice(audio, ext, caption, reply_to)
+        return await self._real.send_voice(audio, ext, caption, reply_to)
+
+    async def send_album(self, paths, caption="", reply_to=None):
+        if self._wa_turn():
+            return await self._wa.send_album(paths, caption, reply_to)
+        return await self._real.send_album(paths, caption, reply_to)
+
+    async def react(self, message_id, emoji="\U0001f440"):
+        if self._wa_turn():
+            return None               # Cloud API has no tapback here
+        return await self._real.react(message_id, emoji)
+
+    async def typing(self):
+        if self._wa_turn():
+            return None
+        return await self._real.typing()
+
+    def typing_start(self):
+        if self._wa_turn():
+            return None
+        return self._real.typing_start()
+
+    async def typing_stop(self):
+        if self._wa_turn():
+            return None
+        return await self._real.typing_stop()
+
+    async def answer_callback(self, callback_id, text=""):
+        if self._wa_turn():
+            return None
+        return await self._real.answer_callback(callback_id, text)
+
+    async def edit_message(self, message_id, text, verbatim=False):
+        if self._wa_turn():
+            return None               # nothing to edit: the reply is its own
+        return await self._real.edit_message(message_id, text, verbatim)
+
+    async def file_bytes(self, file_id):
+        if isinstance(file_id, str) and file_id.startswith("wa:"):
+            return await self._wa.file_bytes(file_id)
+        return await self._real.file_bytes(file_id)
+
+
+def register(app) -> WhatsApp | None:
+    """Build the channel for an agent, or return None and say why once.
+
+    Called from Solus.__init__ when config has whatsapp.enabled. Nothing here
+    raises: a channel that cannot run must never take the agent down with it.
+    """
+    cfg = app.cfg
+    try:
+        creds = load_credentials(cfg)
+    except Exception as e:             # noqa: BLE001
+        print(f"[whatsapp] not started: cannot read its credentials "
+              f"({type(e).__name__})", flush=True)
+        return None
+    if not creds.ready:
+        print(f"[whatsapp] not started: missing {', '.join(creds.missing)} "
+              f"(put them in the Messaging page or the env file; nothing "
+              f"else is affected)", flush=True)
+        return None
+    if not creds.allowed:
+        # a webhook with no allowlist answers nobody: say so instead of
+        # running a channel that silently drops every message
+        print("[whatsapp] not started: no allowed numbers (the allowlist is "
+              "what makes a sender the owner)", flush=True)
+        return None
+    if not creds.verify_token:
+        print("[whatsapp] no verify token set: Meta's GET handshake will be "
+              "refused until one is", flush=True)
+    wa = WhatsApp(creds, app.store, on_message=app.handle,
+                  host=getattr(cfg, "whatsapp_host", HOST),
+                  port=getattr(cfg, "whatsapp_port", PORT),
+                  path=getattr(cfg, "whatsapp_path", PATH))
+    print(f"[whatsapp] ready: {len(creds.allowed)} number(s) allowed",
+          flush=True)
+    return wa

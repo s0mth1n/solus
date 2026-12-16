@@ -21,6 +21,9 @@ PLATFORMS: dict[str, tuple] = {
     "whatsapp": ("WhatsApp", False, [
         ("phone_number_id", "Phone number ID", True, False),
         ("access_token", "Access token", True, True),
+        # the app secret is what verifies Meta's webhook signature: without
+        # it the channel refuses every POST, so it is required
+        ("app_secret", "App secret", True, True),
         ("verify_token", "Verify token", False, True),
         ("allowed_numbers", "Allowed numbers", True, False)]),
     "discord": ("Discord", False, [

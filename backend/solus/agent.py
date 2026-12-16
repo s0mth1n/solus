@@ -926,6 +926,10 @@ class Solus:
             loops.append(self.gateway.serve_guarded(self))
         if getattr(self, "mcp", None) is not None and self.mcp.configured:
             loops.append(self._mcp_start())
+        if getattr(self, "wa", None) is not None:
+            # guarded: a webhook that cannot bind says so once and leaves the
+            # turn path alone (the same rule as the key gateway)
+            loops.append(self.wa.serve_guarded(self))
         await asyncio.gather(*loops)
 
     async def _probe_model_caps(self) -> None:
@@ -1168,6 +1172,23 @@ class Solus:
                         {"servers": [], "problems": [], "locked": False,
                          "config_hash": "", "pending": []})
         self.app_mcp_approve = self._mcp_approve
+        # WhatsApp Cloud API: a transport, not a second agent (12-16). Built
+        # before the app mirror so the app sees a WhatsApp turn's reply too,
+        # and None whenever the three credentials are not there - the agent
+        # then runs exactly as it did before, with one line saying what is
+        # missing.
+        self.wa = None
+        if getattr(cfg, "whatsapp_on", False) \
+                and not getattr(self, "_worker_child", False):
+            from . import whatsapp as _wa
+            self.wa = _wa.register(self)
+            if self.wa is not None:
+                # a WhatsApp turn is answered on WhatsApp; everything else
+                # (worker reports, reminders) goes to the default channel
+                self.tg = _wa.ChannelTG(
+                    self.tg, self.wa,
+                    default=("telegram" if cfg.telegram_enabled
+                             else "whatsapp"))
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval

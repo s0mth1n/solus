@@ -1,6 +1,8 @@
 # solus
 
-Solus: a personal agent. Pure chat: Telegram is the only interface.
+Solus: a personal agent. Pure chat: Telegram is the live interface;
+WhatsApp (Meta Cloud API) is built and off until its three credentials
+exist - docs/WHATSAPP.md.
 Runs always-on on a headless Linux VPS (1 core / 2 GB design envelope).
 Deploy is one command: `deploy/install.sh`, documented in **DEPLOY.md**.
 Free model providers only (NVIDIA NIM, OpenRouter free tiers), zero cost,

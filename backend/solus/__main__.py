@@ -50,8 +50,9 @@ def check(cfg_path: str) -> int:
         return 1
     if cfg.telegram_on and not cfg.telegram_token:
         problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
-    if not cfg.telegram_on:
-        problems.append("telegram is off: set telegram.enabled or SOLUS_TG_ENABLED=1")
+    if not cfg.telegram_on and not cfg.whatsapp_on:
+        problems.append("telegram is off: set telegram.enabled or "
+                        "SOLUS_TG_ENABLED=1 (or turn on whatsapp.enabled)")
     if cfg.telegram_on and not cfg.allowed_users \
             and cfg.telegram_unknown_senders == "silent":
         # a deploy answers one person: with no id and strangers ignored,
@@ -68,6 +69,30 @@ def check(cfg_path: str) -> int:
         ids = ", ".join(str(u) for u in cfg.allowed_users)
         print(f"telegram allowlist: {len(cfg.allowed_users)} id(s) parsed "
               f"({ids})")
+    if cfg.whatsapp_on:
+        # the channel only starts when all three are there (solus/whatsapp.py)
+        try:
+            from . import whatsapp as _wa
+            _creds = _wa.load_credentials(cfg)
+        except Exception as e:      # noqa: BLE001
+            _creds = None
+            problems.append(f"whatsapp credentials unreadable: "
+                            f"{type(e).__name__}")
+        if _creds is not None:
+            if not _creds.ready:
+                problems.append("whatsapp is on but missing "
+                                + ", ".join(_creds.missing)
+                                + " (Messaging page or the env file)")
+            elif not _creds.allowed:
+                problems.append("whatsapp.allowed_numbers is empty: every "
+                                "sender is a stranger and nothing is answered")
+            else:
+                print(f"whatsapp allowlist: {len(_creds.allowed)} number(s) "
+                      f"parsed, webhook {cfg.whatsapp_host}:"
+                      f"{cfg.whatsapp_port}{cfg.whatsapp_path}")
+                if not _creds.verify_token:
+                    print("note: whatsapp.verify_token is empty: Meta's GET "
+                          "handshake will be refused until one is set")
     if not cfg.any_usable():
         problems.append("no provider has its key in the environment")
     try:
