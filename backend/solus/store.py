@@ -5156,6 +5156,25 @@ class Store:
         # semantic lane beside FTS (B3): catches the paraphrase FTS
         # cannot - 'where did we eat last week' finds 'dinner at Malaka
         # Spice on Tuesday'. No-op without sqlite-vec + the model.
+        if not rows and searched:
+            # THE RELATION LANE (this row): a question that names a relation
+            # the people table holds, and that no memory row answers, reaches
+            # the people the table names and then their facts - through the
+            # same join the one-hop expansion uses. Only when nothing else
+            # matched: a question that already has an answer must not have
+            # people pulled into it, which is the padding failure from the
+            # other side.
+            names = self._relation_people(searched)
+            if names:
+                if explain is not None:
+                    explain["relation_people"] = list(names)
+                seen = set()
+                rows = []
+                for name in names:
+                    for r in self._facts_about_person(name, limit):
+                        if _recall_id(r) not in seen:
+                            seen.add(_recall_id(r))
+                            rows.append(r)
         if nums and rows:
             carried = [r for r in rows if _carries_all(r)]
             if carried:
@@ -5606,6 +5625,48 @@ class Store:
         trust = str(r["trust"] or "").lower()
         return trust == "owner" and src in ("", "chat", "app", "owner")
 
+    def _facts_about_person(self, name: str, limit: int = 4) -> list:
+        """The live facts that name a person. THE ONE JOIN for this (this row):
+        the relation lane and the one-hop expansion both come through here, so
+        a person's facts are fetched the same way wherever they are asked for."""
+        try:
+            return self.db.execute(
+                "SELECT id, text, status, ts, trust FROM memory WHERE "
+                "superseded_by IS NULL AND text LIKE ? "
+                "ORDER BY ts DESC LIMIT ?", (f"%{name}%", limit)).fetchall()
+        except sqlite3.OperationalError:
+            return []
+
+    def _relation_people(self, words: list) -> list:
+        """People whose relation or notes carry one of the question's words.
+
+        THE ANSWER CAN LIVE IN THE PEOPLE TABLE (this row). The dream pass
+        writes a relation there that the memory text need not contain - "Asha
+        owns the corner shop" remembered, "shopkeeper" in her row - and recall
+        searched memory only, so "who is the shopkeeper" returned nothing while
+        the store held the answer. This is retrieval, not merging: it names the
+        people the question is about, and their facts come back through
+        _facts_about_person, the same join the expansion uses."""
+        want = {_singular(w.lower()) for w in words if w}
+        if not want:
+            return []
+        try:
+            rows = self.db.execute(
+                "SELECT name, relation, notes FROM people WHERE "
+                "merged_into IS NULL ORDER BY id").fetchall()
+        except sqlite3.OperationalError:
+            return []
+        out = []
+        for row in rows:
+            text = " ".join(str(row[k] or "") for k in ("relation", "notes"))
+            toks = {_singular(t) for t in re.findall(r"[a-z0-9']+",
+                                                     text.lower())}
+            if want & toks:
+                name = str(row["name"] or "")
+                if name:
+                    out.append(name)
+        return out[:3]
+
     def _expand_people(self, rows: list, limit: int,
                        query: str = "") -> tuple:
         """One hop: the other live facts about a person the question reached.
@@ -5638,14 +5699,7 @@ class Store:
         seen = {_recall_id(r) for r in rows}
         extra, via = [], {}
         for n in names:
-            try:
-                more = self.db.execute(
-                    "SELECT id, text, status, ts, trust FROM memory WHERE "
-                    "superseded_by IS NULL AND text LIKE ? "
-                    "ORDER BY ts DESC LIMIT 4",
-                    (f"%{n}%",)).fetchall()
-            except sqlite3.OperationalError:
-                continue
+            more = self._facts_about_person(n, 4)
             for r in more:
                 if _recall_id(r) in seen:
                     continue
