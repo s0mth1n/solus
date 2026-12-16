@@ -1367,10 +1367,36 @@ class Solus:
                 })
         except Exception:       # noqa: BLE001
             pass
+        # A NaN WHEN WOULD BREAK THE HEAP'S ORDER (main 12-16): a NaN
+        # compares false against everything, so heapq's ordering stops being
+        # the ordering, _run_once computes a NaN select timeout, and the loop
+        # parks with no deadline while callbacks keep running. sorted() with a
+        # NaN key is arbitrary, so soon[0] alone cannot rule it out: count the
+        # NaNs, take the min and max over the handles that are not NaN, and
+        # say whether soon[0] really is the earliest.
+        nans, min_in, max_in = 0, None, None
+        try:
+            base = float(loop_time or 0.0)
+            for handle in list(getattr(loop, "_scheduled", []) or []):
+                when = float(handle.when())
+                if when != when:
+                    nans += 1
+                    continue
+                delta = when - base
+                min_in = delta if min_in is None else min(min_in, delta)
+                max_in = delta if max_in is None else max(max_in, delta)
+        except Exception:       # noqa: BLE001
+            pass
+        soon_is_min = None
+        if soon and min_in is not None:
+            soon_is_min = abs(float(soon[0]["in_s"]) - min_in) < 1e-6
         self.trace("task_dump", n=len(tasks),
                    timers=len(getattr(loop, "_scheduled", []) or []),
                    loop_time=loop_time, running=running, closed=closed,
-                   ready=ready, soon=soon,
+                   ready=ready, soon=soon, nan_whens=nans,
+                   min_in_s=(round(min_in, 3) if min_in is not None else None),
+                   max_in_s=(round(max_in, 3) if max_in is not None else None),
+                   soon_is_min=soon_is_min,
                    stopping=bool(getattr(self, "_stopping", False)),
                    tasks=rows[:80])
 
