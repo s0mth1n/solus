@@ -18,8 +18,8 @@ ROOT = "/data/browser_profiles"
 
 
 def test_two_sites_get_different_jars():
-    a = B.site_profile_dir(ROOT, "https://shop.example.com/cart")
-    b = B.site_profile_dir(ROOT, "https://bank.example.org/login")
+    a = B.site_profile_dir(ROOT, "https://example.com/cart")
+    b = B.site_profile_dir(ROOT, "https://example.org/login")
     assert a != b
     assert a == os.path.join(ROOT, "example.com")
     assert b == os.path.join(ROOT, "example.org")
@@ -63,10 +63,10 @@ def test_switching_site_relaunches_with_the_new_jar():
         assert closed == []           # nothing running: nothing to close
         assert b.profile_dir == os.path.join(ROOT, "example.com")
         b._proc = object()            # a browser is now up on example.com
-        await b.use_site("https://bank.example.org/")
+        await b.use_site("https://example.org/")
         assert closed == [1]          # switch: the old jar is shut down
         assert b.profile_dir == os.path.join(ROOT, "example.org")
-        await b.use_site("https://bank.example.org/account")
+        await b.use_site("https://example.org/account")
         assert closed == [1]          # same site: left alone
     asyncio.run(go())
 
@@ -107,14 +107,14 @@ def test_the_tool_path_applies_the_switch_through_autobrowser():
         cdp.goto = fake_goto
         auto = B.AutoBrowser(_AppStub(), cdp, mode="cdp")
 
-        await B.run("browser_open", {"url": "https://shop.example.com/cart"},
+        await B.run("browser_open", {"url": "https://example.com/cart"},
                     auto, "/tmp")
         assert cdp.profile_dir == os.path.join(ROOT, "example.com")
-        await B.run("browser_open", {"url": "https://bank.example.org/"},
+        await B.run("browser_open", {"url": "https://example.org/"},
                     auto, "/tmp")
         assert cdp.profile_dir == os.path.join(ROOT, "example.org")
-        assert opened == ["https://shop.example.com/cart",
-                          "https://bank.example.org/"]
+        assert opened == ["https://example.com/cart",
+                          "https://example.org/"]
     asyncio.run(go())
 
 
@@ -153,3 +153,105 @@ def test_register_wires_both_a_root_and_a_default_dir(tmp_path):
     cdp = app.browser.cdp
     assert cdp._profile_root == os.path.join(str(tmp_path), "browser_profiles")
     assert cdp.profile_dir == os.path.join(str(tmp_path), "browser_profile")
+
+def test_a_known_suffix_still_groups_one_site():
+    apex = B.site_profile_dir(ROOT, "https://example.co.in/")
+    shop = B.site_profile_dir(ROOT, "https://shop.example.co.in/cart")
+    other = B.site_profile_dir(ROOT, "https://other.co.in/")
+    assert apex == shop == os.path.join(ROOT, "example.co.in")
+    assert other == os.path.join(ROOT, "other.co.in")
+
+
+def test_an_unknown_suffix_splits_per_host():
+    # co.ke is a real public suffix the list does not carry. Taking the last
+    # two labels put both customers in one jar keyed "co.ke"; keying the whole
+    # host means an unlisted suffix costs a split, never a shared jar.
+    a = B.site_profile_dir(ROOT, "https://shop.example.co.ke/")
+    b = B.site_profile_dir(ROOT, "https://blog.other.co.ke/")
+    assert a != b
+    assert a == os.path.join(ROOT, "example.co.ke")
+    assert b == os.path.join(ROOT, "other.co.ke")
+    # and www still folds into its own site
+    assert B.site_profile_dir(ROOT, "https://www.example.co.ke/") == \
+        B.site_profile_dir(ROOT, "https://example.co.ke/")
+
+
+def test_the_list_keeps_a_login_across_a_subdomain():
+    # the case that made the inversion unsafe on its own: a login made on the
+    # apex has to be present on the subdomain that keeps the session
+    apex = B.site_profile_dir(ROOT, "https://google.com/")
+    accounts = B.site_profile_dir(ROOT, "https://accounts.google.com/")
+    mail = B.site_profile_dir(ROOT, "https://mail.google.com/mail/u/0")
+    assert apex == accounts == mail == os.path.join(ROOT, "google.com")
+
+
+def test_the_list_splits_two_customers_under_co_ke():
+    a = B.site_profile_dir(ROOT, "https://shop.example.co.ke/")
+    b = B.site_profile_dir(ROOT, "https://blog.other.co.ke/")
+    assert a == os.path.join(ROOT, "example.co.ke")
+    assert b == os.path.join(ROOT, "other.co.ke")
+
+
+def test_a_host_the_list_never_heard_of_gets_its_own_jar():
+    a = B.site_profile_dir(ROOT, "https://shop.weird.invalid/")
+    b = B.site_profile_dir(ROOT, "https://other.weird.invalid/")
+    assert a != b
+    assert a == os.path.join(ROOT, "shop.weird.invalid")
+
+
+def test_a_wildcard_rule_and_an_exception_rule():
+    # *.ck: any one label under .ck is a public suffix, so foo.ck is one and
+    # bar.foo.ck is its first registrable domain. !www.ck makes www.ck
+    # registrable even though the wildcard would have taken it.
+    assert B.site_key("foo.ck") == ""
+    assert B.site_key("bar.foo.ck") == "bar.foo.ck"
+    assert B.site_key("www.ck") == "www.ck"
+    assert B.site_key("bar.www.ck") == "www.ck"
+
+
+def test_a_list_that_fails_to_load_splits_rather_than_merges(monkeypatch):
+    # a list that cannot be read must cost a split, never a shared jar
+    monkeypatch.setattr(B, "_PSL_RULES", frozenset())
+    monkeypatch.setattr(B, "_PSL_EXCEPTIONS", frozenset())
+    assert B.site_key("accounts.google.com") == "accounts.google.com"
+    assert B.site_key("google.com") == "google.com"
+    assert B.site_key("accounts.google.com") != B.site_key("google.com")
+
+
+def test_an_ip_literal_or_bare_host_has_no_site():
+    assert B.site_profile_dir(ROOT, "http://127.0.0.1:8080/x") == ""
+    assert B.site_profile_dir(ROOT, "http://[::1]:8080/x") == ""
+    assert B.site_profile_dir(ROOT, "http://localhost/x") == ""
+
+def test_a_malformed_rule_is_dropped_not_guessed(tmp_path):
+    # a rule nobody reviewed must not become a keying rule: an empty label, a
+    # wildcard that is not leading, or a character outside the host alphabet
+    f = tmp_path / "psl.dat"
+    f.write_text(
+        "// a file\n"
+        + "\n".join(["com"] + ["s%d.example" % i for i in range(1000)]) + "\n"
+        "bad..rule\n"
+        "*.ck\n"
+        "a.*.b\n"
+        "sp ace.com\n"
+        "!www.ck\n", encoding="utf-8")
+    rules, exceptions = B._load_public_suffixes(str(f))
+    assert "bad..rule" not in rules
+    assert "a.*.b" not in rules
+    assert "sp ace.com" not in rules
+    assert "*.ck" in rules
+    assert exceptions == frozenset({"www.ck"})
+
+
+def test_a_truncated_list_is_refused_whole(tmp_path):
+    # a file that parses to a handful of rules is a truncated file, not a
+    # small list: keeping it would silently stop recognising suffixes
+    f = tmp_path / "psl.dat"
+    f.write_text("com\nco.uk\n", encoding="utf-8")
+    rules, exceptions = B._load_public_suffixes(str(f))
+    assert rules == frozenset() and exceptions == frozenset()
+
+
+def test_a_missing_list_file_is_not_an_error(tmp_path):
+    rules, exceptions = B._load_public_suffixes(str(tmp_path / "nope.dat"))
+    assert rules == frozenset() and exceptions == frozenset()
