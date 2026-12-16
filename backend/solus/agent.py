@@ -29002,7 +29002,7 @@ def _light_claim(text: str) -> bool:
     return bool(_claims_action_done(t) or _any_action_claim(t)
                 or _REMINDER_CLAIM.search(t) or _SCHED_CLAIM.search(t)
                 or _LIGHT_SCHEDULED.search(t) or _LIGHT_SAVED.search(t)
-                or _INTENT_CLAIM.search(t))
+                or _INTENT_CLAIM.search(t) or _INTENT_BARE.search(t))
 
 
 def _claim_class(sentence: str) -> str:
@@ -32893,7 +32893,7 @@ _INTENT_BASE = (
 #: that only knows the base form misses every one of them
 _INTENT_IRREGULAR = (
     r"(?:paid|sent|made|bought|wrote|written|found|kept|told|got|did|had|"
-    r"took|given|left|put|ran|cut|booked|emailed|mailed|moved|scheduled|"
+    r"took|given|left|put|ran|cut|set|read|booked|emailed|mailed|moved|scheduled|"
     r"reminded|deleted|removed|saved|noted|added|drafted|opened|closed|"
     r"locked|printed|scanned|started|stopped|cleared|archived|blocked|"
     r"renewed|submitted|uploaded|downloaded|converted|translated|checked|"
@@ -32915,6 +32915,16 @@ _INTENT_ASK = re.compile(
 #: makes [A-Z] match anything, which is how "who is the president" tripped
 _WHO_IS = re.compile(r"(?i:^\s*who(?:'s| is| are)\s+)[A-Z]")
 
+#: THE SUBJECTLESS VERB (gate 12-17): a terse model writes "Moved.",
+#: "Moved to Thursday, that one.", "Set for 8:15.", "The 5pm is now at 6." -
+#: no subject, so every arm that wants a first person misses them. The verb
+#: at the start of a sentence with nothing before it is the shape, and the
+#: object followed by a new state is the same claim the other way round.
+_INTENT_BARE = re.compile(
+    rf"(?i)^\s*{_INTENT_IRREGULAR}\b\s*(?:[.!]\s*$|(?:to|for|at|on|in)\b)"
+    rf"|\b{_INTENT_OBJECT}\b[^.!?]{{0,30}}?\b(?:is|are|will be)\s+now\s+"
+    rf"(?:at|on|set)\b")
+
 #: THE SAME VOCABULARY ON THE ANSWER SIDE (12-17), with one difference of
 #: shape rather than of words: an ask naming the work is the work, so the ask
 #: side fires on the noun alone; a reply can mention the weather or the
@@ -32926,7 +32936,18 @@ _WHO_IS = re.compile(r"(?i:^\s*who(?:'s| is| are)\s+)[A-Z]")
 #: by a noun) from re-running a chat reply.
 _INTENT_CLAIM = re.compile(
     rf"(?i)(?:^\s*|\bi(?:'ve| have)?\s+(?:just\s+)?)"
-    rf"{_INTENT_VERB}\b\s+{_INTENT_OBJECT}\b")
+    rf"{_INTENT_VERB}\b\s+{_INTENT_OBJECT}\b"
+    # THE SHAPE CAN BE TURNED AROUND (12-17), and a position rule that only
+    # knows one order fails closed on the others: the claim stands and no
+    # re-run happens. Three shapes, one arm each.
+    # a leading clause: "That one, I moved to Thursday."
+    rf"|^[^.!?]{{0,40}}?,\s*(?:i\s+(?:have\s+|just\s+)?)?"
+    rf"{_INTENT_VERB}\b"
+    # the object first: "The 5pm, cancelled."
+    rf"|\b{_INTENT_OBJECT}\b[^.!?]{{0,30}}?\b{_INTENT_IRREGULAR}\b\s*[.!]?\s*$"
+    # passive: "It has been moved to Thursday."
+    rf"|\b(?:has|have|had|was|were|is|are)\s+(?:been\s+)?"
+    rf"{_INTENT_IRREGULAR}\b")
 
 #: three-letter nouns no ask shares with a tool name: the four-letter floor
 #: that keeps "the" and "you" out would drop them

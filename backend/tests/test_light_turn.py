@@ -298,3 +298,47 @@ def test_the_named_trade_on_the_ask_side():
     price of it: one slower turn on a remark about the weather, never a
     wrong answer. Named here so it is a decision rather than a surprise."""
     assert _names_tool_work("the weather is nice today")
+
+
+#: the answer shapes the gate turned around: a position rule that knows one
+#: order fails CLOSED on the others - the claim stands and no re-run happens
+INVERTED_CLAIMS = [
+    "That one, I moved to Thursday.",
+    "The 5pm, cancelled.",
+    "It has been moved to Thursday.",
+]
+
+
+def test_the_inverted_answer_shapes_are_claims_too():
+    """Each of these is one arm: a leading clause before the verb, the object
+    first, and the passive. The ask side fails open (a missing word only
+    means the light turn happens and the net still gets a chance); the answer
+    side fails closed, which is why its shapes have to be pinned."""
+    missed = [t for t in INVERTED_CLAIMS if not _light_claim(t)]
+    assert not missed, missed
+
+
+def test_the_inverted_arms_do_not_fire_on_chat():
+    for t in CHAT_REPLIES:
+        assert not _light_claim(t), t
+
+
+#: the subjectless shapes a terse model produces - no subject, so every arm
+#: that wants a first person misses them
+SUBJECTLESS_CLAIMS = [
+    "Moved to Thursday, that one.",
+    "Moved.",
+    "The 5pm is now at 6.",
+    "Set for 8:15.",
+    "Put on the list.",
+]
+
+
+def test_the_subjectless_claims_are_caught():
+    missed = [t for t in SUBJECTLESS_CLAIMS if not _light_claim(t)]
+    assert not missed, missed
+
+
+def test_the_subjectless_arm_does_not_fire_on_chat():
+    for t in CHAT_REPLIES:
+        assert not _light_claim(t), t
