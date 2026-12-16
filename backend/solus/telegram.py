@@ -863,9 +863,9 @@ class Telegram:
             # moved on, and an old answer reads as the product being
             # confused about the time (12-16)
             for item in list(due):
-                age = (time.time()
-                       - float(item.get("queued_at") or time.time()))
-                if age > OUTBOX_STALE and not item.get("notice"):
+                age = self._age_of(item)
+                if (age is not None and age > OUTBOX_STALE
+                        and not item.get("notice")):
                     self._outbox.remove(item)
                     self._save_outbox()
                     await self._mark_dead(item, why="too old", age=age)
@@ -889,8 +889,10 @@ class Telegram:
             for item in list(due):
                 if item not in self._outbox:
                     continue
-                if age > OUTBOX_LATE and not item.get("notice"):
-                    await self._say_late(age)
+                mine = self._age_of(item)
+                if (not item.get("notice")
+                        and (mine is None or mine > OUTBOX_LATE)):
+                    await self._say_late(mine)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -901,6 +903,22 @@ class Telegram:
                 return                  # one failure stops the pass
         finally:
             self._flushing = False
+
+    @staticmethod
+    def _age_of(item: dict):
+        """How old a queued item is, measured from when it was queued.
+
+        Never from a timestamp the work carried: a job that ran for ninety
+        minutes produces a result that is new the moment it is queued, and
+        measuring from the work's own clock would drop his answer as too old
+        the second it existed (12-16). None means the age is unknown - an
+        item saved by a build before queued_at existed - and an unknown age
+        is said out loud, never guessed into a drop.
+        """
+        q = item.get("queued_at")
+        if q is None:
+            return None
+        return time.time() - float(q)
 
     async def _deliver_item(self, item: dict) -> bool:
         if item.get("kind") == "voice":
@@ -966,8 +984,8 @@ class Telegram:
         said once, never retried again."""
         self._failed_attempt(item, error)
         if not item.get("notice"):
-            age = time.time() - float(item.get("queued_at") or time.time())
-            if age > OUTBOX_STALE:
+            age = self._age_of(item)
+            if age is not None and age > OUTBOX_STALE:
                 # the deadline is an age, not a count of attempts, and it
                 # holds on every path, including a failed lead-in (12-16)
                 if item in self._outbox:
@@ -978,8 +996,8 @@ class Telegram:
         if item.get("notice"):
             # a notice is the last thing he would hear: it keeps trying
             # until it lands, and is only dropped after a day (12-16)
-            age = time.time() - float(item.get("queued_at") or time.time())
-            if age > OUTBOX_NOTICE_AGE:
+            age = self._age_of(item)
+            if age is not None and age > OUTBOX_NOTICE_AGE:
                 if item in self._outbox:
                     self._outbox.remove(item)
                 self._save_outbox()
@@ -1013,8 +1031,12 @@ class Telegram:
     async def _say_late(self, age: float) -> None:
         """A message that is late says so before it arrives, so it never
         reads as current (12-16)."""
-        mins = int(age // 60)
-        when = f"{mins} minutes" if mins < 90 else f"{round(mins / 60)} hours"
+        if age is None:
+            when = "earlier"
+        else:
+            mins = int(age // 60)
+            when = (f"{mins} minutes" if mins < 90
+                    else f"{round(mins / 60)} hours")
         await self._post_quiet(
             "sendMessage", json=self._threaded(
                 {"chat_id": self.chat_id,
