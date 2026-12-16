@@ -393,18 +393,25 @@ rc_cold=$?
 echo "cold install exit: $rc_cold (0 expected)"
 [ "$rc_cold" = "0" ] && ok "a cold install of this build finished" \
   || { bad "a cold install of this build failed (exit $rc_cold)"; tail -30 /root/proof-5-cold.log; }
-grep -q '\[boot\] starting' /root/proof-5-cold.log \
+# the boot lines are the SERVICE's, so they are in the journal, not in the
+# installer's stdout: the installer only prints what it does itself
+journalctl -u solus --no-pager -n 200 > /root/proof-5-cold-journal.txt 2>&1 || true
+grep -q '\[boot\] starting' /root/proof-5-cold-journal.txt \
   && ok "the boot says which step it is on" \
-  || bad "no [boot] lines: the cold boot cannot be read from the log"
-grep -q '\[boot\] starting the long poll' /root/proof-5-cold.log \
+  || bad "no [boot] lines in the journal: the cold boot cannot be read"
+grep -q '\[boot\] starting the long poll' /root/proof-5-cold-journal.txt \
   && ok "it reached the long poll" || bad "the boot never reached the long poll"
-grep -q 'solus up' /root/proof-5-cold.log && ok "it came up" || bad "it never said solus up"
+grep -q 'solus up' /root/proof-5-cold-journal.txt && ok "it came up" \
+  || bad "it never said solus up"
+H4=$(health); echo "$H4"
+grep -q "process:   up" <<<"$H4" && ok "health sees the process after the cold install" \
+  || bad "health does not see a process that is running: $(grep '^process:' <<<"$H4")"
 grep -q 'no channel can reach it' /root/proof-5-cold.log \
   && ok "the fake token is reported as a channel problem, not a failed install" \
   || bad "no channel warning in the cold install"
 need "systemctl is-active --quiet solus" "the service is active after the cold install"
 echo "--- where the cold boot spent its time"
-grep -n '\[boot\]' /root/proof-5-cold.log | head -12
+grep '\[boot\]' /root/proof-5-cold-journal.txt | head -12
 echo "--- it leaves this box installed, so the sandbox and tool proofs can run next"
 
 say "RESULT"

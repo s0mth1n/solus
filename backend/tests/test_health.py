@@ -211,3 +211,29 @@ def test_stranger_message_is_logged_with_its_id_and_ignored(capsys):
     assert "id=555000111" in out
     assert "at=" in out
     assert "let me in" not in out          # the id and the time, nothing else
+
+
+def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
+    """The proof box said "process is down (data-dir lock missing)" while the
+    process was active and had just said "solus up". The lock is one way to see
+    a live process; the pid file and the process behind it are the other."""
+    import os
+    import subprocess
+    import sys
+    from solus import health
+
+    data = tmp_path / "data"
+    data.mkdir()
+    # a real, live process whose command line says solus
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)",
+                             "solus"], )
+    try:
+        (data / "solus.pid").write_text(str(proc.pid))
+        assert health.lock_state(str(data)) == "missing"
+        assert health._alive(proc.pid) is True
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+    # and a pid that is gone is not up, however recently the file was written
+    assert health._alive(proc.pid) is False
+    assert health._alive(None) is False

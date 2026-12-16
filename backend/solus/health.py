@@ -53,6 +53,19 @@ def _pid(data_dir: str) -> int | None:
         return None
 
 
+def _alive(pid: int | None) -> bool:
+    """Is that pid a live solus? A pid file outlives a crash, so the process
+    has to still be there AND be this program, not whatever reused the number."""
+    if not pid:
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            cmd = f.read().replace(b"\x00", b" ").decode("utf-8", "replace")
+    except OSError:
+        return False
+    return "solus" in cmd
+
+
 def _last_poll(data_dir: str) -> float | None:
     """When the running process last finished a getUpdates, from its own
     sqlite store, opened read-only so a live writer is untouched."""
@@ -163,12 +176,20 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     providers = _providers(cfg)
     with_key = [p for p in providers if p["key"] in ("set", "keyless")]
     lock = lock_state(cfg.data_dir)
+    # The lock file is one way to see a live process, not the only one. On the
+    # proof box health said "down (data-dir lock missing)" while systemd had
+    # the process active and it had just said "solus up": the answer was wrong
+    # and it made a healthy box look broken. The pid file and the process
+    # behind it are the same fact from the other side.
+    pid_now = _pid(cfg.data_dir)
+    up = lock == "held" or _alive(pid_now)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
     chan = _channel(cfg, tg)
     problems = []
-    if lock != "held":
-        problems.append(f"process is not running (data-dir lock {lock})")
+    if not up:
+        problems.append(f"process is not running (data-dir lock {lock}"
+                        + (f", pid {pid_now} is gone" if pid_now else "") + ")")
     if not store["ok"]:
         problems.append(f"store will not open: {store['error']}")
     if not with_key:
@@ -185,8 +206,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     return {"ok": not problems, "problems": problems,
             "version": releases.version(),
             "build": releases.info()["build"],
-            "process": {"state": "up" if lock == "held" else "down",
-                        "pid": (_pid(cfg.data_dir) if lock == "held" else None),
+            "process": {"state": "up" if up else "down",
+                        "pid": (pid_now if up else None),
                         "lock": lock,
                         "data_dir": cfg.data_dir},
             "store": store,
