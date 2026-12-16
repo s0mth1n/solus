@@ -321,3 +321,77 @@ def test_a_listing_that_is_cut_says_how_many_it_left_out(tmp_path):
         srv.stop()
     assert "And 2 more" in listed, listed
     assert "more match" in found, found
+
+
+def test_re_indexing_leaves_no_stale_terms_in_the_index(tmp_path):
+    """The index is the thing searched, so the assertion is on the index
+    itself: a raw MATCH for a term that only the old version had must find
+    nothing. A hit count through search_documents cannot see this, because it
+    joins the index to the chunks and an orphan row is filtered out."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "uniqueterm1 about freight", "page": 1, "idx": 0}])
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "something else entirely", "page": 1, "idx": 0}])
+        stale = app.store.db.execute(
+            "SELECT rowid FROM document_fts WHERE document_fts MATCH ?",
+            ("uniqueterm1",)).fetchall()
+        live = app.store.db.execute(
+            "SELECT rowid FROM document_fts WHERE document_fts MATCH ?",
+            ("entirely",)).fetchall()
+        chunks = app.store.db.execute(
+            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
+    finally:
+        srv.stop()
+    assert stale == [], [dict(r) for r in stale]
+    assert live, "the new text is not in the index"
+    assert chunks == 1, chunks
+
+
+def test_the_integrity_check_notices_an_index_row_with_no_chunk(tmp_path):
+    """FTS5's own check, with the argument that compares an external content
+    index against its table: an orphan index row is a document that reads as
+    seen and cannot be found."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        app.store.index_chunks("a.txt", "/a.txt", [
+            {"text": "alpha beta", "page": 1, "idx": 0}])
+        clean = app.store.document_fts_intact()
+        app.store.db.execute(
+            "INSERT INTO document_fts(rowid, text) VALUES (999, 'ghost term')")
+        app.store.db.commit()
+        broken = app.store.document_fts_intact()
+        found = app.store.search_documents("ghost")
+    finally:
+        srv.stop()
+    assert clean is True
+    assert broken is False, "the check did not notice the orphan"
+    assert found == [] or found[0]["chunk_id"] != 999, found
+
+
+def test_a_store_that_opens_with_a_broken_index_rebuilds_it(tmp_path):
+    """The boot path uses that check rather than only asking whether the index
+    is empty: an index that is present but wrong is the case that matters."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        path = pdf(tmp_path / "invoice.pdf", ["The freight total is 4291."])
+        docindex.index_document(app.store, path, "invoice.pdf")
+        app.store.db.execute(
+            "INSERT INTO document_fts(rowid, text) VALUES (999, 'ghost term')")
+        app.store.db.commit()
+        assert app.store.document_fts_intact() is False
+        app.store.close()
+    finally:
+        srv.stop()
+    st = Store(str(tmp_path))
+    try:
+        intact = st.document_fts_intact()
+        hits = st.search_documents("freight")
+        ghost = st.search_documents("ghost")
+    finally:
+        st.close()
+    assert intact is True, "the boot did not repair the index"
+    assert hits and hits[0]["document"] == "invoice.pdf", hits
+    assert ghost == [], ghost

@@ -1506,10 +1506,18 @@ class Store:
                 "SELECT 1 FROM document_chunks LIMIT 1").fetchone()
             has_index = self.db.execute(
                 "SELECT 1 FROM document_fts LIMIT 1").fetchone()
-            if has_chunks and not has_index:
+            if has_chunks and (not has_index
+                               or not self.document_fts_intact()):
+                # FTS5's own consistency check, with the argument that makes
+                # it compare the index against an external content table
+                # (sqlite.org/fts5.html, "the integrity-check command")
                 self.rebuild_document_fts()
-        except sqlite3.Error:
-            pass
+                self._log_line("document_index_rebuilt",
+                               chunks=has_chunks and "present" or "none")
+        except sqlite3.Error as e:
+            # a broken index never blocks a boot, but it is never silent
+            # either: the failure is in the log with the reason (12-16)
+            self._log_line("document_rebuild_skipped", err=str(e)[:160])
 
     def _restore_backup(self, path: str) -> str:
         """Survey 15 recovery: after a damaged solus.db is set aside, copy
@@ -3509,6 +3517,23 @@ class Store:
         except sqlite3.DatabaseError:
             return False
 
+    def document_fts_intact(self) -> bool:
+        """Does the document index still agree with the chunks it is derived
+        from?
+
+        FTS5 answers this itself, the same way: `INSERT INTO fts(fts, rank)
+        VALUES('integrity-check', 1)` raises SQLITE_CORRUPT_VTAB when an index
+        row has no chunk behind it or a chunk has no index row
+        (sqlite.org/fts5.html; sqlite-utils uses the same family of commands
+        for rebuild in sqlite_utils/db.py, rebuild_fts)."""
+        try:
+            self.db.execute(
+                "INSERT INTO document_fts(document_fts, rank) "
+                "VALUES('integrity-check', 1)")
+            return True
+        except sqlite3.DatabaseError:
+            return False
+
     def rebuild_memory_fts(self) -> int:
         """Re-derive the memory index from the memory table, which is the
         record. The external-content table re-derives itself with its own
@@ -3517,6 +3542,8 @@ class Store:
             "INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
         n = self.db.execute(
             "SELECT count(*) c FROM memory").fetchone()["c"]
+        self.db.commit()
+        return n
 
     def rebuild_document_fts(self) -> int:
         """Re-derive the document index from document_chunks, which is the
