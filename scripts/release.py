@@ -74,6 +74,44 @@ def next_version(cur: str) -> str:
     return ".".join(str(p) for p in parts[:3])
 
 
+GAP_LIST = os.path.join(ROOT, "docs", "GAP-LIST.md")
+AUDIT = os.path.join(ROOT, "backend", "scripts", "score_audit.py")
+
+
+def regenerate_gap_list() -> str:
+    """Rewrite docs/GAP-LIST.md as part of the release.
+
+    The list is generated from the markers in COMPARISON.md, and nothing in
+    those markers changes when a row lands, so it drifts the moment a release
+    ships work that closed one. Regenerating it here means a release commit
+    carries a list that matches it, and a row that landed cannot sit in the
+    list as open until someone remembers to run the generator.
+
+    The generator is on the same tree as this script only once the gap-list
+    work is merged; when it is not there, this says so rather than writing a
+    list from nothing.
+    """
+    if not os.path.exists(AUDIT):
+        return ("gap list not regenerated: backend/scripts/score_audit.py is "
+                "not in this tree")
+    if not os.path.exists(GAP_LIST):
+        return ("gap list not regenerated: docs/GAP-LIST.md is not in this "
+                "tree (it arrives with the gap-list work)")
+    import subprocess
+    try:
+        p = subprocess.run([sys.executable, AUDIT, "--gaps", GAP_LIST,
+                            "--no-tests"], capture_output=True, text=True,
+                           timeout=300)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"gap list NOT regenerated: {type(e).__name__}: {e}"
+    out = (p.stdout or "").strip().splitlines()
+    tail = out[-1] if out else ""
+    if p.returncode != 0:
+        return ("gap list NOT regenerated (the closed-rows file is not "
+                "usable, so no list was written): " + (p.stderr or tail)[-300:])
+    return "gap list regenerated: " + (tail or "docs/GAP-LIST.md")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("version", nargs="?", help="the version to release")
@@ -110,8 +148,10 @@ def main(argv=None) -> int:
     with open(VERSION_FILE, "w") as f:
         f.write(a.version + "\n")
     print(f"released {a.version} (was {cur or 'none'})")
-    print("next: commit VERSION and CHANGELOG.md, tag it, and the build hash "
-          "is read at run time")
+    # in the same commit as the release, so the list matches what shipped
+    print(regenerate_gap_list())
+    print("next: commit VERSION, CHANGELOG.md and docs/GAP-LIST.md, tag it, "
+          "and the build hash is read at run time")
     return 0
 
 
