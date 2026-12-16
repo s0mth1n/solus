@@ -11240,6 +11240,9 @@ class Solus:
                 return
             # other chat/questions get their 👍 where the turn settles
             # (work gets 👀/✍️ where it actually starts)
+        if not item.get("document_file_id") \
+                and await self._read_more_request(text, item):
+            return
         if item.get("document_file_id"):
             data = await self.tg.file_bytes(item["document_file_id"])
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-",
@@ -11247,7 +11250,7 @@ class Solus:
             path = self._save_inbound(name, data)
             self._note_inbound(name, path)
             text = f"{text}\n[he attached {name}, saved at {path}]".strip()
-            extracted = docread.extract_text(path)
+            extracted, _read_meta = docread.read_document(path)
             if extracted.lstrip().startswith("# Solus memory export"):
                 # survey 13: an export file is an import, not a chat turn -
                 # staged as tentative facts with the counts reported back
@@ -11273,6 +11276,17 @@ class Solus:
                 self.trace("inbound_unreadable", name=name[:60],
                            why=_why[:60])
                 return
+            _howmuch = _read_scope_line(_read_meta)
+            if _read_meta.get("more"):
+                # WHERE THIS ENDS IS PART OF WHAT HE IS TOLD (12-16). A
+                # 300-page PDF used to arrive as its first 30 pages with
+                # nothing saying so, and the answer then spoke about "the
+                # document" as though it had all of it.
+                self._read_more = {"path": path, "name": name,
+                                   "meta": _read_meta,
+                                   "reply_to": item.get("message_id"),
+                                   "at": time.time()}
+                text += f"\n[{_howmuch}]"
             text += ("\n[file contents, truncated]:\n" + extracted[:4000])
 
         if text.startswith("/"):
@@ -17131,6 +17145,128 @@ class Solus:
             pass
         return await self._say(text, reply_to=reply_to, **kw)
 
+    def _document_gone_line(self, name: str, path: str) -> str:
+        """Why the rest of a document cannot be read: cleaned up on a date if
+        a sweep took it, otherwise simply not there. The difference is the
+        whole point of the record the cleanup row keeps."""
+        from . import budget as _budget
+        cleaned = _budget.cleaned_lookup(self.store,
+                                         os.path.basename(str(path)))
+        if cleaned:
+            when = _tz_dt(cleaned, self.cfg.timezone).strftime("%d %b")
+            return (f"{name} was cleaned up on {when} - files kept in my "
+                    "folder are removed after a while - so I can't read the "
+                    "rest of it. Send it again and I'll pick up where you "
+                    "want.")
+        return (f"{name} isn't in my folder any more, so I can't read the "
+                "rest of it. Send it again and I'll continue.")
+
+    async def _read_more_request(self, text: str, item: dict) -> bool:
+        """Continue the document he last sent: "pages 31-60", or "the next
+        part" for anything that was cut by characters.
+
+        This exists because the reply tells him to say exactly that. A line
+        offering a phrase the chat does not route is a promise the app cannot
+        keep, which is worse than saying nothing."""
+        note = getattr(self, "_read_more", None)
+        if not note or not note.get("offered"):
+            return False
+        if time.time() - float(note.get("at") or 0) > 3600:
+            self._read_more = None
+            return False
+        said = (text or "").strip()
+        m = re.search(r"(?i)\bpages?\s+(\d{1,4})\s*(?:-|to)\s*(\d{1,4})\b",
+                      said)
+        nxt = re.fullmatch(r"(?i)(?:the\s+)?next\s+(?:part|pages?)\s*[.!?]*",
+                           said)
+        if not m and not nxt:
+            return False
+        path = str(note.get("path") or "")
+        name = note.get("name") or "that file"
+        if not os.path.isfile(path):
+            # A DOCUMENT THE SWEEP TOOK IS NOT A DOCUMENT THAT ENDED (12-16).
+            # "There is no more" is false: there is more, and it was deleted.
+            # The cleanup row keeps a record of every file it removed, and
+            # this is the same sentence the delivery path uses.
+            self._read_more = None
+            await self._say(self._document_gone_line(name, path),
+                            reply_to=item.get("message_id"))
+            return True
+        meta = note.get("meta") or {}
+        if m:
+            want = (int(m.group(1)), int(m.group(2)))
+        elif meta.get("kind") == "pages":
+            want = (int(meta["to"]) + 1, int(meta["to"]) + 30)
+        else:
+            want = None
+        if meta.get("kind") == "pages" or want:
+            text_out, new_meta = docread.read_document(path,
+                                                       pages=want or (1, 30))
+        else:
+            start = int(meta.get("to") or 0)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    f.seek(start)
+                    chunk = f.read(docread.MAX_CHARS)
+            except OSError:
+                # it went between the check above and the read: the same two
+                # answers, from the same record, rather than a silent drop
+                self._read_more = None
+                if not os.path.isfile(path):
+                    await self._say(self._document_gone_line(name, path),
+                                    reply_to=item.get("message_id"))
+                    return True
+                return False
+            size = meta.get("size") or 0
+            text_out = chunk
+            new_meta = {"kind": "chars", "from": start,
+                        "to": start + len(chunk), "size": size,
+                        "more": size > (start + len(chunk)) * 2}
+        if not str(text_out or "").strip():
+            self._read_more = None
+            if os.path.isfile(path):
+                await self._say(
+                    f"There is no more of {name} past that point - you have "
+                    "the whole thing now.", reply_to=item.get("message_id"))
+            else:
+                await self._say(self._document_gone_line(name, path),
+                                reply_to=item.get("message_id"))
+            return True
+        self._read_more = {"path": path, "name": name, "meta": new_meta,
+                           "reply_to": item.get("message_id"),
+                           "at": time.time()}
+        self.trace("read_more", name=name[:60], meta=new_meta)
+        await self._front_turn(
+            f"[read: {_read_scope_line(new_meta)[6:]} of {name}]\n"
+            f"[file contents]:\n{text_out[:4000]}",
+            reply_to=item.get("message_id"))
+        return True
+
+    def _with_read_note(self, text, reply_to):
+        """Tell him how much of a long document was read, and how to get the
+        rest, on the end of the reply that answers it.
+
+        A document that is half-read and presented as read is the lie this
+        exists to stop. The line is added once per document, only when the
+        reply does not already say how far it got."""
+        note = getattr(self, "_read_more", None)
+        if not note or reply_to is None or reply_to != note.get("reply_to"):
+            return text
+        if time.time() - float(note.get("at") or 0) > 3600:
+            self._read_more = None
+            return text
+        meta = note.get("meta") or {}
+        if not meta.get("more"):
+            return text
+        said = str(text or "")
+        if "pages" in said.lower() and " of " in said.lower():
+            return text          # the reply already said how far it got
+        line = _read_offer_line(note.get("name") or "that file", meta)
+        # the offer stays live so the phrase it names actually works; it is
+        # marked as made, so a second reply cannot offer it again
+        self._read_more = dict(note, offered=True)
+        return (said.rstrip() + " " + line).lstrip()
+
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
@@ -17139,6 +17275,7 @@ class Solus:
         proactive=True is for a line nobody asked for - a boot notice, a
         reminder, a watchdog: it goes to every allowed account that has a
         chat instead of to whichever chat happened to be last (main 12-16)."""
+        text = self._with_read_note(text, reply_to)
         try:
             # REG-624: an answer for a message the front turn never saw was
             # answered by another route, and that route is where a fact can
@@ -23332,6 +23469,34 @@ def _oversize_line(name: str, size: int, limit: int) -> str:
     return (f"{name} is {_mb(size / 1048576)} and this channel takes up to "
             f"{_mb(limit / 1048576)} in one message, so it cannot go as a "
             f"single file.")
+def _read_scope_line(meta: dict) -> str:
+    """What was read, in one bracket the model sees: pages 1-30 of 300, or
+    the first 20,000 characters of a 4.7MB file and about 1,129 rows of
+    about 278,904."""
+    if not isinstance(meta, dict) or not meta:
+        return "read"
+    if meta.get("kind") == "pages":
+        return (f"read: pages {meta['from']}-{meta['to']} of "
+                f"{meta['total']}")
+    rows = meta.get("rows_read")
+    tail = (f", about {rows} rows of about {meta['rows_about']}"
+            if rows else "")
+    return (f"read: the first {meta['to']} characters of "
+            f"{meta['size'] / 1048576:.1f}MB{tail}")
+
+
+def _read_offer_line(name: str, meta: dict) -> str:
+    """The sentence that offers the rest of a document, in the terms it was
+    cut in: a page range for a PDF, a character range for anything else."""
+    if meta.get("kind") == "pages":
+        nxt = meta["to"] + 1
+        end = min(meta["total"], nxt + 29)
+        return (f"That is pages {meta['from']}-{meta['to']} of "
+                f"{meta['total']}; say \"pages {nxt}-{end}\" and I'll read "
+                "those.")
+    return (f"That is the first {meta['to']} characters of "
+            f"{meta['size'] / 1048576:.1f}MB; say \"the next part\" and I'll "
+            "continue.")
 _FILE_REQ = re.compile(
     r"\b(send|share|attach|give|forward)\b.{0,50}\b(file|pdf|txt|"
     r"document|csv)\b|\b(file|pdf) (from|of) (the|that)\b", re.I)

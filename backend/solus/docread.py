@@ -5,6 +5,7 @@ Phone-friendly: caps everywhere, no heavy deps.
 
 from __future__ import annotations
 
+import os
 import re
 import zipfile
 from xml.etree import ElementTree as ET
@@ -122,6 +123,64 @@ def unreadable_reason(extracted: str) -> str:
                 return "could not read: " + s[len(marker):].strip(" )")
             return reason
     return ""
+
+
+def read_document(path: str, start: int = 0, pages: tuple | None = None):
+    """(text, how much of it this is).
+
+    A 300-page PDF used to come back as its first 30 pages and a 200,000-row
+    sheet as its first 1,129 rows, with nothing anywhere saying so: the turn
+    then answered about "the document" as though it had all of it, which is
+    the same lie as a summary of the first thirty seconds presented as a
+    summary of the whole (12-16).
+
+    The meta says exactly what was read - pages read of pages total, or
+    characters read of the file's size, and whether there is more - so the
+    caller can tell him rather than guess."""
+    lower = path.lower()
+    ext = "." + lower.rsplit(".", 1)[-1] if "." in lower else ""
+    size = 0
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    if ext == ".pdf":
+        try:
+            from pypdf import PdfReader
+        except ImportError:
+            return ("(PDF text extraction needs pypdf: pip install pypdf)", {})
+        try:
+            reader = PdfReader(path)
+        except Exception as e:      # noqa: BLE001 - a broken file is a note
+            return (f"(could not read: {type(e).__name__})", {})
+        total = len(reader.pages)
+        if pages:
+            first = max(1, int(pages[0]))
+            last = min(total, int(pages[1]))
+        else:
+            first, last = 1, min(total, 30)
+        out = []
+        for i in range(first - 1, last):
+            try:
+                out.append(reader.pages[i].extract_text() or "")
+            except Exception:       # noqa: BLE001
+                out.append("")
+        text = "\n".join(out)[:MAX_CHARS]
+        if last > first and len(text.strip()) / (last - first + 1) < 10:
+            return ("(this PDF looks scanned: no text layer; photograph the "
+                    "pages instead)", {})
+        return (text, {"kind": "pages", "from": first, "to": last,
+                       "total": total, "more": last < total, "size": size})
+    text = extract_text(path)
+    read = len(text)
+    meta = {"kind": "chars", "from": 0, "to": read, "total": read,
+            "more": size > read * 2, "size": size}
+    if ext in (".csv", ".tsv", ".txt") and read:
+        rows = text.count("\n")
+        if size and read:
+            meta["rows_read"] = rows
+            meta["rows_about"] = max(rows, int(rows * size / max(1, read)))
+    return (text, meta)
 
 
 def extract_text(path: str) -> str:
