@@ -93,16 +93,24 @@ def test_delete_removes_and_state_survives_reopen(tmp_path):
     assert [r["id"] for r in st2.schedules_all()] == [a]
 
 
-def test_daily_fire_cap_pauses_the_job(tmp_path):
+def test_daily_fire_cap_pauses_the_job(tmp_path, monkeypatch):
+    # THE BOX IS PINNED TO A ZONE THAT IS NOT HIS (main 12-16): this sandbox
+    # runs Asia/Calcutta, the same zone the app is configured with here, so a
+    # seed built from the box's calendar is the same string as his day and the
+    # test passes whether or not the cap reads his zone. Reverting the seed
+    # proved it - green either way. With the box in UTC the two differ by
+    # construction.
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    from solus import dates
+    dates.set_zone("Asia/Calcutta")
     st = Store(str(tmp_path))
     sid = st.schedule_add(60, time.time(), "chatty")
-    # the seed is the key the code uses: the cap keys his day now (12-16)
-    from solus import dates
-    day = dates.day_in("", time.time())
+    day = dates.day_in("Asia/Calcutta", time.time())
     st.db.execute("UPDATE schedules SET fires_today=?, fires_day=?"
                   " WHERE id=?", (st.DAILY_FIRE_CAP, day, sid))
     st.db.commit()
-    assert st.schedule_fired(sid, 60) is False
+    assert st.schedule_fired(sid, 60, tz="Asia/Calcutta") is False
     row = st.schedule_get(sid)
     assert row["active"] == 0 and "fire cap" in row["last_status"]
 
