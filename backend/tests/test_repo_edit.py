@@ -188,7 +188,8 @@ def test_untouched_lines_are_not_reformatted(tmp_path):
 
 # ---- an edit inside a real project --------------------------------------
 
-def test_an_edit_uses_the_repo_command_and_names_its_source(tmp_path):
+def test_an_edit_uses_the_repo_command_and_names_its_source(tmp_path,
+                                                            monkeypatch):
     root = _tree(tmp_path, {
         "pyproject.toml": "[tool.pytest.ini_options]\ntestpaths=['tests']\n",
         "demo.py": PY,
@@ -196,11 +197,19 @@ def test_an_edit_uses_the_repo_command_and_names_its_source(tmp_path):
                                "def test_total():\n"
                                "    assert total([2, 3]) == 5\n")})
     p = os.path.join(root, "demo.py")
+    # A missing runner is the honest answer, never a claim that the tests
+    # passed. The absence is faked rather than assumed: on a machine that has
+    # pytest installed the real run happens, ran is True, and this assertion
+    # would be the thing that was wrong - the gate caught exactly that on a
+    # box with the runner on PATH (main 12-16).
+    class _NoRunner:
+        returncode = 1
+        stdout = ""
+        stderr = "/usr/bin/python: No module named pytest\n"
+    monkeypatch.setattr(cp.subprocess, "run", lambda *a, **k: _NoRunner())
     said = cp.edit(p, "        out -= p\n", "        out += p\n")
     assert said["applied"] is True
     assert said["test_source"] == "pyproject.toml [tool.pytest]"
-    # the runner is not installed here, so this is the honest answer, not a
-    # claim that the tests passed
     assert said["tests"]["ran"] is False
     assert "not available here" in said["tests"]["why"]
     text = cp.render(said)
@@ -224,3 +233,22 @@ def test_the_repo_reader_issues_no_git_command():
     assert "subprocess" not in src
     for verb in ("git add", "git commit", "git push"):
         assert verb not in src
+
+
+def test_a_runner_that_is_there_is_reported_as_ran(tmp_path, monkeypatch):
+    """The other half of the same contract, and the reason the test above is
+    not allowed to assume the runner is missing: when the command really
+    runs, the report says it ran and carries its result."""
+    root = _tree(tmp_path, {
+        "pyproject.toml": "[tool.pytest.ini_options]\ntestpaths=['tests']\n",
+        "demo.py": PY})
+    p = os.path.join(root, "demo.py")
+
+    class _Ran:
+        returncode = 0
+        stdout = "1 passed in 0.01s\n"
+        stderr = ""
+    monkeypatch.setattr(cp.subprocess, "run", lambda *a, **k: _Ran())
+    said = cp.edit(p, "        out -= p\n", "        out += p\n")
+    assert said["tests"]["ran"] is True and said["tests"]["ok"] is True
+    assert "The tests passed." in cp.render(said)
