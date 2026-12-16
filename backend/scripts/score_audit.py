@@ -552,11 +552,22 @@ def doubts(rows: list) -> list:
     for r in rows:
         if r[VERDICT] not in ("Solus ahead", "Tie"):
             continue
-        m = _ABSENCE.search(r[SOLUS] or "")
-        if m:
+        cell = r[SOLUS] or ""
+        for m in _ABSENCE.finditer(cell):
+            # a match inside a subordinate clause is a condition, not an
+            # admission: "refuses plainly when there is no copy" says the
+            # tool exists. Anchoring at the start of the cell would be the
+            # obvious fix and the wrong one, because a cell can legitimately
+            # say "restore_file does X. No equivalent for Y." and that second
+            # sentence is a real absence that must still flag.
+            before = cell[:m.start()]
+            sentence = re.split(r"(?<=[.!?])\s+", before)[-1].lower()
+            if re.search(r"\b(when|if|unless|where)\b", sentence):
+                continue
             out.append({"row": r[0], "verdict": r[VERDICT],
                         "said": m.group(0),
-                        "cell": (r[SOLUS] or "")[:160]})
+                        "cell": cell[:160]})
+            break
     return out
 
 
