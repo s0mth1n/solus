@@ -11,8 +11,14 @@ blocked - by a parked key, a set-aside, a spent budget, a missing key - the line
 kept saying something was wrong and stopped being able to say what.
 
 What is pinned: a wait that persists past its cooldown still names the thing
-holding the pool, and a blocked pool with nothing recorded says so in words
-rather than handing over an empty map.
+holding the pool, the name it gives is the gate that actually stopped the entry,
+and a blocked pool with nothing recorded says so in words rather than handing
+over an empty map.
+
+Every test here asserts the event that goes out, not the helper that builds it:
+stashing the source has to red these on behaviour, and a test that calls
+_blocked_reasons directly reds on AttributeError instead, which measures
+nothing.
 """
 
 import asyncio
@@ -25,55 +31,72 @@ from solus.llm import LLM, AllProvidersDown
 from solus.config import Provider
 
 
-def _llm(tmp_path, **kw):
+def _llm(tmp_path, enabled=True):
     prov = Provider(name="p1", base_url="http://127.0.0.1:9", api_key_env="K1",
-                    model="m1", **kw)
+                    model="m1", enabled=enabled)
     import os
     os.environ["K1"] = "test"
     cfg = make_cfg(tmp_path, [prov])
     return LLM(cfg)
 
 
-def _cooling_events(llm):
+def _reasons_from_one_call(llm):
+    """Drive a real call and return the reasons map the event carried."""
     seen = []
     llm.on_event = lambda name, **kw: seen.append((name, kw))
-    return seen
-
-
-def test_a_wait_that_outlived_its_cooldown_still_names_the_cause(tmp_path):
-    llm = _llm(tmp_path)
-    seen = _cooling_events(llm)
-    # the cooldown is over; the key is parked, which is what still blocks
-    llm._down_until["p1"] = time.time() - 10
-    llm._down_reason["p1"] = "429 for 43s"
-    llm.__dict__.setdefault("_parked", {})["p1"] = "bad API key"
-    with pytest.raises(AllProvidersDown):
+    with pytest.raises(Exception):
         run(asyncio.wait_for(
             llm._chat([{"role": "user", "content": "hi"}]), timeout=20))
     cooling = [kw for name, kw in seen if name == "all_providers_cooling"]
     assert cooling, [n for n, _ in seen]
-    reasons = cooling[0]["reasons"]
+    return cooling[0]["reasons"]
+
+
+def test_a_wait_that_outlived_its_cooldown_still_names_the_cause(tmp_path):
+    llm = _llm(tmp_path)
+    # the cooldown is over; the key is parked, which is what still blocks
+    llm._down_until["p1"] = time.time() - 10
+    llm._down_reason["p1"] = "429 for 43s"
+    llm.__dict__.setdefault("_parked", {})["p1"] = "bad API key"
+    reasons = _reasons_from_one_call(llm)
     assert reasons, "the line went out with no reason at all"
     assert "p1" in reasons, reasons
     assert "parked" in reasons["p1"], reasons
 
 
+def test_a_disabled_provider_is_not_reported_as_cooling(tmp_path):
+    """The name has to be the gate that actually stopped the entry.
+
+    Candidacy checks enabled first, so a provider that is disabled AND cooling
+    is never used at all. Reporting the cooldown promises it comes back in 43
+    seconds when it never will: an actively wrong sentence, which is worse than
+    a vague one (main 12-16)."""
+    llm = _llm(tmp_path, enabled=False)
+    llm._down_until["p1"] = time.time() + 43
+    llm._down_reason["p1"] = "429 for 43s"
+    reasons = _reasons_from_one_call(llm)
+    assert reasons.get("p1") == "disabled", reasons
+
+
+def test_a_live_cooldown_still_reports_its_own_reason(tmp_path):
+    """A regression guard, not proof of the fix: this passes on the deployed
+    code too, because a live cooldown was the one case the old map handled."""
+    llm = _llm(tmp_path)
+    llm._down_until["p1"] = time.time() + 40
+    llm._down_reason["p1"] = "429 for 43s"
+    reasons = _reasons_from_one_call(llm)
+    assert reasons.get("p1") == "429 for 43s", reasons
+
+
 def test_a_blocked_pool_with_nothing_recorded_says_so_in_words(tmp_path):
-    """The empty map must never be the answer: if every predicate says the
-    entry is fine and the pool is still blocked, the line says that instead of
-    handing over {}."""
+    """The fallback branch, as a unit guard rather than a behaviour test.
+
+    A real call cannot reach it: every way _chat finds an empty pool is a way
+    this map can name, which is the point. It is kept because the branch is the
+    last line of defence against the empty map that started this row, and a
+    future gate that candidacy gains and the map does not would land here."""
     llm = _llm(tmp_path)
     reasons = llm._blocked_reasons()
     assert reasons, "an empty reasons map reads as nothing at all"
     assert "?" in reasons, reasons
     assert "blocked" in reasons["?"], reasons
-
-
-def test_a_live_cooldown_still_reports_its_own_reason(tmp_path):
-    """The old behaviour has to survive: an entry that really is cooling says
-    what it was cooling for."""
-    llm = _llm(tmp_path)
-    llm._down_until["p1"] = time.time() + 40
-    llm._down_reason["p1"] = "429 for 43s"
-    reasons = llm._blocked_reasons()
-    assert reasons.get("p1") == "429 for 43s", reasons

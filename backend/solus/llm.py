@@ -1895,17 +1895,24 @@ class LLM:
         out = {}
         for p in self.cfg.providers:
             why = ""
-            if self._down_until.get(p.name, 0) > now:
+            # THE SAME ORDER CANDIDACY USES (_available_inner, in the same
+            # file). Two gates are often true at once, and the first one the
+            # walk applies is the one that actually stopped the entry: a
+            # provider that is disabled AND cooling is never used at all, so
+            # reporting the cooldown would promise it recovers in 43 seconds
+            # when it will never be a candidate. That is worse than a vague
+            # line - it is an actively wrong one (main 12-16).
+            if not p.enabled:
+                why = "disabled"
+            elif self._down_until.get(p.name, 0) > now:
                 why = self._down_reason.get(p.name) or "cooling"
-            elif self.__dict__.get("_parked", {}).get(p.name):
-                why = "parked: " + str(self._parked[p.name])
             elif self._setaside.get(p.name, 0) > now:
                 why = "set aside after repeated failures"
+            elif self.__dict__.get("_parked", {}).get(p.name):
+                why = "parked: " + str(self._parked[p.name])
             elif background and (self.__dict__.get("_bg_down_until")
                                  or {}).get(p.name, 0) > now:
                 why = "benched for background work"
-            elif not p.enabled:
-                why = "disabled"
             elif not p.api_key() and not p.keyless:
                 why = "no key"
             elif needs_vision and not self._sees_images(p):
