@@ -271,6 +271,16 @@ FRONT_TOOLS = [
         "Set all=true to list a joined line's facts one by one.",
         {"query": {"type": "string"}, "all": {"type": "boolean"}},
         ["query"]),
+    _fn("fact_history",
+        "What a stored fact says now and what it used to say: the live row, "
+        "then each row it replaced, with the day it stopped being live and "
+        "the rule that decided it. Use it when he asks what he said before, "
+        "or whether something changed.",
+        {"topic": {"type": "string",
+                   "description": "Words that name the fact, e.g. shoot."},
+         "limit": {"type": "integer",
+                   "description": "How many matching facts (default 4)."}},
+        ["topic"]),
     _fn("people_audit", "Check the people table against his real chat: the "
         "names he uses that it does not know, and the entries that are not "
         "people. A join is headed by a person only when this table knows "
@@ -842,6 +852,12 @@ WORKER_TOOLS = [
     _fn("remember", "Save a durable fact learned during the task. Never secrets.",
         {"kind": {"type": "string", "enum": ["fact", "preference", "project", "note"]},
          "text": {"type": "string"}}, ["kind", "text"]),
+    _fn("fact_history",
+        "What a stored fact says now and what it used to say: the live row, "
+        "then each row it replaced, with the day it stopped being live and "
+        "the rule that decided it.",
+        {"topic": {"type": "string"}, "limit": {"type": "integer"}},
+        ["topic"]),
     _fn("people_audit", "Names he uses that the people table does not know, "
         "and entries that are not people.", {}, []),
     _fn("recall", "Search memory. all=true lists a joined line's facts "
@@ -1176,7 +1192,8 @@ TOOLSETS = {
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "verify"},
-    "memory": {"remember", "recall", "people_audit", "recall_why",
+    "memory": {"remember", "recall", "fact_history", "people_audit",
+               "recall_why",
                "memory_age",
                "memory_refresh", "memory_export", "memory_timeline",
                "forget", "memory_update", "memory_file",
@@ -2245,6 +2262,25 @@ def _people_audit(args, ctx, app):
     else:
         out.append("nothing in the table looks wrong.")
     return "\n".join(out)
+
+
+def _fact_history(args, ctx, app):
+    """What a fact says now and what it used to say (12-16).
+
+    The rows and the audit already hold it; recall returns live rows only, so
+    without this a correction is invisible to him unless he remembers saying
+    the first thing.
+    """
+    from . import facthistory as _fh
+    topic = str(args.get("topic") or "").strip()
+    if not topic:
+        return "error: say which fact to look up"
+    try:
+        limit = max(1, min(int(args.get("limit") or 4), 10))
+    except (TypeError, ValueError):
+        limit = 4
+    rows = _fh.chains(ctx.store, topic, limit=limit)
+    return _fh.render(rows, topic)
 
 
 def _recall_why(args, ctx, app):
@@ -10288,6 +10324,7 @@ _IMPLS = {
     "constraint": _constraint,
     "forget": _forget,
     "recall": _recall,
+    "fact_history": _fact_history,
     "people_audit": _people_audit,
     "recall_why": _recall_why,
     "memory_age": _memory_age,
