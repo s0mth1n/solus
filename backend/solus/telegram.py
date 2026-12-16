@@ -327,6 +327,10 @@ class Telegram:
                 item["text"] = m.get("caption") or "What is in this photo?"
             if m.get("voice"):
                 item["voice_file_id"] = m["voice"]["file_id"]
+                # duration and mime travel with the note: the size/duration
+                # caps are checked before anything is uploaded (asr.py)
+                item["voice_duration"] = int(m["voice"].get("duration") or 0)
+                item["voice_mime"] = m["voice"].get("mime_type") or "audio/ogg"
             if m.get("document"):
                 item["document_file_id"] = m["document"]["file_id"]
                 item["document_name"] = m["document"].get("file_name", "file")
