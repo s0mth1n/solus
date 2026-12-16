@@ -24743,6 +24743,9 @@ class Solus:
                             "access before I can work in it. Nothing was run "
                             "and nothing was changed.")
                 elif _why == "variable":
+                    # imported under a local name, so a grep for
+                    # _display_path (the name tools.py and codeexec.py use)
+                    # finds four of the five sites, not five
                     from .carddisplay import escape_unsafe as _shown2
                     _ref = ("I can't check a path built from a variable, so "
                             f"I haven't touched it: {_shown2(_written)}. "

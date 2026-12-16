@@ -44,19 +44,21 @@ def test_a_zero_width_or_control_character_is_not_shown_raw(tmp_path):
         assert ch not in out, f"{ch!r} reached the sentence: {out!r}"
 
 
-def test_the_variable_branch_is_sanitised_too(tmp_path):
-    """The third sentence is built by _confine_tool, which the shell path only
-    reaches for some commands, so it is driven directly: it is a separate door
-    into the same sentence and it must not be the one left behind."""
-    from solus import tools
+def test_the_variable_branch_is_sanitised_end_to_end(tmp_path):
+    """Reachable through a file tool, so it is driven there rather than at the
+    unit level: write_file with a path the confinement cannot resolve answers
+    with the same sentence, built from the written path."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     ctx = tools.ToolContext(app.cfg, app.store)
     try:
-        line = tools._confine_tool(ctx, "/etc/evil\u202e/x", write=True)
+        out = asyncio.run(tools.run_tool(
+            "write_file", {"path": "/etc/$X/evil\u202e.txt",
+                           "content": "x"}, ctx, app))
     finally:
         srv.stop()
-    assert line, "the variable branch did not answer"
-    assert "\u202e" not in line, line
+    assert "variable" in out, out
+    assert "\u202e" not in out, out
+    assert "\\u202e" in out, out
 
 
 def test_an_ordinary_path_is_still_shown_as_it_is(tmp_path):
