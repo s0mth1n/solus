@@ -1326,7 +1326,21 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   # and the next install - including the first upgrade - was refused with
   # "another install is running". Closed here, so the lock ends with the
   # install and nothing else.
-  ( exec 9>&- ; cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+  # NO INSTALLER PROCESS MAY OUTLIVE THE INSTALL (main 12-16): with a bare
+  # `setsid ... &`, a fork of this script stayed alive afterwards, waiting on
+  # the agent it had started, and holding it as its child. The install printed
+  # its last line and returned, and a `bash install.sh` was still there two
+  # minutes later - which is why every rehearsal of the deploy hung, and why a
+  # leftover installer held a live daemon. `setsid --fork` makes the agent a
+  # child of init instead, so nothing of the install survives it.
+  #
+  # AND THE SUCCESS SIGNAL IS NOT THE CHILD'S EXIT (main 12-16): detaching
+  # removes the "the agent died, so the wait ended" failure that a
+  # misconfigured box used to produce. The poll for "solus up" below, the
+  # --health read and soak_check are what decide it now, and they were already
+  # the real signal: an agent that dies on a bad config never writes "solus up"
+  # and the install fails on that line.
+  ( exec 9>&- ; cd "$PREFIX/backend" && setsid --fork "$PREFIX/venv/bin/python" -m solus \
       "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
   up=0
   for _ in $(seq 1 120); do

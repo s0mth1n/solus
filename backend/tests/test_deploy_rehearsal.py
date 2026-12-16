@@ -79,3 +79,80 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     assert "preflight failed" in out, out
     assert "solus up" not in out
     assert not (tmp_path / "root/var/lib/solus/data/solus.pid").exists()
+
+
+@pytest.mark.skipif(not _have_git(), reason="git is needed for the clone")
+def test_the_install_leaves_no_installer_process_behind(tmp_path):
+    """A leftover installer holding a live daemon is a leak, not a slow test.
+
+    The no-systemd path starts the agent itself, and with a bare `setsid ... &`
+    a fork of install.sh stayed alive afterwards waiting on that agent: the
+    install printed its last line and returned, and a `bash install.sh` was
+    still there minutes later. Every rehearsal of the deploy hung on it, and on
+    a box where the agent died at once the same wait ended instead - the same
+    test failing at 15s on one lane and blocking forever on another.
+    """
+    pytest.importorskip("yaml")
+    pytest.importorskip("httpx")
+    from solus import rehearsal, smoke
+
+    tg = smoke.TelegramStub(initial=False)
+    src, branch, _head, _dirty = rehearsal._source()
+    root = tmp_path / "root"
+    root.mkdir()
+    env = dict(os.environ)
+    env.update({
+        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+        "SOLUS_NO_SYSTEMD": "1", "SOLUS_TEST_FAST": "1",
+        "SOLUS_SOAK_SECONDS": "0",
+        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "SOLUS_TG_API": tg.url,
+        "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
+        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+        "PYTHONUNBUFFERED": "1",
+    })
+    # to a FILE, not a pipe: on the broken code a leftover installer holds the
+    # write end of a capture pipe, and the test would block instead of
+    # reporting the survivor it exists to find
+    log = tmp_path / "install.log"
+    with open(log, "wb") as f:
+        r = subprocess.run(["bash", SCRIPT], env=env, stdout=f,
+                           stderr=subprocess.STDOUT, timeout=120)
+    out = log.read_text(errors="replace")
+    # it returns, and it says it finished rather than hanging in the start
+    assert r.returncode == 0, out[-3000:]
+    assert "rehearsal run finished" in out, out[-3000:]
+    # and nothing of the install is still running: the agent may outlive it,
+    # the installer may not
+    survivors = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                cmd = f.read().decode("utf-8", "replace").replace("\0", " ")
+            # the installer's own cmdline names the script, not the root, so
+            # the root is found in its environment
+            with open("/proc/%s/environ" % pid, "rb") as f:
+                environ = f.read().decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "install.sh" in cmd and str(root) in environ:
+            survivors.append((pid, cmd.strip()))
+    # the agent this install started is this test's to clean up: it is meant
+    # to outlive the installer, and it must not outlive the test
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                cmd = f.read().decode("utf-8", "replace").replace("\0", " ")
+        except OSError:
+            continue
+        if str(root) in cmd and "-m solus" in cmd:
+            try:
+                os.kill(int(pid), 9)
+            except OSError:
+                pass
+    assert not survivors, survivors
