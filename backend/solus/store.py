@@ -1476,6 +1476,28 @@ class Store:
         if not self.db.execute("SELECT 1 FROM vault_fts LIMIT 1"
                                ).fetchone():
             self.rebuild_vault_fts()
+        # THE MEMORY INDEX HAS ITS OWN SOURCES AND ITS OWN FAILURE (12-16):
+        # memory_fts is external-content, so it is derived from memory and
+        # has to be re-derived when the two disagree. A row whose index entry
+        # went missing reads as a fact he never said - it is in the table and
+        # unreachable by the query that should find it. The check is FTS5's
+        # own, with the argument that makes it compare against the content
+        # table; without it the check only looks at the index's internal
+        # structure and passes on an index that has lost rows.
+        # (sqlite.org/fts5.html "the integrity-check command"; the same
+        # family of commands sqlite-utils uses in rebuild_fts.)
+        try:
+            has_rows = self.db.execute(
+                "SELECT 1 FROM memory LIMIT 1").fetchone()
+            has_index = self.db.execute(
+                "SELECT 1 FROM memory_fts LIMIT 1").fetchone()
+            if has_rows and (not has_index or not self.memory_fts_intact()):
+                self.rebuild_memory_fts()
+                self._log_line("memory_index_rebuilt",
+                               rows=has_rows and "present" or "none")
+        except sqlite3.Error as e:
+            # a broken index never blocks a boot, and it is never silent
+            self._log_line("memory_rebuild_skipped", err=str(e)[:160])
 
     def _restore_backup(self, path: str) -> str:
         """Survey 15 recovery: after a damaged solus.db is set aside, copy
@@ -3450,6 +3472,33 @@ class Store:
             "WHERE document_fts MATCH ? ORDER BY score, c.id LIMIT ?",
             (q, int(limit))).fetchall()
         return [dict(r) for r in rows]
+
+    def memory_fts_intact(self) -> bool:
+        """Does the memory index still agree with the rows it is derived from?
+
+        FTS5 answers this itself: `INSERT INTO fts(fts, rank) VALUES(
+        'integrity-check', 1)` raises when an index row has no memory row
+        behind it or a memory row has no index row. The plain form without the
+        1 checks only the index's own internal structure, which is why the
+        argument matters for an external content table."""
+        try:
+            self.db.execute(
+                "INSERT INTO memory_fts(memory_fts, rank) "
+                "VALUES('integrity-check', 1)")
+            return True
+        except sqlite3.DatabaseError:
+            return False
+
+    def rebuild_memory_fts(self) -> int:
+        """Re-derive the memory index from the memory table, which is the
+        record. The external-content table re-derives itself with its own
+        rebuild command; deleting rows from it by hand leaves it malformed."""
+        self.db.execute(
+            "INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
+        n = self.db.execute(
+            "SELECT count(*) c FROM memory").fetchone()["c"]
+        self.db.commit()
+        return n
 
     def rebuild_vault_fts(self) -> int:
         """Drop and re-derive the whole index from its sources. Runs when
