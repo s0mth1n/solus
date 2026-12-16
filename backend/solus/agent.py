@@ -11242,12 +11242,18 @@ class Solus:
             # dentist" named a day and a thing, and the composer dropped it
             # without a word. It is re-ordered into the shape the composer
             # reads and composed by the same code.
-            _fd = _FRONTED_DAY.match(q)
+            # a hedge in front of the day is not part of the day: "maybe
+            # friday I'm at the dentist" is the same sentence with his
+            # uncertainty on it, and the hedge goes back on so the row is
+            # stored tentative rather than dropped (12-16).
+            _hm = _HEDGE.match(q)
+            _hpre = _hm.group(0) if _hm else ""
+            _fd = _FRONTED_DAY.match(q[len(_hpre):])
             if _fd:
                 _rest = _fd.group(2).strip(" .,")
                 if _rest:
-                    return self._day_fact(f"{_rest} on {_fd.group(1)}",
-                                          msg_id)
+                    return self._day_fact(
+                        f"{_hpre}{_rest} on {_fd.group(1)}", msg_id)
             # A TIME WITH NO WEEKDAY IS STILL A FACT HE STATED (gap
             # D1): "the flight from pune is at 6pm" used to reach the
             # model and store nothing, so the row he trusts never

@@ -70,3 +70,24 @@ def test_a_fronted_day_on_an_ask_or_an_instruction_stores_nothing(
     assert _facts(app) == [], _facts(app)
     said = [b for k, b in app.tg.sent if k == "text"]
     assert not any(b.lower().startswith("noted") for b in said), said
+
+
+def test_a_hedge_in_front_of_a_fronted_day_keeps_the_hedge(tmp_path, monkeypatch):
+    """The combination: a hedge, then the day in front. It was dropped in
+    silence - no row and no note - because the fronted-day reader did not see
+    past the hedge. It is his sentence with the day resolved and his
+    uncertainty kept."""
+    for i, (text, day) in enumerate([("maybe friday I'm at the dentist",
+                                      "friday"),
+                                     ("perhaps friday I'm at the dentist",
+                                      "friday")], 1):
+        app, srv = _app(tmp_path / f"h{i}", [{"content": "MODEL ANSWER"}] * 6)
+        _send(app, text, 1)
+        srv.stop()
+        rows = [(r[0], r[1]) for r in app.store.db.execute(
+            "SELECT text, status FROM memory ORDER BY id")]
+        assert len(rows) == 1, (text, rows)
+        row, status = rows[0]
+        assert "dentist" in row, (text, row)
+        assert row.endswith(_next_weekday_on(day, date.today())), (text, row)
+        assert status == "tentative", (text, status)
