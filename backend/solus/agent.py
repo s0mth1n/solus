@@ -5378,6 +5378,50 @@ class Solus:
                     "it and ask him which zone he is in)")
         return cfg_zone
 
+    def _reply_language(self, text: str) -> str:
+        """The language he is writing in: "hi", "hinglish" or "en".
+
+        Row 108's marker lives here. The detector is already ours
+        (tts.detect_language: Devanagari, or two or more romanized Hindi words
+        an English sentence does not carry); what this adds is that the answer
+        is STICKY, because a two-word English answer reads as English and
+        would flip a Hinglish conversation on the first "ok". A message that
+        carries no language of its own keeps the one he was using, and the
+        last real signal is kept in kv so a restart keeps it too."""
+        from . import tts as _tts
+        try:
+            lang = _tts.detect_language(text)
+        except Exception:              # noqa: BLE001 - a clause, not state
+            lang = "en"
+        words = [w for w in str(text or "").split() if w]
+        if lang == "en" and len(words) < 3:
+            try:
+                last = str(self.store.kv_get("reply_language", "") or "")
+            except Exception:          # noqa: BLE001
+                last = ""
+            if last in ("hi", "hinglish"):
+                return last
+        try:
+            self.store.kv_set("reply_language", lang)
+        except Exception:              # noqa: BLE001 - never lose a turn
+            pass
+        return lang
+
+    def _lang_clause(self, text: str) -> str:
+        """The line that tells the model which language to answer in, or "".
+
+        English is the default and costs nothing: the clause appears only when
+        he wrote in Hindi or Hinglish, so the common prompt is unchanged."""
+        lang = self._reply_language(text)
+        if lang == "hinglish":
+            return ("He wrote in Hinglish: answer in Hinglish, the same "
+                    "Hindi-English mix in Roman script he uses, never a "
+                    "formal Hindi translation.")
+        if lang == "hi":
+            return ("He wrote in Hindi: answer in Hindi, in the same script "
+                    "and register he used.")
+        return ""
+
     def _today_str(self, ts: float | None = None) -> str:
         """'Tuesday 2026-12-08' in his zone: the weekday is what the
         model counts relative dates from (dogfood 12-08 T8b)."""
@@ -9378,7 +9422,8 @@ class Solus:
         _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
-            _lt.strftime("%H:%M"), _utc_stamp(_lt))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt),
+            lang_clause=self._lang_clause(text))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -11125,7 +11170,8 @@ class Solus:
         _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
-            _lt.strftime("%H:%M"), _utc_stamp(_lt))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt),
+            lang_clause=self._lang_clause(t))
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -18106,7 +18152,8 @@ class Solus:
         _lt = self._local_now()
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
-            _lt.strftime("%H:%M"), _utc_stamp(_lt))
+            _lt.strftime("%H:%M"), _utc_stamp(_lt),
+            lang_clause=self._lang_clause(user_content))
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
         # next two weeks outright.

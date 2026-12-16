@@ -163,6 +163,15 @@ def test_the_prompt_stays_within_its_budget():
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
     assert len(inferred) < 17150
+    # and the language clause has its own ceiling, the same way: it appears
+    # only when he wrote in Hindi or Hinglish
+    hinglish = prompts.front_system(
+        cfg, "2026-12-16", "Asia/Calcutta", "11:00", "2026-12-16 05:30",
+        lang_clause="He wrote in Hinglish: answer in Hinglish, the same "
+                    "Hindi-English mix in Roman script he uses, never a "
+                    "formal Hindi translation.")
+    assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
+    assert len(hinglish) < 17250
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
