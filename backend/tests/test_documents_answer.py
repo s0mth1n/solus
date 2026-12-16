@@ -146,3 +146,54 @@ def test_the_tool_refuses_a_claim_it_cannot_ground(tmp_path):
     assert "thirty days" in out, out
     assert "I cannot find this in your files" in out, out
     assert "gold" in out, out
+
+def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
+    """One question, two surfaces: /docs in chat and the documents tool.
+
+    They were two renderers - cite() marks a cut with "...", the tool cut at
+    160 with no mark - and two retrieval paths - /docs asked index.retrieve,
+    the tool asked store.search_documents when no embedder was configured. So
+    the same question could come back in different bytes, and each surface was
+    only ever asserted on its own.
+    """
+    import os
+    from test_core import make_app
+    from solus import docindex, tools
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    try:
+        p = os.path.join(str(tmp_path), "lease.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            # long enough that a renderer which cuts at 160 bytes has to
+            # decide what it does at the cut: that is where the two used to
+            # differ, so the equality test has to be able to see it
+            f.write("The deposit is refunded within fourteen days of the "
+                    "inspection, which the landlord carries out with the "
+                    "tenant present, and nothing is withheld for normal wear "
+                    "and tear, ordinary cleanliness, or the cost of any "
+                    "repair the landlord was already obliged to make under "
+                    "the tenancy agreement.")
+        docindex.index_document(app.store, p, "lease.txt")
+        question = "deposit refunded"
+        in_chat = app._docs_text(question)
+        via_tool = tools._IMPLS["documents"]({"question": question},
+                                             tools.ToolContext(app.cfg,
+                                                               app.store),
+                                             app)
+        assert in_chat == via_tool, (in_chat, via_tool)
+        assert "lease.txt page 1" in in_chat, in_chat
+        # and with a vector half configured, which is the other retrieval
+        # path: the tool used to skip index.retrieve entirely when nothing
+        # was configured, so the two could answer from different halves
+        from solus import index
+        app.cfg.doc_vectors_embedder = "hashed-trigrams"
+        index.index_chunks(app.store, embed=index.hashed_embedder,
+                           model="hashed-trigrams")
+        in_chat2 = app._docs_text(question)
+        via_tool2 = tools._IMPLS["documents"]({"question": question},
+                                              tools.ToolContext(app.cfg,
+                                                                app.store),
+                                              app)
+        assert in_chat2 == via_tool2, (in_chat2, via_tool2)
+    finally:
+        srv.stop()
