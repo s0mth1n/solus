@@ -460,6 +460,38 @@ FRONT_TOOLS = [
          "disable": {"type": "array", "items": {"type": "string"}}}, []),
 ]
 
+# ---------- world: weather, conversion, dates ----------
+# Three facts a model answers badly and code answers exactly. Separate tools
+# rather than one "look it up" tool because the model picks by name, and
+# "weather" is a name it reaches for without being taught. Each one says what
+# it could not read instead of answering from memory.
+FRONT_TOOLS += [
+    _fn("weather",
+        "The forecast for a place, now and up to 7 days: give a place name, "
+        "or lat and lon. Use this instead of answering weather from memory.",
+        {"place": {"type": "string"},
+         "days": {"type": "integer", "description": "1 to 7, default 1"},
+         "lat": {"type": "number"},
+         "lon": {"type": "number"}},
+        []),
+    _fn("convert",
+        "Convert between units or currencies: '12 km to miles', '30 C in F', "
+        "'20 usd to inr'. Currency uses a published rate and says its date.",
+        {"value": {"type": "number"},
+         "from": {"type": "string", "description": "km, lb, C, usd ..."},
+         "to": {"type": "string", "description": "mi, kg, F, inr ..."}},
+        ["value", "from", "to"]),
+    _fn("date_math",
+        "Date arithmetic, never in your head: a date's weekday, days between "
+        "two dates, or a date shifted by days. Use it for 'what day is the "
+        "3rd' or 'how many days until'.",
+        {"op": {"type": "string", "description": "weekday | between | add"},
+         "date": {"type": "string", "description": "2027-02-03"},
+         "date2": {"type": "string", "description": "for between"},
+         "days": {"type": "integer", "description": "for add"}},
+        ["op"]),
+]
+
 WORKER_TOOLS = [
     _fn("device_status", "The current local date, time and timezone, and "
         "the battery level when this device reports it. Use this for 'what "
@@ -1214,6 +1246,9 @@ TOOLSETS = {
     # one by name, and listing them. Its own group so a pinned toolset that
     # does not carry recipes cannot run one by accident.
     "recipes": {"recipe_save", "recipe_run", "recipe_list"},
+    # Weather, conversion and date arithmetic: asked for in chat, answered by
+    # code. Its own group so a pinned toolset can leave them out.
+    "world": {"weather", "convert", "date_math"},
     # his people and his groups (solus/people.py, groups.py): the record, the
     # words to one person, and what a group said. A group of their own, so a
     # pinned toolset does not carry them on the front block by default.
@@ -9627,6 +9662,127 @@ def _project_score(args, ctx, app):
     return out["text"]
 
 
+_WEATHER_FORECAST = "https://api.open-meteo.com/v1/forecast"
+_WEATHER_GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
+_FX_LATEST = "https://open.er-api.com/v6/latest/"
+
+
+async def _weather(args, ctx, app):
+    """The forecast, from a service that needs no key.
+
+    A place is looked up rather than assumed: with no place and no
+    coordinates this refuses instead of answering for wherever the box
+    happens to be, because a forecast for the wrong city is worse than a
+    question. Every failure names what was not read.
+    """
+    from . import world
+    args = args or {}
+    place = str(args.get("place") or "").strip()
+    try:
+        days = int(args.get("days") or 1)
+    except (TypeError, ValueError):
+        days = 1
+    days = max(1, min(days, 7))
+    lat, lon = args.get("lat"), args.get("lon")
+    label = place
+    if lat is None or lon is None:
+        if not place:
+            return ("error: which place? Say 'weather in Pune', or give lat "
+                    "and lon. I do not guess where you are.")
+        geo = _WEATHER_GEOCODE + "?" + urllib.parse.urlencode(
+            {"name": place, "count": 1})
+        try:
+            r = await _get_with_retry(geo, timeout=15)
+        except Exception as e:      # noqa: BLE001 - a line, not a crash
+            return ("error: I could not reach the place lookup (%s). Nothing "
+                    "was read." % _words(e))
+        try:
+            found = json.loads(getattr(r, "text", "") or "{}")
+        except ValueError:
+            return ("error: the place lookup answered with something I could "
+                    "not read. Nothing was read.")
+        results = found.get("results") or []
+        if not results:
+            return ("error: I could not find a place called %r. Nothing was "
+                    "read." % place)
+        lat = results[0].get("latitude")
+        lon = results[0].get("longitude")
+        label = world.place_line(results, place) or place
+    q = urllib.parse.urlencode({
+        "latitude": lat,
+        "longitude": lon,
+        "current": ("temperature_2m,apparent_temperature,weather_code,"
+                    "wind_speed_10m"),
+        "daily": ("weather_code,temperature_2m_max,temperature_2m_min,"
+                  "precipitation_probability_max"),
+        "timezone": "auto",
+        "forecast_days": days,
+    })
+    try:
+        r = await _get_with_retry(_WEATHER_FORECAST + "?" + q, timeout=15)
+    except Exception as e:          # noqa: BLE001
+        return ("error: I could not reach the weather service (%s). Nothing "
+                "was read." % _words(e))
+    if getattr(r, "status_code", 0) != 200:
+        return ("error: the weather service refused the request (HTTP %s). "
+                "Nothing was read." % getattr(r, "status_code", "?"))
+    try:
+        payload = json.loads(getattr(r, "text", "") or "{}")
+    except ValueError:
+        return ("error: the weather service answered with something I could "
+                "not read. Nothing was read.")
+    return world.weather_line(label, payload, days)
+
+
+async def _convert(args, ctx, app):
+    """A conversion, with the rate fetched rather than remembered."""
+    from . import world
+    args = args or {}
+    frm = str(args.get("from") or "").strip()
+    to = str(args.get("to") or "").strip()
+    value = args.get("value")
+    if world.is_currency(frm) and world.is_currency(to):
+        base = frm.upper()
+        try:
+            r = await _get_with_retry(_FX_LATEST + base, timeout=15)
+        except Exception as e:      # noqa: BLE001
+            return ("error: I could not reach the exchange rate service (%s). "
+                    "Nothing was converted." % _words(e))
+        if getattr(r, "status_code", 0) != 200:
+            return ("error: the exchange rate service refused the request "
+                    "(HTTP %s). Nothing was converted."
+                    % getattr(r, "status_code", "?"))
+        try:
+            payload = json.loads(getattr(r, "text", "") or "{}")
+        except ValueError:
+            return ("error: the exchange rate service answered with something "
+                    "I could not read. Nothing was converted.")
+        rate = (payload.get("rates") or {}).get(to.upper())
+        if rate is None:
+            return ("error: no %s rate came back for %s. Nothing was "
+                    "converted." % (to.upper(), base))
+        return world.convert_with_rate(
+            value, base, to.upper(), rate,
+            str(payload.get("time_last_update_utc") or ""))
+    if world.is_currency(frm) or world.is_currency(to):
+        return ("error: a currency converts only to another currency code. "
+                "Nothing was converted.")
+    return world.convert(value, frm, to)
+
+
+def _date_math(args, ctx, app):
+    """Weekday, days between, or a shift - computed, never estimated."""
+    from . import world
+    args = args or {}
+    try:
+        days = int(args.get("days") or 0)
+    except (TypeError, ValueError):
+        days = 0
+    return world.date_math(str(args.get("op") or ""),
+                           str(args.get("date") or ""),
+                           str(args.get("date2") or ""), days)
+
+
 def _device_status(args, ctx, app):
     now = app._local_now()
     out = [now.strftime("%A %d %B %Y, %H:%M"), f"timezone {app.cfg.timezone}"]
@@ -10390,6 +10546,9 @@ _IMPLS = {
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
     "device_status": _device_status,
+    "weather": _weather,
+    "convert": _convert,
+    "date_math": _date_math,
     "project_score": _project_score,
     "skills_admin": _skills_admin,
     "agent_settings": _agent_settings,
