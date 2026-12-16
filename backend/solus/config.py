@@ -542,12 +542,19 @@ def load(path: str) -> Config:
         if isinstance(v, str) and v:
             # A SECRET THE APP CARRIES IS STILL A SECRET (main 12-16): these
             # went into the environment unregistered, so anything that echoed
-            # one printed it in the clear
-            try:
-                from . import redact
-                redact.register_secret(v)
-            except Exception:
-                pass
+            # one printed it in the clear.
+            #
+            # AND THE REGISTRATION COMES FIRST, UNGUARDED (main 12-16). This
+            # was wrapped in `except Exception: pass`, which is a fail-open
+            # swallow inside the one block whose whole job is to keep secrets
+            # out of the open: if registering failed, the value still went
+            # into the environment and nothing said so. So a failure here
+            # stops the load with the value unset - a secret that is in the
+            # open and unknown to the redactor is the one outcome that must
+            # not happen - and the boot says why instead of continuing
+            # quietly.
+            from . import redact
+            redact.register_secret(v)
             if not os.environ.get(k):
                 os.environ[k] = v
 
@@ -560,8 +567,11 @@ def load(path: str) -> Config:
         providerenv.ProviderEnv(
             (raw.get("paths") or {}).get("data", "./data"),
             extra_names=_envs).load_into_env()
-    except Exception:
-        pass
+    except ImportError:
+        # only a missing module is survivable here: anything else means keys
+        # were not registered, and swallowing that is the same fail-open
+        # swallow as the block above
+        raise
     tg = dict(raw.get("telegram") or {})   # optional: app-only mode has none
     try:                               # a bot the app paired (onboarding)
         from . import onboarding
