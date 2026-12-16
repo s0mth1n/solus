@@ -17190,6 +17190,14 @@ class Solus:
                 "I couldn't pull that photo in - the download failed. Send "
                 "it again and I'll type it up.", text, reply_to)
             return
+        # does the page run past the edge of the photo? (ported from pagescan,
+        # see photo_doc.paper_edges): a page that reaches the frame was only
+        # partly photographed, and the file must say so rather than read as
+        # the whole document
+        try:
+            _cut = photo_doc.paper_edges(base64.b64decode(images[0]["b64"]))
+        except Exception:                                  # noqa: BLE001
+            _cut = ()
         try:
             out = await self.llm.chat(
                 [{"role": "system",
@@ -17258,6 +17266,8 @@ class Solus:
                      + " I couldn't read marked " + photo_doc.UNREADABLE
                      + "like this?]")
         line += "."
+        if _cut:
+            line += " " + photo_doc.cut_off_line(_cut)
         self.trace("photo_doc_built", name=os.path.basename(path),
                    words=photo_doc.words(page["blocks"]), marked=n_marked,
                    tables=len(tables))
