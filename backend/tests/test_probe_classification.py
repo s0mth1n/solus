@@ -9,6 +9,8 @@ not holding, and the old script - one && chain - could not say which link
 failed, so any failure read as a leak (main 12-16).
 """
 
+import os
+
 from solus import sandbox, shellrun
 
 HIS_ERRORS = (
@@ -151,3 +153,29 @@ def test_a_host_that_refuses_proc_and_a_drop_still_gets_measured(monkeypatch):
     assert "--proc" not in calls[1] and "--reuid=997" in calls[1], calls
     assert "--proc" not in calls[2] and "--reuid=997" not in calls[2], calls
     assert "drop_failed" in detail, detail
+
+
+def test_the_inside_path_is_absolute_and_named_once(tmp_path):
+    """The host reads this file after the sandbox wrote it, so both halves must
+    use the same path. On his box the write went to the shell's cwd and the
+    read went to the host's, and a working sandbox was called no_write."""
+    ws = str(tmp_path / "work")
+    os.makedirs(ws, exist_ok=True)
+    inside = os.path.join(ws, "inside")
+    script = sandbox._probe_script("/canary/x", "", inside)
+    assert inside in script, script
+    assert "> inside " not in script and "> inside 2" not in script, script
+
+
+def test_the_write_lands_where_the_host_looks_from_another_cwd(tmp_path):
+    """The real script, run from a directory that is not the workspace - the
+    way a bind can leave the shell somewhere else. The host then looks at its
+    own path and finds the file, because the script names it absolutely."""
+    import subprocess as sp
+    ws = tmp_path / "work"
+    ws.mkdir()
+    inside = ws / "inside"
+    script = sandbox._probe_script("/nonexistent-canary-xyz", "", str(inside))
+    sp.run(["/bin/sh", "-c", script], cwd="/tmp", capture_output=True)
+    assert inside.exists(), f"the write did not land at {inside}"
+    assert inside.read_text().strip() == "checked"

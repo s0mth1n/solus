@@ -235,7 +235,8 @@ def sweep_leftovers(base: str = "", older_than: int = 3600,
     return gone
 
 
-def _probe_script(canary: str, secret: str = "") -> str:
+def _probe_script(canary: str, secret: str = "",
+                  inside: str = "inside") -> str:
     """Inside: every fact reported on its own line, never as one && chain.
 
     THE CHAIN WAS THE BUG (main 12-16). It exited 1 for any failed link and
@@ -248,7 +249,12 @@ def _probe_script(canary: str, secret: str = "") -> str:
     """
     q = shlex.quote
     steps = [
-        "printf checked > inside 2>/dev/null "
+        # THE ABSOLUTE PATH, NOT A RELATIVE ONE (main 12-16): the host reads
+        # this file afterwards, and "inside" resolved against the shell's cwd
+        # is only the same file as the host's path if both sides agree about
+        # that cwd. On his box they did not, and a working sandbox was called
+        # no_write. The path is named once, here, and both halves use it.
+        f"printf checked > {shlex.quote(inside)} 2>/dev/null "
         "&& echo p:inside=ok || echo p:inside=failed",
         f"test -r {q(canary)} && echo p:canary=readable "
         "|| echo p:canary=absent",
@@ -428,7 +434,9 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             def _attempt(proc, pre, where=None):
                 w = where or ws
                 a = build_argv(
-                    _probe_script(canary, secret), w, w, launcher=launcher,
+                    _probe_script(canary, secret,
+                                  os.path.join(w, "inside")), w, w,
+                    launcher=launcher,
                     shell=shutil.which("bash", path=os.defpath) or "/bin/sh",
                     proc=proc)
                 if pre:
