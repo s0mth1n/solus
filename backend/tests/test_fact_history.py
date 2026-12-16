@@ -92,9 +92,40 @@ def test_an_unknown_topic_says_so_rather_than_returning_nothing(tmp_path):
     assert out.startswith("Nothing stored matches"), out
 
 
-def test_a_topic_needs_words_that_name_it(tmp_path):
+def test_a_topic_with_no_words_that_name_it_matches_nothing(tmp_path):
     app, srv = _app(tmp_path)
     _send(app, ["the shoot is on friday"])
-    out = _history(app, "  ")
+    out = _history(app, "a b")
     srv.stop()
-    assert out.startswith("error:"), out
+    assert out.startswith("Nothing stored matches"), out
+
+
+def test_no_topic_lists_what_changed_lately(tmp_path):
+    app, srv = _app(tmp_path)
+    _send(app, ["the shoot is on friday", "actually the shoot is on saturday"])
+    out = run(run_tool("fact_history", {}, _ctx(app), app))
+    srv.stop()
+    assert "1 change in the last 24 hours" in out, out
+    assert 'now "the shoot is on Saturday' in out, out
+    assert 'was "the shoot is on Friday' in out, out
+    assert "day_fact_replaced_same" in out, out
+
+
+def test_nothing_changed_says_so(tmp_path):
+    app, srv = _app(tmp_path)
+    _send(app, ["the shoot is on friday"])
+    out = run(run_tool("fact_history", {}, _ctx(app), app))
+    srv.stop()
+    assert out.startswith("Nothing has changed in the last 24 hours"), out
+
+
+def test_the_change_list_caps_and_says_how_many_there_were(tmp_path):
+    app, srv = _app(tmp_path)
+    _send(app, ["the shoot is on friday", "actually the shoot is on saturday",
+                "no, the shoot is on sunday", "wait, the shoot is on monday"])
+    out = run(run_tool("fact_history", {"limit": 1}, _ctx(app), app))
+    srv.stop()
+    assert out.startswith("3 changes in the last 24 hours"), out
+    # limit is the number of rows he sees, so one row is one row
+    assert "showing 1" in out, out
+    assert out.count("  now ") == 1, out
