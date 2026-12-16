@@ -529,3 +529,20 @@ def test_the_card_shows_the_bytes_that_will_run(tmp_path):
     text = asyncio.run(go())
     assert "\u202e" not in text, "the card shows a bidi override raw"
     assert "\u202c" not in text, "the card shows a bidi terminator raw"
+
+
+def test_the_verify_line_does_not_hide_what_ran(tmp_path):
+    """The same defect as the card, on a smaller surface: the verify line is
+    the one place we tell him what was actually run to check his task, and it
+    quotes that command verbatim. A bidi override in it makes the line read as
+    a different check than the one that ran."""
+    from solus.agent import Solus
+    from solus.store import Store
+    a = object.__new__(Solus)
+    a.store = Store(str(tmp_path))
+    tid = a.store.task_create("Flights", "check the fare")
+    a.store.task_event_add(tid, "verify", "echo safe \u202e; rm -rf /x\u202c",
+                           True)
+    line = a._verify_line(tid)
+    assert line, "the line should be there"
+    assert "\u202e" not in line, "the verify line shows a bidi override raw"
