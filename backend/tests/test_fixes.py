@@ -5573,7 +5573,10 @@ def test_services_off_by_default_and_tools_routed_when_on(tmp_path):
     assert any(n.startswith("phone_") for n in names)
     seen = []
 
-    async def fake_call(name, args):
+    async def fake_call(name, args, **kw):
+        # **kw because the worker passes the task's own scratch as `where`
+        # (ac4b94a5): this test is about routing, and the stub that refused
+        # the keyword failed before reaching a single assertion
         seen.append(name)
         return "ok"
     app.phone.call = fake_call
