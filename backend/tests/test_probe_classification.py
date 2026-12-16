@@ -254,3 +254,5 @@ def test_a_write_that_genuinely_did_not_land_is_still_no_write(monkeypatch):
                                        use_cache=False)
     assert ok is False
     assert why in ("probe_no_write", "probe_workspace_unwritable"), (why, detail)
+
+

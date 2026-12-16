@@ -149,8 +149,12 @@ def sandbox_reason() -> str:
         "path_unavailable": "the configured sandbox path is not there",
         "not_executable": "the configured sandbox path is not executable",
         "probe_leaked": "the sandbox let a test write outside itself",
-        "probe_no_write": "the sandbox ran and a write inside it did not "
-                          "land",
+        # THE WRITE MAY WELL HAVE LANDED (main 12-16): what failed was the
+        # handoff - a file written inside could not be read back outside, and
+        # that is the thing to say. "A write inside it did not land" blamed
+        # the command for a disagreement between the two halves of the probe.
+        "probe_no_write": "the sandbox could not be shown to work: a file it "
+                          "wrote inside could not be read back on the host",
         "probe_no_proc_failed": "the host will not mount /proc for a private "
                                 "PID namespace, and the sandbox does not run "
                                 "without it",
