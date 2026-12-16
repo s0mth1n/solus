@@ -3422,6 +3422,7 @@ class Solus:
         goes to _poll_supervisor, which is the part that decides whether to
         retry, what to say, and when to stop trying (main 12-16)."""
         while not self._stopping:
+            self._loop_waiting("poll", "Telegram to answer the long poll")
             self._poll_task = asyncio.ensure_future(self.tg.poll())
             try:
                 await asyncio.wait({self._poll_task})
@@ -3498,6 +3499,8 @@ class Solus:
                     return
                 wait = self.POLL_BACKOFF[min(fails,
                                              len(self.POLL_BACKOFF)) - 1]
+                self._loop_waiting("poll", "the next retry after a death, "
+                                      + str(int(wait)) + "s out")
                 self.store.kv_set("poll_backoff", str(int(wait)))
                 if fails == 1:
                     self.store.kv_set("poll_down", "1")
@@ -3516,8 +3519,12 @@ class Solus:
     #: the wait before each restart, in seconds
     LOOP_BACKOFF = (5, 15, 45, 120, 300)
 
-    def _waiting(self, name: str, doing: str) -> None:
-        """Say what a loop is about to block on, for a stall report."""
+    def _loop_waiting(self, name: str, doing: str) -> None:
+        """Say what a loop is about to block on, for a stall report.
+
+        Not _waiting: that name is already the set of task ids parked on the
+        worker cap, and shadowing it made every poll die with "a set is not
+        callable"."""
         loopsmod.waiting(self, name, doing)
 
     def _beat(self, name: str) -> None:
@@ -4259,7 +4266,7 @@ class Solus:
                 wait = self.store.next_job_in(now)
             except Exception as e:
                 print(f"[schedule] {e}", flush=True)
-            self._waiting("schedule", f"the next due time, {int(wait)}s out")
+            self._loop_waiting("schedule", f"the next due time, {int(wait)}s out")
             await asyncio.sleep(wait)
 
     async def _offline_turn(self, text: str, reply_to) -> None:
@@ -4317,7 +4324,7 @@ class Solus:
                     self.trace("brief_failed", err=str(e)[:120])
                 for w in self.store.watches_due(time.time()):
                     await self._check_watch(w)
-            self._waiting("watch", "the next check, 20s out")
+            self._loop_waiting("watch", "the next check, 20s out")
             await asyncio.sleep(20)
 
     async def _delegate_fresh(self, title: str, brief: str, **kw):
@@ -4625,6 +4632,9 @@ class Solus:
                         await g.tick()
             except Exception as e:
                 self.trace("heartbeat_error", err=str(e)[:100])
+            self._loop_waiting("heartbeat",
+                          f"the next check-in, "
+                          f"{self.cfg.heartbeat_minutes} minutes out")
             await asyncio.sleep(self.cfg.heartbeat_minutes * 60)
 
     async def _selfmon_loop(self) -> None:
@@ -5271,7 +5281,7 @@ class Solus:
     async def _delivery_loop_inner(self) -> None:
         while not self._stopping:
             self._beat("delivery")
-            self._waiting("delivery", "the next finished task")
+            self._loop_waiting("delivery", "the next finished task")
             res = await self.results.get()
             # the get side is traced as well as the put: a put with no get
             # and a get with no put look the same in a log that has only

@@ -123,3 +123,15 @@ def test_a_stalled_loop_says_what_it_was_waiting_on(tmp_path):
         assert not (app.__dict__.get("_loop_doing") or {}).get("schedule")
     finally:
         srv.stop()
+
+
+def test_every_loop_that_waits_records_what_it_waits_on():
+    # A source-level pin on purpose: these five loops block for minutes at a
+    # time, and a loop that loses its recorded wait is a stall line that
+    # cannot say what it was doing - the exact defect this row is about. A
+    # behavioural test of each would need to sit through its interval.
+    import inspect
+    from solus import agent as agent_mod
+    src = inspect.getsource(agent_mod)
+    for name in ("delivery", "schedule", "watch", "heartbeat", "poll"):
+        assert f'self._loop_waiting("{name}"' in src, name
