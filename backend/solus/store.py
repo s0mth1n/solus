@@ -1852,6 +1852,16 @@ class Store:
                 self.db.commit()
                 self._log_line("schema_columns_added", columns=added)
                 self.migration["columns_added"] = added
+                # AND IT IS WRITTEN DOWN WHERE A LATER PROCESS CAN SEE IT
+                # (12-16): the doctor runs read-only against a stopped
+                # instance, so a dict in this process's memory is gone by the
+                # time anyone asks. A column adopted yesterday has to still
+                # be visible today.
+                try:
+                    self.kv_set("schema_columns_added", json.dumps(
+                        {"ts": time.time(), "columns": added}))
+                except Exception:   # noqa: BLE001 - a note never blocks
+                    pass
         except sqlite3.Error as e:
             self._log_line("schema_columns_failed", err=str(e)[:160])
         # AN INDEX ON AN ADOPTED COLUMN IS BUILT AFTER THE COLUMN ARRIVES
