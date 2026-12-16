@@ -1150,6 +1150,26 @@ class Solus:
             ch = ""
         return ch if ch in ("telegram", "whatsapp") else "telegram"
 
+    def _turn_key(self) -> int:
+        """The front turn this code is running inside, from the store.
+
+        TURN_SEQ, not session_gen: session_gen does not move between turns - it
+        changes on an archive or a resumed chat - so two front turns in a row
+        left every record keyed the same and nothing was ever classified as
+        older. TURN_SEQ is set by store.begin_turn() and carried by the context
+        into the tasks the turn spawns, which is what makes a failure recorded
+        by a delegated send still belong to the turn that asked for it
+        (main 12-16)."""
+        # The trace names below and the numbers they carry are load-bearing:
+        # a test pins the turn key by reading was/now out of
+        # tool_failure_stale_said, so renaming the event or dropping a field
+        # lets a wrong key back in silently (main 12-16).
+        try:
+            from .store import TURN_SEQ
+            return int(TURN_SEQ.get() or 0)
+        except Exception:           # noqa: BLE001 - never break a tool result
+            return 0
+
     def _note_tool_failure(self, tool: str, why: str, who: str = "") -> None:
         """A tool that could not do the thing, held for the reply path.
 
@@ -1157,44 +1177,58 @@ class Solus:
         a failure. This is for the ones whose silence changes what he believes
         happened - a message he thinks was sent (main 12-16)."""
         self.__dict__.setdefault("_tool_failures", {})[tool] = {
-            "why": why, "who": who, "turn": self.store.session_gen}
+            "why": why, "who": who, "turn": self._turn_key()}
 
-    def take_tool_failure(self) -> dict:
-        """This turn's failures, and clear the rest.
+    def _take_tool_failures(self, same_turn: bool) -> dict:
+        """Pop the records, keeping or saying them according to whose turn they
+        are, and never dropping one in silence.
 
-        Taken rather than read, so the line is said once: a turn that speaks
-        twice must not warn twice. Anything left from an earlier turn is
-        dropped here, not shown - the turn-end path is what should have said
-        it, and the drop is traced so a silent loss is visible."""
+        same_turn=True is the reply path: it wants this turn's records to append
+        to the reply, and it says the others as their own lines because their
+        reply is already gone. same_turn=False is the turn boundary: nothing is
+        kept, everything is said and traced. A record whose turn has passed is
+        never appended to a later reply - a true sentence about the wrong thing
+        is worse than the silence it replaces - and it is never dropped without
+        a trace either, which is what the start-of-turn clear used to do
+        (main 12-16)."""
         fails = self.__dict__.get("_tool_failures") or {}
         self.__dict__["_tool_failures"] = {}
-        turn = self.store.session_gen
+        turn = self._turn_key()
+        from . import outgoing as _out
         keep = {}
         for tool, rec in fails.items():
-            if (rec or {}).get("turn", turn) == turn:
+            rec_turn = (rec or {}).get("turn", turn)
+            # TURN 0 IS NO TURN (main 12-16). TURN_SEQ's own default is 0, so a
+            # notice sent outside any front turn and a failure recorded outside
+            # any front turn land in the same bucket - and appending one to the
+            # other is the append defect this row exists to stop, reachable
+            # without an exception: a scheduled job's message, a boot notice, a
+            # reminder. Only a real turn may carry a record.
+            if rec_turn == turn and turn and same_turn:
                 keep[tool] = rec
+                continue
+            if rec_turn == turn:
+                self.trace("tool_failure_said_after_turn", tool=tool, turn=turn)
             else:
-                self.trace("tool_failure_stale_dropped", tool=tool)
+                self.trace("tool_failure_stale_said", tool=tool,
+                           was=rec_turn, now=turn)
+            self._say_soon(_out.failure_line(tool, rec))
         return keep
 
-    def _say_leftover_tool_failures(self) -> None:
-        """A failure recorded after the turn had already spoken.
+    def take_tool_failure(self) -> dict:
+        """This turn's failures, for the reply to carry."""
+        return self._take_tool_failures(same_turn=True)
 
-        The guard appends its line to the turn's own text. When the turn has no
-        text left - it answered and the delegated send failed after, or its
-        only words were a card - the record would be dropped at the next turn's
-        start and the failure would be silent again, which is the whole defect
-        this row exists for. It gets its own line instead (main 12-16)."""
-        fails = self.__dict__.get("_tool_failures") or {}
-        self.__dict__["_tool_failures"] = {}
-        turn = self.store.session_gen
-        from . import outgoing as _out
-        for tool, rec in fails.items():
-            if (rec or {}).get("turn", turn) != turn:
-                self.trace("tool_failure_stale_dropped", tool=tool)
-                continue
-            self.trace("tool_failure_said_after_turn", tool=tool)
-            self._say_soon(_out.failure_line(tool, rec))
+    def _say_leftover_tool_failures(self) -> None:
+        """Everything still recorded at a turn boundary gets said.
+
+        A failure recorded after the turn had already spoken - the delegated
+        send that finished late, the turn whose only words were a card - would
+        otherwise be cleared at the next turn's start with nothing said and
+        nothing traced, which is the defect this row exists to end. The guard
+        appends its line to the turn's own text; when there is no text left,
+        the line goes on its own (main 12-16)."""
+        self._take_tool_failures(same_turn=False)
 
     def _spawn(self, coro) -> asyncio.Task:
         """Fire-and-forget WITH a strong reference. The loop holds tasks
@@ -16803,10 +16837,11 @@ class Solus:
         # anything it spawns, which inherits the context - carries the turn
         # it belongs to rather than the moment it landed
         self.store.begin_turn()
-        # A RECORD MUST NOT OUTLIVE ITS TURN (main 12-16): cleared at the start
-        # so a failure from a turn that never spoke cannot land on this one, and
-        # again at the end so nothing is left for the next text that leaves.
-        self.__dict__["_tool_failures"] = {}
+        # A RECORD MUST NOT OUTLIVE ITS TURN (main 12-16): anything left at the
+        # start of a turn belongs to a turn that has already spoken, so it is
+        # said as its own line and traced rather than cleared in silence. The
+        # end of the turn does the same for this turn's leftovers.
+        self._say_leftover_tool_failures()
         try:
             await self._front_turn_body(text, photo_id, reply_to, _queue)
         finally:
