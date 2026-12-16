@@ -22156,6 +22156,20 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
+    # Hinglish day and clock words: "kal shaam paanch baje" - his
+    # language, in the script the ASR produces. dates owns the vocabulary
+    # and reads both scripts; this only turns the hour it resolves into an
+    # epoch in his zone. A bare day word ("kal") resolves to no hour, and
+    # stays a question further down, the same as a bare "tomorrow".
+    from . import dates as _dates
+    _today = _tz_dt(_now, tz).date()
+    _hw = _dates.when(w, _today)
+    if _hw and _hw[1] is not None:
+        _day, _hh, _mm = _hw
+        _due = _mk((_day - _today).days, _hh, _mm)
+        if _due <= _now and _day == _today:
+            _due += 86400        # a part of day already behind us today
+        return None, _due, None
     m = re.match(r"tomorrow\s+(\d{1,2})[:.h]?(\d{2})?\s*(am|pm)?", w)
     if m:
         hh = int(m.group(1)) % 24
@@ -22266,6 +22280,23 @@ def _check_back_due(phrase: str, tz: str, now: float | None = None):
     from datetime import datetime, timedelta
     from zoneinfo import ZoneInfo
     p = (phrase or "").lower()
+    # Hinglish day and clock words, read by the same vocabulary
+    # _parse_when uses ("kal shaam paanch baje")
+    from . import dates as _dates
+    _hnow = time.time() if now is None else now
+    try:
+        _hzone = ZoneInfo(str(tz)) if tz else None
+    except Exception:
+        _hzone = None
+    _htoday = datetime.fromtimestamp(_hnow, _hzone).date()
+    _hw = _dates.when(p, _htoday)
+    if _hw and _hw[1] is not None:
+        _hd = datetime.fromtimestamp(_hnow, _hzone).replace(
+            year=_hw[0].year, month=_hw[0].month, day=_hw[0].day,
+            hour=_hw[1], minute=_hw[2], second=0, microsecond=0)
+        if _hd.timestamp() <= _hnow and _hw[0] == _htoday:
+            _hd = _hd + timedelta(days=1)
+        return _hd.timestamp()
     if re.search(r"\bday after tomorrow\b", p):
         day = 2
     elif re.search(r"\btomorrow\b", p):

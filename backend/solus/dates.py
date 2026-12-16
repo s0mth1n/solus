@@ -18,6 +18,100 @@ _NUM = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
         "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
         "twelve": 12, "fourteen": 14}
 
+# Hinglish day and clock words: his language, as the ASR writes it. The
+# ASR produces Devanagari, so the words are read through the same
+# transliterator the voice turn uses (translit.to_latin) and matched in
+# Latin - one vocabulary in two scripts, not a second table to keep in
+# step with the first. The spellings below are both how he types them
+# and what the transliterator actually emits for the Devanagari forms.
+_HI_DAY = {"aaj": 0, "aj": 0, "kal": 1, "parso": 2, "parason": 2}
+# "kal" and "parso" count both ways in Hindi. Read forward: a reminder is
+# made about a day that has not happened yet, and the reply names the
+# date it took, so a past reading is visible and he can correct it.
+_HI_PART = {"subah": "morning", "dopahar": "afternoon",
+            "sham": "evening", "shaam": "evening",
+            "rat": "night", "raat": "night"}
+# clock numbers, only ever read in front of "baje" - "car" and "do" and
+# "sat" are English words too, and "<number> baje" is the only place
+# Hindi puts them.
+_HI_NUM = {"ek": 1, "do": 2, "tin": 3, "teen": 3, "car": 4, "char": 4,
+           "chaar": 4, "pac": 5, "panc": 5, "panch": 5, "paanch": 5, "chhah": 6,
+           "chhe": 6, "chhey": 6, "sat": 7, "saat": 7, "aath": 8,
+           "nau": 9, "das": 10, "gyarah": 11, "barah": 12}
+# the hour a part of day stands for, when he names the part and not the
+# clock (owner ruling 12-11: a part of day uses a sensible hour, says
+# which, and lets him correct it)
+_HI_PART_H = {"morning": 9, "afternoon": 14, "evening": 18, "night": 21}
+_DEVANAGARI = re.compile(r"[\u0900-\u097F]")
+
+
+def in_latin(text: str) -> str:
+    """His message in the Latin letters the vocabulary below is written
+    in. Devanagari is transliterated by the library the voice turn
+    already uses, so the words are read the same way whichever script
+    reached us; anything else is only lowercased."""
+    t = text or ""
+    if _DEVANAGARI.search(t):
+        try:
+            from . import translit
+            t = translit.to_latin(t)
+        except Exception:
+            pass
+    # the transliterator marks the chandrabindu on a nasalised vowel
+    # (\u092a\u093e\u0901\u091a -> "pa~c"); the mark is not a letter
+    return t.replace("~", "").lower()
+
+
+def clock(text: str):
+    """(hour, minute) for a Hinglish clock in the text, or None.
+
+    "kal shaam paanch baje" -> 17:00: the part of day says which half of
+    the day the number means. "teen baje" with no part of day is the
+    afternoon (hours 1-4 are only said of the afternoon in practice); a
+    bare part of day is the hour _HI_PART_H gives it."""
+    t = in_latin(text)
+    part = None
+    for w, name in _HI_PART.items():
+        if re.search(r"\b" + w + r"\b", t):
+            part = name
+            break
+    m = re.search(r"\b([a-z]+|\d{1,2})\s*baje\b", t)
+    if not m:
+        return (_HI_PART_H[part], 0) if part else None
+    w = m.group(1)
+    hour = int(w) if w.isdigit() else _HI_NUM.get(w)
+    if hour is None or not 1 <= hour <= 12:
+        return None
+    if part:
+        if part == "morning":
+            hour = hour % 12          # "subah nau baje" is 9, not 21
+        elif part == "night" and hour <= 4:
+            hour = hour % 12          # "raat do baje" is 2am, not 14
+        elif hour < 12:
+            hour += 12                # "dopahar teen baje" is 15
+    elif hour <= 4:
+        hour += 12
+    return (hour % 24, 0)
+
+
+def when(text: str, today: date):
+    """(day, hour, minute) for a Hinglish day and clock phrase, or None.
+
+    hour and minute are None when he named a day and no clock: a bare
+    day is a question the caller asks, not an hour we invent."""
+    t = in_latin(text)
+    day = None
+    for w, k in _HI_DAY.items():
+        if re.search(r"\b" + w + r"\b", t):
+            day = today + timedelta(days=k)
+            break
+    c = clock(t)
+    if day is None and c is None:
+        return None
+    if c is None:
+        return (day, None, None)
+    return (day or today, c[0], c[1])
+
 
 def fmt(d: date) -> str:
     return d.strftime("%A %Y-%m-%d")
@@ -53,7 +147,7 @@ def _md(today: date, day: int, mon: int, year: int | None):
 
 def resolve(text: str, today: date) -> list:
     """[(phrase, date)] for the dates the text names, in order."""
-    t = (text or "").lower()
+    t = in_latin(text)
     out, seen = [], set()
 
     def add(phrase, d):
@@ -66,6 +160,8 @@ def resolve(text: str, today: date) -> list:
         k = {"day after tomorrow": 2, "tomorrow": 1, "tmrw": 1,
              "yesterday": -1}.get(w, 0)
         add(w, today + timedelta(days=k))
+    for m in re.finditer(r"\b(" + "|".join(_HI_DAY) + r")\b", t):
+        add(m.group(1), today + timedelta(days=_HI_DAY[m.group(1)]))
     wd_re = "|".join(_WD)
     for m in re.finditer(rf"\b(next|this|last|coming|on)?\s*({wd_re})\b", t):
         mod, name = m.group(1) or "", m.group(2)
@@ -116,12 +212,16 @@ def hint(text: str, today: date) -> str:
     rs = resolve(text, today)
     if not rs:
         return ""
+    c = clock(text)
     lines = []
     for phrase, d in rs[:6]:
         gap = (d - today).days
         rel = "today" if gap == 0 else (
             f"in {gap} days" if gap > 0 else f"{-gap} days ago")
-        lines.append(f'- "{phrase.strip()}" = {fmt(d)} ({rel})')
+        # the clock a Hinglish day word came with ("kal shaam paanch
+        # baje"): the model copies the hour instead of recounting it
+        at = f" {c[0]:02d}:{c[1]:02d}" if c and phrase.strip() in _HI_DAY else ""
+        lines.append(f'- "{phrase.strip()}" = {fmt(d)}{at} ({rel})')
     return ("\nDates in his message, worked out in code from today "
             f"({fmt(today)}); use these exactly, do not recount:\n"
             + "\n".join(lines) + "\n")

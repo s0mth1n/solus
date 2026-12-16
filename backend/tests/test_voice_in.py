@@ -215,4 +215,12 @@ def test_a_devanagari_transcript_reaches_the_turn_as_latin(tmp_path,
     assert "kal" in turn.split() and "dopahar" in turn.split()
     said = _said(app)
     assert any(deva.strip()[:10] in t for t in said), said   # he sees what was said
+    # and the date reaches the turn already worked out: the prompt the front
+    # door builds from that transcript names the day "kal" means and the
+    # hour he gave, so the model copies it instead of counting in Hindi
+    from datetime import timedelta
+    from solus import dates as _dates
+    sys_ = app._front_messages(turn)[0]["content"]
+    tomorrow = app._local_now().date() + timedelta(days=1)
+    assert f'"kal" = {_dates.fmt(tomorrow)} 15:00' in sys_, sys_[-800:]
     srv.stop()
