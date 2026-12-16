@@ -212,3 +212,52 @@ def test_a_boot_scrubs_the_log_and_its_rotation(tmp_path):
                 assert "4111" not in f.read(), name
     finally:
         srv.stop()
+
+
+# ---- one card rule for both types (main 12-17) ----
+# The gate's catch: the string side hid any 13-19 digit run while the int side
+# asked Luhn, so the same number was hidden as "4111111111111111" and kept as
+# 4111111111111111, and a reader of the log could not tell why. Every number
+# below is checked both ways, and against the wide boundary the store uses.
+CARD_RULE = {
+    "4111111111111111": True,      # 16 digits, Luhn
+    "378282246310005": True,       # amex, 15, Luhn
+    "5500005555555559": True,      # 16, Luhn
+    "1234567890123": False,        # 13, checksum fails: an id
+    "1234567890123456": False,     # 16, checksum fails
+    "4111111111111112": False,     # 16, one digit off a card
+    "1796944879798": False,        # a millisecond epoch
+    "123456789012345678": False,   # 18, checksum fails
+}
+
+
+@pytest.mark.parametrize("digits,is_card", sorted(CARD_RULE.items()))
+def test_a_string_and_an_int_obey_the_same_card_rule(digits, is_card):
+    """The same number, the same answer, whichever type carries it."""
+    as_str = redact.log_text(digits)
+    as_int, _ = redact.scrub_log_obj(int(digits))
+    assert ("[redacted]" in as_str) is is_card, as_str
+    assert (as_int == "[redacted]") is is_card, as_int
+    wide = redact.redact(digits)
+    assert ("[redacted]" in wide) is is_card, wide
+
+
+@pytest.mark.parametrize("form", [
+    "4111 1111 1111 1111",
+    "4111-1111-1111-1111",
+    "4111,1111,1111,1111",
+    "3782 822463 10005",
+])
+def test_a_grouped_card_is_judged_by_its_digits_not_its_separators(form):
+    """Separators are the only difference; the checksum sees the digits."""
+    assert "[redacted]" in redact.log_text(form), form
+
+
+def test_a_card_fragment_is_hidden_and_the_same_short_int_is_not():
+    """The one asymmetry left, and it is deliberate. A split card
+    ("4111,1111") is too short to carry a checksum, so the shape hides it - his
+    own line held exactly that fragment. The same digits as an int are a gate
+    code or an order number, and a gate code is a fact about a place, not a
+    credential, so the int stays readable."""
+    assert "[redacted]" in redact.log_text(HIS)
+    assert redact.scrub_log_obj(41111111) == (41111111, 0)

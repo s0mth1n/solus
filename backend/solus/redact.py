@@ -56,8 +56,10 @@ _PATTERNS = [
                r"(?:(?=[^\s\"',.]*\d)[^\s\"',.]{4,}|[^\s\"',.]{10,})"),
     # a bare numeric pin: "ATM pin 9241", "pin 48291" (no 'is')
     re.compile(r"(?i)(\b(?:atm\s*pin|pin|passcode)\b\s+)(\d{4,8})\b"),
-    # payment card numbers: 13-19 digits, spaces or dashes allowed
-    re.compile(r"\b(?:\d[ -]?){12,18}\d\b"),
+    # (no card pattern here: a card is 13-19 digits AND a Luhn checksum, so it
+    # is decided by _scrub_cards below, the same rule the log boundary applies
+    # to a string and to an int. A blanket "any 13-19 digit run" here redacted
+    # a long id as a string and kept the same number as an int.)
     # GitHub tokens
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
     # an opaque credential of any issuer: a long unbroken run of token
@@ -208,6 +210,7 @@ def redact(text: str) -> str:
     for p in _PATTERNS:
         text = p.sub(_sub, text)
     text = _scrub_credential_classes(text)
+    text = _scrub_cards(text)
     return release_placeholders(text, _held)
 
 
@@ -416,12 +419,29 @@ def _luhn_ok(digits: str) -> bool:
     return tot % 10 == 0
 
 
+CARD_MIN, CARD_MAX = 13, 19
+
+
+def is_card_number(digits: str) -> bool:
+    """THE card rule, for a string and for an int alike: 13-19 digits and a
+    Luhn checksum.
+
+    One rule on both sides, deliberately (12-17). The string side used to hide
+    any 13-19 digit run while the int side asked Luhn, so the same number was
+    hidden as "4111111111111111" and kept as 4111111111111111 - and nobody
+    reading a log later could tell why. Luhn alone redacts nothing that is not
+    card-shaped, which is the right trade for a log that has to stay useful: a
+    13-digit chat id, a millisecond epoch and an order number all stay
+    readable, and a card number never is, whichever type it arrives as."""
+    return CARD_MIN <= len(digits) <= CARD_MAX and _luhn_ok(digits)
+
+
 def _scrub_cards(text: str) -> str:
-    """A card number is a credential whatever path it arrives on.  Luhn
+    """A card number is a credential whatever path it arrives on. Luhn
     decides, so a long order number or a timestamp stays readable."""
     def sub(m: re.Match) -> str:
         digits = re.sub(r"\D", "", m.group(0))
-        return "[redacted]" if _luhn_ok(digits) else m.group(0)
+        return "[redacted]" if is_card_number(digits) else m.group(0)
     return _CARD_RE.sub(sub, text)
 
 
@@ -438,6 +458,17 @@ _CARD_GROUPS = re.compile(
     r"|\b(?:\d[ \-]?){12,18}\d\b")                    # ungrouped, 13-19
 
 
+def _card_group(m: re.Match) -> str:
+    """One match of the log's card shapes: a full number is decided by the
+    same rule as everything else, a shorter run is a fragment of a card that
+    was split across fields (his own line held "4111,1111"), and a fragment has
+    no checksum to ask, so it is hidden."""
+    digits = re.sub(r"\D", "", m.group(0))
+    if len(digits) < CARD_MIN:
+        return "[redacted]"
+    return "[redacted]" if is_card_number(digits) else m.group(0)
+
+
 def log_text(text: str) -> str:
     """One value on its way into the log: redact() first, then the card shapes
     redact() alone leaves.
@@ -452,7 +483,7 @@ def log_text(text: str) -> str:
     """
     if not text:
         return text
-    return _CARD_GROUPS.sub("[redacted]", redact(text))
+    return _CARD_GROUPS.sub(_card_group, redact(text))
 
 
 def scrub_log_obj(v):
@@ -477,10 +508,9 @@ def scrub_log_obj(v):
         if isinstance(x, (list, tuple)):
             return [walk(i) for i in x]
         if isinstance(x, int) and not isinstance(x, bool) \
-                and len(str(abs(x))) >= 13:
-            if _luhn_ok(str(abs(x))):
-                changed += 1
-                return "[redacted]"
+                and is_card_number(str(abs(x))):
+            changed += 1
+            return "[redacted]"
         return x
     try:
         return walk(v), changed
