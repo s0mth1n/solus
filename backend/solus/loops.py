@@ -47,6 +47,12 @@ LOOPS = {
         "label": "the silence sweep",
         "does": "speaks for an ask that ended with nothing said",
         "stale_s": 180, "period_s": 20, "wrapped": True},
+    # a download that finishes while he is not in a turn (solus/downloads.py,
+    # 12-16): the file lands in his folder without a turn having to run
+    "downloads": {
+        "label": "the downloads sweep",
+        "does": "copies a finished download into his folder",
+        "stale_s": 180, "period_s": 30, "wrapped": True},
     # the card sweep (solus/people, 12-16): expires a card whose window has
     # closed and closes what it opened. Unregistered, it would have been a
     # feature that silently never runs - the phantom-hang class.
