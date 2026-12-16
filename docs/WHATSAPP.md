@@ -72,6 +72,11 @@ never the text - the same shape as Telegram's stranger line.
   agent is a single-chat agent: the reply goes to the number whose turn it is
   answering, and a background report (worker result, reminder) goes to the
   number that last wrote.
+- **Formatting.** Cloud API has no markdown: a reply goes out in its own
+  small markup (**bold** becomes *bold*, a heading loses its hashes, a
+  link keeps its label and URL). Long replies split on the same rules as
+  every other door (solus/msgshape.py): paragraphs, then lines, then list
+  items, then sentences, then words, never inside a URL or a code fence.
 - **No typing indicator, no reactions, no edits** in the Cloud API shape used
   here. Approvals still work: up to three short buttons are sent as real
   reply buttons, and a tap takes the same callback path a Telegram tap takes.
