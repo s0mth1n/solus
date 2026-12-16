@@ -94,7 +94,7 @@ def test_a_document_reaches_him_under_a_readable_name(tmp_path):
     ("pi-digits.csv", "pi-digits.csv"),
     ("output.pdf", "Pi digits.pdf"),         # a junk name takes the title
     ("8f3ac2d1.pdf", "Pi digits.pdf"),       # a hash
-    ("notes (1).md", "notes.md"),            # a copy marker
+    ("notes (1).md", "notes (1).md"),        # his name, kept as it is
     ("untitled.pdf", "Pi digits.pdf"),
     ("tmp_7f3a.pdf", "Pi digits.pdf"),
     ("report.pdf", "Pi digits.pdf"),
