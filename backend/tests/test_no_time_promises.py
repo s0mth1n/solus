@@ -31,10 +31,15 @@ def _src(name):
 
 
 def test_the_vision_failure_does_not_invent_a_wait():
+    """The source-wide half. The per-path half lives with the lanes that
+    produce these lines (test_photo_to_doc, test_photo_multipage): a rule
+    enforced only on strings is missed at the next path, which is how the same
+    sentence arrived three times on three paths on 12-16."""
     src = _src("agent.py")
     assert "Try again in a few minutes" not in src
-    # the sentence is split across two source lines
-    assert "Describe it and I'll " in src and "work with that." in src
+    assert not re.search(r"(?i)try again in a few", src)
+    assert not re.search(r"(?i)in a (few|couple of) (minutes?|seconds?|moments?)",
+                         src)
 
 
 def test_the_rate_limit_line_keeps_only_the_computed_wait():

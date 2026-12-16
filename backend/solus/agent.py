@@ -17358,11 +17358,18 @@ class Solus:
                  {"role": "user",
                   "content": vision.parts(kept, photo_pdf.PROMPT)}],
                 max_tokens=2000, needs_vision=True)
-        except (NoVisionProvider, VisionUnavailable):
+        except NoVisionProvider:
             await self._answer_without_front_turn(
-                "I couldn't read those photos just now - the model that "
-                "reads images returned an error. Try again in a few "
-                "minutes.", text, reply_to)
+                "I can't read images on this setup, so I can't scan that "
+                "page. Describe it or paste the text and I'll make the PDF.",
+                text, reply_to)
+            return
+        except VisionUnavailable:
+            # the shared honest line: the provider failed, not the model, and
+            # no interval is promised (this copy arrived with a branch that
+            # landed after the same sentence was fixed elsewhere)
+            await self._answer_without_front_turn(
+                self._vision_failed_line(), text, reply_to)
             return
         parsed = photo_pdf.parse((out or {}).get("content") or "")
         if not parsed:
@@ -17470,8 +17477,12 @@ class Solus:
         made and how many words were read.
         """
         reply_to = item.get("message_id")
-        pids = ([item["photo_file_id"]] if item.get("photo_file_id")
-                else list(item.get("photo_file_ids") or []))
+        # an album arrives with the first frame in photo_file_id and the
+        # whole list in photo_file_ids: reading the single id read one page of
+        # three and dropped the rest without a word (measured 12-16)
+        pids = (list(item.get("photo_file_ids") or [])
+                or ([item["photo_file_id"]] if item.get("photo_file_id")
+                    else []))
         try:
             await self._probe_eyes()
             images = [vision.read(await self._photo_bytes(pid))
@@ -17492,31 +17503,66 @@ class Solus:
                 "I couldn't pull that photo in - the download failed. Send "
                 "it again and I'll type it up.", text, reply_to)
             return
+        # does the page run past the edge of the photo? (ported from pagescan,
+        # see photo_doc.paper_edges): a page that reaches the frame was only
+        # partly photographed, and the file must say so rather than read as
+        # the whole document
         try:
-            out = await self.llm.chat(
-                [{"role": "system",
-                  "content": "You read a document from a photograph and "
-                             "return JSON only."},
-                 {"role": "user",
-                  "content": vision.parts(images, photo_doc.PROMPT)}],
-                max_tokens=2000, needs_vision=True)
-        except (NoVisionProvider, VisionUnavailable):
-            await self._say_photo_doc(
-                "I couldn't read that page just now - the model that reads "
-                "images returned an error. Try again in a few minutes.",
-                text, reply_to)
-            return
-        page = photo_doc.parse((out or {}).get("content") or "")
-        if not page:
-            # a reasoning model can leave the answer in its reasoning block
-            # and a null content: the JSON is the JSON wherever it landed
-            for key in ("reasoning_content", "reasoning"):
-                page = photo_doc.parse((out or {}).get(key) or "")
-                if page:
-                    break
-        if not page:
+            _cut = photo_doc.cut_off_sides(base64.b64decode(images[0]["b64"]))
+        except Exception:                                  # noqa: BLE001
+            _cut = ()
+        # ONE CALL PER PAGE (12-16): an album used to go up in a single call
+        # under a prompt that asks for ONE document, so the model returned one
+        # page's JSON and the lane accepted it. Measured live: three photos,
+        # two of them legible, produced a one-page file named "...-page-1" and
+        # a reply that never mentioned the other two. Every page now gets its
+        # own read, and the pages that failed are named rather than dropped.
+        #
+        # The provenance shape is ported from unstructured
+        # (Unstructured-IO/unstructured, unstructured/partition/pdf.py,
+        # lines 586-590 on main): every element is built inside
+        # `enumerate(..., start=starting_page_number)` and carries
+        # `page_number` in its metadata, so a missing page is visible by its
+        # absence in the sequence. Here the page number goes on the blocks and
+        # the page list goes in the reply.
+        read, failed = [], []
+        for _n, _img in enumerate(images, 1):
+            try:
+                out = await self.llm.chat(
+                    [{"role": "system",
+                      "content": "You read one page of a document from a "
+                                 "photograph and return JSON only."},
+                     {"role": "user",
+                      "content": vision.parts([_img], photo_doc.PROMPT)}],
+                    max_tokens=2000, needs_vision=True)
+            except NoVisionProvider:
+                # nothing on this setup can see: say that, and ask for the
+                # text - the sibling lane's phrasing, not a wait
+                await self._say_photo_doc(
+                    "I can't read images on this setup, so I can't type that "
+                    "page up. Describe it or paste the text and I'll put it "
+                    "in a document.", text, reply_to)
+                return
+            except VisionUnavailable:
+                # the provider failed on a photo that was fine
+                await self._say_photo_doc(self._vision_failed_line(), text,
+                                          reply_to)
+                return
+            _page = photo_doc.parse((out or {}).get("content") or "")
+            if not _page:
+                # a reasoning model can leave the answer in its reasoning
+                # block and a null content: the JSON is wherever it landed
+                for _key in ("reasoning_content", "reasoning"):
+                    _page = photo_doc.parse((out or {}).get(_key) or "")
+                    if _page:
+                        break
+            if _page:
+                read.append((_n, _page))
+            else:
+                failed.append(_n)
+        if not read:
             # an unreadable page is said, never typed up from imagination
-            self.trace("photo_doc_unparsed")
+            self.trace("photo_doc_unparsed", pages=len(images))
             await self._say_photo_doc(
                 "I couldn't read that page well enough to type it up. Send a "
                 "sharper photo (flat, straight on, the whole page in frame) "
@@ -17525,14 +17571,29 @@ class Solus:
         # a Telegram photo carries no filename; a screenshot sent as a
         # file does, and then the file says which photo it came from
         source = item.get("photo_name") or ""
+        many = len(images) > 1
+        page = read[0][1]
         title = page.get("title") or "Document"
         name = photo_doc.slug(page["title"]
                               or photo_doc.first_heading(page["blocks"]))
+        if many:
+            # the name says it is a multi-page document, not "...-page-1"
+            name = f"{name}-{len(read)}-page" + ("" if len(read) == 1 else "s")
+        blocks = []
+        for _n, _page in read:
+            if many:
+                blocks.append({"type": "paragraph", "text": f"Page {_n}"})
+            blocks.extend(_page["blocks"])
+        for _n in failed:
+            blocks.append({"type": "paragraph",
+                           "text": f"Page {_n} could not be read - it is not "
+                                   f"in this file."})
+        unclear = [u for _n, _page in read for u in (_page.get("unclear") or [])]
         outbox = os.path.join(self.cfg.data_dir, "outbox")
         if kind == "pdf":
             path = photo_doc.build_pdf(
-                title, page["blocks"], os.path.join(outbox, f"{name}.pdf"),
-                source=source, unclear=page.get("unclear"),
+                title, blocks, os.path.join(outbox, f"{name}.pdf"),
+                source=source, unclear=unclear,
                 data_dir=self.cfg.data_dir)
             if path is None:
                 await self._say_photo_doc(
@@ -17542,24 +17603,35 @@ class Solus:
                 return
         else:
             path = photo_doc.build_docx(
-                title, page["blocks"], os.path.join(outbox, f"{name}.docx"),
-                source=source, unclear=page.get("unclear"))
+                title, blocks, os.path.join(outbox, f"{name}.docx"),
+                source=source, unclear=unclear)
         await self._deliver_files([path], reply_to, title=name)
         self._mark(item, "photo_doc")
-        tables = [b for b in page["blocks"] if b["type"] == "table"]
+        tables = [b for b in blocks if b["type"] == "table"]
         cols = max((len(b.get("columns") or []) for b in tables), default=0)
         rows = sum(len(b.get("rows") or []) for b in tables)
-        line = (f"Made {os.path.basename(path)} from your photo - "
-                f"{photo_doc.words(page['blocks'])} words read")
+        if many:
+            line = (f"Made {os.path.basename(path)} from {len(images)} photos "
+                    f"- {photo_doc.words(blocks)} words read over "
+                    f"{len(read)} page" + ("" if len(read) == 1 else "s")
+                    + " (" + ", ".join(str(_n) for _n, _p in read) + " read)")
+        else:
+            line = (f"Made {os.path.basename(path)} from your photo - "
+                    f"{photo_doc.words(blocks)} words read")
         if tables:
             line += f", {rows} rows across {cols} column" + (
                 "" if cols == 1 else "s")
-        n_marked = photo_doc.marks(page["blocks"], page.get("unclear") or [])
+        n_marked = photo_doc.marks(blocks, unclear)
         if n_marked:
             line += (f", {n_marked} spot" + ("" if n_marked == 1 else "s")
                      + " I couldn't read marked " + photo_doc.UNREADABLE
                      + "like this?]")
         line += "."
+        for _n in failed:
+            line += (f"\nPage {_n}: I couldn't read it, so it is not in the "
+                     f"file.")
+        if _cut:
+            line += " " + photo_doc.cut_off_line(_cut)
         self.trace("photo_doc_built", name=os.path.basename(path),
                    words=photo_doc.words(page["blocks"]), marked=n_marked,
                    tables=len(tables))
