@@ -68,15 +68,39 @@ def test_a_measured_leak_is_named_as_a_leak(monkeypatch, tmp_path, capsys):
     assert "could not be proven" not in out, out
 
 
-@pytest.mark.parametrize("reason", ["launcher_missing", "probe_could_not_run",
-                                    "probe_self_contradiction",
-                                    "probe_no_proc_failed"])
-def test_an_unmeasured_box_says_it_could_not_be_proven(monkeypatch, tmp_path,
-                                                       reason, capsys):
+# one case per reason sandbox_kind can carry, with the sentence it must
+# produce. No "or": an assertion that accepts either sentence is how the wrong
+# one passed four cuts in a row.
+LEAK = "the agent's shell cannot be sandboxed because the probe ran and the " \
+       "confinement did not hold"
+WORKSPACE = "the sandbox could not be shown to work here"
+UNPROVEN = "note: the sandbox could not be proven here"
+
+EXPECTED = [
+    ("launcher_missing", UNPROVEN),
+    ("path_unavailable", UNPROVEN),
+    ("not_executable", UNPROVEN),
+    ("platform_unsupported", UNPROVEN),
+    ("probe_could_not_run", UNPROVEN),
+    ("probe_self_contradiction", UNPROVEN),
+    ("probe_no_proc_failed", UNPROVEN),
+    ("probe_leaked", LEAK),
+    ("probe_no_write", WORKSPACE),
+    ("probe_workspace_unwritable", WORKSPACE),
+]
+
+
+@pytest.mark.parametrize("reason,want", EXPECTED)
+def test_each_reason_gets_its_own_sentence(monkeypatch, tmp_path, reason,
+                                           want, capsys):
     rc = _drive(monkeypatch, tmp_path, "unavailable", reason)
     out = capsys.readouterr().out
     assert rc == 0, out
-    assert "could not be proven" in out or "cannot be sandboxed" in out, out
+    assert want in out, (reason, want, out)
+    # and not one of the other sentences
+    for other in (LEAK, WORKSPACE, UNPROVEN):
+        if other != want:
+            assert other not in out, (reason, other, out)
 
 
 def test_it_asks_whether_or_not_bwrap_is_installed(monkeypatch, tmp_path,

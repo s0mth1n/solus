@@ -180,10 +180,24 @@ def check(cfg_path: str) -> int:
                 # printed "the agent's shell cannot be sandboxed" at every
                 # start, and a real leak (kind "ran") was described as
                 # unmeasured. Branch on the state the probe reports.
-                _state = str(shellrun.sandbox_state().get("state") or "")
+                _st_now = shellrun.sandbox_state()
+                _state = str(_st_now.get("state") or "")
+                _reason = str(_st_now.get("reason") or "")
                 if _state == "passed":
                     pass
-                elif _kind == "ran":
+                elif _reason in ("probe_no_write", "probe_workspace_unwritable"):
+                    # THE WORKSPACE IS NOT A LEAK (main 12-16). These two are
+                    # in sandbox_kind's "ran" bucket, but they say the write
+                    # inside the sandbox did not land - the folder or the user
+                    # the shell runs as is the thing to look at, not the
+                    # boundary. Saying "the confinement did not hold" here
+                    # reports a leak that was never measured, on the box this
+                    # preflight exists for.
+                    print("note: the sandbox could not be shown to work here ("
+                          + _why + "), so the folder or the user the shell "
+                          "runs as is the thing to look at. The service "
+                          "starts, and a shell command is refused")
+                elif _reason == "probe_leaked":
                     # A MEASURED LEAK, SAID PLAINLY AND STILL NOT FATAL
                     # (main 12-16): the probe ran and the confinement did not
                     # hold. The sentence names it; the service still starts
