@@ -9976,6 +9976,53 @@ class Solus:
         except Exception:
             return msgs
     OPEN_TURN_LINE = "OPEN TURN: "
+    # the reaper's own grace past a stale watchdog (_turn_reaper_loop)
+    REAPER_GRACE_S = 45.0
+
+    def _live_open_turns(self, session: str = CHAT_SESSION) -> list:
+        """The open turns that are still work, not corpses.
+
+        Liveness is the reaper's own test, not arithmetic about how long a
+        turn might wait: a turn is alive while this process is running it
+        and its watchdog is fresh (_turn_started set, _turn_progress newer
+        than cap + grace). A turn parked on an approval card keeps its
+        watchdog fresh, because the turn's wait loop refreshes it every
+        iteration including while parked - so a parked turn keeps its
+        protection however many cards it waits on, which is the case a
+        bound built from a count of waits got wrong.
+
+        What remains true, and is a trade rather than a timeout that never
+        fires: a turn whose watchdog has gone stale past cap + grace is
+        treated as dead even though its row still says running - the same
+        test the reaper uses, so the two agree, and the reaper drops it.
+        A row left by a previous process is never live here, because this
+        process holds no watchdog for it; the boot sweep is what reports
+        those, and the row is left alone either way.
+
+        One definition for the held fold and for the line in the summary, so
+        the two can never disagree about whether a turn is in flight."""
+        try:
+            rows = [r for r in self.store.turns_open() if r["chat"] == session]
+        except Exception:      # noqa: BLE001 - a summary never fails on this
+            return []
+        cur = self.__dict__.get("_turn_row")
+        # a boolean, never a duration: _turn_started is set for the life of
+        # a turn and is cleared when the turn ends, so it only answers "is
+        # this process in a turn at all". It matters because a turn that
+        # ended without speaking leaves its row set and its _turn_progress
+        # fresh for cap + grace afterwards, and that turn is not work.
+        in_progress = getattr(self, "_turn_started", None) is not None
+        if not cur or not in_progress:
+            return []
+        try:
+            now = asyncio.get_running_loop().time()
+        except RuntimeError:        # no loop: nothing is running a turn
+            return []
+        cap = float(getattr(self.cfg, "front_timeout", 240))
+        if now - getattr(self, "_turn_progress", now) \
+                >= cap + self.REAPER_GRACE_S:
+            return []
+        return [r for r in rows if int(r["id"]) == int(cur)]
 
     def _name_open_turn(self, text: str, session: str = CHAT_SESSION) -> str:
         """The ask a turn is running on, verbatim and named as such.
@@ -9987,11 +10034,9 @@ class Solus:
         on every roll rather than stacked."""
         keep = [ln for ln in str(text or "").splitlines()
                 if not ln.startswith(self.OPEN_TURN_LINE)]
-        try:
-            asks = [str(r["text"] or "").strip() for r in self.store.turns_open()
-                    if r["chat"] == session and str(r["text"] or "").strip()]
-        except Exception:      # noqa: BLE001 - a summary never fails on this
-            asks = []
+        asks = [str(r["text"] or "").strip() for r in
+                self._live_open_turns(session)
+                if str(r["text"] or "").strip()]
         if not asks:
             return "\n".join(keep)
         lines = [f'{self.OPEN_TURN_LINE}he asked "{_clip(a, 200)}" and it is '
@@ -10028,8 +10073,8 @@ class Solus:
             # gone from what he sees. So the fold stops before the message
             # that opened the turn, and the ask stays verbatim until the
             # turn closes.
-            holds = [int(r["since_msg"] or 0) for r in self.store.turns_open()
-                     if r["chat"] == session]
+            holds = [int(r["since_msg"] or 0)
+                     for r in self._live_open_turns(session)]
             if holds:
                 # strictly before: since_msg is the last id the chat held
                 # when the turn opened, so the ask's own row is at or after

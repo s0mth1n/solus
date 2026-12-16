@@ -30,7 +30,20 @@ def _fill(app, n, start=0):
                               f"message {i} code Q{i:04d}x")
 
 
-def _open_turn(app):
+def _live(app, turn, stale_by=0.0):
+    """Make the ledger row the turn this process is running, in the reaper's
+    own fields: _turn_started and _turn_progress. stale_by pushes the
+    watchdog into the past, which is the reaper's definition of a corpse."""
+    async def go():
+        loop = asyncio.get_running_loop()
+        app._turn_row = turn
+        app._turn_started = loop.time()
+        app._turn_progress = loop.time() - stale_by
+    run = __import__("tests.test_core", fromlist=["run"]).run
+    run(go())
+
+
+def _open_turn(app, live=True):
     """A conversation with an open turn on the ask, past the roll trigger.
 
     The order is the production one: his message is the newest row when the
@@ -42,6 +55,8 @@ def _open_turn(app):
         "SELECT MAX(id) m FROM messages").fetchone()["m"]
     turn = app.store.turn_begin("chat", ASK, msg_id=777)
     _fill(app, 6, start=60)
+    if live:
+        _live(app, turn)
     return turn, ask_id
 
 
@@ -105,5 +120,89 @@ def test_the_line_goes_when_the_turn_closes(tmp_path):
         text = app.store.chat_summary()["text"]
         assert "OPEN TURN" not in text, text
         assert text.count("OPEN TURN") == 0
+    finally:
+        srv.stop()
+
+
+def test_a_turn_that_is_no_longer_alive_does_not_hold_the_fold(tmp_path):
+    """A row left 'running' by a turn that died is reported by the boot
+    sweep on the next restart - main's own test pins that - so it must not
+    also hold compression back for ever or keep claiming to be in flight
+    while the process is up."""
+    from tests.test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        turn, ask_id = _open_turn(app, live=False)
+        # the watchdog went stale: the reaper's own corpse test, aged past
+        # the cap it derives from plus the grace plus a minute
+        _live(app, turn, stale_by=app.cfg.front_timeout + 45 + 60)
+        assert run(app._roll_summary()) is True
+        assert "OPEN TURN" not in app.store.chat_summary()["text"], \
+            "a dead turn still claims to be running"
+        assert app.store.chat_summary()["upto"] >= ask_id, \
+            "a dead turn still held the fold back"
+        row = app.store.db.execute("SELECT stage FROM turns WHERE id=?",
+                                   (turn,)).fetchone()
+        assert row["stage"] == "running", \
+            "closing the row is the boot sweep's job, not compression's"
+    finally:
+        srv.stop()
+
+
+def test_a_turn_parked_on_a_second_card_keeps_its_protection(tmp_path):
+    """A parked turn refreshes its watchdog every iteration of the turn's
+    wait loop, so however long it has been parked - two approval cards, an
+    hour - it is still work, and its ask is still held and still named."""
+    from tests.test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        turn, ask_id = _open_turn(app)
+        # hours into the turn, watchdog fresh: parked on a card, not dead
+        app.store.db.execute("UPDATE turns SET ts=ts-7200 WHERE id=?",
+                             (turn,))
+        app.store.db.commit()
+        assert run(app._roll_summary()) is True
+        text = app.store.chat_summary()["text"]
+        # fixed expectation, not a constant read back: the row is two hours
+        # old and the turn is still work, so the ask is still held
+        assert ASK in text, "a parked turn lost its ask in the summary"
+        assert app.store.chat_summary()["upto"] < ask_id, \
+            "a parked turn's ask was folded away"
+    finally:
+        srv.stop()
+
+
+def test_a_failed_turn_does_not_keep_claiming_to_be_running(tmp_path):
+    from tests.test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        turn, _ask_id = _open_turn(app)
+        assert run(app._roll_summary()) is True
+        app.store.turn_close(turn, "failed")
+        _fill(app, 40, start=300)
+        assert run(app._roll_summary()) is True
+        text = app.store.chat_summary()["text"]
+        assert "OPEN TURN" not in text, text
+    finally:
+        srv.stop()
+
+
+def test_repeated_rolls_while_held_do_not_spin(tmp_path):
+    """A long turn with nothing foldable before the ask: each roll returns
+    False after the two reads and touches neither the summary nor the
+    model, so a caller that rolls on every message cannot spin."""
+    from tests.test_core import run
+    app, srv = _app(tmp_path)
+    try:
+        turn, ask_id = _open_turn(app)
+        assert run(app._roll_summary()) is True
+        before = app.store.chat_summary()
+        calls = len(srv.requests)
+        _fill(app, 30, start=400)
+        for _ in range(3):
+            assert run(app._roll_summary()) is False
+        after = app.store.chat_summary()
+        assert after["upto"] == before["upto"] and after["text"] == before["text"]
+        assert len(srv.requests) == calls, "a held roll called the model"
     finally:
         srv.stop()
