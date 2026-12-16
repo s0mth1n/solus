@@ -30,7 +30,6 @@ BAD = [
     "the shoot isn't on friday",
     "the shoot is not going ahead on friday",
     "not sure the shoot is on friday",
-    "maybe the shoot is on friday",
     "the shoot isn't until friday",
 ]
 # FIRST PERSON IS UNAMBIGUOUS, so his own sentence is kept with the day
@@ -156,11 +155,12 @@ def test_a_first_person_contraction_keeps_his_sentence(tmp_path, monkeypatch):
         assert any(b.startswith("Noted - ") for b in said), (text, said)
 
 
-def test_a_negated_or_hedged_subject_stores_nothing(tmp_path, monkeypatch):
-    """A row that says the opposite of what he said is worse than no row."""
+def test_a_negated_subject_stores_nothing(tmp_path, monkeypatch):
+    """A row that says the opposite of what he said is worse than no row.
+    A plain hedge is not refused here: C5 stores it tentative, because a
+    maybe recorded as a maybe is what he said."""
     app, srv = _app(tmp_path, [{"content": "MODEL ANSWER"}] * 20)
-    for i, text in enumerate([t for t in BAD if "n't" in t or "not" in t
-                              or "maybe" in t], 1):
+    for i, text in enumerate([t for t in BAD if "n't" in t or "not" in t], 1):
         _send(app, text, i)
     srv.stop()
     assert _facts(app) == [], _facts(app)
@@ -169,3 +169,17 @@ def test_a_negated_or_hedged_subject_stores_nothing(tmp_path, monkeypatch):
     for b in said:
         assert "coming is on" not in b, said
         assert "not sure the shoot is on" not in b.lower(), said
+
+
+def test_a_hedge_is_left_to_the_hedge_branch_and_a_negation_is_refused():
+    """The line between the two lists: a negation says the opposite of the
+    row and is never stored; a hedge is his uncertainty and belongs to C5
+    (day-fact-hedge), which stores it tentative. If a hedge word creeps back
+    into _SUBJECT_NO, C5's rows can never be written and this goes red."""
+    from solus.agent import Solus
+    for sub in ("the Sam isn't coming", "the shoot is not going ahead",
+                "the shoot never happens", "the shoot isn't until"):
+        assert Solus._subject_refuses(sub) is True, sub
+    for sub in ("maybe the shoot", "perhaps the shoot",
+                "probably the shoot", "possibly the shoot", "the shoot"):
+        assert Solus._subject_refuses(sub) is False, sub

@@ -11130,11 +11130,15 @@ class Solus:
         r"should|must|shall|may|have|has|had|do|does|did)\b"
         r"(?!\s+\w+ing\b)|"
         r"\b(?:what|who|when|where|why|how|which)\b")
+    # NEGATIONS ONLY (main 12-16): a hedge is not refused here. C5
+    # (day-fact-hedge) owns a hedge - it strips the cue and stores the row
+    # tentative, so a maybe is recorded as a maybe. This list is the words
+    # that make the sentence say the opposite of the row: those are never
+    # stored, tentative or not.
     _SUBJECT_NO = re.compile(
         r"(?i)\b(?:isn'?t|aren'?t|wasn'?t|weren'?t|don'?t|doesn'?t|"
         r"didn'?t|won'?t|can'?t|couldn'?t|shouldn'?t|wouldn'?t|"
-        r"hasn'?t|haven'?t|not|never|no longer|maybe|perhaps|probably|"
-        r"possibly|unsure|not sure|not going)\b")
+        r"hasn'?t|haven'?t|not|never|no longer|not going)\b")
     _SUBJECT_TAIL_BAD = re.compile(
         r"(?i)\b(?:to|for|at|on|in|with|about|of|from|by|into|onto|"
         r"the|a|an)\s*$")
@@ -11181,12 +11185,13 @@ class Solus:
         if cls._SUBJECT_BAD.search(sub):
             return True
         if cls._SUBJECT_NO.search(sub):
-            # A NEGATION OR A HEDGE INSIDE THE SUBJECT IS REFUSED (12-16):
-            # "the Sam isn't coming on friday" was stored as "the Sam isn't
-            # coming is on Friday 18 Dec 2026" and "not sure the shoot is on
-            # friday" as "the not sure the shoot is on Friday". A row that
-            # says the opposite of what he said is worse than no row: it
-            # comes back later as memory.
+            # A NEGATION INSIDE THE SUBJECT IS REFUSED (12-16): "the Sam
+            # isn't coming on friday" was stored as "the Sam isn't coming is
+            # on Friday 18 Dec 2026" and "not sure the shoot is on friday" as
+            # "the not sure the shoot is on Friday". A row that says the
+            # opposite of what he said is worse than no row: it comes back
+            # later as memory. A plain hedge is not in this list - C5 stores
+            # that one as tentative, which is what he actually said.
             return True
         return bool(cls._SUBJECT_TAIL_BAD.search(sub))
 
