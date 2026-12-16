@@ -285,3 +285,87 @@ def test_the_deliveries_list_shows_the_dead_row_under_the_head(tmp_path,
         assert "dead target" in text or "chat not found" in text, text
     finally:
         srv.stop()
+
+
+# ---------- the record itself (solus/deadmark.py) ----------
+
+def test_a_mark_with_no_address_is_never_written(tmp_path):
+    """A mark with no address would silence every number.
+
+    Both doors ask the record with whatever address they have, and an empty
+    one happens (a WhatsApp channel built before its recipient is known). The
+    record refuses it, and the failure mode if that regressed is silent: every
+    send would be treated as dead. So it is a test, not a comment.
+    """
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    for who in ("", None):
+        assert dm.mark(store, "k", who, "403 chat not found") is False
+        assert dm.marked(store, "k", who) is False
+        assert dm.info(store, "k", who) == {}
+        dm.clear(store, "k", who)            # no crash, nothing written
+    assert store.kv_get("k") in (None, "", "{}")
+
+
+def test_the_record_writes_once_and_keeps_the_first_reason(tmp_path):
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    assert dm.mark(store, "k", "+911234567890", "first reason") is True
+    first = dm.info(store, "k", "+911234567890")
+    assert first["why"] == "first reason"
+    assert dm.mark(store, "k", "+911234567890", "later reason") is False
+    assert dm.info(store, "k", "+911234567890")["why"] == "first reason"
+    assert dm.info(store, "k", "+911234567890")["ts"] == first["ts"]
+    # ANOTHER ADDRESS IS ANOTHER KEY, so it neither replaces this record nor
+    # is replaced by it (see test_two_addresses_on_one_door_keep_their_own).
+    assert dm.mark(store, "k", "+910000000000", "other") is True
+    assert dm.info(store, "k", "+911234567890")["why"] == "first reason"
+    assert dm.info(store, "k", "+910000000000")["why"] == "other"
+    dm.clear(store, "k", "+911234567890")
+    assert dm.marked(store, "k", "+911234567890") is False
+
+
+def test_two_addresses_on_one_door_keep_their_own_mark(tmp_path):
+    """Two Telegram chats on one store must not overwrite each other.
+
+    Driven before the key carried the address: chat 1 and chat 2 both failing
+    gave alternating writes, chat 1 ended up unmarked while chat 2 held the
+    record, and whichever wrote last was the only one /deliveries could see -
+    the "timestamp moves on every send" defect, one level out.
+    """
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    assert dm.mark(store, "tg_dead_target", "chat-1", "403 chat not found")
+    first = dm.info(store, "tg_dead_target", "chat-1")
+    assert dm.mark(store, "tg_dead_target", "chat-2", "403 chat not found")
+    # marking the second did not touch the first
+    assert dm.info(store, "tg_dead_target", "chat-1")["ts"] == first["ts"]
+    # a stream of failures on the second does not move the first's ts either
+    for _ in range(3):
+        dm.mark(store, "tg_dead_target", "chat-2", "again")
+    assert dm.info(store, "tg_dead_target", "chat-1")["ts"] == first["ts"]
+    assert dm.info(store, "tg_dead_target", "chat-2")["why"] == "403 chat not found"
+    # clearing one leaves the other
+    dm.clear(store, "tg_dead_target", "chat-1")
+    assert dm.marked(store, "tg_dead_target", "chat-1") is False
+    assert dm.marked(store, "tg_dead_target", "chat-2") is True
+
+
+def test_a_mark_written_before_the_key_carried_its_address_is_still_read(
+        tmp_path):
+    """An upgrade must not silently un-mark an address that is still dead."""
+    import json
+    from solus import deadmark as dm
+    from solus.store import Store
+    store = Store(str(tmp_path))
+    store.kv_set("tg_dead_target", json.dumps(
+        {"chat_id": "chat-1", "ts": 1700000000.0, "why": "old mark"}))
+    rec = dm.info(store, "tg_dead_target", "chat-1")
+    assert rec["why"] == "old mark"
+    assert dm.info(store, "tg_dead_target", "chat-2") == {}
+    # and clearing the address clears the old record too
+    dm.clear(store, "tg_dead_target", "chat-1")
+    assert dm.marked(store, "tg_dead_target", "chat-1") is False
