@@ -1847,17 +1847,10 @@ def _forget(args, ctx, app):
     # THE REPLY IS CHECKED AGAINST THE STORE, NOT COMPOSED BESIDE IT: a
     # "cleared" that leaves the row behind is worse than a refusal
     rep0 = ctx.store.forget_report(q)
-    if rep0.get("left"):
-        left = rep0["left"]
-        pins = [x for x in left if x.get("pinned")]
-        why = ("pinned, so a model-called forget leaves them"
-               if pins else "still in the store")
-        return (f"not cleared: {len(left)} fact(s) still match "
-                f"({why}): " + "; ".join(x["text"][:60] for x in left[:3]))
-    if n:
-        return (f"forgotten: removed {n} fact(s) about "
-                f"{', '.join(rep0.get('words') or [])}; none left, and a "
-                f"passive writer cannot put it back (your own words would)")
+    # THE COPIES GO FIRST, WHATEVER THE FACTS DID. The reply used to be
+    # composed and returned as soon as a fact was removed, so the chat
+    # history, the summaries and the memory files were never scrubbed and
+    # the same words came straight back through history search.
     try:
         from . import memfiles
         n += memfiles.forget(ctx.cfg.data_dir, q)
@@ -1870,17 +1863,29 @@ def _forget(args, ctx, app):
         rep = ctx.store.forget_now(q, purge_history=True)
     elif n:
         ctx.store.audit_add("model", "forget", f"removed={n}")
+    if rep0.get("left"):
+        left = rep0["left"]
+        pins = [x for x in left if x.get("pinned")]
+        why = ("pinned, so a model-called forget leaves them"
+               if pins else "still in the store")
+        return (f"not cleared: {len(left)} fact(s) still match "
+                f"({why}): " + "; ".join(x["text"][:60] for x in left[:3]))
     if rep and rep.get("ok"):
         r, m = rep["removed"], rep["remaining"]
         gone = (n + r.get("notes", 0) + r.get("history", 0)
                 + r.get("summaries", 0) + r.get("summary_versions", 0)
                 + r.get("memory_files", 0))
-        if gone == 0 and not m.get("history") and not m.get("pinned_memories"):
+        if gone == 0 and not m.get("history") and not m.get("pinned_memories") \
+                and not m.get("partial_mentions"):
             # nothing anywhere: say that, rather than "removed 0 items"
             return (f"nothing matched: I hold nothing about "
                     f"{', '.join(rep0.get('words') or []) or 'that'} in "
                     f"facts, notes, history or summaries")
-        txt = f"removed {gone} item(s) across facts, notes, chat history and summaries"
+        # a row that mentions only part of the topic is still a copy of it:
+        # it goes in the reply rather than being swallowed by "removed 0"
+        txt = (f"forgotten: removed {gone} item(s) across facts, notes, "
+               f"chat history and summaries" if gone
+               else "nothing was removed")
         left = []
         if m.get("pinned_memories"):
             left.append(f"{m['pinned_memories']} pinned fact(s) stay")
@@ -1891,11 +1896,14 @@ def _forget(args, ctx, app):
                         "of it (not the whole topic)")
         left.append("anything already exported or copied elsewhere stays")
         return txt + "; " + "; ".join(left)
-    return (f"forgot {n} fact(s); one-word topics only remove facts, name "
-            "the topic with two or more words to scrub history too; "
-            "pinned facts are never removed here"
-            if n else "nothing matched (pinned facts are never removed "
-            "here; use two or more words to scrub history)")
+    if n:
+        return (f"forgotten: removed {n} fact(s) about "
+                f"{', '.join(rep0.get('words') or [])}; none left, and a "
+                f"passive writer cannot put it back (your own words would). "
+                "One word names no topic, so name it with two or more words "
+                "to scrub history too")
+    return ("nothing matched (pinned facts are never removed here; use two "
+            "or more words to scrub history)")
 
 
 def _memory_timeline(args, ctx, app):

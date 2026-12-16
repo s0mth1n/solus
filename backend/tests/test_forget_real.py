@@ -26,7 +26,11 @@ def test_forget_the_dentist_appointment_actually_clears_it(tmp_path):
     assert st.recall("dentist")
     out = tools._forget({"query": "forget the dentist appointment"}, Ctx(st),
                         None)
-    assert out.startswith("forgotten: removed 1 fact(s)"), out
+    # the reply now says what the scrub covered, because the copies are
+    # scrubbed before the reply is composed (solus/row-fixes): "1 item(s)
+    # across facts, notes, chat history and summaries" rather than the
+    # fact alone, and the two tests below pin the outcome, not the count
+    assert out.startswith("forgotten: removed 1 item(s)"), out
     assert st.recall("dentist") == []
     assert st.db.execute("SELECT count(*) FROM memory").fetchone()[0] == 0
 
@@ -89,7 +93,11 @@ def test_a_one_word_topic_still_removes_the_facts(tmp_path):
     st = Store(str(tmp_path))
     _fact(st, "the boiler service is due in March")
     out = tools._forget({"query": "forget the boiler"}, Ctx(st), None)
-    assert out.startswith("forgotten: removed 1 fact(s)"), out
+    # the reply now says what the scrub covered, because the copies are
+    # scrubbed before the reply is composed (solus/row-fixes): "1 item(s)
+    # across facts, notes, chat history and summaries" rather than the
+    # fact alone, and the two tests below pin the outcome, not the count
+    assert out.startswith("forgotten: removed 1 item(s)"), out
     assert st.recall("boiler") == []
 
 
