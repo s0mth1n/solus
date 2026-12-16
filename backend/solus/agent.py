@@ -13048,8 +13048,14 @@ class Solus:
         if not new_id:
             return line
         new_key = _subj_key(subject)
+        # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
+        # "no wait" or "actually", so "no, my flight is to Delhi" carried no
+        # cue at all and the row it corrects stayed live beside it. Only at
+        # the start of the sentence, and only here, where the message has
+        # already been read as a day statement.
         cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q))
+                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
+                   or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
         rows = self.store.db.execute(
             "SELECT id, text FROM memory WHERE superseded_by IS NULL"
             " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
@@ -13071,12 +13077,32 @@ class Solus:
                 # opens it (main 12-16)
                 short = bool(cue) and old_key != new_key and \
                     (_new_w < _old_w or _old_w < _new_w)
+                # THE SAME THING WITH A DIFFERENT VALUE (12-16): "my flight
+                # is to Goa" then "no, my flight is to Delhi" are keys
+                # "flight goa" and "flight delhi" - neither equal nor a subset
+                # - so the correction path never opened and both rows stayed
+                # live. Same head noun, and the same preposition carrying the
+                # part that changed: the destination moved, the thing did not.
+                #
+                # A HEAD MATCH IS NOT ENOUGH ON ITS OWN (gate 7, 12-16):
+                # "my interview is with Acme" and "my interview prep" share
+                # their head and are two different things, and so are "the
+                # parcel is for Ravi" and "the parcel pickup". Those pairs
+                # differ by losing the preposition, so requiring the same
+                # preposition on both sides is what tells a changed value from
+                # a changed thing. His sister's flight keys to "sister's
+                # flight delhi", so it fails on the head and stays its row.
+                _cue_same = (bool(cue) and not same and not short
+                             and len(new_key.split()) >= 2
+                             and len(old_key.split()) >= 2
+                             and new_key.split()[0] == old_key.split()[0]
+                             and _same_value_slot(subject, body))
             else:
                 words = set(re.findall(r"[a-z0-9]+", low))
                 same = bool(new_key) and all(
                     w in words for w in new_key.split())
                 short = False
-            if not (same or short):
+            if not (same or short or _cue_same):
                 continue
             if _DAY_ANY.search(low) or _DATE_ANY.search(low):
                 if same and cue and not self._day_note:
@@ -13090,7 +13116,7 @@ class Solus:
                         self._day_note = (
                             f" I had {_old.group(1).title()} {_old.group(2)}, "
                             f"now {day.title()} {when}.")
-                if short and not self._day_note:
+                if (short or _cue_same) and not self._day_note:
                     # he named a different subject: say which row went,
                     # or a silent deletion looks like nothing happened
                     _dropped = body.strip().rstrip(" .")
@@ -13099,6 +13125,11 @@ class Solus:
                         f"{day.title()} one.")
                 self.store.supersede(r["id"], new_id)
                 self.trace("day_fact_supersede", old=r["id"], new=new_id)
+        if cue and not self._day_note:
+            # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
+            # is a new row, and saying so is what stops "Noted" reading like
+            # a correction he will not find.
+            self._day_note = " Nothing replaced - that is a new row."
         self.trace("day_fact", text=line[:60])
         return line
 
@@ -30553,6 +30584,34 @@ _DATED_WORD = re.compile(
     r"january|february|march|april|may|june|july|august|september|october|"
     r"november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec|"
     r"next week|next month|this week|this month)\b")
+
+
+# THE PREPOSITIONS THAT CARRY A VALUE (12-16): "flight to Goa", "parcel for
+# Ravi", "meeting with Sam". "on" is left out because the composed row always
+# ends in " is on <Day> <date>", which is the day and not the thing.
+_DAY_PREPS = ("to", "for", "with", "at", "in", "from", "about", "by")
+
+
+def _subject_part_of_row(body: str) -> str:
+    """The subject half of a composed day row, without the day on the end."""
+    return re.split(r"(?i)\s+(?:is|are)\s+on\s+", body or "", maxsplit=1)[0]
+
+
+def _same_value_slot(new_subject: str, old_body: str) -> bool:
+    """Do both subjects carry the same preposition, so only its object moved?
+
+    "my flight to Delhi" against a row "my flight to Goa is on Friday ...":
+    both carry "to", so the destination changed and the thing did not.
+    "my interview prep" against "my interview with Acme is on Friday ...":
+    one carries "with" and the other carries none, which is a different
+    thing rather than a different value (gate 7, 12-16).
+    """
+    new_preps = [p for p in _DAY_PREPS
+                 if re.search(r"(?i)\b%s\b" % p, new_subject or "")]
+    old_preps = [p for p in _DAY_PREPS
+                 if re.search(r"(?i)\b%s\b" % p,
+                              _subject_part_of_row(old_body))]
+    return bool(new_preps) and new_preps == old_preps
 
 
 def _split_two_facts(fact: str) -> list:
