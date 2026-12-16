@@ -202,10 +202,19 @@ def status(jid: str, *, data_dir: str) -> dict:
     out["tail"] = lines
     out["bytes"] = size
     out["capped"] = capped
-    if not running and exit_code is None and row.get("status") == "running":
-        out["status"] = "gone"
-    elif running:
+    # ONE ORDERED DECISION, BECAUSE TWO RECORDS DISAGREED (main 12-17). The
+    # registry says what happened to the job; the exit file says how the child
+    # ended. A job the owner stopped writes an exit code on its way out, so the
+    # exit file used to win and the answer read "Finished." with a signal's
+    # exit status - telling him it finished when he stopped it. The precedence
+    # is stated here and nowhere else: alive now, then stopped by the owner,
+    # then gone without a status, then finished.
+    if running:
         out["status"] = "running"
+    elif str(row.get("status") or "") == "stopped":
+        out["status"] = "stopped"
+    elif exit_code is None:
+        out["status"] = "gone"
     else:
         out["status"] = "finished"
     return out
