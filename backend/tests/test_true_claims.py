@@ -76,11 +76,13 @@ def _turn(tmp_path, script, mid=11, text="did you do it?"):
 
 # ---- 1. the tool the front advertises has to be one it can run ----------
 
-def test_request_secret_is_reachable_from_the_front_lane(tmp_path):
-    """The front always runs with the default groups. A tool in the front's
-    schema that belongs to no group can never be called: the gate answers
-    "toolset 'None' is off" and points at `use_toolsets`, which cannot help
-    because no group contains it."""
+def test_request_secret_is_not_advertised_where_it_cannot_run(tmp_path):
+    """The front always runs with the default groups, and its tool block has
+    a 5k budget (test_worker_w3). request_secret fits neither: it belongs to
+    no group, so the front could not call it, and the refusal pointed at
+    `use_toolsets`, which cannot help because no group contains it. It is
+    out of the front's schema now - the front delegates a secret ask - and
+    always allowed, so the worker lane that advertises it can run it."""
     from solus import tools as T
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
@@ -88,11 +90,19 @@ def test_request_secret_is_reachable_from_the_front_lane(tmp_path):
         fc.enabled_toolsets = T.front_default_toolsets()
         fc.disabled_toolsets = None
         fc.front_admin_gate = True
-        assert T.tool_allowed("request_secret", fc), \
-            "request_secret is in the front schema but not for the front"
-        names = [t["function"]["name"]
+        front = [t["function"]["name"]
                  for t in T.filter_tools(T.FRONT_TOOLS, fc)]
-        assert "request_secret" in names
+        assert "request_secret" not in front, \
+            "the front advertises a tool it cannot run"
+        # the lane that does advertise it can run it, under any pin
+        wc = T.ToolContext(app.cfg, app.store)
+        wc.is_worker = True
+        wc.enabled_toolsets = {"web"}
+        wc.toolset_ceiling = {"web"}
+        assert T.tool_allowed("request_secret", wc)
+        worker = [t["function"]["name"]
+                  for t in T.filter_tools(T.WORKER_TOOLS, wc)]
+        assert "request_secret" in worker
     finally:
         srv.stop()
 

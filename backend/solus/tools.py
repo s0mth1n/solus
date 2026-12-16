@@ -146,14 +146,14 @@ FRONT_TOOLS = [
                            "permission"]},
          "label": {"type": "string"}, "scope": {"type": "string"},
          "why": {"type": "string"}}, ["kind", "label"]),
-    _fn("request_secret", "Ask the owner for a login, key or password with a "
-        "one-time link instead of asking him to paste it in chat. Give the "
-        "secret a short NAME and the hosts it is for. You never see the "
-        "value: once he saves it, write {{secret:NAME}} where it belongs and "
-        "the code fills it in on those hosts only.",
-        {"name": {"type": "string"},
-         "hosts": {"type": "array", "items": {"type": "string"}},
-         "why": {"type": "string"}}, ["name", "hosts"]),
+    # request_secret is not in the front's schema: the front call's tool
+    # block has a 5k budget it must stay inside (test_worker_w3), and the
+    # entry does not fit. Leaving it here while tool_allowed refused it was
+    # the worst of both - advertised in the front's list and impossible to
+    # call there, with a refusal pointing at `use_toolsets`, which cannot
+    # help because no group contains it (12-16). The front delegates a
+    # secret ask; the worker's copy below runs it, and UNGROUPED_OK keeps
+    # any pin from taking it away.
     _fn("note_task", "Pass an owner update into a running task.",
         {"task_id": {"type": "integer"}, "note": {"type": "string"},
          "retry": {"type": "boolean"}},
