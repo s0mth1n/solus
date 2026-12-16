@@ -459,7 +459,16 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             if verdict == "could_not_run" and use_drop:
                 use_drop = False
                 verdict, said_now, rc_now = _attempt(use_proc, ())
-            if verdict == "confined":
+            if verdict != "confined" and not use_proc and _NO_PROC in said_now:
+                # THE HOST THAT REFUSES /PROC EVEN WITHOUT THE PRIVATE PID
+                # NAMESPACE (main 12-16): that is a specific host problem with
+                # its own fix, not "the probe could not run" - the rewrite
+                # that added the no-proc-no-drop attempt lost the label while
+                # the doctor still has a sentence and a fix for it. Keep the
+                # distinction: it is the sandbox that cannot start, and the
+                # words say which refusal it was.
+                result = (False, "probe_no_proc_failed", said_now, False)
+            elif verdict == "confined":
                 detail = ""
                 if not use_drop:
                     global _DROP_FAILED
