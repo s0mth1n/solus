@@ -71,6 +71,21 @@ def _shell_unusable(kind: str, why: str) -> str:
             "until this is fixed.")
 
 
+def _sandbox_boot_note(require: bool, proven: bool, reason: str) -> str:
+    """The boot line for a sandbox that is required and not proven, or "".
+
+    Required-and-unproven means start, refuse shell commands and say why. It
+    never means "do not start": a bot with no shell is still a bot he can talk
+    to, and a bot that will not start is nothing (main 12-16). This is a
+    function so the decision can be tested without booting an app.
+    """
+    if not require or proven:
+        return ""
+    return ("[boot] the sandbox is required and could not be proven here ("
+            + (reason or "the probe did not answer") + "): starting anyway, "
+            "and every shell command is refused until a probe can measure it")
+
+
 def check(cfg_path: str) -> int:
     """Preflight for a deploy (systemd ExecStartPre): one line per problem,
     exit 1 on any, "ok" and exit 0 otherwise. No network, no side effects
@@ -262,10 +277,14 @@ async def amain() -> None:
           f"probe={_st.get('state', '?')} "
           f"workspace={_srs.workspace_root()}",
           flush=True)
-    if _require and not _bwrap:
-        raise SystemExit(_shell_unusable(_srs.sandbox_kind(),
-                                         _srs.sandbox_reason())
-                         + " Refusing to start with an unusable shell.")
+    # A BOT WITH NO SHELL IS STILL A BOT (main 12-16). This used to raise
+    # SystemExit, so a box whose sandbox could not be PROVEN would not start
+    # at all: systemd retried, the install stopped at step 9, and he lost the
+    # channel over a shell. Required-and-unproven starts, refuses every shell
+    # command, and says why.
+    _note = _sandbox_boot_note(_require, _bwrap, _srs.sandbox_reason())
+    if _note:
+        print(_note, flush=True)
 
     # one process per data dir: a second solus against the same db corrupts
     # state and double-answers messages (seen during a deploy restart)

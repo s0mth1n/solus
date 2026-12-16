@@ -359,7 +359,7 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
     printf '  rehearsal: starting the old code here, not by systemd\n'
     startlog="$DATA/install-start.log"
     : > "$startlog"
-    ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+    ( exec 9>&- ; cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
         "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
     up=0
     for _ in $(seq 1 120); do
@@ -748,7 +748,16 @@ else
   run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 \
     --upgrade pip \
     || printf "  could not upgrade pip; the venv's own pip is used\n"
-  pip_install "$PREFIX/backend/requirements.txt"
+  # A VENV WITHOUT ITS PACKAGES IS NOT A VENV (main 12-16): this returned 1
+  # after three attempts and nothing looked at it, so the install carried on
+  # with a python that could not import the app and failed three steps later
+  # under a different name.
+  if ! pip_install "$PREFIX/backend/requirements.txt"; then
+    printf '\ninstall: the python dependencies are not installed, so the app\n'
+    printf 'cannot run. Nothing after this step was done. Fix the link and run\n'
+    printf 'this same command again: it continues from here.\n'
+    exit 1
+  fi
 fi
 
 # ------------------------------------------------------------- 6. config file
@@ -1105,7 +1114,12 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   printf '  preflight ok; starting it the way the unit does\n'
   startlog="$DATA/install-start.log"
   : > "$startlog"
-  ( cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
+  # THE LOCK IS THE INSTALL'S, NOT THE SERVICE'S (main 12-16): the started
+  # process inherited fd 9, so the flock was held for as long as the app ran
+  # and the next install - including the first upgrade - was refused with
+  # "another install is running". Closed here, so the lock ends with the
+  # install and nothing else.
+  ( exec 9>&- ; cd "$PREFIX/backend" && setsid "$PREFIX/venv/bin/python" -m solus \
       "$ETC/config.yaml" >> "$startlog" 2>&1 & ) || true
   up=0
   for _ in $(seq 1 120); do
@@ -1118,7 +1132,18 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
     exit 1
   fi
   printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
-  "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
+  # HEALTH FAILS THE INSTALL (main 12-16). This ran from the installer's own
+  # directory without the cd, printed "No module named solus", and the
+  # "|| true" threw that away - so the install said "solus up, health" about
+  # a check that never ran. An installer that reports success it did not
+  # measure is worse than one with no health step at all.
+  if ! ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+        --health "$ETC/config.yaml" ); then
+    printf '\ninstall: it started, but its health check failed (above).\n'
+    printf 'That is a broken box, not a finished one. Log: %s\n' "$startlog"
+    tail -20 "$startlog" || true
+    exit 1
+  fi
   record_migration_backup
   mark_complete
   printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
