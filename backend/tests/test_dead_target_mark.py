@@ -24,7 +24,7 @@ def _tg(tmp_path, monkeypatch, error, calls):
     return tg, srv
 
 
-def test_a_marked_target_costs_one_call_not_the_retry_budget(
+def test_a_marked_target_costs_one_attempt_and_no_retry_budget(
         tmp_path, monkeypatch):
     calls = []
     tg, srv = _tg(tmp_path, monkeypatch, "403 chat not found", calls)
@@ -33,8 +33,11 @@ def test_a_marked_target_costs_one_call_not_the_retry_budget(
         assert tg.target_dead(), "the mark was not recorded"
         calls.clear()
         asyncio.run(tg.send("second answer"))
-        # one attempt, plus the plain-text fallback: two calls, where it
-        # used to be six. No retry budget is spent on a known-dead target.
+        # ONE ATTEMPT, NOT A RETRY BUDGET. The send is still attempted, and
+        # that is deliberate: it is what lets a target that comes back to
+        # life clear its own mark on the next reply. What the mark buys is
+        # that the retry budget is skipped (one call plus the plain-text
+        # fallback, where it used to be six), not that the send stops.
         assert len(calls) <= 2, calls
     finally:
         srv.stop()
