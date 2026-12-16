@@ -32,9 +32,12 @@ def _worker_asking_to_delegate(tmp_path, depth=None):
 
 def test_a_worker_that_tries_to_delegate_is_told_why(tmp_path):
     """The behaviour, not the new names: what the model is told when it asks
-    for a second task. Today it is told "unknown tool", which names the wrong
-    cause - the tool exists and the refusal is a decision, not a typo."""
-    app, srv, _tid = _worker_asking_to_delegate(tmp_path)
+    for a second task at the ceiling. It used to be told "unknown tool",
+    which names the wrong cause - the tool exists and the refusal is a
+    decision, not a typo. Below the ceiling a worker now starts a child
+    instead (row 37, nested delegation), so the refusal is measured where it
+    still applies."""
+    app, srv, _tid = _worker_asking_to_delegate(tmp_path, depth=2)
     assert len(srv.requests) > 1, "the worker never made a second call"
     told = json.dumps(srv.requests[1]["messages"])
     assert "unknown tool" not in told, "the refusal still names the wrong cause"

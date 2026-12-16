@@ -865,15 +865,26 @@ REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
                    "memory_update", "skill_save", "skill_manage"}
 
 
+_DELEGATE_TASK = next(t for t in FRONT_TOOLS
+                      if t["function"]["name"] == "delegate_task")
+
+
 def worker_catalog(ctx, extra: list) -> list:
     """The schema list a worker sees: scheduled jobs the owner didn't
     mark run a reduced set (no shell, no state writes, no phone/browser
-    or MCP extras)."""
+    or MCP extras).
+
+    A worker below the depth ceiling is offered delegate_task, so it can
+    split a piece and collect the result (row 37). The depth check in the
+    dispatcher still answers the ceiling with a refusal that says why."""
     if getattr(ctx, "scheduled_reduced", False):
         return filter_tools([t for t in WORKER_TOOLS
                              if t["function"]["name"] not in REDUCED_BLOCKED],
                             ctx)
-    return filter_tools(WORKER_TOOLS + (extra or []), ctx)
+    base = WORKER_TOOLS + (extra or [])
+    if getattr(ctx, "can_delegate", False):
+        base = base + [_DELEGATE_TASK]
+    return filter_tools(base, ctx)
 
 
 # His mail, calendar, Drive and Docs. Reads are free tools; a send or an

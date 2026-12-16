@@ -23325,6 +23325,10 @@ class Solus:
                                  else 0) or 0)
             except Exception:
                 ctx.depth = 0
+            # below the ceiling this run may start a child of its own; at
+            # the ceiling the dispatcher refuses and says why (row 37)
+            ctx.can_delegate = int(getattr(ctx, "depth", 0) or 0) \
+                < MAX_TASK_DEPTH
             # the brief alone: on title+brief the doubled ask puts a name
             # like "BRAVO-TWO" right before the brief's "a file" and reads
             # as a multi-file ask (live twojobs 12-09 run 7)
@@ -25347,6 +25351,40 @@ class Solus:
         return ("denied: the owner did not approve an action that rests on "
                 "an unconfirmed fact." + self._deny_why(task_id))
 
+    async def _delegate_from_worker(self, args: dict, ctx,
+                                    task_id: int, depth: int) -> str:
+        """A worker starting a child: the same delegate(), with the tree
+        recorded so the child's end reaches this run as a note.
+
+        The parent does not wait. It gets the child's line on its next step
+        (store.child_end_note through task_finish), which is what keeps a
+        nested run from blocking on its own child."""
+        title = " ".join(str(args.get("title") or "").split())[:80]
+        brief = str(args.get("brief") or "").strip()
+        if not title or not brief:
+            return ("error: a child task needs a title and a brief. Nothing "
+                    "was started.")
+        parent = self.store.task_get(task_id)
+        origin = (parent["origin_msg"] if parent is not None
+                  and "origin_msg" in parent.keys() else None)
+        try:
+            child = await self.delegate(
+                title, brief, origin=origin, depth=depth + 1,
+                parent_task_id=task_id,
+                toolsets=args.get("toolsets") or None,
+                model=args.get("model") or None)
+        except Exception as e:      # noqa: BLE001 - a worker never dies here
+            self.trace("worker_delegate_failed", err=str(e)[:120])
+            return f"error: the child task could not be started ({e})."
+        if not child or child <= 0:
+            return ("not started: that piece is already running as another "
+                    "task, or it was refused. Carry on with your own tools.")
+        self.trace("worker_delegated", parent=task_id, child=child,
+                   depth=depth + 1)
+        return (f"started child task #{child} ('{title}'). It runs now and "
+                "its result comes back to you as a note on your next step; "
+                "do the rest of your piece meanwhile.")
+
     async def _worker_tool_inner(self, call: dict, ctx: tools.ToolContext,
                                  task_id: int) -> str:
         name = call["function"]["name"]
@@ -25355,10 +25393,13 @@ class Solus:
         except json.JSONDecodeError:
             return "error: bad arguments"
         if name in ("delegate_task", "delegate_group"):
-            # checked before the group gate, which answers "use use_toolsets"
-            # - advice that cannot work here, because no group holds these
-            # for a worker (row 37, 12-16)
-            return _depth_refusal(int(getattr(ctx, "depth", 0) or 0))
+            # a worker below the ceiling starts a child of its own (row 37:
+            # the tree is real, not just accounted for); at the ceiling the
+            # refusal says so rather than "unknown tool"
+            _d = int(getattr(ctx, "depth", 0) or 0)
+            if name == "delegate_group" or _d >= MAX_TASK_DEPTH:
+                return _depth_refusal(_d)
+            return await self._delegate_from_worker(args, ctx, task_id, _d)
         if not tools.tool_allowed(name, ctx):
             if getattr(ctx, "offered", None) is not None \
                     and name not in ctx.offered:

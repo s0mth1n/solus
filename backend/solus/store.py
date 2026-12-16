@@ -153,7 +153,11 @@ def child_end_note(task_id: int, title: str, status: str,
     """
     what = " ".join((title or "").split())[:80] or "(no title)"
     if status == "done":
-        return f"#{task_id} '{what}' finished."
+        # the result travels with it: a parent that has to go and look the
+        # child up cannot use it mid-run (row 37, nested delegation)
+        done = " ".join((result or "").split())[:400]
+        return (f"#{task_id} '{what}' finished." +
+                (f" Result: {done}" if done else ""))
     if status in ("cancelled", "interrupted"):
         return (f"#{task_id} '{what}' was KILLED ({status}), not finished: its "
                 "work is NOT done and nothing from it can be relied on.")
