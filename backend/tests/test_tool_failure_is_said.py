@@ -180,3 +180,34 @@ def test_a_failure_record_does_not_outlive_its_turn(tmp_path):
         srv.stop()
     texts = _texts(app)
     assert not any("was not sent" in t for t in texts), texts
+
+
+def test_a_workers_send_refusal_is_recorded_and_said(tmp_path):
+    """A worker may not send at all, and we chose for that to be said.
+
+    The refusal comes back through the normal return ("sending to another
+    person is his call and his tap"), so it is recorded as a send failure and
+    the front's next text carries "The message to Priya was not sent." That is
+    the behaviour, chosen deliberately: nothing went out, and he may believe it
+    did because the worker wrote the words. A later row that decides a worker's
+    attempt should stay silent has to change this test, which is the point of
+    pinning it (main 12-16)."""
+    from solus import outgoing
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    ctx = tools_mod.ToolContext(app.cfg, app.store)
+    ctx.is_worker = True
+    ctx.enabled_toolsets = set(tools_mod.TOOLSETS)
+    try:
+        out = run(tools_mod.run_tool(
+            "send_person", {"name": "Priya", "words": "hi"}, ctx, app))
+        # read the record without taking it: the guard is what takes it
+        fails = dict(app.__dict__.get("_tool_failures") or {})
+        said, _ = outgoing.apply("Here are the words for Priya.",
+                                 outgoing.Ctx(app=app, reply_to=None,
+                                              kind="text"))
+    finally:
+        srv.stop()
+    assert "his call and his tap" in out, out
+    assert "send_person" in fails, fails
+    assert "The message to Priya was not sent." in said, said
