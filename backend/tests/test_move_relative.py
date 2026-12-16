@@ -94,3 +94,14 @@ def test_a_plain_clock_still_moves_to_that_clock(tmp_path):
         assert _next(app) == datetime(2026, 12, 18, 9, 0, tzinfo=IST), _next(app)
     finally:
         srv.stop()
+
+
+def test_a_bare_later_asks_instead_of_guessing_an_hour(tmp_path):
+    app, srv, sid = _app(tmp_path)
+    try:
+        out = _move(app, "later")
+        assert out.startswith("error"), out
+        assert "later or earlier than what" in out.lower(), out
+        assert _next(app) == FIRE, "nothing should have moved"
+    finally:
+        srv.stop()
