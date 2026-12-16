@@ -7297,7 +7297,7 @@ class Solus:
         except Exception:          # noqa: BLE001 - a note is not the reply
             return ""
 
-    async def _reminder_backstop(self, text: str) -> None:
+    async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set
         none, from his own words and his own clock (REG-641)."""
         from .tools import _reminder_asked
@@ -7321,12 +7321,26 @@ class Solus:
         mid = getattr(self, "_current_msg_id", None)
         self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
         self.trace("reminder_backstop", when=when[:30], text=obj[:60])
+        # ONE ASK, ONE MESSAGE (main 12-17). The ack used to be sent here and
+        # the model's line went out after it as a second message - and in one
+        # shape the second message contradicted the first ("Reminder set for
+        # Fri 18 Dec, 8:15 PM: call the bank" then "I wasn't able to set that
+        # reminder"). So the ack is COMPOSED here and held for the reply path
+        # when the model is about to say something that is not about this
+        # reminder, which is what keeps it one message.
         try:
             clock = _tz_dt(parsed[1], self.cfg.timezone).strftime("%-I:%M %p")
             day = _tz_dt(parsed[1], self.cfg.timezone).strftime("%a %d %b")
-            await self._say(f"Reminder set for {day}, {clock}: {obj[:80]}",
-                            reply_to=mid)
+            self._reminder_ack_line = (f"Reminder set for {day}, {clock}: "
+                                       f"{obj[:80]}")
             self._reminder_acked = True
+            _r = str(reply or "").strip()
+            if not _r or _reminder_restate_or_fail(_r):
+                await self._say(self._reminder_ack_line, reply_to=mid)
+                self._reminder_ack_line = ""
+                self.trace("reminder_ack_sent_alone", text=_r[:60])
+            else:
+                self.trace("reminder_ack_held_for_reply", text=_r[:60])
         except Exception:
             pass
 
@@ -21033,7 +21047,7 @@ class Solus:
                 # tomorrow at 7am to call the bank" with the reminders table
                 # empty and the ask filed as a memory fact that can never
                 # fire. A reminder he is told about must exist.
-                await self._reminder_backstop(text)
+                await self._reminder_backstop(text, reply)
             if getattr(self, "_reminder_acked", False) and reply:
                 # the tool sent "Reminder set ..." at schedule time: strip
                 # the late copy from the reply. Only the ack SENTENCE
@@ -21049,6 +21063,23 @@ class Solus:
                     # tool's own ack is a second ack for one action
                     self.trace("reminder_restate_dropped", text=reply[:60])
                     reply = ""
+                if reply and _reminder_restate_or_fail(reply):
+                    # A LINE THAT CONTRADICTS THE ACK DOES NOT GO OUT BESIDE IT
+                    # (main 12-17): the row exists and the ack said so, so "I
+                    # wasn't able to set that reminder" is false about this
+                    # turn. One message, and it is the true one.
+                    self.trace("reminder_reply_contradicts_ack",
+                               text=reply[:60])
+                    reply = ""
+                _held = getattr(self, "_reminder_ack_line", "")
+                if _held:
+                    # THE HELD ACK RIDES WITH THE REPLY (main 12-17): one
+                    # message that says what was set and whatever else the turn
+                    # had to say, instead of an ack and a second message that
+                    # can contradict it.
+                    self._reminder_ack_line = ""
+                    reply = (_held if not reply else _held + "\n\n" + reply)
+                    self.trace("reminder_ack_merged", chars=len(reply))
             if getattr(self, "_reminder_defer_used", False) and reply:
                 # THE DEFERRAL IS VERIFIED, NOT TRUSTED (main 12-17): the
                 # claim guard stepped back for the backstop on the assumption
@@ -29694,6 +29725,23 @@ def _text_tool_call(content, names):
 _SCAFFOLD_LEAD = re.compile(
     r"(?i)^\s*(?:based on|as per|per|according to|following|from) "
     r"the (?:task )?brief[,:]?\s*")
+
+
+def _reminder_restate_or_fail(line: str) -> bool:
+    """Does this line say, again, that a reminder was set - or say it was not?
+
+    Both are a second sentence about one action: the ack already told him the
+    row exists, so a restate repeats it and a denial contradicts it. A line
+    with other content is not this and keeps its words.
+    """
+    t = (line or "").lower()
+    if not t:
+        return True
+    if _REMINDER_RESTATE.search(t) or _REMINDER_ACK_LEAD.search(t):
+        return True
+    return bool(re.search(r"\b(?:wasn'?t|was not|didn'?t|did not|couldn'?t|"
+                          r"could not|unable|failed)\b[^.!?]{0,40}\b(?:set|"
+                          r"saved|create[ds]?|add(?:ed)?)\b", t))
 
 
 _REMINDER_STATE = re.compile(
