@@ -229,7 +229,15 @@ def test_mem_review_fixes(tmp_path):
     # MEM-1: model forget skips pinned
     assert st.forget("cat Biscuit") == 1
     assert st.memory_get(pid) is not None
-    # MEM-11: the model forget path leaves no tombstone
+    # MEM-11 CHANGED (solus/forget-real, register C7): a model-called forget
+    # now leaves a tombstone, because a forgotten fact that a passive writer
+    # puts back is the failure C7 records. His own words still lift it, so a
+    # mistaken forget is recoverable by him.
+    assert st.remember("fact", "Biscuit the cat again",
+                       source="dream") is None
+    assert not [m for m in st.memory_list() if "again" in m["text"]]
+    for t in st.tombstones_list():          # lift every tombstone his own
+        st.tombstone_delete(t["id"])        # words would lift
     st.remember("fact", "Biscuit the cat again", source="dream")
     assert [m for m in st.memory_list() if "again" in m["text"]]
     # MEM-12: app delete tombstones the exact text; MEM-14 any non-app

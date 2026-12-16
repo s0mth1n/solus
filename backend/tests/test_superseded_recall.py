@@ -195,8 +195,13 @@ def test_two_live_rows_for_one_subject_read_as_one_current_value(tmp_path):
     for r in st.db.execute("SELECT id, text FROM memory").fetchall():
         st.vault_fts_add("memory", str(r["id"]), r["text"])
     hits = st.recall("when is mom's flight")
+    # ONE VALUE, NOT TWO (solus/recall-conflict): the read side answers with
+    # the value he holds and names the other by its date, instead of handing
+    # back both rows with one of them marked as an earlier value
+    assert len(hits) == 1, hits
     assert hits[0].startswith("mom's flight is 9pm"), hits
-    assert "earlier" in hits[1].lower(), hits
+    assert "replaced the other value he has, from" in hits[0], hits
+    assert "6pm" not in hits[0], hits
 
 
 # ---- 9. the history question reaches the model -----------------------

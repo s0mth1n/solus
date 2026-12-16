@@ -967,6 +967,119 @@ def split_two_facts(fact: str) -> list:
     return [fact]
 
 
+_IDENT_NUM = re.compile(r"(?i)\b(?:number|no\.?|item|step|part|page|note|"
+                        r"day|week|episode|chapter|invoice|order|ticket)\s+"
+                        r"(\d+)\b")
+
+
+def _numbered_set(a: str, b: str) -> bool:
+    """Two texts that differ only in a number in identifier position are two
+    members of a set, not two values for one thing."""
+    na = set(_IDENT_NUM.findall(a or ""))
+    nb = set(_IDENT_NUM.findall(b or ""))
+    if not na or not nb or na == nb:
+        return False
+    strip = lambda t: _IDENT_NUM.sub(" # ", t or "")
+    return strip(a).lower() == strip(b).lower()
+
+
+def _conflict_why(win_deliberate: bool, lose_deliberate: bool,
+                  newer: bool) -> str:
+    """Why this value won, in the terms that decided it."""
+    if win_deliberate and not lose_deliberate:
+        return ("a deliberate correction beats a later mention a passive "
+                "writer picked up")
+    if newer:
+        return "the newer of the two"
+    return "the one he stated himself"
+
+
+def _lost_why(d: dict, top: dict | None, words: list) -> str:
+    """The terms the runner-up lost on, in the ranking's own numbers."""
+    if top is None:
+        return "nothing ranked above it"
+    parts = []
+    if d["rel"] < top["rel"] - 0.001:
+        parts.append(f"relevance {d['rel']:.2f} vs {top['rel']:.2f}")
+    if d["rec"] < top["rec"] - 0.001:
+        parts.append(f"recency {d['rec']:.2f} vs {top['rec']:.2f}")
+    if d["tw"] < top["tw"] - 0.001:
+        parts.append(f"trust {d['tw']:.2f} vs {top['tw']:.2f}")
+    if d["lane"] != top["lane"]:
+        parts.append(f"came from the {d['lane']} lane, not the "
+                     f"{top['lane']} one")
+    if not parts:
+        parts.append(f"a hair behind on the total "
+                     f"({d['score']:.3f} vs {top['score']:.3f})")
+    return "; ".join(parts)
+
+
+def render_recall_why(res: dict) -> str:
+    """The explanation as he reads it: the memory, where it came from, and
+    the numbers that put it where it is."""
+    if res.get("empty"):
+        s = res.get("searched") or {}
+        out = [f"nothing came back for {res.get('query')!r}."]
+        out.append("I looked for: " + (", ".join(s.get("words") or [])
+                                       or "no usable words")
+                   + (f" (and the numbers {', '.join(s['numbers'])})"
+                      if s.get("numbers") else ""))
+        lanes = [f"{s.get('content_match', 0)} rows matched the words"]
+        lanes.append("the meaning lane ran" if s.get("meaning_match")
+                     else "the meaning lane did not run")
+        if s.get("window"):
+            lanes.append("the time window you named was checked")
+        out.append("; ".join(lanes) + ".")
+        b = res.get("not_looked_at") or {}
+        out.append(f"not looked at: {b.get('superseded', 0)} retired facts "
+                   f"(not quoted here), your messages by content "
+                   f"({'searched' if b.get('messages_by_content') else 'not searched'}), "
+                   f"the meaning lane "
+                   f"({'ran' if b.get('meaning_lane') else 'did not run'}"
+                   + ("" if b.get("meaning_lane_available", True)
+                      else ", no local embedding model") + ")")
+        return "\n".join(out)
+    out = [f"why these came back for {res.get('query')!r}:"]
+    for i, p in enumerate(res.get("picked") or [], 1):
+        where = []
+        if p.get("when"):
+            where.append(p["when"])
+        if p.get("provenance"):
+            where.append(p["provenance"])
+        if p.get("from_message"):
+            where.append(f"message #{p['from_message']}")
+        nums = (f"score {p['score']} = relevance {p['relevance']} + recency "
+                f"{p['recency']} + trust {p['trust']}"
+                if p.get("score") is not None else f"came from the {p['lane']}")
+        out.append(f"{i}. {p['line']}")
+        out.append("   " + (", ".join(where) or "no recorded source")
+                   + f"; {nums}"
+                   + (f"; matched {p['matched']} of your words"
+                      if p.get("matched") is not None else ""))
+    for p in res.get("picked") or []:
+        a = p.get("age") or {}
+        if a.get("decays"):
+            out.append(f"   age: {a['class']} ({a['covers']}), "
+                       f"{a['days_old']} days old, holds {a['holds_days']} "
+                       + ("- STALE, so the answer says to "
+                          f"{a['refresh']}" if a.get("stale")
+                          else "- still inside its life"))
+    for c in res.get("conflicts") or []:
+        out.append(f"conflict: {c['kept']} (said {c['kept_when']}) beat "
+                   f"{c['older']} (said {c['older_when']}) - "
+                   f"{c['why']}; the older value is not offered as current")
+    r = res.get("runner_up")
+    if r and r.get("also_returned"):
+        out.append(f"next best (also returned): {r['line']} ({r['score']}) - "
+                   f"it lost to the first on {r['why_lost']}")
+    elif r:
+        out.append(f"runner-up: {r['line']} ({r['score']}) - it lost on "
+                   f"{r['why_lost']}")
+    else:
+        out.append("runner-up: none - only one row matched")
+    return "\n".join(out)
+
+
 def _recall_id(r) -> int:
     """A recall row's id, whether it came back as a Row or as a plain
     tuple (the LIKE fallback lane selects no bm25, so its rows are not
@@ -986,6 +1099,17 @@ def _recall_ts(r) -> float:
 
 
 _KEEP = object()        # watch_update: "leave this column alone"
+
+
+class _Merged(dict):
+    """A row built by joining two facts: reads by name and by position, so
+    the code that formats a row does not need to know which it has."""
+
+    def __getitem__(self, k):
+        if isinstance(k, int):
+            return [self.get("id"), self.get("text"), self.get("status"),
+                    self.get("ts"), self.get("trust")][k]
+        return super().__getitem__(k)
 
 
 class Store:
@@ -2774,6 +2898,11 @@ class Store:
                 return start, end
         return None
 
+    # a question that points at something without naming it
+    _VAGUE = re.compile(
+        r"(?i)\b(?:that thing|the thing|that one|this thing|again|"
+        r"what was that|what was it|remind me what|the one i)\b")
+
     RECALL_LIMIT = 8
 
     # Words that carry no signal about WHICH fact is wanted. A question's
@@ -2941,7 +3070,7 @@ class Store:
     _TRUST_WEIGHT = {"owner": 1.0, "agent": 0.6, "peer": 0.4, "web": 0.3}
 
     def _rank_recall(self, rows: list, lexical_n: int, limit: int,
-                     now: float) -> list:
+                     now: float, explain: dict | None = None) -> list:
         """Fuse the lexical and semantic lanes (reciprocal rank, k=60) with
         recency (30 day half-life) and source trust: 0.5 relevance, 0.3
         recency, 0.2 trust (idea: zeroclaw memory rerank + Nod recall
@@ -2949,6 +3078,18 @@ class Store:
         order, the rest the semantic lane in order. Stable: equal scores
         keep their incoming order."""
         if len(rows) <= 1:
+            if explain is not None and rows:
+                r = rows[0]
+                age = max(0.0, now - float(r["ts"] or now)) / 86400.0
+                rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
+                tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
+                if (r["status"] or "") == "tentative":
+                    tw = min(tw, 0.3)
+                explain["scored"] = [{"id": r["id"], "score": 0.5 + 0.3 * rec
+                                      + 0.2 * tw, "rel": 1.0, "rec": rec,
+                                      "tw": tw, "lane": "lexical", "rank": 0,
+                                      "row": r}]
+                explain["best_mag"] = 0.0
             return list(rows)[:limit]
         k = 60.0
         top = 1.0 / (k + 1)
@@ -3000,6 +3141,7 @@ class Store:
         # old_weak_ones, which fails without this line.
         best = max(mags.values()) if mags else 0.0
         scored = []
+        detail = [] if explain is not None else None
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
             if best > 0:
@@ -3014,11 +3156,21 @@ class Store:
             if (r["status"] or "") == "tentative":
                 tw = min(tw, 0.3)
             scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))
+            if detail is not None:
+                detail.append({"id": r["id"], "score": 0.5 * rel + 0.3 * rec
+                               + 0.2 * tw, "rel": rel, "rec": rec, "tw": tw,
+                               "lane": "lexical" if i < lexical_n
+                               else "semantic", "rank": rank, "row": r})
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+        if detail is not None:
+            # the same order the return value has, with the numbers beside it
+            by_id = {d["id"]: d for d in detail}
+            explain["scored"] = [by_id[r["id"]] for _s, _n, r in scored]
+            explain["best_mag"] = best
         return [r for _, _, r in scored][:limit]
 
     def recall(self, query: str, limit: int | None = None, now: float | None = None,
-               dated: bool = True) -> list:
+               dated: bool = True, explain: dict | None = None) -> list:
         """Facts for a prompt: FTS matches, plus (for a question about a
         time like "last week") facts stored in that window, newest first.
         Superseded facts never come back. Each line carries its date."""
@@ -3099,8 +3251,15 @@ class Store:
                 rows = carried
         n_lex = len(rows)
         rows = self._vec_recall(query or "", rows, limit * 3)
-        rows = self._rank_recall(rows, n_lex, limit, now)
+        if explain is not None:
+            explain.update({"query": query, "words": list(words),
+                            "nums": list(nums), "lexical_n": n_lex,
+                            "candidates": len(rows),
+                            "semantic": len(rows) > n_lex})
+        rows = self._rank_recall(rows, n_lex, limit, now, explain)
         win = self._time_window(query or "", now)
+        if explain is not None:
+            explain["window"] = win
         if win:
             extra = self.db.execute(
                 "SELECT id, text, status, ts, trust FROM memory WHERE ts "
@@ -3112,6 +3271,20 @@ class Store:
                 r for r in rows if r["id"] not in {e["id"] for e in extra[:max(1, limit // 2)]}]
             rows = rows[:limit]
             del seen
+        if not rows and self._VAGUE.search(query or ""):
+            # "WHEN IS THAT THING AGAIN" HAS NO CONTENT WORD IN IT (register
+            # C10): nothing matches, so the answer had nothing to work from.
+            # The newest live facts are what he is most likely referring to;
+            # two of them, and only for a question that is a reference.
+            try:
+                rows = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory WHERE "
+                    "superseded_by IS NULL AND kind != 'session' "
+                    "ORDER BY ts DESC, id DESC LIMIT 2").fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            if rows and explain is not None:
+                explain["vague"] = True
         if not rows:
             # derived-index fallback: name match + BM25 over pages,
             # facts and messages, one hop of [[links]] (step 5)
@@ -3123,11 +3296,58 @@ class Store:
             except Exception:
                 pass
             return []
+        # TWO FACTS ABOUT ONE PERSON ARE ONE LINE ABOUT THAT PERSON (register
+        # C3): "Priya handles invoices" and "Priya is on leave until the 20th"
+        # came back as two separate rows, and the answer never joined them.
+        # They are joined here, in the block the model reads, so a question
+        # that needs both ("who do I chase about the invoice before the
+        # 20th") has both in one place.
+        rows, _via = self._expand_people(rows, limit)
+        # TWO VALUES FOR ONE THING ARE NOT TWO FACTS: the winner stays, the
+        # other one is named by its date and not offered as current
+        _conf = self._conflicts(rows)
+        if _conf:
+            if explain is not None:
+                explain["conflicts"] = [
+                    {"winner": w, "loser": l, "why": why}
+                    for w, l, why in _conf.values()]
+            rows = [r for r in rows if _recall_id(r) not in _conf]
+        _replaced_on = {_recall_id(w): _recall_ts(l)
+                        for w, l, _why in _conf.values()}
+        rows = self._link_people(rows, _via)
+        # the rows carry no source column: one lookup gives each of them the
+        # provenance the answer says out loud
+        _src = {}
+        try:
+            _ids = [_recall_id(r) for r in rows]
+            if _ids:
+                for q in self.db.execute(
+                        "SELECT id, source FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    _src[q[0]] = q[1]
+        except sqlite3.OperationalError:
+            _src = {}
         ids = ",".join(str(int(r["id"])) for r in rows)
         self.db.execute(
             f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
         self.db.commit()
         _older_ids = self._older_versions(rows)
+        # AT MOST ONE STALE FACT IS ASKED ABOUT, AND ONLY WHEN IT IS DUE
+        # (solus/memory-refresh): the bookkeeping lives in refresh.py, so a
+        # fact he declined is never asked about again and one he has been
+        # asked about waits REASK_DAYS.
+        _ask_id = None
+        try:
+            from . import decay as _decay
+            from . import refresh as _refresh
+            _stale = [r for r in rows
+                      if _decay.describe(str(r[1]), float(r["ts"] or 0),
+                                         now).get("stale")]
+            _pick = _refresh.pick(self, _stale, now)
+            if _pick is not None:
+                _ask_id = _recall_id(_pick)
+        except Exception:                              # noqa: BLE001
+            _ask_id = None
         out = []
         for r in rows:
             t = neutralize_boundaries(r[1])
@@ -3135,11 +3355,42 @@ class Store:
                 t += " [" + time.strftime("%Y-%m-%d", time.localtime(r["ts"])) + "]"
             if r[2] == "tentative":
                 t += " (tentative)"
+            try:
+                from . import decay as _decay
+                from . import provenance as _prov
+                _who = _prov.words({"source": _src.get(_recall_id(r)),
+                                    "trust": r["trust"]})
+                # EVERY FACT SAYS WHERE IT CAME FROM, in words he can act on:
+                # his own word, a tool, a page, something worked out
+                _age = (_decay.note(str(r[1]), float(r["ts"] or 0), now, _who)
+                        if _decay.classify(str(r[1])) else _who)
+            except Exception:                          # noqa: BLE001
+                _age = ""
+            if _age:
+                # A FACT THAT DECAYS SAYS WHEN HE SAID IT, and once it is
+                # past its life it says so and names what would refresh it.
+                # Nothing is deleted: this is the answer's words only.
+                if _recall_id(r) == _ask_id:
+                    _age += (" - offer to update it once, and take the new "
+                             "value if he gives one")
+                t += f" ({_age})"
+            if _recall_id(r) in _replaced_on:
+                _when = _replaced_on[_recall_id(r)]
+                t += (" (this replaced the other value"
+                      + (" he has, from " + time.strftime(
+                          "%Y-%m-%d", time.localtime(_when))
+                         if _when else "") + ")")
             if _recall_id(r) in _older_ids:
                 # two live rows for one subject: the newer one is what he
                 # holds now, the older one is not offered as an equal
                 t += " (earlier value, replaced by a newer one)"
             out.append(t)
+        if _ask_id is not None:
+            try:
+                from . import refresh as _refresh
+                _refresh.mark_asked(self, _ask_id, now)
+            except Exception:                          # noqa: BLE001
+                pass
         if self._HISTORY_CUE.search(query or ""):
             # a question about the past gets the retired values too, so a
             # correction never erases the history he asked about
@@ -3147,6 +3398,168 @@ class Store:
             for h in self.fact_history(query or "", limit=2):
                 if h.split(" [")[0] not in _seen:
                     out.append(h)
+        return out
+
+    def recall_why(self, query: str, limit: int | None = None,
+                   now: float | None = None) -> dict:
+        """Why the answer carried these memories.
+
+        The lines are the ones recall() returns - same call, same order - and
+        the numbers beside them are the ones the ranking already computed, so
+        the explanation cannot drift from the answer. The runner-up is named
+        with what it lost on, and a recall that found nothing says what it
+        searched and what it did not look at. A superseded row is never
+        quoted: it counts as "not looked at", nothing more.
+        """
+        now = time.time() if now is None else now
+        ex: dict = {}
+        lines = self.recall(query, limit=limit, now=now, explain=ex)
+        scored = ex.get("scored") or []
+        words = ex.get("words") or []
+
+        def _base(t: str) -> str:
+            return neutralize_boundaries(t or "")
+
+        by_text = {}
+        for d in scored:
+            by_text.setdefault(_base(d["row"]["text"]), d)
+
+        def _detail_for(line: str):
+            for base, d in by_text.items():
+                if line.startswith(base):
+                    return d
+            return None
+
+        def _hits(text: str) -> int:
+            hay = set(re.findall(r"\w+", (text or "").lower()))
+            return sum(1 for w in words if w.lower() in hay)
+
+        # the ranking's rows carry no source columns: one small lookup gives
+        # them back without changing what recall() selects
+        from . import provenance as _provenance
+        meta = {}
+        _ids = [d["id"] for d in scored]
+        if _ids:
+            try:
+                for r in self.db.execute(
+                        "SELECT id, source, source_message_id, ts, status "
+                        "FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    meta[r[0]] = r
+            except sqlite3.OperationalError:
+                meta = {}
+        picked = []
+        for line in lines:
+            d = _detail_for(line)
+            row = d["row"] if d else None
+            picked.append({
+                "id": (d["id"] if d else None),
+                "line": line,
+                "score": round(d["score"], 3) if d else None,
+                "relevance": round(d["rel"], 3) if d else None,
+                "recency": round(d["rec"], 3) if d else None,
+                "trust": round(d["tw"], 3) if d else None,
+                "lane": d["lane"] if d else ("time window"
+                                             if ex.get("window")
+                                             else "history"),
+                "matched": _hits(row["text"]) if row else None,
+                "source": (meta.get(d["id"], (0, None))[1] if d else None),
+                "provenance": (_provenance.words(
+                    {"source": meta.get(d["id"], (0, None))[1],
+                     "trust": row["trust"] if row else None}) if d else ""),
+                "from_message": (meta.get(d["id"], (0, None, None))[2]
+                                 if d else None),
+                "when": (time.strftime("%Y-%m-%d %H:%M",
+                                       time.localtime(row["ts"]))
+                         if row and row["ts"] else None),
+                "status": (row["status"] if row else None),
+            })
+        picked_ids = set()
+        for p in picked:
+            d = _detail_for(p["line"])
+            if d is not None:
+                picked_ids.add(d["id"])
+        # a row dropped as the losing half of a conflict is not a
+        # runner-up: it is reported by the conflict line instead
+        _losers = {_recall_id(c["loser"]) for c in (ex.get("conflicts") or [])}
+        rest = [d for d in scored
+                if d["id"] not in picked_ids and d["id"] not in _losers]
+        runner = None
+        if rest:
+            d = rest[0]
+            top = scored[0] if scored else None
+            runner = {"line": _base(d["row"]["text"]),
+                      "score": round(d["score"], 3),
+                      "why_lost": _lost_why(d, top, words),
+                      "matched": _hits(d["row"]["text"]),
+                      "when": (time.strftime("%Y-%m-%d",
+                                             time.localtime(d["row"]["ts"]))
+                               if d["row"]["ts"] else None)}
+        elif len(picked) > 1 and picked[0]["score"] is not None:
+            d0 = _detail_for(picked[1]["line"])
+            if d0 is not None:
+                runner = {"line": picked[1]["line"],
+                          "score": picked[1]["score"],
+                          "why_lost": _lost_why(d0, scored[0], words),
+                          "matched": picked[1]["matched"],
+                          "when": picked[1]["when"], "also_returned": True}
+        ages = {}
+        try:
+            from . import decay as _decay
+            for p in picked:
+                d = _detail_for(p["line"])
+                if d is None:
+                    continue
+                ages[d["id"]] = _decay.describe(str(d["row"][1]),
+                                                float(d["row"]["ts"] or 0),
+                                                now)
+            for p in picked:
+                d = _detail_for(p["line"])
+                p["age"] = ages.get(d["id"]) if d else None
+        except Exception:                              # noqa: BLE001
+            pass
+        conflicts = []
+        for c in (ex.get("conflicts") or []):
+            w, l = c["winner"], c["loser"]
+            conflicts.append({
+                "kept": neutralize_boundaries(str(w[1])),
+                "kept_when": (time.strftime("%Y-%m-%d",
+                                            time.localtime(_recall_ts(w)))
+                              if _recall_ts(w) else None),
+                "older": neutralize_boundaries(str(l[1])),
+                "older_when": (time.strftime("%Y-%m-%d",
+                                             time.localtime(_recall_ts(l)))
+                               if _recall_ts(l) else None),
+                "why": c["why"]})
+        out = {"query": query, "lines": lines, "picked": picked,
+               "runner_up": runner, "empty": not lines,
+               "conflicts": conflicts,
+               "searched": {"words": words, "numbers": ex.get("nums") or [],
+                            "content_match": ex.get("lexical_n", 0),
+                            "meaning_match": ex.get("semantic", False),
+                            "window": ex.get("window"),
+                            "candidates": ex.get("candidates", 0)}}
+        if not lines:
+            out["not_looked_at"] = self._recall_blind_spots(ex)
+        return out
+
+    def _recall_blind_spots(self, ex: dict) -> dict:
+        """What an empty recall did not look at, in counts, never in text:
+        a retired fact is not quoted back at him by an explanation."""
+        out = {}
+        try:
+            out["superseded"] = int(self.db.execute(
+                "SELECT count(*) FROM memory WHERE superseded_by IS NOT "
+                "NULL").fetchone()[0])
+        except sqlite3.OperationalError:
+            out["superseded"] = 0
+        out["messages_by_content"] = False
+        out["meaning_lane"] = bool(ex.get("semantic"))
+        try:
+            out["meaning_lane_available"] = bool(self._vec_ready())
+        except Exception:                              # noqa: BLE001
+            out["meaning_lane_available"] = False
+        out["words_used"] = list(ex.get("words") or [])
         return out
 
     _HISTORY_CUE = re.compile(
@@ -3193,6 +3606,208 @@ class Store:
             out.append(t)
         return out
 
+    @staticmethod
+    def _fact_shape(r) -> tuple:
+        """(subject words, value words) for one row: what it is about, and
+        the part that can change. Two rows with the same subject and a
+        different value are two values for one thing, not two facts."""
+        toks = _fact_key(str(r[1])).split()
+        vals = _value_tokens(toks)
+        ent = frozenset(w for w in toks if w not in vals
+                        and w not in _CUE_WORDS
+                        and w not in _CHANGE_WORDS
+                        and w not in _EVENT_SYN)
+        return ent, vals
+
+    @staticmethod
+    def _deliberate(r, source: str = "") -> bool:
+        """A value he stated himself, as against one a passive writer
+        inferred: his own words in the chat or the app, vouched by the
+        owner. That is what a correction is."""
+        src = str(source or "").lower()
+        trust = str(r["trust"] or "").lower()
+        return trust == "owner" and src in ("", "chat", "app", "owner")
+
+    def _expand_people(self, rows: list, limit: int) -> tuple:
+        """One hop: the other live facts about a person the question reached.
+
+        A question that needs two facts about one person ("who do I chase
+        about the invoice before the 20th") shares its words with only one
+        of them, so the second was never retrieved and could never be
+        joined. Bounded to three extra rows, newest first."""
+        if not rows:
+            return rows, {}
+        texts = [str(r[1] or "") for r in rows]
+        try:
+            known = [n for n in self.people_names() if n and len(n) > 2]
+        except Exception:                              # noqa: BLE001
+            known = []
+        names = list(dict.fromkeys(
+            known + [w for t in texts
+                     for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t)]))
+        seen = {_recall_id(r) for r in rows}
+        extra, via = [], {}
+        for n in names:
+            try:
+                more = self.db.execute(
+                    "SELECT id, text, status, ts, trust FROM memory WHERE "
+                    "superseded_by IS NULL AND text LIKE ? "
+                    "ORDER BY ts DESC LIMIT 4",
+                    (f"%{n}%",)).fetchall()
+            except sqlite3.OperationalError:
+                continue
+            for r in more:
+                if _recall_id(r) in seen:
+                    continue
+                seen.add(_recall_id(r))
+                extra.append(r)
+                via[_recall_id(r)] = n
+                if len(extra) >= 3:
+                    return list(rows) + extra, via
+        return list(rows) + extra, via
+
+    def _link_people(self, rows: list, via: dict | None = None) -> list:
+        """Merge rows that are about the same person into one entry.
+
+        A person is a name the store already holds (the people table) or a
+        capitalised word that appears in two of the retrieved rows. The
+        merged row keeps the first one's place and its facts keep their own
+        words, so nothing is invented and nothing is dropped."""
+        if len(rows) < 2:
+            return rows
+        try:
+            names = [n for n in self.people_names() if n and len(n) > 2]
+        except Exception:                              # noqa: BLE001
+            names = []
+        texts = [str(r[1] or "") for r in rows]
+        found = {}
+        via = via or {}
+        for n in names:
+            hit = [i for i, t in enumerate(texts) if n.lower() in t.lower()]
+            # a row that came in through the person hop counts as being
+            # about that person, even though it does not repeat the name
+            hit += [i for i, r in enumerate(rows)
+                    if via.get(_recall_id(r)) == n and i not in hit]
+            if len(hit) >= 2:
+                found[n] = sorted(hit)
+        if not found:
+            # no known person: a capitalised word shared by two rows is the
+            # next best evidence that both are about the same thing
+            caps = {}
+            for i, t in enumerate(texts):
+                for w in set(re.findall(r"\b[A-Z][a-z]{2,}\b", t)):
+                    caps.setdefault(w, set()).add(i)
+            for w, idxs in caps.items():
+                if len(idxs) >= 2:
+                    found[w] = sorted(idxs)
+        if not found:
+            return rows
+        used, out = set(), []
+        for i, r in enumerate(rows):
+            if i in used:
+                continue
+            name, group = None, None
+            for n, idxs in found.items():
+                if i == idxs[0]:
+                    name, group = n, idxs
+                    break
+            if name is None:
+                out.append(r)
+                continue
+            parts, seen = [], set()
+            for j in group:
+                if j in used:
+                    continue
+                t = texts[j].strip()
+                # the name leads the line once, not once per fact
+                t = re.sub(rf"(?i)^{re.escape(name)}\s+", "", t).strip() \
+                    or t
+                if t.lower() not in seen:
+                    seen.add(t.lower())
+                    parts.append(t)
+                used.add(j)
+            if len(parts) < 2:
+                out.append(r)
+                continue
+            merged = name + ": " + "; ".join(parts)
+            out.append(_Merged(id=r["id"], text=merged,
+                               status=r["status"], ts=r["ts"],
+                               trust=r["trust"], b=None))
+        return out
+
+    def _conflicts(self, rows: list) -> dict:
+        """-> {loser id: (winner row, loser row)} for every subject this
+        recall holds two values for.
+
+        The winner is the row he stated deliberately, and only then the
+        newer one: a correction he made on Monday beats a later mention a
+        passive writer picked up on Wednesday, which is the whole reason he
+        corrected it."""
+        # the ranked rows carry no source column: one lookup gives the
+        # rows their provenance back
+        src = {}
+        _ids = [_recall_id(r) for r in rows]
+        if _ids:
+            try:
+                for q in self.db.execute(
+                        "SELECT id, source FROM memory WHERE id IN ("
+                        + ",".join(str(int(i)) for i in _ids) + ")").fetchall():
+                    src[q[0]] = q[1]
+            except sqlite3.OperationalError:
+                src = {}
+        groups = {}
+        for r in rows:
+            ent, vals = self._fact_shape(r)
+            if ent and vals:
+                groups.setdefault(ent, []).append(r)
+        # THE SAME SENTENCE WITH ONE WORD CHANGED IS ONE SUBJECT: a password,
+        # a name, a bare time are values too, and _value_tokens only knows
+        # numbers and times. Rows not grouped above are paired here when
+        # they differ by exactly one token on each side.
+        _done = {_recall_id(r) for g in groups.values() for r in g}
+        toks = {_recall_id(r): set(_fact_key(str(r[1])).split())
+                for r in rows}
+        for i, a in enumerate(rows):
+            ia = _recall_id(a)
+            if ia in _done:
+                continue
+            for b in rows[i + 1:]:
+                ib = _recall_id(b)
+                if ib in _done:
+                    continue
+                ta, tb = toks[ia], toks[ib]
+                if len(ta) < 3 or len(tb) < 3:
+                    continue
+                only_a, only_b = ta - tb, tb - ta
+                if len(only_a) == 1 and len(only_b) == 1:
+                    key = ("~pair", frozenset(ta & tb))
+                    groups.setdefault(key, []).append(a)
+                    groups.setdefault(key, []).append(b)
+                    _done |= {ia, ib}
+        out = {}
+        for _ent, group in groups.items():
+            if len(group) < 2:
+                continue
+            ranked = sorted(group,
+                            key=lambda r: (self._deliberate(
+                                r, src.get(_recall_id(r), "")),
+                                _recall_ts(r), _recall_id(r)),
+                            reverse=True)
+            win = ranked[0]
+            for lose in ranked[1:]:
+                if toks.get(_recall_id(lose)) == toks.get(_recall_id(win)):
+                    continue            # same words, so no different value
+                if _numbered_set(str(win[1]), str(lose[1])):
+                    # "note number 3" and "note number 4" are two notes, not
+                    # two values of one fact: a number in identifier position
+                    # tells facts apart
+                    continue
+                out[_recall_id(lose)] = (win, lose, _conflict_why(
+                    self._deliberate(win, src.get(_recall_id(win), "")),
+                    self._deliberate(lose, src.get(_recall_id(lose), "")),
+                    _recall_ts(win) >= _recall_ts(lose)))
+        return out
+
     def _older_versions(self, rows: list) -> set:
         """Live rows another live row has replaced by value. A store
         written before the write-time fix, or a passive writer that put a
@@ -3225,10 +3840,27 @@ class Store:
                     out.add(_recall_id(a))
         return out
 
+    # the words that say WHAT TO DO, not what to forget: "forget the
+    # dentist appointment" matched nothing while every word had to appear,
+    # because no fact about the dentist contains the word "forget"
+    _FORGET_STOP = frozenset({
+        "forget", "remove", "delete", "erase", "drop", "clear", "scrub",
+        "that", "this", "the", "and", "for", "from", "about", "please",
+        "memory", "fact", "facts", "thing", "stuff", "remember", "all",
+        "everything", "any", "its", "his", "her", "their", "our", "you",
+        "your", "mine", "was", "were", "did", "does"})
+
+    @classmethod
+    def forget_words(cls, query: str) -> list:
+        """The subject words of a forget request, instruction words dropped."""
+        words = [w for w in re.findall(r"\w+", (query or "").lower())
+                 if len(w) > 2 and w not in cls._FORGET_STOP]
+        return words[:6]
+
     def forget(self, query: str) -> int:
         """Delete facts matching the query ('forget my old address').
         Returns how many were removed."""
-        words = [w for w in query.split() if len(w) > 2][:4]
+        words = self.forget_words(query)
         if not words:
             return 0
         clause = " AND ".join("text LIKE ?" for _ in words)
@@ -3252,6 +3884,18 @@ class Store:
             self.vault_fts_del("memory", str(r["id"]))
             self._vec_del(r["id"])
         self.db.commit()
+        # A FORGOTTEN FACT STAYS FORGOTTEN: the rows are gone, and a
+        # tombstone keeps a passive writer (the dream pass, an import, a
+        # tool) from putting the same fact back. His own words lift it.
+        for t in texts:
+            try:
+                self._tombstone_text(t)
+            except Exception:                          # noqa: BLE001
+                pass
+        try:
+            self._tombstone_topic(query)
+        except Exception:                              # noqa: BLE001
+            pass
         if texts:
             try:
                 from . import vault
@@ -3259,6 +3903,28 @@ class Store:
             except Exception:
                 pass
         return len(rows)
+
+    def forget_report(self, query: str) -> dict:
+        """What a forget actually did, checked against the store afterwards.
+
+        A reply that says "cleared" while the row is still there is worse
+        than a refusal: this re-reads the store and names anything that
+        still matches, so the answer can be true."""
+        words = self.forget_words(query)
+        left = []
+        if words:
+            clause = " AND ".join("text LIKE ?" for _ in words)
+            try:
+                rows = self.db.execute(
+                    f"SELECT id, text, pinned FROM memory WHERE {clause}",
+                    [f"%{w}%" for w in words]).fetchall()
+            except sqlite3.OperationalError:
+                rows = []
+            for r in rows:
+                left.append({"id": r["id"], "text": r["text"],
+                             "pinned": bool(r["pinned"])})
+        return {"words": words, "left": left,
+                "tombstoned": bool(self._tombstones_load())}
 
     # ---- scrub derived copies: summaries, their versions, memory files ----
 

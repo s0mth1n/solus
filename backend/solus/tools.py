@@ -254,6 +254,37 @@ FRONT_TOOLS = [
         ["file", "op"]),
     _fn("recall", "Search memory for facts about the owner or past work.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("recall_why", "Why a memory came back in an answer: run this with "
+        "the same question when he asks 'why that one'. Says which of his "
+        "messages it came from, when, what put it above the others, names "
+        "the runner-up and what it lost on, and for an empty recall says "
+        "what was searched and what was not looked at.",
+        {"query": {"type": "string"}}, ["query"]),
+    _fn("memory_age", "What I age and how long it holds: the list of fact "
+        "kinds that go stale (prices, schedules, versions, availability, "
+        "counts), how long each holds, what refreshes it, and the kinds that "
+        "are never aged. Use it when he asks why a fact carries a date or "
+        "whether something he told me is still good.",
+        {"nothing": {"type": "string"}}, []),
+    _fn("memory_refresh", "Take a new value for a fact that has gone stale, "
+        "or record that he declined. take writes the value he gave as a "
+        "correction of the old fact (the old one is retired, not quoted "
+        "again); decline means I never ask about that fact again.",
+        {"action": {"type": "string", "enum": ["take", "decline"]},
+         "query": {"type": "string"}, "value": {"type": "string"}},
+        ["action"]),
+    _fn("memory_export", "Write everything I hold about him to one readable "
+        "file and return it: facts with when he said them, where they came "
+        "from and whether they are retired, plus notes, commitments, rules, "
+        "people, reminders and schedules. Credential-looking values are "
+        "redacted and named as redacted.",
+        {"nothing": {"type": "string"}}, []),
+    _fn("memory_timeline", "What I learned in a period: facts, notes and "
+        "commitments from that time, newest first, in his own words. Give the "
+        "period the way he said it ('last month', 'in June', '2026-11'). A "
+        "fact later corrected shows as corrected with what replaced it; an "
+        "empty period says so.",
+        {"period": {"type": "string"}}, ["period"]),
     _fn("forget", "Delete facts about the owner. Use when he says to forget "
         "something or that it is no longer true.",
         {"query": {"type": "string"}}, ["query"]),
@@ -1000,7 +1031,9 @@ TOOLSETS = {
               "pdf", "file_done", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command"},
-    "memory": {"remember", "recall", "forget", "memory_update", "memory_file",
+    "memory": {"remember", "recall", "recall_why", "memory_age",
+               "memory_refresh", "memory_export", "memory_timeline",
+               "forget", "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
@@ -1811,6 +1844,20 @@ def _remember(args, ctx, app):
 def _forget(args, ctx, app):
     q = args["query"]
     n = ctx.store.forget(q)
+    # THE REPLY IS CHECKED AGAINST THE STORE, NOT COMPOSED BESIDE IT: a
+    # "cleared" that leaves the row behind is worse than a refusal
+    rep0 = ctx.store.forget_report(q)
+    if rep0.get("left"):
+        left = rep0["left"]
+        pins = [x for x in left if x.get("pinned")]
+        why = ("pinned, so a model-called forget leaves them"
+               if pins else "still in the store")
+        return (f"not cleared: {len(left)} fact(s) still match "
+                f"({why}): " + "; ".join(x["text"][:60] for x in left[:3]))
+    if n:
+        return (f"forgotten: removed {n} fact(s) about "
+                f"{', '.join(rep0.get('words') or [])}; none left, and a "
+                f"passive writer cannot put it back (your own words would)")
     try:
         from . import memfiles
         n += memfiles.forget(ctx.cfg.data_dir, q)
@@ -1828,6 +1875,11 @@ def _forget(args, ctx, app):
         gone = (n + r.get("notes", 0) + r.get("history", 0)
                 + r.get("summaries", 0) + r.get("summary_versions", 0)
                 + r.get("memory_files", 0))
+        if gone == 0 and not m.get("history") and not m.get("pinned_memories"):
+            # nothing anywhere: say that, rather than "removed 0 items"
+            return (f"nothing matched: I hold nothing about "
+                    f"{', '.join(rep0.get('words') or []) or 'that'} in "
+                    f"facts, notes, history or summaries")
         txt = f"removed {gone} item(s) across facts, notes, chat history and summaries"
         left = []
         if m.get("pinned_memories"):
@@ -1844,6 +1896,56 @@ def _forget(args, ctx, app):
             "pinned facts are never removed here"
             if n else "nothing matched (pinned facts are never removed "
             "here; use two or more words to scrub history)")
+
+
+def _memory_timeline(args, ctx, app):
+    """What it learned in a period, bounded and honest about the rest."""
+    from . import timeline
+    res = timeline.learned(ctx.store, args.get("period") or "")
+    return timeline.render(res)
+
+
+def _memory_export(args, ctx, app):
+    """Everything it holds, as a file he gets, with the counts in the reply."""
+    from . import export
+    res = export.write(ctx.store)
+    return export.summary(res)
+
+
+def _memory_refresh(args, ctx, app):
+    """Take a new value for a stale fact, or remember a decline."""
+    from . import refresh
+    act = args.get("action")
+    fid = args.get("fact_id")
+    if fid is None and args.get("query"):
+        why = ctx.store.recall_why(args["query"])
+        ids = [p.get("id") for p in (why.get("picked") or []) if p.get("id")]
+        fid = ids[0] if ids else None
+    if fid is None:
+        return "error: name the fact by id or by the question it answered"
+    if act == "decline":
+        refresh.decline(ctx.store, int(fid))
+        return "noted: I will not ask about that one again"
+    if act == "take":
+        return refresh.text(refresh.take(ctx.store, int(fid),
+                                         args.get("value") or ""))
+    return "error: action is take or decline"
+
+
+def _memory_age(args, ctx, app):
+    """The classification of decaying facts, stated where he can read it."""
+    from . import decay
+    return decay.table_text()
+
+
+def _recall_why(args, ctx, app):
+    """Why these memories came back: the same recall, with its numbers."""
+    from .store import render_recall_why
+    q = (args.get("query") or "").strip()
+    if not q:
+        return "error: give the question the memory came back for"
+    res = ctx.store.recall_why(q)
+    return render_recall_why(res)
 
 
 def _recall(args, ctx, app):
@@ -8852,6 +8954,11 @@ _IMPLS = {
     "constraint": _constraint,
     "forget": _forget,
     "recall": _recall,
+    "recall_why": _recall_why,
+    "memory_age": _memory_age,
+    "memory_refresh": _memory_refresh,
+    "memory_export": _memory_export,
+    "memory_timeline": _memory_timeline,
     "shell": _shell,
     "execute_code": _execute_code,
     "start_command": _start_command,
