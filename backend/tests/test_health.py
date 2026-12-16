@@ -237,3 +237,86 @@ def test_a_live_process_is_up_even_without_the_lock_file(tmp_path):
     # and a pid that is gone is not up, however recently the file was written
     assert health._alive(proc.pid) is False
     assert health._alive(None) is False
+
+
+def test_a_working_agent_with_no_channel_is_degraded_not_failed(tmp_path):
+    """His box: the process is up and the store opens, and no channel can
+    reach it because the token is his to replace. The one line a person reads
+    to ask "is this healthy" said FAILED about a box that works."""
+    import fcntl
+    path, data = _running(tmp_path)
+    lock = data / "solus.lock"
+    lock.write_text("")
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        h = H.health(path, probe_telegram=False)
+    finally:
+        os.close(fd)
+    text = H.render(h)
+    assert h["ok"] is False, h["problems"]
+    assert h["process"]["state"] == "up", text
+    assert h["store"]["ok"], text
+    line = [ln for ln in text.splitlines() if ln.startswith("status:")][0]
+    assert "degraded" in line, line
+    assert "FAILED" not in line, line
+    # and it says which fact failed
+    assert "agent is up" in line, line
+
+
+def test_a_broken_agent_is_still_failed(tmp_path):
+    """The other direction: nothing is degraded about a process that is not
+    there."""
+    path = _cfg(tmp_path)
+    h = H.health(path, probe_telegram=False)
+    text = H.render(h)
+    line = [ln for ln in text.splitlines() if ln.startswith("status:")][0]
+    assert "FAILED" in line, line
+    assert "degraded" not in line, line
+
+
+def test_a_healthy_box_still_reads_ok(tmp_path):
+    """The other end of the same line: everything true must read ok. Without
+    this, a change that made every box read degraded would stay green."""
+    import fcntl
+    import socket
+    from solus.config import load
+
+    path, data = _running(tmp_path)
+    lock = data / "solus.lock"
+    lock.write_text("")
+    srv = socket.socket()
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        srv.bind(("127.0.0.1", load(path).app_port))
+        srv.listen(5)
+        h = H.health(path, probe_telegram=False)
+    finally:
+        srv.close()
+        os.close(fd)
+    assert h["ok"] is True, h["problems"]
+    line = [ln for ln in H.render(h).splitlines() if ln.startswith("status:")][0]
+    assert line == "status:    ok", line
+
+
+def test_up_with_a_broken_store_is_failed_not_degraded(tmp_path):
+    """Up, but the store will not open: the agent is not working, so the line
+    must not soften it."""
+    import fcntl
+    path, data = _running(tmp_path, db=False)
+    (data / "solus.db").write_text("not a database")
+    lock = data / "solus.lock"
+    lock.write_text("")
+    fd = os.open(lock, os.O_RDWR)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        h = H.health(path, probe_telegram=False)
+    finally:
+        os.close(fd)
+    assert h["process"]["state"] == "up"
+    assert h["store"]["ok"] is False
+    line = [ln for ln in H.render(h).splitlines() if ln.startswith("status:")][0]
+    assert "FAILED" in line, line
+    assert "degraded" not in line, line

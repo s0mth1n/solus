@@ -65,13 +65,37 @@ def test_the_preflight_runs_where_the_unit_runs(tmp_path):
           '#!/bin/sh\n[ "$1" = "-u" ] && shift 2\n[ "$1" = "--" ] && shift\n'
           'exec "$@"\n')
     log = tmp_path / "systemctl.log"
-    _shim(bin_dir, "systemctl", f'#!/bin/sh\necho "$@" >> {log}\nexit 0\n')
+    pid_file = tmp_path / "root/var/lib/solus/data/solus.pid"
+    # A FAKE SYSTEMD STILL HAS TO LEAVE A LIVE PID (main 12-16): the install's
+    # soak check reads the pid the app writes when it starts, and with a
+    # systemctl that only logs, nothing ever writes one - so the soak read an
+    # empty file and reported "it is gone 120s after it started" about a
+    # service this harness never started.
+    _shim(bin_dir, "systemctl", f"""\
+#!/bin/sh
+echo "$@" >> {log}
+case "$*" in
+  *restart*|*start*)
+    mkdir -p "{pid_file.parent}"
+    sleep 600 >/dev/null 2>&1 &
+    echo $! > "{pid_file}"
+    ;;
+esac
+exit 0
+""")
     _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
     _venv_shim(bin_dir)
     env = _env(tmp_path, repo, bin_dir)
     env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
-    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
-                       text=True, timeout=300)
+    env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
+    try:
+        r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=300)
+    finally:
+        try:
+            os.kill(int(pid_file.read_text().strip()), 9)
+        except (OSError, ValueError):
+            pass
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     # the preflight ran, from the prefix's backend dir
@@ -79,3 +103,28 @@ def test_the_preflight_runs_where_the_unit_runs(tmp_path):
     assert "No module named solus" not in out, out
     assert "Solus is running" in out, out
     assert "restart solus" in log.read_text()
+
+
+def test_a_failed_health_does_not_finish_as_success(tmp_path):
+    """A FAILED status is the agent itself not working. It used to fall into
+    the sentence meant for a box with no channel - "the agent is up and its
+    store opens", which is false - and exit 0."""
+    repo = _repo(tmp_path, with_package=True, health="FAILED")
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")
+    env["SOLUS_SOAK_SECONDS"] = "0"
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "reported itself broken" in out, out
+    assert "the agent is up and its store opens, but no channel" not in out, out
