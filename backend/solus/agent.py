@@ -166,6 +166,24 @@ def _schedule_state(cfg, row) -> str:
     return "paused"
 
 
+def _watch_what(row) -> str:
+    """What a watch is watching, in words the row can back.
+
+    A topic watch searches for its words and stores no url, so the old line
+    ended in a colon and nothing after it: a row he could not name, in a
+    listing whose whole job is naming rows. A row with no words either says
+    so rather than inventing a label."""
+    topic = str(row.get("topic") or "").strip()
+    if str(row.get("kind") or "url") == "topic":
+        return (f"topic '{topic}'" if topic
+                else "topic (no search words recorded)")
+    mode = str(row.get("mode") or "watch")
+    pattern = str(row.get("pattern") or "").strip()
+    url = str(row.get("url") or "").strip()
+    what = mode + (f" '{pattern}'" if pattern else "")
+    return f"{what}: {url}" if url else f"{what} (no url recorded)"
+
+
 def _sched_id(text: str):
     """The schedule id in '/runs 12', '/runs #12' or '/unschedule #12'.
 
@@ -13972,12 +13990,13 @@ class Solus:
             if not rows:
                 await self._say("No watches.")
             else:
-                lines = [f"#{r['id']} {r['mode']}"
-                         + (f" '{r['pattern']}'" if r["pattern"] else "")
-                         + f" every {_dur(r['every_seconds'])}: "
-                         f"{r['url']}"
+                lines = [f"#{r['id']} {_watch_what(r)}"
+                         f" every {_dur(r['every_seconds'])}"
                          for r in rows]
-                await self._say("\n".join(lines))
+                # the id is how he stops one, so it is a span the scrubber
+                # must not eat - the same rule /schedules follows
+                await self._say("\n".join(lines),
+                                verbatim=[f"#{r['id']}" for r in rows])
             return True
         if cmd == "/wyd":
             running = self.store.running_tasks()
