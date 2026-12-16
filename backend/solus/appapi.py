@@ -1073,6 +1073,15 @@ class AppAPI:
                 raise _Bad(400, "status is open, done, cancelled or all")
             return await self._json(writer, 200, {
                 "ok": True, "commitments": rows})
+        if path == "/v1/board" and method == "GET":
+            # the task rows as a board: doing, needs you, done. Read only,
+            # and it invents nothing - a task in no column is not shown
+            try:
+                limit = int(parse_qs(url.query).get("limit", ["100"])[0])
+            except (TypeError, ValueError):
+                raise _Bad(400, "limit must be a number")
+            board = self.store.board(limit)
+            return await self._json(writer, 200, {"ok": True, **board})
         if path == "/v1/commitments/status" and method == "POST":
             obj = self._parse_json(body)
             cid = _strict_id(obj.get("id"))

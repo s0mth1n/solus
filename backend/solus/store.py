@@ -1631,6 +1631,50 @@ class Store:
                 out.append((r, man))
         return out
 
+    # The board's columns: which stored status lands in which column. A
+    # status in none of them is left off the board rather than filed under
+    # the nearest one.
+    BOARD_COLUMNS = (
+        ("doing", "Doing", ("running",)),
+        ("needs_you", "Needs you",
+         ("failed", "cancelled", "interrupted", "blocked")),
+        ("done", "Done", ("done",)),
+    )
+
+    def board(self, limit: int = 100) -> dict:
+        """The task rows as a board: what is running, what is waiting on
+        him, and what is finished, newest first in each column.
+
+        One card per task row, nothing invented: every field comes from the
+        row, and a task whose status is in no column is not on the board."""
+        limit = max(1, min(int(limit), 400))
+        rows = self.db.execute(
+            "SELECT id, title, status, result, files, created, finished,"
+            " delivered FROM tasks ORDER BY id DESC LIMIT ?",
+            (limit,)).fetchall()
+        columns = []
+        for key, title, states in self.BOARD_COLUMNS:
+            cards = []
+            for r in rows:
+                if str(r["status"]) not in states:
+                    continue
+                try:
+                    n_files = len(json.loads(r["files"] or "[]"))
+                except ValueError:
+                    n_files = 0
+                cards.append({"id": int(r["id"]), "title": str(r["title"]),
+                              "status": str(r["status"]),
+                              "created": float(r["created"] or 0),
+                              "finished": float(r["finished"] or 0),
+                              "files": n_files,
+                              "delivered": bool(r["delivered"]),
+                              "has_result": bool(r["result"])})
+            columns.append({"key": key, "title": title, "cards": cards,
+                            "count": len(cards)})
+        return {"columns": columns,
+                "total": sum(c["count"] for c in columns),
+                "shown": len(rows)}
+
     def task_finish(self, task_id: int, status: str, result: str,
                     files: list, result_kind: str = "result") -> None:
         """Finish a task. `result_kind` says what the result text is: the
