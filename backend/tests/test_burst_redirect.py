@@ -214,3 +214,136 @@ def test_a_message_that_is_not_a_redirect_is_still_answered_in_order(
     assert texts[0].startswith("rivers"), texts      # arrival order
     assert "tokyo" in texts[1].lower(), texts
     srv.stop()
+
+
+# Regression cases for request fragments that were incorrectly split into
+# their own turns by the two-full-asks rule.
+def test_incomplete_openers_and_middle_fragments_stay_one_group():
+    from solus.agent import _burst_groups
+
+    examples = [
+        ["i need", "a pdf comparing", "restic and borg"],
+        ["can you", "make a pdf comparing", "restic and borg"],
+        ["make me", "a pdf comparing", "restic and borg"],
+        ["please", "make me a pdf comparing", "restic and borg"],
+        ["i need", "a pdf comparing restic and borg"],
+    ]
+    for fragments in examples:
+        items = [{"text": text, "_burst_ts": float(i)}
+                 for i, text in enumerate(fragments)]
+        groups = _burst_groups(items)
+        assert [[item["text"] for item in group] for group in groups] == [
+            fragments
+        ], fragments
+
+
+def test_two_complete_messages_in_one_burst_both_get_replies(tmp_path):
+    app, srv = make_app(tmp_path, {
+        "front": [{"content": "Pune forecast reply."},
+                  {"content": "2 plus 2 is 4."}],
+        "worker": [{"content": "done"}],
+    })
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_hold = 0.0
+    app.cfg.chain_max_hold = 0.0
+
+    async def go():
+        await app._route({"text": "what is the weather in Pune?",
+                          "message_id": 41})
+        await app._route({"text": "what is 2 + 2?", "message_id": 42})
+        for _ in range(200):
+            if len(app._burst) == 2:
+                break
+            await asyncio.sleep(0.01)
+        assert len(app._burst) == 2
+        if app._burst_task:
+            app._burst_task.cancel()
+        await app._flush_burst(0)
+        for _ in range(500):
+            if len(_texts(app)) >= 2:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError(f"second complete turn got no reply: {_texts(app)}")
+
+    run(asyncio.wait_for(go(), timeout=15))
+    texts = _texts(app)
+    assert len(texts) == 2, texts
+    assert "Pune forecast" in texts[0], texts
+    assert "2 plus 2" in texts[1], texts
+    assert len(srv.requests) == 2, srv.requests
+    srv.stop()
+
+
+def test_stop_it_is_answered_without_waiting_for_the_burst_window(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_hold = 30.0
+
+    async def go():
+        await app._route({"text": "stop it", "message_id": 51})
+        for _ in range(100):
+            if _texts(app):
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("'stop it' waited for the burst window")
+
+    run(asyncio.wait_for(go(), timeout=2))
+    assert _texts(app)
+    srv.stop()
+
+
+def test_status_is_answered_without_waiting_for_the_burst_window(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_hold = 30.0
+
+    async def go():
+        await app._route({"text": "status", "message_id": 52})
+        for _ in range(100):
+            if _texts(app):
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("'status' waited for the burst window")
+
+    run(asyncio.wait_for(go(), timeout=2))
+    assert _texts(app)
+    srv.stop()
+
+
+def test_fragmented_pdf_request_runs_as_one_turn_and_reply(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.cfg.burst_debounce = 30.0
+    app.cfg.chain_hold = 0.0
+    app.cfg.chain_max_hold = 0.0
+    handled = []
+
+    async def answer(item):
+        handled.append(item)
+        await app._say("one coherent reply", reply_to=item.get("message_id"))
+
+    app._turn = answer
+
+    async def go(parts):
+        for i, text in enumerate(parts, 1):
+            await app._route({"text": text, "message_id": 100 + i})
+        for _ in range(200):
+            if len(app._burst) == len(parts):
+                break
+            await asyncio.sleep(0.01)
+        assert len(app._burst) == len(parts)
+        if app._burst_task:
+            app._burst_task.cancel()
+        await app._flush_burst(0)
+        for _ in range(200):
+            if handled:
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("fragmented request never reached a turn")
+
+    parts = ["i need", "a pdf comparing", "restic and borg"]
+    run(asyncio.wait_for(go(parts), timeout=10))
+    assert len(handled) == 1, [item.get("text") for item in handled]
+    assert "[3 messages, one thought]" in handled[0]["text"]
+    assert all(part in handled[0]["text"] for part in parts)
+    assert _texts(app) == ["one coherent reply"]
+    srv.stop()

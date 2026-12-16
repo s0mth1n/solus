@@ -3167,7 +3167,8 @@ class Solus:
                 # so the model reads it whole (one ack, one fact).
                 _one_thought = not any(
                     (i["text"] or "").strip().endswith("?")
-                    or _is_new_request(i["text"] or "")
+                    or (_is_new_request(i["text"] or "")
+                        and not _burst_incomplete_fragment(i["text"] or ""))
                     for i in grp[1:])
                 _label = (f"[{len(grp)} messages, one thought]"
                           if _one_thought
@@ -25527,20 +25528,22 @@ def _burst_groups(items: list) -> list:
                 # answer was ever delivered)
                 groups.append([it])
                 continue
+            prev_open = _burst_incomplete_fragment(prev)
+            new_open = _burst_incomplete_fragment(new)
             if _full_ask(prev) and _full_ask(new) \
+                    and not prev_open and not new_open \
                     and not _CONTINUES.match(new):
-                # two full asks are two turns. Merged, one reply answers the
-                # other's question and is delivered against the first
-                # message, so the answer arrives on the wrong turn (live
-                # 12-11: the dinner options arrived attached to the shoot
-                # note). A fragment or a continuation still merges: those
-                # are one thought.
+                # Two complete asks are two turns. A request-looking
+                # fragment with no action, no object, or a hanging transitive
+                # verb is not a full ask: splitting there answers the opener
+                # alone and leaves the rest of one thought on its own.
                 groups.append([it])
                 continue
             span = (it.get("_burst_ts") or 0) - (g[0].get("_burst_ts") or 0)
             both_requests = _is_new_request(prev) and _is_new_request(new)
             fragment = len(new.split()) < 4 or len(prev.split()) < 4
-            fresh = _is_new_request(new) and not _CONTINUES.match(new)
+            fresh = (_is_new_request(new) and not _CONTINUES.match(new)
+                     and not new_open and not prev_open)
             capped = len(g) >= 6 or span > 120
             if not capped and not fresh and (
                     fragment or _CONTINUES.match(new) or not both_requests):
@@ -25548,6 +25551,49 @@ def _burst_groups(items: list) -> list:
                 continue
         groups.append([it])
     return groups
+
+
+def _burst_incomplete_fragment(text: str) -> bool:
+    """Recognize unfinished burst fragments that keyword matching can
+    mistake for complete asks. Polite/modal scaffolding, a request verb
+    without an object, a deliverable noun without an action, or a transitive
+    verb left hanging at the end should wait for the rest of the thought.
+    """
+    t = re.sub(r"[.!?,;:]+$", "", (text or "").strip()).strip()
+    if not t:
+        return True
+    words = re.findall(r"[a-z]+(?:'[a-z]+)?", t.lower())
+    _open_scaffolding = {
+        "a", "an", "the", "i", "we", "you", "me", "us", "to", "for",
+        "please", "pls", "plz", "can", "could", "would", "will", "shall",
+        "should", "do", "does", "did", "need", "want", "like", "make",
+        "write", "create", "build", "draft", "generate", "prepare", "send",
+        "find", "show", "tell", "give", "put", "get", "one", "some",
+    }
+    if words and all(w in _open_scaffolding for w in words):
+        return True
+    # A lexical verb or question word is not enough without its complement:
+    # examples include "make me", "can you", and "a PDF comparing".
+    if re.search(r"(?i)\b(?:make|write|create|build|draft|generate|prepare|"
+                 r"send|find|show|tell|give|put|get)\s+(?:me|us|him|her|them)$", t):
+        return True
+    if re.search(r"(?i)\b(?:compare|compar(?:e|ing)|research(?:ing)?|"
+                 r"summari[sz](?:e|ing)|analy[sz](?:e|ing)|cover(?:ing)?|"
+                 r"include|including|contain(?:ing)?|write|writing|make|making|"
+                 r"build|building|create|creating|draft|drafting|generate|"
+                 r"generating|prepare|preparing|find|finding|show|showing|"
+                 r"tell|telling|convert|converting|translate|translating|"
+                 r"explain|explaining|list|listing|check|checking)\s*$", t):
+        return True
+    # Deliverable nouns alone trigger _is_new_request; without a request verb
+    # they are fragments, not complete independent instructions.
+    if _is_new_request(t) and not re.search(
+            r"(?i)\b(?:explain|research|compare|find|plan|write|make|build|"
+            r"create|draft|summari[sz]e|list|look\s+up|tell|check|show|"
+            r"generate|prepare|convert|translate|analy[sz]e|cover|include|"
+            r"contain)\b", t):
+        return True
+    return False
 
 
 def _full_ask(text: str) -> bool:
