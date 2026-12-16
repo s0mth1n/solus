@@ -12841,6 +12841,12 @@ class Solus:
         turn_text = text
         try:
             from . import translit as _translit
+            if not getattr(_translit, "AVAILABLE", True):
+                # the dependency is declared in requirements.txt; a box that
+                # does not have it turns every voice note into Devanagari
+                # input for parsers that read Latin, so say so in the trace
+                self.trace("transliterator_missing",
+                           why=getattr(_translit, "MISSING", "")[:120])
             turn_text = _translit.to_latin(text)
             if turn_text != text:
                 self.trace("transcript_transliterated",

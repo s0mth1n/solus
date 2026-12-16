@@ -18,6 +18,18 @@ import re
 
 _DEVANAGARI = re.compile(r"[\u0900-\u097F]")
 
+# Is the library the mapping comes from actually installed? Asked once, at
+# import, because the alternative is the failure this module had on its first
+# clean install: to_latin silently hands back Devanagari, every test that
+# checks the Latin form fails, and the runtime never says a word about why.
+try:                       # pragma: no cover - the happy path is the import
+    from indic_transliteration import sanscript as _sanscript  # noqa: F401
+    AVAILABLE = True
+    MISSING = ""
+except Exception as _e:    # noqa: BLE001 - any import failure means no map
+    AVAILABLE = False
+    MISSING = f"{type(_e).__name__}: {_e}"[:160]
+
 # diacritics a Latin pipeline cannot carry, and what they become
 _FOLD = str.maketrans({
     "ā": "a", "ī": "i", "ū": "u", "ṛ": "ri", "ṝ": "ri", "ḷ": "l",

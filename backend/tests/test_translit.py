@@ -68,3 +68,24 @@ def test_the_romanisation_it_cannot_reach_yet_is_named():
     assert translit.to_latin("शाम") == "sham"     # parser wants "shaam"
     assert translit.to_latin("पांच") == "panc"    # parser wants "paanch"
     assert translit.to_latin("तीन") == "tin"      # parser wants "teen"
+
+
+def test_the_transliteration_library_is_installed_and_declared():
+    """The mapping is a library, not something written here, so the library
+    has to be in requirements.txt and it has to be on the box.
+
+    Without this test the failure is silent: to_latin hands back the
+    Devanagari unchanged, every Latin assertion elsewhere fails for a reason
+    that looks like a logic bug, and the runtime keeps working in the wrong
+    script. It cost a gate run to find that (main, 2026-12-16)."""
+    import os
+
+    from solus import translit
+    assert translit.AVAILABLE, (
+        f"indic-transliteration is not importable: {translit.MISSING}")
+    req = os.path.join(os.path.dirname(__file__), "..", "requirements.txt")
+    text = open(req, encoding="utf-8").read()
+    declared = [ln for ln in text.splitlines()
+                if ln.split("#")[0].strip().lower().startswith(
+                    "indic-transliteration")]
+    assert declared, "indic-transliteration is not declared in requirements.txt"
