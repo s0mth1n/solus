@@ -16,6 +16,7 @@ class _TG:
 
     async def react(self, message_id, emoji=""):
         self.seen.append((message_id, emoji))
+        return True
 
 
 class _App:
@@ -60,3 +61,43 @@ def test_a_missing_message_id_is_refused_and_says_which(tmp_path):
         "react", {"emoji": "\U0001f44d"}, _ctx(tmp_path), app=app))
     assert "message_id" in out, out
     assert app.tg.seen == [], app.tg.seen
+
+
+def test_a_reaction_the_channel_refused_is_not_reported_as_done(tmp_path):
+    """Telegram.react catches the API's error and prints it. The tool must
+    follow the answer, not precede it: a stale id is not a done reaction."""
+    class _Failing(_TG):
+        async def react(self, message_id, emoji=""):
+            self.seen.append((message_id, emoji))
+            return False
+    app = _App()
+    app.tg = _Failing()
+    out = asyncio.run(T.run_tool(
+        "react", {"message_id": "999999", "emoji": "\U0001f44d"},
+        _ctx(tmp_path), app=app))
+    assert "reacted" not in out, out
+    assert "could not react" in out, out
+
+
+def test_a_zero_width_space_is_refused(tmp_path):
+    app = _App()
+    for bad in ("\u200b", "\u200d", "\ufeff"):
+        out = asyncio.run(T.run_tool(
+            "react", {"message_id": "42", "emoji": bad}, _ctx(tmp_path),
+            app=app))
+        assert out.startswith("refused:"), (bad, out)
+    assert app.tg.seen == [], app.tg.seen
+
+
+def test_a_worker_proxy_says_it_cannot_see_whether_it_landed(tmp_path):
+    class _Proxy(_TG):
+        async def react(self, message_id, emoji=""):
+            self.seen.append((message_id, emoji))
+            return None
+    app = _App()
+    app.tg = _Proxy()
+    out = asyncio.run(T.run_tool(
+        "react", {"message_id": "42", "emoji": "\U0001f44d"},
+        _ctx(tmp_path), app=app))
+    assert "cannot see whether it landed" in out, out
+    assert not out.startswith("reacted"), out

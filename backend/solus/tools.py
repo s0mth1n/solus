@@ -1238,6 +1238,9 @@ def filter_tools(tools_list: list, ctx) -> list:
 
 # ---------- implementations ----------
 
+_INVISIBLE = frozenset("\u200b\u200c\u200d\u2060\ufeff\u00ad")
+
+
 def _reaction_refusal(emoji: str) -> str:
     """Why this emoji cannot be a reaction, or "" when it can.
 
@@ -1254,6 +1257,12 @@ def _reaction_refusal(emoji: str) -> str:
     if all(c.isascii() and (c.isalnum() or c in " 	") for c in emoji):
         return (f"refused: {emoji!r} is text, not an emoji. A reaction is a "
                 "single emoji; words belong in a message")
+    # a zero-width space is not empty, is one character and is not ASCII,
+    # so it passed every rule above and went to the API to be rejected
+    # into the silent path (12-17)
+    if not any(not c.isspace() and c not in _INVISIBLE for c in emoji):
+        return ("refused: that is not a visible emoji, so nothing would "
+                "show. Send the emoji itself")
     return ""
 
 
@@ -1533,11 +1542,19 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if why:
             return why
         tg = getattr(app, "tg", None)
-        if tg is not None and hasattr(tg, "react"):
-            await tg.react(mid, emoji)
-            return f"reacted {emoji} to {mid}"
-        return ("error: no channel to react on in this run, so nothing was "
-                "sent")
+        if tg is None or not hasattr(tg, "react"):
+            return ("error: no channel to react on in this run, so nothing "
+                    "was sent")
+        landed = await tg.react(mid, emoji)
+        if landed is False:
+            # the channel says it did not go: never report that as done
+            return (f"could not react to {mid} - it may not be a message I "
+                    "can see. Nothing was sent.")
+        if landed is None:
+            # a worker's proxy cannot know: the parent does the send
+            return (f"asked the channel to react {emoji} to {mid}; this run "
+                    "cannot see whether it landed")
+        return f"reacted {emoji} to {mid}"
     if name in READ_ONLY_OFF and getattr(ctx, "read_only_task", False):
         return ("error: this ask only reads something. No plan, PDF or file "
                 "is needed: answer in your final report.")
