@@ -59,7 +59,7 @@ class HookServer:
 
     def __init__(self, secret: str, on_event, store=None,
                  host: str = "127.0.0.1", port: int = 0, path: str = "/hook",
-                 rate: int = HOOK_RATE):
+                 rate: int = HOOK_RATE, mappers=()):
         self.secret = secret
         self.on_event = on_event
         self.store = store
@@ -67,6 +67,9 @@ class HookServer:
         self.port = int(port)
         self.path = path or "/hook"
         self.rate = int(rate)
+        # (header name, mapper) pairs: a header names the event and a mapper
+        # renders it as a turn, so a second source is a second pair (12-16)
+        self.mappers = tuple(mappers)
         self._server = None
         self._hits: deque = deque()
         self._seen: dict = self._load_seen()
@@ -185,8 +188,14 @@ class HookServer:
             # already committed (12-16)
             return 200, json.dumps({"status": "duplicate",
                                     "delivery_id": did}).encode()
+        turn = self._turn(headers, payload)
+        if turn is None:
+            # an event we do not act on: acked, recorded, and not a turn
+            self.record(did)
+            return 200, json.dumps({"status": "ignored",
+                                    "delivery_id": did}).encode()
         try:
-            await self.on_event(payload)
+            await self.on_event(turn)
         except Refused:
             # nothing was committed, so nothing is recorded: the sender must
             # retry this same delivery (12-16)
@@ -197,6 +206,32 @@ class HookServer:
             return 503, b"retry"
         self.record(did)
         return 200, json.dumps({"status": "ok", "delivery_id": did}).encode()
+
+    def _turn(self, headers: dict, payload: dict) -> dict | None:
+        """The payload as a turn, when a mapper recognises it; else None.
+
+        With no mappers configured the payload is the turn: a plain hook is
+        one source that needs no mapping, and returning None there would make
+        every delivery "ignored" (12-16)."""
+        if not self.mappers:
+            # unchanged behaviour for a plain hook: the body is the event
+            return payload if isinstance(payload, dict) else {"payload": payload}
+        for header, mapper in self.mappers:
+            event = headers.get(str(header).lower(), "")
+            if not event:
+                continue
+            try:
+                turn = mapper(event, payload)
+            except Exception as e:     # noqa: BLE001
+                # a body we cannot render is not a delivery to retry forever:
+                # 503 would make the provider redeliver it for days (12-16)
+                print(f"[hook] mapper {getattr(mapper, '__name__', '?')} "
+                      f"failed on {event}: {type(e).__name__}: "
+                      f"{str(e)[:120]}", flush=True)
+                return None
+            if turn is not None:
+                return turn
+        return None
 
     async def _read_head(self, reader) -> tuple:
         head = b""
@@ -225,3 +260,41 @@ class HookServer:
                 f"Content-Length: {len(data)}\r\nConnection: close\r\n\r\n")
         writer.write(head.encode() + data)
         await writer.drain()
+
+
+def github_event(event: str, payload: dict) -> dict | None:
+    """One GitHub delivery as a turn, or None for events we do not act on.
+
+    A push is the smallest thing that makes the hook real: it names the repo,
+    the branch, who pushed and what changed, which is enough for the agent to
+    decide whether it matters without asking him first (12-16).
+
+    A second source needs three things and nothing more: a header that says
+    which event it is, a function like this one that renders it as text, and
+    a route in the server that calls it. Nothing here is GitHub-shaped except
+    this function, so adding Linear or a tracker is a second function rather
+    than a second framework.
+    """
+    if str(event or "").lower() != "push":
+        return None
+    if not isinstance(payload, dict):
+        return None
+    repo = str(((payload.get("repository") or {}).get("full_name")) or "")
+    ref = str(payload.get("ref") or "")
+    branch = ref.split("refs/heads/", 1)[1] if "refs/heads/" in ref else ref
+    commits = payload.get("commits") or []
+    who = str(((payload.get("pusher") or {}).get("name"))
+              or ((payload.get("sender") or {}).get("login")) or "someone")
+    if not repo or not commits:
+        # a branch delete or a force-push with no commits is not a turn
+        return None
+    lines = [f"{who} pushed {len(commits)} commit"
+             f"{'' if len(commits) == 1 else 's'} to {repo} ({branch}):"]
+    for c in commits[:5]:
+        msg = str(c.get("message") or "").split("\n")[0][:100]
+        lines.append(f"- {msg}")
+    if len(commits) > 5:
+        lines.append(f"- and {len(commits) - 5} more")
+    return {"text": "\n".join(lines), "source": "github",
+            "event": "push", "repo": repo, "branch": branch,
+            "commits": len(commits), "url": str(payload.get("compare") or "")}

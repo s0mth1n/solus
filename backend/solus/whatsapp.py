@@ -196,10 +196,18 @@ def load_credentials(cfg) -> Credentials:
         allowed=normalize_allowed(allowed))
 
 
+UNCONFIRMED_WINDOW = 10 * 60.0   # how long a receipt may still resolve one
+UNCONFIRMED_QUIET = 180.0        # how long to wait before saying it out loud
+
+
 class Unconfirmed(Exception):
     """The send left and the server never said it landed: not sent, and not
-    known to have failed either. It is queued with that reason rather than
-    remembered as delivered (12-16)."""
+    known to have failed either.
+
+    It is recorded as unconfirmed with the reason and named for a later
+    check, and it is NEVER queued for a retry: a message that did land must
+    not be sent twice to a real person. A delivery receipt may resolve it,
+    but only when exactly one unconfirmed send fits (12-16)."""
 
 
 def _wamid(res) -> str:
@@ -384,6 +392,9 @@ class WhatsApp:
         """The webhook body as front-door items. Strangers are dropped here,
         before anything is stored or answered."""
         out: list[dict] = []
+        # delivery receipts were being thrown away, which is why an
+        # unconfirmed send could never resolve (12-16)
+        self._read_statuses(payload)
         for msg in messages_of(payload):
             number = digits(msg.get("from"))
             if number not in self.allowed:
@@ -393,6 +404,47 @@ class WhatsApp:
             if item is not None:
                 out.append(item)
         return out
+
+    def _read_statuses(self, payload: dict) -> None:
+        """Resolve what we could not confirm, when the receipt is unambiguous.
+
+        A withheld ack means we never got a wamid, so a receipt is matched on
+        recipient plus a bounded window - and only when exactly one
+        unconfirmed send fits. Two candidates stay unconfirmed: picking the
+        most recent of several is a guess dressed as a fact, and telling him a
+        message arrived when a different one did is worse than saying we do
+        not know (12-16)."""
+        try:
+            entries = payload.get("entry") or []
+        except AttributeError:
+            return
+        for entry in entries:
+            for change in (entry.get("changes") or []):
+                value = change.get("value") or {}
+                for st in (value.get("statuses") or []):
+                    if str(st.get("status") or "") not in ("delivered", "read"):
+                        continue
+                    self._resolve_one(digits(st.get("recipient_id")),
+                                      str(st.get("id") or ""))
+
+    def _resolve_one(self, number: str, wamid: str) -> bool:
+        now = time.time()
+        cands = [u for u in self.unconfirmed
+                 if u.get("id") and now - float(u.get("ts") or 0)
+                 <= UNCONFIRMED_WINDOW]
+        if len(cands) != 1:
+            print(f"[whatsapp] receipt for {wamid or '?'} left unconfirmed: "
+                  f"{len(cands)} candidate(s)", flush=True)
+            return False
+        rec = cands[0]
+        try:
+            self.store.delivery_sent(rec["id"])
+        except Exception:              # noqa: BLE001
+            pass
+        self.unconfirmed.remove(rec)
+        print(f"[whatsapp] unconfirmed resolved as delivered: "
+              f"{rec['text']!r}", flush=True)
+        return True
 
     def item_for(self, msg: dict, number: str) -> dict | None:
         """One Cloud API message in the shape `agent.handle` already takes
@@ -682,9 +734,37 @@ class WhatsApp:
             raise RuntimeError(f"graph 200: {_graph_err(r)}")
         return body
 
+    async def _report_unconfirmed(self) -> None:
+        """Say the one sentence, on the next turn to him, and once.
+
+        Not a timer: a timer during an outage tries to tell him over the same
+        dead channel and produces a second silent failure instead of a
+        notice. If he never writes again the sentence never comes, and a send
+        he never noticed is not worth a notice (12-16)."""
+        now = time.time()
+        due = [u for u in self.unconfirmed
+               if not u.get("told")
+               and now - float(u.get("ts") or 0) >= UNCONFIRMED_QUIET]
+        if not due:
+            return
+        line = ("I sent you something a few minutes ago and never got word "
+                "that it arrived. If it didn't show up, tell me and I'll "
+                "send it again.")
+        sent = await self._send_text(line)
+        if sent is None:
+            return               # said when the channel is really back
+        for u in due:
+            u["told"] = True
+
     async def send(self, text, reply_to=None, buttons=None) -> int | None:
         """One reply, as text or as up to three reply buttons."""
         text = strip_placeholders(str(text or "").replace("\x00", ""))
+        # before anything else on this turn: if a send is still in doubt and
+        # old enough to matter, he hears it now (12-16)
+        try:
+            await self._report_unconfirmed()
+        except Exception:              # noqa: BLE001 - never block a reply
+            pass
         if buttons:
             return await self._send_buttons(text, buttons)
         from .telegram import outgoing_text
