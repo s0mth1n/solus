@@ -5822,6 +5822,38 @@ class Store:
                 out.append(t)
         return out
 
+    def instructions(self, count_only: bool = False, limit: int = 12,
+                     now: float | None = None):
+        """What he has told me to do, and never to do, that is in force now.
+
+        In force means three things at once: nothing replaced the row (a rule
+        he narrowed must not read as in force beside the narrowing), it has
+        not expired, and it was not revoked. A list that showed an expired or
+        revoked rule with a note saying so would be a list of instructions
+        that are not in force, which is worse than no list - he would read
+        the rule and not the note.
+
+        `count_only` returns just how many are in force, counted over the
+        whole store rather than the page that is shown, so the number and the
+        list can never disagree."""
+        now = time.time() if now is None else now
+        where = ("kind='preference' AND superseded_by IS NULL "
+                 "AND (valid_to IS NULL OR valid_to > ?)")
+        try:
+            if count_only:
+                n = self.db.execute(
+                    f"SELECT count(*) FROM memory WHERE {where}",
+                    (now,)).fetchone()[0]
+                return {"count": int(n)}
+            rows = self.db.execute(
+                "SELECT text, ts, chat_id FROM memory WHERE " + where +
+                " ORDER BY ts DESC, id DESC LIMIT ?",
+                (now, int(limit))).fetchall()
+        except sqlite3.OperationalError:
+            return {"count": 0} if count_only else []
+        return [{"text": r["text"], "ts": r["ts"], "chat": r["chat_id"]}
+                for r in rows]
+
     def corrections(self, limit: int = 8) -> list:
         """What he has changed his mind about, newest first.
 

@@ -14223,6 +14223,37 @@ class Solus:
                 else f"{len(lines)} things you have changed, newest first:")
         return head + "\n" + "\n".join(lines)
 
+    def _instructions_line(self) -> str:
+        """What he has told me to do and never to do, in force now.
+
+        The count comes from the store's own in-force set, and the list is
+        that same set, so the number and the lines cannot disagree."""
+        try:
+            pairs = self.store.instructions(limit=10)
+            n = int(self.store.instructions(count_only=True)["count"])
+        except Exception as e:  # noqa: BLE001
+            self.trace("instructions_failed", err=str(e)[:120])
+            pairs, n = [], 0
+        if not pairs:
+            return ("Nothing is in force right now - you have not given me "
+                    "an instruction I am still holding.")
+        lines = []
+        for i in pairs:
+            when = ""
+            if i.get("ts"):
+                when = time.strftime("%d %b", time.localtime(float(i["ts"])))
+            src = ""
+            if i.get("chat"):
+                _c = str(i["chat"])
+                _lbl = ("your Telegram chat" if _c.startswith("tg:")
+                        else "the app" if _c == "app" else _c)
+                src = ", from " + _lbl
+            lines.append(f"- {i['text']} ({when}{src})")
+        head = ("1 instruction is in force right now, newest first:"
+                if n == 1 else
+                f"{n} instructions are in force right now, newest first:")
+        return head + "\n" + "\n".join(lines)
+
     async def _keep_from_plain_command(self, text: str, item: dict) -> bool:
         """A keep said as a command: pin the subject and answer honestly,
         including when there was nothing to pin."""
@@ -14269,6 +14300,19 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _INSTRUCTIONS_ASK.search(text):
+            # what he told me to do, and never to do, is in the preference
+            # rows and nowhere he can see it: this answers the question from
+            # the store, with the count and the ones in force, and it says
+            # nothing about a rule that was narrowed, expired or revoked
+            mid = item.get("message_id")
+            out = self._instructions_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid,
+                                        path="instructions")
+            self.trace("instructions_plain", text=text[:40])
             return True
         if isinstance(text, str) and _CORRECTIONS_ASK.search(text):
             # "where have I corrected you" is a question about the store, and
@@ -35349,6 +35393,13 @@ def _pin_split(text: str) -> tuple:
     if len(tail.split()) < 2:
         return q, ""
     return head, tail
+
+
+_INSTRUCTIONS_ASK = re.compile(
+    r"(?i)\bwhat\s+(?:have|did)\s+(?:i|you)\s+(?:told|ask(?:ed)?)\s+you\b"
+    r"|\bwhat\s+(?:rules|instructions)\s+(?:do\s+you\s+have|are\s+in\s+force)\b"
+    r"|\bwhat\s+am\s+i\s+having\s+you\s+(?:always|never)\b"
+    r"|\bwhich\s+(?:rules|instructions)\s+are\s+in\s+force\b")
 
 
 _CORRECTIONS_ASK = re.compile(
