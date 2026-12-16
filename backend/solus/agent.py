@@ -1651,6 +1651,58 @@ class Solus:
         t.add_done_callback(self._spawn_done)
         return t
 
+    def _hold_task(self, name: str, coro) -> asyncio.Task:
+        """Start a long-lived task and keep hold of it, by name.
+
+        TWO WAYS A LOOP STOPS WITHOUT A WORD (main 12-17), both closed here:
+        a task nobody references can be collected mid-flight - the event loop
+        holds only a weak reference - and a task that ends, by returning or
+        by raising, says nothing unless someone asks. Either way the feature
+        stops, the loop keeps turning for every other feature, and the log is
+        empty. So every long-lived task is held in `_named_tasks` for as long
+        as the agent lives, and carries a done-callback that says what
+        happened to it by name."""
+        task = asyncio.ensure_future(coro)
+        try:
+            task.set_name(name)
+        except (AttributeError, TypeError):
+            pass
+        self.__dict__.setdefault("_named_tasks", {})[name] = task
+
+        def _done(t, _name=name):
+            self._task_stopped(_name, t)
+
+        task.add_done_callback(_done)
+        return task
+
+    def _task_stopped(self, name: str, task) -> None:
+        """A long-lived task ended: say it by name, whatever the reason.
+
+        The cancellation of a shutdown is not news. Anything else is: a
+        task that raised, and a task that returned while the app is still
+        running, are both a feature that stopped, and neither is visible
+        anywhere unless this line is written (main 12-17)."""
+        try:
+            self.__dict__.get("_named_tasks", {}).pop(name, None)
+        except Exception:       # noqa: BLE001 - a registry is never load-bearing
+            pass
+        try:
+            if task.cancelled():
+                self.trace("task_cancelled", task=name,
+                           stopping=bool(self._stopping))
+                return
+            exc = task.exception()
+        except Exception as e:  # noqa: BLE001 - asyncio raises here if cancelled
+            self.trace("task_stopped_unreadable", task=name,
+                       err=type(e).__name__)
+            return
+        if exc is not None:
+            self.trace("task_died", task=name,
+                       err=f"{type(exc).__name__}: {exc}"[:200])
+            return
+        self.trace("task_returned", task=name,
+                   stopping=bool(self._stopping))
+
     #: how often one kind of background failure may be said, in seconds
     BG_FAIL_SAY_S = 600
 
@@ -2033,14 +2085,20 @@ class Solus:
         # running nothing. Removing one entry from this dict used to red no
         # test at all.
         _fns = self._loop_table_or_raise(self._loop_functions())
-        loops = [self._loop_supervisor(name, _fns[name])
+        # EVERY LOOP IS HELD BY NAME (main 12-17): gather keeps its children
+        # alive for the duration, but gather is one object and a loop that
+        # stops has to be able to say so by name, so each one is registered
+        # and carries a done-callback that logs it.
+        loops = [self._hold_task("loop:" + name,
+                                 self._loop_supervisor(name, _fns[name]))
                  for name, spec in loopsmod.LOOPS.items()
                  if spec.get("wrapped") and name in _fns
                  and (name != "heartbeat" or self.cfg.heartbeat_minutes > 0)
                  and (name != "selfmon" or self.cfg.selfmon_minutes > 0)
                  and (name != "budget" or self.cfg.budget_minutes > 0)]
-        loops.append(self._poll_supervisor())
-        loops.append(self._loop_stall_watch())
+        loops.append(self._hold_task("loop:poll", self._poll_supervisor()))
+        loops.append(self._hold_task("loop:stall_watch",
+                                     self._loop_stall_watch()))
         if self.appapi is not None:
             loops.append(self.appapi.serve())
         if getattr(self, "gateway", None) is not None:
@@ -5039,7 +5097,39 @@ class Solus:
             self._poll_stall_fired = False
             try:
                 await self._poll_loop()
-                return                  # a clean stop: we are shutting down
+                if self._stopping:
+                    return              # a clean stop: we are shutting down
+                # A POLLER THAT RETURNED WITHOUT BEING ASKED (main 12-17):
+                # this used to return here on the strength of the comment
+                # above, so a poll loop that ended for any other reason
+                # stopped with no line, no restart and no exception - a loop
+                # that could stop without a word by design. It is a death
+                # like any other: counted, said, and retried.
+                fails += 1
+                self.trace("poll_returned_alone", n=fails)
+                self.store.kv_set("poll_last_error",
+                                  "the poll loop returned on its own")
+                if fails >= self.POLL_MAX_FAILS:
+                    self.store.kv_set("poll_stopped",
+                                      "the poll loop returned on its own")
+                    self.trace("poll_gave_up", n=fails)
+                    await self._poll_say(
+                        "My Telegram poller has stopped on its own " +
+                        str(fails) + " times in a row, so I have stopped "
+                        "restarting it. Nothing from Telegram is reaching "
+                        "me until it is fixed: check the log for poll, then "
+                        "restart me.")
+                    return
+                wait = self.POLL_BACKOFF[min(fails,
+                                             len(self.POLL_BACKOFF)) - 1]
+                if fails == 1:
+                    self.store.kv_set("poll_down", "1")
+                    await self._poll_say(
+                        "My Telegram poller stopped on its own. I am "
+                        "restarting it; everything else keeps running.")
+                self.trace("poll_retry_in", n=fails, seconds=int(wait))
+                await asyncio.sleep(wait)
+                continue
             except asyncio.CancelledError:
                 raise
             except Exception as e:      # noqa: BLE001 - a death is a result
