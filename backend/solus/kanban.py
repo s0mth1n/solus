@@ -69,9 +69,14 @@ def board(store, now: float | None = None, hours: int = DEFAULT_HOURS,
         todos = [dict(r) for r in store.todo_list()]
     except Exception:          # noqa: BLE001 - an old store has no table
         todos = []
+    try:
+        projects = store.project_list()
+    except Exception:          # noqa: BLE001 - a store from before projects
+        projects = []
     return {
         "now": now,
         "todos": todos,
+        "projects": projects,
         "hours": hours,
         "columns": cols,
         "counts": {k: len(v) for k, v in cols.items()},
@@ -127,4 +132,17 @@ def render(view: dict, clock=None) -> str:
     for t in todos:
         age = _age(now - float(t.get("created") or now))
         lines.append(f"  {str(t.get('text') or '')[:44]} - {age} ago")
+    projects = view.get("projects") or []
+    if projects:
+        # a project is a name with what is under it, not a column: its work is
+        # already in the columns above, and its open lines are in the list
+        lines.append("")
+        lines.append(f"Projects ({len(projects)})")
+        for p in projects:
+            bits = [f"{p.get('open', 0)} to do"]
+            if p.get("tasks"):
+                bits.append(f"{p['tasks']} task"
+                            + ("s" if p["tasks"] != 1 else ""))
+            lines.append(f"  {str(p.get('name') or '')[:30]} - "
+                         + ", ".join(bits))
     return "\n".join(lines)
