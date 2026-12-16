@@ -127,6 +127,11 @@ def test_with_no_audit_it_says_so_and_starts_one(tmp_path, monkeypatch):
     # the reporting path must read the figure it is reporting.
     want = str(scoreboard.figure(_board_text())["percent"])
     assert want in said, said
+    # the figure has to be internally consistent as well as printed: points
+    # over weight is the percentage, so a board that computes a wrong figure
+    # still fails here rather than only agreeing with whatever it finds
+    fig = scoreboard.figure(_board_text())
+    assert round(100.0 * fig["points"] / fig["weight"], 1) == fig["percent"], fig
     assert "No audit has been run" in said and "started one" in said
     assert calls == [root]
 

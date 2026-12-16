@@ -101,6 +101,14 @@ def run(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
 
 _SCORE_OUT = re.compile(r"(?i)\bscore:?\s*(\d{1,3}(?:\.\d)?)\s*out of 100")
 _SCORED = re.compile(r"(\d{1,3}(?:\.\d)?)\s+over\s+(\d+)\s+scored rows", re.I)
+# THE HEADLINE HAS TWO SHAPES (12-17): "122.5 over 105 scored rows" and
+# "122.5 points of a possible 227, across 106 scored rows". Only the first
+# was parsed, so on the current board `scored` came back None and a test
+# comparing it to a number died on None > 0 - a reader that had stopped
+# reading, reported as a broken figure.
+_SCORED_NEW = re.compile(
+    r"(\d{1,3}(?:\.\d)?)\s+points of a possible\s+([\d,]+)[^.]*?across\s+"
+    r"(\d+)\s+scored rows", re.I)
 _WEIGHT = re.compile(r"weight\s+(\d+)", re.I)
 _DATE = re.compile(r"audited\s+(\d{4}-\d{2}-\d{2})", re.I)
 
@@ -132,12 +140,21 @@ def stored(repo=None) -> dict | None:
         if not m:
             continue
         dec = _SCORED.search(line)
+        dec2 = _SCORED_NEW.search(line)
         date = _DATE.search(line)
         weight = _WEIGHT.search(line)
-        out = {"score": float(dec.group(1) if dec else m.group(1)),
+        if dec:
+            scored, wt = int(dec.group(2)), (int(weight.group(1))
+                                             if weight else None)
+        elif dec2:
+            scored, wt = int(dec2.group(3)), int(dec2.group(2).replace(",", ""))
+        else:
+            scored, wt = None, (int(weight.group(1)) if weight else None)
+        out = {"score": float(dec.group(1) if dec else
+                              dec2.group(1) if dec2 else m.group(1)),
                "date": date.group(1) if date else "",
-               "scored": int(dec.group(2)) if dec else None,
-               "weight": int(weight.group(1)) if weight else None,
+               "scored": scored,
+               "weight": wt,
                "where": MATRIX_REL}
         break
     _STORED_CACHE[path] = (mtime, out)
