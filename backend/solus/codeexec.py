@@ -263,7 +263,19 @@ def run(language: str, code: str, cwd: str, *,
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(code if code.endswith("\n") else code + "\n")
-        os.chmod(script, 0o600)
+        # THE INTERPRETER RUNS AS THE SHELL USER (main 12-16): the snippet
+        # sits in the scratch, which is shared through the shell group, so
+        # 0600 here is a file the child cannot open - code execution failed
+        # for the same reason a shell command did. Group read and write, and
+        # the group of the scratch, still closed to everyone else.
+        os.chmod(script, 0o660)
+        try:
+            import grp
+            _name = shellrun.shell_user()
+            if _name:
+                os.chown(script, -1, grp.getgrnam(_name).gr_gid)
+        except (KeyError, AttributeError, OSError):     # noqa: BLE001
+            pass
         cmd = f"{shlex.quote(interp)} {shlex.quote(script)}"
         with tempfile.TemporaryFile(prefix="solus-code-out-") as fo, \
                 tempfile.TemporaryFile(prefix="solus-code-err-") as fe:
