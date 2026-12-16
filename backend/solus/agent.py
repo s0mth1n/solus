@@ -16434,6 +16434,28 @@ class Solus:
                                              self.cfg.timezone).hour) == bucket]
             else:
                 hits = [c for c in cands if words & _words(c["text"])]
+            # A TIME HE NAMED IS PART OF WHAT HE NAMED (main 12-17). With
+            # one reminder live at 6:28 AM, "cancel my reminder at 12:30
+            # every day" cancelled it: the one-candidate fallback below
+            # treats any cancel as naming the only thing there is. It does
+            # not when he named a time - that is a different reminder, and
+            # cancelling the wrong one is worse than asking.
+            _named_hm = self._named_clock_hm(text) if mcancel else ""
+            if _named_hm and cands:
+                _at = [c for c in cands
+                       if _tz_dt(c["due"], self.cfg.timezone).strftime(
+                           "%H:%M") == _named_hm]
+                if _at:
+                    hits = _at
+                else:
+                    self.trace("reminder_cancel_time_mismatch",
+                               hm=_named_hm, n=len(cands))
+                    line = (f"Nothing is set for {_named_hm}. Nothing was "
+                            "cancelled.")
+                    self.store.add_message(CHAT_SESSION, "user", text)
+                    self.store.add_message(CHAT_SESSION, "assistant", line)
+                    await self._send_and_record(line, reply_to=mid)
+                    return True
             if not cands:
                 line = "Nothing is waiting on that - nothing is set."
             elif not hits and len(cands) == 1:
@@ -21415,6 +21437,27 @@ class Solus:
         self.store.action_log(
             "reminder_cancel" if thing.get("kind") == "reminder"
             else "schedule_cancel", thing["id"])
+
+    def _named_clock_hm(self, text: str) -> str:
+        """A clock time in his message as HH:MM, or "" - "12:30", "12:30pm", "at 9".
+
+        The product's own reader answers the same question for the set path; this
+        is the narrow comparison a cancel needs, because a cancel that names a
+        time has named a different reminder from the one at another time.
+        """
+        m = re.search(r"(?i)\b(?:at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b",
+                      text or "")
+        if not m:
+            return ""
+        hh, mm, ap = int(m.group(1)), int(m.group(2) or 0), (m.group(3) or "").lower()
+        if ap:
+            if not 1 <= hh <= 12:
+                return ""
+            hh = (hh % 12) + (12 if ap == "pm" else 0)
+        if not (0 <= hh <= 23 and 0 <= mm <= 59):
+            return ""
+        return f"{hh:02d}:{mm:02d}"
+
 
     def _set_things_line(self, want_day: str = "") -> str:
         """What he has set, in one answer, both tables."""
@@ -29395,6 +29438,15 @@ def _is_a_reminder_request(turn: str) -> bool:
         return False
     if re.search(r"(?i)\b(i already|i have|i've|there is|there's|"
                  r"i had|i got)\b", t):
+        return False
+    # A CANCEL IS THE OPPOSITE SHAPE (main 12-17). "cancel my reminder at
+    # 12:30 every day" names a reminder AND a resolved cadence, so a gate
+    # that only asks "does this name a reminder with a time" sets one on a
+    # request to stop it. The cancel lane usually answers first, which is
+    # exactly why this would have waited for the day that lane misses.
+    if re.search(r"(?i)^\s*(?:please\s+)?(?:can you\s+)?(?:cancel|delete|"
+                 r"remove|stop|drop|clear|kill|turn off|switch off|end)\b",
+                 t):
         return False
     from .tools import _reminder_asked as _cue
     return _cue(t)
