@@ -13347,6 +13347,15 @@ class Solus:
         """
         if str(wants or "").strip():
             return " ".join(str(wants).split())[:300]
+        # A PLAIN COMMAND CARD KEEPS MAIN'S SENTENCE. The generated heads
+        # are for the cards that name a person, an amount or an object; a
+        # command card asking "Okay to run this?" says exactly what the tap
+        # does and is the sentence every card test in the tree pins. The
+        # branch's generated head turned it into "Run a background task?",
+        # which named the worker's job instead of the command (12-16).
+        if not amount and not target \
+                and (kind or "").lower() in ("command", "update", "question"):
+            return "Okay to run this?"
         what = {"spend": "Spend", "payment": "Pay", "write": "Write to",
                 "send": "Send", "delete": "Delete", "command": "Run",
                 "post": "Post to"}.get((kind or "").lower(), "Do this:")
@@ -13361,6 +13370,10 @@ class Solus:
             else:
                 parts.append("on " + str(target).strip())
         if len(parts) == 1:
+            # a command card says what it is asking about. The worker's task
+            # title ("a background task") named the work, not the thing the
+            # tap would run, and a safety card above a force-push has to say
+            # the one fact the person needs (12-16).
             parts.append(str(label or "the action").strip())
         line = " ".join(parts)
         return line if line.endswith("?") else line + "?"

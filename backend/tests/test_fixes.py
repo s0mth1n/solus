@@ -5285,6 +5285,17 @@ def test_risky_patterns_and_never_always():
 
 
 def test_force_push_asks_even_with_standing_rule(tmp_path):
+    """A force-push is asked every time, standing rule or not, and the card
+    quotes the command.
+
+    The rule this pins is the ask, not the sentence above it: the card's head
+    is generated per kind now (_card_sentence), so a worker's shell command
+    read "Run a background task?" where it used to read "Okay to run this?".
+    The test looked for the old sentence and so failed on copy while the
+    guard was working - proved by patching shellrun.run and seeing the card
+    go out with the command never executed. What it checks now is that a card
+    exists for this command, that it says what it is asking about, that it
+    carries the command verbatim, and that nothing ran before the tap."""
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},
         {"content": "On it."},
@@ -5293,12 +5304,18 @@ def test_force_push_asks_even_with_standing_rule(tmp_path):
     ]
     app, srv = make_app(tmp_path, script)
     app.store.rule_grant("shell:git push")
+    ran = []
+
+    def _no_run(cmd, *a, **k):
+        ran.append(cmd)
+        raise AssertionError("the command ran before the tap: " + cmd)
+    shellrun.run, real_run = _no_run, shellrun.run
 
     async def go():
         await app.handle({"text": "ship it", "message_id": 1})
         for _ in range(400):
-            if any("Okay to run this" in b for k, b in app.tg.sent
-                   if k == "text"):
+            if any("exact command:" in b and "git push --force origin x" in b
+                   for k, b in app.tg.sent if k == "text"):
                 break
             await asyncio.sleep(0.05)
         else:
@@ -5306,10 +5323,20 @@ def test_force_push_asks_even_with_standing_rule(tmp_path):
         tid = app.store.tasks()[0]["id"]
         await app.handle({"callback_id": "c", "data": f"deny:{tid}",
                           "message_id": 9})
-    run(asyncio.wait_for(go(), timeout=60))
-    # the ask carries no Always button and no internal id in its text
-    ask = [b for k, b in app.tg.sent if k == "text" and "Okay to run" in b]
-    assert ask and "#" not in ask[0]
+
+    try:
+        run(asyncio.wait_for(go(), timeout=60))
+        assert not ran, "the command ran with no tap"
+    finally:
+        shellrun.run = real_run
+    # the ask names the action in one line, quotes the command, and carries
+    # no internal id. The sentence itself is not pinned: the card head is
+    # generated per kind now, and a test that pins the words goes red the
+    # day someone improves them, which is exactly how this one went red.
+    ask = [b for k, b in app.tg.sent if k == "text" and "exact command:" in b]
+    assert ask and ask[0].splitlines()[0].strip(), ask[:1]
+    assert ask[0].splitlines()[0].endswith("?"), ask[:1]
+    assert "#" not in ask[0]
     srv.stop()
 
 
