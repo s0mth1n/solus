@@ -13,19 +13,27 @@ shrunk, so they are kept out of this file and run on their own.
 Per-case wall clock, measured 2026-12-16 on a 1 vCPU / 2 GB Linux sandbox
 (no swap), python 3.10, pytest 9.2.0, run in one process, plain `pytest tests/test_install_vps_defects.py`:
 
-    test_the_wait_gives_up_on_silence_not_on_a_total                6.13 s
-    test_a_service_that_never_comes_up_says_what_it_read            1.11 s
+    test_the_wait_gives_up_on_silence_not_on_a_total                6.12 s
+    test_a_service_that_never_comes_up_says_what_it_read            1.09 s
     test_an_unreachable_index_is_the_network_and_still_says_it_did_not_finish  0.34 s
-    test_rerunning_on_a_stopped_box_starts_it                       0.29 s
+    test_rerunning_on_a_stopped_box_starts_it                       0.24 s
     test_an_install_over_the_current_code_still_installs_the_rest   0.19 s
-    test_a_host_that_cannot_take_swap_still_installs                0.09 s
-    test_an_upgrade_keeps_the_keys_already_in_the_env_file          0.08 s
-    test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it  0.08 s
+    test_an_upgrade_keeps_the_keys_already_in_the_env_file          0.09 s
     test_the_documented_keyless_install_reaches_the_last_step       0.08 s
-    test_a_box_whose_shell_works_never_says_the_shell_is_unusable   0.08 s
-    test_a_box_whose_shell_really_fails_still_says_so               0.07 s
-    test_an_install_that_stops_says_so_and_that_rerunning_continues  0.05 s
+    test_a_box_whose_shell_really_fails_still_says_so               0.08 s
+    test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it  0.08 s
+    test_a_host_that_cannot_take_swap_still_installs                0.08 s
+    test_a_box_whose_shell_works_never_says_the_shell_is_unusable   0.07 s
+    test_an_install_that_stops_says_so_and_that_rerunning_continues  0.04 s
     test_a_second_install_cannot_run_while_the_first_is_running     0.02 s
+
+Only one case here uses the scaled sleep: test_an_unreachable_index_is_the_
+network_and_still_says_it_did_not_finish spends 15.04 s in install.sh's own
+retry waits and 0.35 s with it, and passes the same way both times because it
+asserts the attempt counter rather than elapsed time. The rest were measured
+with the shim off as well: 17 passed in 23.53 s, and no case moved by more
+than 0.05 s, so the shim was removed from them instead of being left in to
+mask something later.
 
 Run it with plain pytest on a small box: with -n 18 on the 1 vCPU box above the
 same set took 24 s, because the workers cost more than they save.
@@ -47,7 +55,6 @@ def test_a_host_that_cannot_take_swap_still_installs(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
@@ -145,7 +152,6 @@ def test_rerunning_on_a_stopped_box_starts_it(tmp_path):
     repo = _repo(tmp_path, with_package=True)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _venv_shim(bin_dir)
     log = tmp_path / "systemctl.log"
     # the first run installs; from then on is-active says the service is down
@@ -245,7 +251,6 @@ def test_the_install_requires_the_sandbox_even_when_it_cannot_prove_it(tmp_path)
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _venv_shim(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
@@ -277,7 +282,6 @@ def test_an_upgrade_keeps_the_keys_already_in_the_env_file(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
@@ -333,7 +337,6 @@ def test_an_install_over_the_current_code_still_installs_the_rest(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
@@ -399,7 +402,6 @@ def test_a_box_whose_shell_works_never_says_the_shell_is_unusable(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
@@ -423,7 +425,6 @@ def test_a_box_whose_shell_really_fails_still_says_so(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
@@ -451,7 +452,6 @@ def test_the_documented_keyless_install_reaches_the_last_step(tmp_path):
     repo = _repo(tmp_path)
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
-    _fast_sleep(bin_dir)
     _small_host_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
