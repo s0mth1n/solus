@@ -11052,6 +11052,9 @@ class Solus:
                 return
             # other chat/questions get their 👍 where the turn settles
             # (work gets 👀/✍️ where it actually starts)
+        if not item.get("document_file_id") \
+                and await self._read_more_request(text, item):
+            return
         if item.get("document_file_id"):
             data = await self.tg.file_bytes(item["document_file_id"])
             name = re.sub(r"[^A-Za-z0-9_.-]+", "-",
@@ -16939,6 +16942,71 @@ class Solus:
             pass
         return await self._say(text, reply_to=reply_to, **kw)
 
+    async def _read_more_request(self, text: str, item: dict) -> bool:
+        """Continue the document he last sent: "pages 31-60", or "the next
+        part" for anything that was cut by characters.
+
+        This exists because the reply tells him to say exactly that. A line
+        offering a phrase the chat does not route is a promise the app cannot
+        keep, which is worse than saying nothing."""
+        note = getattr(self, "_read_more", None)
+        if not note or not note.get("offered"):
+            return False
+        if time.time() - float(note.get("at") or 0) > 3600:
+            self._read_more = None
+            return False
+        said = (text or "").strip()
+        m = re.search(r"(?i)\bpages?\s+(\d{1,4})\s*(?:-|to)\s*(\d{1,4})\b",
+                      said)
+        nxt = re.fullmatch(r"(?i)(?:the\s+)?next\s+(?:part|pages?)\s*[.!?]*",
+                           said)
+        if not m and not nxt:
+            return False
+        path = str(note.get("path") or "")
+        if not os.path.isfile(path):
+            self._read_more = None
+            return False
+        meta = note.get("meta") or {}
+        name = note.get("name") or "that file"
+        if m:
+            want = (int(m.group(1)), int(m.group(2)))
+        elif meta.get("kind") == "pages":
+            want = (int(meta["to"]) + 1, int(meta["to"]) + 30)
+        else:
+            want = None
+        if meta.get("kind") == "pages" or want:
+            text_out, new_meta = docread.read_document(path,
+                                                       pages=want or (1, 30))
+        else:
+            start = int(meta.get("to") or 0)
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    f.seek(start)
+                    chunk = f.read(docread.MAX_CHARS)
+            except OSError:
+                self._read_more = None
+                return False
+            size = meta.get("size") or 0
+            text_out = chunk
+            new_meta = {"kind": "chars", "from": start,
+                        "to": start + len(chunk), "size": size,
+                        "more": size > (start + len(chunk)) * 2}
+        if not str(text_out or "").strip():
+            self._read_more = None
+            await self._say(
+                f"There is no more of {name} past that point - you have the "
+                "whole thing now.", reply_to=item.get("message_id"))
+            return True
+        self._read_more = {"path": path, "name": name, "meta": new_meta,
+                           "reply_to": item.get("message_id"),
+                           "at": time.time()}
+        self.trace("read_more", name=name[:60], meta=new_meta)
+        await self._front_turn(
+            f"[read: {_read_scope_line(new_meta)[6:]} of {name}]\n"
+            f"[file contents]:\n{text_out[:4000]}",
+            reply_to=item.get("message_id"))
+        return True
+
     def _with_read_note(self, text, reply_to):
         """Tell him how much of a long document was read, and how to get the
         rest, on the end of the reply that answers it.
@@ -16959,7 +17027,9 @@ class Solus:
         if "pages" in said.lower() and " of " in said.lower():
             return text          # the reply already said how far it got
         line = _read_offer_line(note.get("name") or "that file", meta)
-        self._read_more = dict(note, reply_to=None)   # offered once
+        # the offer stays live so the phrase it names actually works; it is
+        # marked as made, so a second reply cannot offer it again
+        self._read_more = dict(note, offered=True)
         return (said.rstrip() + " " + line).lstrip()
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),

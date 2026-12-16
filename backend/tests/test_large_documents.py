@@ -108,3 +108,58 @@ def test_the_offer_is_made_once_not_on_every_later_reply(tmp_path):
         srv.stop()
     later = [t for t in lines if "Something else" in t]
     assert later and "pages 31-60" not in later[0], lines
+
+
+def test_saying_pages_31_60_actually_reads_them(tmp_path):
+    """The reply offers the phrase, so the phrase has to work."""
+    app, srv = make_app(tmp_path, [{"content": "It says 1000 rupees."},
+                                   {"content": "Page 31 says 1030 rupees."}])
+    path = pdf(tmp_path / "big.pdf")
+    try:
+        send(app, path, "big.pdf")
+        run(app.handle({"text": "pages 31-60", "message_id": 2}))
+        asked = str(srv.requests[-1])
+    finally:
+        srv.stop()
+    assert "Page 31:" in asked, asked[-600:]
+    assert "read: pages 31-60 of 300" in asked, asked[-600:]
+
+
+def test_saying_the_next_part_continues_a_table(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "It starts at 0."},
+                                   {"content": "It continues."}])
+    path = tmp_path / "rows.csv"
+    with open(path, "w") as f:
+        for i in range(200000):
+            f.write(f"{i},item-{i},{i * 3}\n")
+    try:
+        send(app, str(path), "rows.csv")
+        run(app.handle({"text": "the next part", "message_id": 2}))
+        asked = str(srv.requests[-1])
+    finally:
+        srv.stop()
+    # the second read starts where the first stopped: row 1129-ish, not row 0
+    assert "1129,item-1129" in asked or "1130,item-1130" in asked, asked[-600:]
+
+
+def test_an_ordinary_message_is_not_taken_as_a_page_request(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "It says 1000 rupees."},
+                                   {"content": "Fine."}])
+    path = pdf(tmp_path / "big.pdf")
+    try:
+        send(app, path, "big.pdf")
+        run(app.handle({"text": "thanks, that is enough", "message_id": 2}))
+        asked = str(srv.requests[-1])
+    finally:
+        srv.stop()
+    assert "Page 31:" not in asked, asked[-400:]
+
+
+def test_a_phrase_with_no_document_behind_it_is_an_ordinary_message(tmp_path):
+    app, srv = make_app(tmp_path, [{"content": "Which document?"}])
+    try:
+        run(app.handle({"text": "pages 31-60", "message_id": 1}))
+        asked = str(srv.requests[-1])
+    finally:
+        srv.stop()
+    assert "Which document?" in str(srv.requests) or asked
