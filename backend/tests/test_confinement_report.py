@@ -235,3 +235,39 @@ def test_absent_is_only_said_when_the_filesystem_said_so(monkeypatch):
     rep = doctor.confinement_report()
     assert rep["level"] == "ok" and rep["confined"] is True, rep
     assert "no env file" in rep["line"], rep["line"]
+
+
+def test_a_canary_left_by_a_killed_probe_is_swept_and_a_live_one_is_not(
+        tmp_path):
+    """A finally never runs on SIGKILL, so the sweep is the only thing that
+    removes a canary the killed probe left. The age condition is the one that
+    would break a box rather than litter it: a probe running right now must
+    keep its canary."""
+    import time
+    from solus import sandbox as sb
+    stale = time.time() - 7200
+    old = tmp_path / "solus-probe-outside-4242"
+    old.write_text("unchanged", encoding="utf-8")
+    os.utime(old, (stale, stale))
+    olddir = tmp_path / "solus-sandbox-probe-1"
+    olddir.mkdir()
+    os.utime(olddir, (stale, stale))
+    live = tmp_path / "solus-probe-outside-9999"
+    live.write_text("unchanged", encoding="utf-8")
+    gone = sb.sweep_leftovers(str(tmp_path), force=True)
+    assert not old.exists() and not olddir.exists(), gone
+    assert live.exists(), "a probe that may still be running was pulled away"
+    assert len(gone) == 2, gone
+
+
+def test_the_sweep_runs_once_per_process_unless_forced(tmp_path):
+    from solus import sandbox as sb
+    sb._SWEPT.clear()
+    assert sb.sweep_leftovers(str(tmp_path)) == []
+    # the second call is a no-op: it sits on the probe's own path
+    stale = tmp_path / "solus-probe-outside-77"
+    stale.write_text("x", encoding="utf-8")
+    os.utime(stale, (1, 1))
+    assert sb.sweep_leftovers(str(tmp_path)) == []
+    assert stale.exists()
+    assert sb.sweep_leftovers(str(tmp_path), force=True) == [str(stale)]

@@ -173,6 +173,67 @@ def exec_prefix(uid=None, gid=None) -> list[str]:
     return argv
 
 
+# CANARIES A KILL LEFT BEHIND (main 12-16). probe() removes its canary in a
+# finally, and a finally never runs on SIGKILL: eight solus-probe-outside-<pid>
+# files from a deploy were still sitting in /var/lib/solus, named by this very
+# code. A cleanup step that cannot run in the case that matters is not a
+# cleanup, so the next probe sweeps what an earlier one could not.
+_LEFTOVER_PREFIX = ("solus-probe-outside-", "solus-sandbox-probe-")
+_SWEPT: list = []
+
+
+def _remove_path(path: str) -> None:
+    """Remove a file or a tree, quietly."""
+    import shutil as _sh
+    try:
+        if os.path.isdir(path) and not os.path.islink(path):
+            _sh.rmtree(path, ignore_errors=True)
+        elif os.path.lexists(path):
+            os.unlink(path)
+    except OSError:
+        pass
+
+
+def sweep_leftovers(base: str = "", older_than: int = 3600,
+                    force: bool = False) -> list:
+    """Remove canaries a killed probe left behind. Returns the paths removed.
+
+    Ours by prefix, and older than `older_than` seconds, so a probe running in
+    another process right now is never pulled out from under itself - the
+    second condition is the one that would break a box rather than litter it.
+    Once per process unless `force`, because this sits on the probe's own path.
+    """
+    if _SWEPT and not force:
+        return []
+    _SWEPT.append(1)
+    import time as _time
+    dirs = [base] if base else [tempfile.gettempdir()]
+    for extra in (os.environ.get("SOLUS_WORKSPACE_ROOT", ""),
+                  "/var/lib/solus"):
+        if extra and os.path.isdir(extra) and extra not in dirs:
+            dirs.append(extra)
+    gone = []
+    now = _time.time()
+    for d in dirs:
+        try:
+            names = os.listdir(d)
+        except OSError:
+            continue
+        for name in names:
+            if not name.startswith(_LEFTOVER_PREFIX):
+                continue
+            path = os.path.join(d, name)
+            try:
+                if now - os.path.getmtime(path) < older_than:
+                    continue
+            except OSError:
+                continue
+            _remove_path(path)
+            if not os.path.lexists(path):
+                gone.append(path)
+    return gone
+
+
 def _probe_script(canary: str, secret: str = "") -> str:
     """Inside: a write that must work, a read that must fail, and a write to
     the canary that must not reach the host."""
@@ -266,6 +327,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
     result = (False, "probe_failed", "", False)
     canary = ""
     try:
+        sweep_leftovers()
         with tempfile.TemporaryDirectory(prefix="solus-sandbox-probe-") as d:
             root = os.path.realpath(d)
             # THE SCRATCH IS OURS, NOT THE SHELL'S (main 12-16). A temp dir is
