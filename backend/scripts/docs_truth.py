@@ -17,6 +17,8 @@ doc), so it sits next to the words it is about:
     <!--claim: one_command_deploy | file=deploy/install.sh -->
     <!--claim: whatsapp_not_built | unverified=absence of an adapter ... -->
     <!--claim: row_69_browser | row=69 | config=browser_enabled -->
+    <!--claim: row_2 | missing=solus/agent.py::compact_midturn -->
+    <!--claim: row_28 | route=a spreadsheet tool that does not exist yet -->
 
 Kinds:
   code=<path>::<literal>   the file exists and contains that text
@@ -26,6 +28,13 @@ Kinds:
   row=<n>                  a COMPARISON.md feature row; with config=, a row
                            that says the feature is built while the key
                            defaults to off must say so in the row
+  missing=<path>::<text>  the claim is that the thing is ABSENT: the file
+                           exists and does not contain that text. It fails
+                           the day the text appears, because the gap the row
+                           describes has then closed
+  route=<where>            the claim names where the missing thing will come
+                           from. Nothing in the tree backs it, so it is
+                           counted and printed as unverified, never a pass
   unverified=<reason>      the claim is not backed by anything checkable
                            today. Counted and printed, never a pass
 
@@ -47,7 +56,8 @@ DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
         "docs/PROGRESS.md"]
 
 MARKER = re.compile(r"<!--\s*claim:\s*(?P<body>.*?)-->")
-KINDS = ("code", "test", "file", "config", "row", "unverified")
+KINDS = ("code", "test", "file", "config", "row", "missing", "route",
+         "unverified")
 # a row that ships off has to say so: the reader must not think it is on
 OFF_PHRASE = re.compile(
     r"(?i)off by default|default off|ships off|starts off|"
@@ -135,6 +145,10 @@ def _row(text: str, number: str):
 
 def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
     """One marker: (ok, detail). Never raises for a doc fault; returns it."""
+    # a marker sits inside a markdown table row, so its own separators are
+    # written \| : the pipes are escaped so the table does not grow a cell,
+    # and this is the one place that puts them back
+    body = body.replace("\\|", "|")
     parts = [p.strip() for p in body.split("|")]
     name = parts[0]
     kinds = {}
@@ -157,7 +171,10 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
     if "code" in kinds:
         path, _, lit = kinds["code"].partition("::")
         if not lit:
-            raise Fail(f"code={kinds['code']!r} needs path::literal")
+            # code=path:: names the file itself: it has to exist
+            _resolve(path)
+            out["detail"] = path
+            return out
         if lit not in _read(path):
             raise Fail(f"{path} no longer contains {lit!r}")
         out["detail"] = f"{path} has {lit[:40]}"
@@ -172,6 +189,26 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
     if "file" in kinds:
         _resolve(kinds["file"])
         out["detail"] = kinds["file"]
+    if "missing" in kinds:
+        path, _, lit = kinds["missing"].partition("::")
+        if not lit:
+            # missing=path:: means the file itself is what is absent
+            try:
+                _resolve(path)
+            except Fail:
+                out["detail"] = f"{path} is not there"
+                return out
+            raise Fail(f"{path} exists now, so the gap this claim describes "
+                       f"is closed: re-score the row instead of leaving the "
+                       f"claim saying it is missing")
+        if lit in _read(path):
+            raise Fail(f"{path} now contains {lit!r}, so the gap this claim "
+                       f"describes is closed: re-score the row instead of "
+                       f"leaving the claim saying it is missing")
+        out["detail"] = f"{path} has no {lit[:40]}"
+    if "route" in kinds:
+        return {"status": "unverified",
+                "detail": "route: " + kinds["route"][:200]}
     if "config" in kinds:
         field, _, want = kinds["config"].partition("=")
         got = _config_default(field.strip())
@@ -218,7 +255,7 @@ def check(docs=None) -> list:
         for i, line in enumerate(texts[d].splitlines(), 1):
             for m in MARKER.finditer(line):
                 body = m.group("body")
-                name = body.split("|")[0].strip()
+                name = body.replace("\\|", "\x00").split("|")[0].strip()
                 try:
                     got = check_claim(d, name, body, texts)
                 except Fail as e:
