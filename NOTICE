@@ -26,3 +26,14 @@ nanobot/audio/transcription_registry.py, nanobot/providers/transcription.py),
 MIT License, Copyright (c) 2025-present Xubin Ren and the nanobot
 contributors. Adapted to Solus's config and chat channel; the code here is
 our own port of that behaviour.
+
+Shell sandbox launcher, argv and probe (solus/sandbox.py, solus/shellrun.py):
+the launcher resolution (system path only; an explicit launcher must be a
+root-owned executable outside every agent-writable root, in directories that
+are not group- or world-writable), the bwrap argv shape and the canary probe
+that proves the sandbox confines are adapted from HKUDS/nanobot
+(nanobot/execution/sandbox.py, nanobot/security/sandbox_launcher.py,
+nanobot/agent/tools/sandbox_check.py), MIT License, Copyright (c) 2025-present
+Xubin Ren and the nanobot contributors. The macOS seatbelt backend is not
+ported; the bind layout, config and reasons are Solus's own.
+

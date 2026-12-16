@@ -1,5 +1,6 @@
-"""Shell execution with isolation (original code; pattern surveyed from
-nanobot execution/sandbox.py and Hermes local.py env stripping).
+"""Shell execution with isolation (sandbox launcher, argv and probe ported
+from nanobot, MIT - see solus/sandbox.py; env stripping surveyed from Hermes
+local.py).
 
 - env: an allowlist, never the parent environment, so provider and bot
   keys are not in a command's reach.
@@ -16,6 +17,8 @@ import shutil
 import signal
 import subprocess
 import sys
+
+from . import sandbox as _sandbox
 
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              "TMPDIR", "USER", "LOGNAME", "SHELL", "PYTHONIOENCODING",
@@ -56,25 +59,51 @@ def wants_network(cmd: str) -> bool:
     return False
 
 
-_bwrap_ok = None
+_STATE: dict = {}
+
+
+def sandbox_state() -> dict:
+    """{'state', 'reason', 'launcher'} for this box, measured once.
+
+    "Passed" means the launcher is one the agent cannot replace AND the real
+    argv confined a canary outside the sandbox (solus/sandbox.py). Anything
+    else is not called a sandbox anywhere downstream.
+    """
+    key = (workspace_root(), os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""))
+    if key not in _STATE:
+        _STATE[key] = _sandbox.state(
+            workspace_root(),
+            custom=os.environ.get("SOLUS_SANDBOX_LAUNCHER", ""),
+            writable_roots=(workspace_root(),))
+    return _STATE[key]
 
 
 def bwrap_available() -> bool:
-    """bwrap exists AND can create the namespaces here (checked once)."""
-    global _bwrap_ok
-    if _bwrap_ok is None:
-        exe = shutil.which("bwrap")
-        ok = False
-        if exe:
-            try:
-                r = subprocess.run(
-                    [exe, "--ro-bind", "/", "/", "--unshare-net",
-                     "--", "true"], capture_output=True, timeout=10)
-                ok = r.returncode == 0
-            except (OSError, subprocess.SubprocessError):
-                ok = False
-        _bwrap_ok = ok
-    return _bwrap_ok
+    """True only when confinement is PROVEN here, not when bwrap exists."""
+    return sandbox_state().get("state") == "passed"
+
+
+def sandbox_reason() -> str:
+    """Why the sandbox is not in force, in words that can be said out loud."""
+    st = sandbox_state()
+    if st.get("state") == "passed":
+        return ""
+    reason = st.get("reason") or ""
+    return {
+        "launcher_missing": "bubblewrap is not installed",
+        "agent_writable": "the sandbox binary sits where the agent can "
+                          "rewrite it",
+        "unprotected_installation": "the sandbox binary is writable by a "
+                                    "non-root user",
+        "path_not_absolute": "the configured sandbox path is not absolute",
+        "path_unavailable": "the configured sandbox path is not there",
+        "not_executable": "the configured sandbox path is not executable",
+        "probe_leaked": "the sandbox let a test write outside itself",
+        "probe_no_write": "the sandbox could not write its own scratch",
+        "probe_timeout": "the sandbox did not answer in time",
+        "platform_unsupported": "this platform has no sandbox backend",
+        "probe_failed": "the sandbox could not be started",
+    }.get(reason, reason or "the sandbox is not in force")
 
 
 # What the sandbox can actually see. Everything else is a path the command
@@ -560,33 +589,18 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
 
 
 def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool) -> list:
-    out = os.path.abspath(cwd)
-    argv = ["bwrap", "--new-session", "--die-with-parent",
-            "--unshare-pid", "--unshare-ipc", "--unshare-uts"]
-    if not net:
-        argv.append("--unshare-net")
-    argv += ["--ro-bind", "/usr", "/usr"]
-    for p in ("/bin", "/sbin", "/lib", "/lib64", "/etc/alternatives",
-              "/etc/ssl", "/etc/pki", "/etc/resolv.conf", "/etc/hosts",
-              "/etc/ld.so.cache", "/etc/passwd", "/etc/group",
-              "/etc/localtime", "/etc/nsswitch.conf", sys.prefix,
-              sys.base_prefix):
-        if os.path.exists(p):
-            argv += ["--ro-bind-try", p, p]
-    argv += ["--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
-    if workspace_ready():
-        # read-write, at BOTH spellings: the path his file manager shows him
-        # and the fixed /workspace. It is the only writable thing outside the
-        # worker's scratch, and a command that runs here changes his folder.
-        # AFTER the /tmp tmpfs on purpose: a workspace that happens to live
-        # under /tmp would otherwise be hidden by it (the sandbox mounts a
-        # fresh tmpfs there, so the bind would be invisible).
-        _root = workspace_root()
-        argv += ["--bind", _root, _root, "--bind", _root, WORKSPACE_MOUNT]
-    argv += [
-             "--bind", out, out, "--chdir", out,
-             "--setenv", "HOME", out, "--", shell, "-c", cmd]
-    return argv
+    """The sandboxed argv, with the launcher the probe approved.
+
+    Empty when confinement is not proven: a caller that gets [] must not run
+    the command as if it were sandboxed.
+    """
+    st = sandbox_state()
+    launcher = st.get("launcher") or ""
+    if not launcher:
+        return []
+    ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
+    return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
+                               shell=shell)
 
 
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
@@ -656,11 +670,34 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     return new, moved
 
 
+def require_sandbox() -> bool:
+    """Is this box set to run shell commands only inside a proven sandbox?
+
+    SOLUS_REQUIRE_SANDBOX=1 (the deploy check reads the same variable) or
+    limits.shell_sandbox_required in the config. Off by default: the device
+    profile has no bwrap, and a box that says nothing keeps working.
+    """
+    env = str(os.environ.get("SOLUS_REQUIRE_SANDBOX", "")).strip().lower()
+    if env in ("1", "true", "yes", "on"):
+        return True
+    try:
+        from .config import load_config  # noqa: F401  (imported lazily)
+    except Exception:                     # noqa: BLE001
+        pass
+    return False
+
+
 def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
-        sandbox: bool = True, net: bool | None = None):
+        sandbox: bool = True, net: bool | None = None,
+        require: bool | None = None):
     """Run cmd; returns (returncode, note). A timeout kills the process
-    group (children too) and returns rc 124 with a note."""
+    group (children too) and returns rc 124 with a note.
+
+    A sandbox that is asked for and cannot be proven does not silently become
+    no sandbox: the note says why, and with require=True (or
+    SOLUS_REQUIRE_SANDBOX=1) the command is not run at all.
+    """
     shell = os.environ.get("SHELL")
     if not shell or not os.path.exists(shell):
         shell = shutil.which("bash") or "/bin/sh"
@@ -681,13 +718,23 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             os.makedirs(os.path.dirname(real), exist_ok=True)
         except OSError:
             pass
-    if sandbox and bwrap_available():
+    st = sandbox_state() if sandbox else {"state": "off", "reason": ""}
+    must = require_sandbox() if require is None else bool(require)
+    if sandbox and st.get("state") == "passed":
         argv = bwrap_argv(cmd, cwd, shell, allow_net)
         note = "" if allow_net else " (no network)"
         kw = {}
+    elif sandbox and must:
+        # the box promised confinement and cannot prove it: refuse, do not
+        # run the command unconfined and call it a day
+        return 126, (" (refused: " + sandbox_reason() + "; this box runs "
+                     "shell commands only inside the sandbox, so nothing "
+                     "was run)")
     else:
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
+        if sandbox:
+            note = " (no sandbox: " + sandbox_reason() + ")"
     if moved:
         note += " (absolute paths land in your scratch instead: " \
             + "; ".join(f"{a} is {b}" for a, b in moved[:3]) \

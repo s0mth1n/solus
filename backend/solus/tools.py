@@ -1337,7 +1337,8 @@ async def _shell(args, ctx, app):
             shellrun.run, cmd, cwd, timeout, tf,
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
-            sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)))
+            sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
+            require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
