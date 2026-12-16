@@ -82,7 +82,13 @@ solus_py() {
   if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
   else echo python3; fi
 }
-step() { printf '[%s] %s\n' "$1" "$2"; }
+CURRENT_STEP=""
+CURRENT_WHAT=""
+step() {
+  CURRENT_STEP="$1"
+  CURRENT_WHAT="$2"
+  printf '[%s] %s\n' "$1" "$2"
+}
 
 # What this install created, one entry per line, written as each thing is made.
 # Uninstall reads it and removes exactly those, instead of guessing at a list
@@ -102,7 +108,49 @@ run()  {
   "$@"
 }
 
-die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+# A manifest that names only the first three things an install made reads like
+# a finished install to whoever finds it. The first line says which it is, and
+# it is rewritten as each run starts and as the last step finishes: a stopped
+# install must not look like a done one.
+INCOMPLETE="# incomplete: this install stopped before its last step"
+COMPLETE="# complete: this install reached its last step"
+mark() {
+  [ "$DRY" = "1" ] && return 0
+  mkdir -p "$(dirname "$MANIFEST")" 2>/dev/null || true
+  [ -f "$MANIFEST" ] || : > "$MANIFEST"
+  {
+    printf '%s\n' "$1"
+    grep -vxF "$INCOMPLETE" "$MANIFEST" 2>/dev/null | grep -vxF "$COMPLETE"
+  } > "$MANIFEST.tmp" 2>/dev/null || true
+  mv "$MANIFEST.tmp" "$MANIFEST" 2>/dev/null || true
+}
+mark_incomplete() { mark "$INCOMPLETE"; }
+mark_complete()   { mark "$COMPLETE"; }
+
+# When a step dies, set -e exits with pip's or git's own words and nothing
+# else: "from versions: none" reads like the package does not exist, and an
+# operator is left guessing whether the box is half installed. Say which step,
+# say it did not finish, and say that running it again continues.
+unfinished() {
+  rc=$?
+  printf '\ninstall: it did NOT finish.\n' >&2
+  printf '  It stopped at step %s (%s), exit code %s.\n' \
+    "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" "$rc" >&2
+  printf '  Nothing after that step ran, so this box is not ready to use yet.\n' >&2
+  printf '  Fix what is printed above, then run this same command again: the\n' >&2
+  printf '  code, the venv and his data are kept, and it continues from there.\n' >&2
+  mark_incomplete
+}
+trap unfinished ERR
+
+die() {
+  printf 'install: %s\n' "$*" >&2
+  printf '  That is step %s (%s). Fix it and run this command again: it\n' \
+    "${CURRENT_STEP:-?}" "${CURRENT_WHAT:-before the first step}" >&2
+  printf '  continues from there.\n' >&2
+  mark_incomplete
+  exit 1
+}
 
 # one command, four things it can do. Everything else (data, config) is
 # left alone by all of them unless --purge says otherwise.
@@ -142,6 +190,7 @@ if [ "$MODE" = "uninstall" ]; then
     while IFS= read -r entry; do
       case "$entry" in
         "") continue ;;
+        "#"*) continue ;;
         user:*)
           u="${entry#user:}"
           if id -u "$u" >/dev/null 2>&1; then
@@ -176,6 +225,11 @@ if [ "$MODE" = "uninstall" ]; then
     removed=" unit, solus-ctl, the code"
   fi
   systemctl daemon-reload 2>/dev/null || true
+  if grep -qxF "$INCOMPLETE" "$manifest" 2>/dev/null; then
+    printf '  note: that install stopped before its last step. What is removed\n'
+    printf '  above is what it recorded; anything it made after that is not in\n'
+    printf '  the manifest, and this uninstall does not know about it.\n'
+  fi
   printf '  removed:%s\n' "${removed:- nothing (it was already gone)}"
   kept=""
   if [ "${PURGE:-0}" = "1" ]; then
@@ -230,7 +284,7 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
     printf '  test run: pip skipped\n'
   else
-    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
+    run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 -r "$PREFIX/backend/requirements.txt"
   fi
   rm -f "$DATADIR/.previous-version"
   if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
@@ -264,6 +318,7 @@ print("  restored", upgrade.restore(sys.argv[2], sys.argv[3]))' \
   exit 0
 fi
 
+mark_incomplete
 say "Solus install: $REPO ($BRANCH) -> $PREFIX"
 printf '  branch %s, user %s, config %s, data %s\n' "$BRANCH" "$USER_NAME" "$ETC" "$DATA"
 
@@ -436,6 +491,7 @@ if [ "$DRY" != "1" ]; then
       was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
       printf '  already current: %s, nothing to do\n' "$was"
       printf '\ninstall: already current, nothing changed\n'
+      mark_complete
       exit 0
     fi
     printf '  updating the existing checkout to origin/%s\n' "$BRANCH"
@@ -515,8 +571,34 @@ else
   if [ ! -x "$PREFIX/venv/bin/python" ]; then
     run python3 -m venv "$PREFIX/venv"
   fi
-  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 --upgrade pip
-  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 60 -r "$PREFIX/backend/requirements.txt"
+  # A slow index is not a missing package. On the proof box pip answered
+  # "from versions: none" for cryptography and a minute later the same index
+  # served 51.0.1: one attempt with a short timeout reads like the package
+  # does not exist, and stops an install that would have worked.
+  pip_install() {
+    attempt=1
+    while [ "$attempt" -le 3 ]; do
+      if run "$PREFIX/venv/bin/pip" install --quiet --retries 10 \
+          --timeout 120 -r "$1"; then
+        return 0
+      fi
+      if [ "$attempt" -lt 3 ]; then
+        printf '  the package index did not answer (attempt %s of 3); waiting %ss\n' \
+          "$attempt" "$((attempt * 5))"
+        sleep "$((attempt * 5))"
+      fi
+      attempt=$((attempt + 1))
+    done
+    printf '  pip could not reach the package index after 3 attempts. That is the\n'
+    printf '  network, not a missing package: the same versions install on a working\n'
+    printf '  link. Check the proxy or DNS, then run this command again: it continues\n'
+    printf '  from this step and does not redo the ones above.\n'
+    return 1
+  }
+  run "$PREFIX/venv/bin/pip" install --quiet --retries 10 --timeout 120 \
+    --upgrade pip \
+    || printf "  could not upgrade pip; the venv's own pip is used\n"
+  pip_install "$PREFIX/backend/requirements.txt"
 fi
 
 # ------------------------------------------------------------- 6. config file
@@ -809,6 +891,7 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   printf '  solus up (pid %s), log %s\n' "$(cat "$DATADIR/solus.pid" 2>/dev/null || echo '?')" "$startlog"
   "$PREFIX/venv/bin/python" -m solus --health "$ETC/config.yaml" || true
   record_migration_backup
+  mark_complete
   printf '\ninstall: rehearsal run finished (preflight, start, solus up, health)\n'
   exit 0
 fi
@@ -818,6 +901,7 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   # the enable/restart calls are exercised (the fake systemctl records them)
   run systemctl restart solus
   record_migration_backup
+  mark_complete
   printf '\ninstall: test run finished (unit installed, enable + restart called)\n'
   exit 0
 fi
@@ -851,6 +935,7 @@ if [ "$up" != "1" ]; then
 fi
 record_migration_backup
 
+mark_complete
 printf '\n== Solus is running\n'
 ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
     --health "$ETC/config.yaml" ) || true

@@ -116,6 +116,8 @@ grep -q "and it can write in its own folder $WORK" /root/proof-1-install.log \
 need "systemctl is-active --quiet solus" "the service is active"
 need "test -f $CFG && test -f $ENVF" "config and env file written"
 need "test -f $ETC/install-manifest.txt" "the install kept a manifest"
+need "head -1 $ETC/install-manifest.txt | grep -q '^# complete'" \
+  "the manifest says the install finished, not that it stopped part way"
 need "id -u solus-shell >/dev/null 2>&1" "the shell user exists"
 echo "--- modes: the workspace is shared, the keys are not"
 stat -c '%a %U %G %n' "$WORK" "$ENVF" "$CFG" "$DATADIR" 2>/dev/null

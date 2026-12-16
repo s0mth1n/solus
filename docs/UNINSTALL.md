@@ -19,6 +19,12 @@ thing it created, added at the moment it is created. The uninstall reads that
 file and removes exactly those entries, then prints each one. A path that is
 not in the manifest is not touched, because it is not the install's to remove.
 
+The first line is a marker, not an entry: `# complete` when the install
+reached its last step, `# incomplete` when it stopped part way. A stopped
+install's manifest names only what it got to, so the uninstall removes that
+and says the rest is not in it, instead of reading like a finished install
+that found nothing more to remove.
+
 Entries are a path, or one of these:
 
 | entry | what it removes |

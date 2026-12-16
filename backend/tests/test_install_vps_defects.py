@@ -147,6 +147,10 @@ def test_a_host_that_cannot_take_swap_still_installs(tmp_path):
     # it carried on to the end rather than stopping at step 2
     assert "install: test run finished" in out, out
     assert not (tmp_path / "root/swapfile").exists()
+    # and a finished install says so in the manifest it leaves behind
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    assert manifest.read_text().splitlines()[0].startswith("# complete"), \
+        manifest.read_text()
 
 
 def test_the_preflight_runs_where_the_unit_runs(tmp_path):
@@ -173,9 +177,66 @@ def test_the_preflight_runs_where_the_unit_runs(tmp_path):
     assert "restart solus" in log.read_text()
 
 
+def _venv_shim_failing_pip(bin_dir):
+    """The venv builds, and pip answers the way it did on the proof box: an
+    index that will not serve, reported as "from versions: none"."""
+    real = subprocess.run(["sh", "-c", "command -v python3"],
+                          capture_output=True, text=True).stdout.strip()
+    _shim(bin_dir, "python3", textwrap.dedent(f"""\
+        #!/bin/sh
+        if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
+          mkdir -p "$3/bin"
+          ln -sf {real} "$3/bin/python"
+          cat > "$3/bin/pip" <<'PIP'
+#!/bin/sh
+echo "ERROR: Could not find a version that satisfies the requirement cryptography>=42 (from versions: none)" >&2
+echo "ERROR: No matching distribution found for cryptography>=42" >&2
+exit 1
+PIP
+          chmod 0755 "$3/bin/pip"
+          exit 0
+        fi
+        exec {real} "$@"
+    """))
+
+
 def test_a_broken_download_is_retried_not_fatal():
+    """A slow index is not a missing package: three attempts, a longer
+    timeout, and a sentence that says which of the two it was."""
     text = open(SCRIPT).read()
-    installs = [ln for ln in text.splitlines() if 'venv/bin/pip" install' in ln]
-    assert installs, "no pip install lines found"
-    for line in installs:
-        assert "--retries 10" in line and "--timeout 60" in line, line
+    assert "pip_install()" in text
+    body = text.split("pip_install() {", 1)[1].split("\n  }\n", 1)[0]
+    assert "--timeout 120" in body, body
+    assert "--retries 10" in body, body
+    assert "attempt" in body and "-le 3" in body, body
+    assert "network, not a missing package" in body, body
+    # every pip call carries the longer timeout, joined across continuations
+    joined = text.replace("\\\n", " ")
+    for line in joined.splitlines():
+        if 'venv/bin/pip" install' in line:
+            assert "--timeout 120" in line, line
+
+
+def test_an_install_that_stops_says_so_and_that_rerunning_continues(tmp_path):
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim_failing_pip(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    env = _env(tmp_path, repo, bin_dir)
+    env.pop("SOLUS_TEST_FAST")            # step 5 runs for real
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    # in his words: which step, that it did not finish, and what to do
+    assert "did NOT finish" in out, out
+    assert "step 5/9" in out and "python venv + dependencies" in out, out
+    assert "run this same command again" in out, out
+    # and why pip failed, said as the network rather than a missing package
+    assert "network, not a missing package" in out, out
+    assert "attempt 1 of 3" in out, out
+    # the manifest does not read like a finished install
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    first = manifest.read_text().splitlines()[0]
+    assert first.startswith("# incomplete"), first

@@ -161,3 +161,23 @@ def test_the_manifest_names_the_shell_user_the_install_makes():
     # the branch that finds it already there records nothing
     found = src.split('elif id -u "$SHELL_USER"', 1)[1].split("\nelse\n", 1)[0]
     assert "record" not in found, found
+
+
+def test_an_uninstall_says_when_the_install_it_reads_never_finished(tmp_path):
+    """A manifest from a stopped install names only what that install got to.
+    The uninstall removes that, and says so rather than implying it found
+    everything the install ever made."""
+    repo = _repo(tmp_path)
+    env = _env(tmp_path, repo, _bin(tmp_path))
+    r = _run(env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    root = tmp_path / "root"
+    manifest = root / "etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    u = _run(env, "--uninstall")
+    assert u.returncode == 0, u.stdout + u.stderr
+    assert "stopped before its last step" in u.stdout, u.stdout
+    # and it still removed what the manifest did name
+    assert not (root / "opt/solus").exists()
