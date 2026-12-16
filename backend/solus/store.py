@@ -223,6 +223,20 @@ CREATE TABLE IF NOT EXISTS skill_usage (
   ts REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_skill_usage_name ON skill_usage(name);
+-- RAW TURNS WAITING TO BECOME FACTS (COMPARISON row 17): a row is deleted
+-- only when the write succeeded, so a crash or a failed extraction leaves
+-- the turn here instead of losing it, and a failure is a state the
+-- heartbeat can see rather than a bug found later.
+CREATE TABLE IF NOT EXISTS memory_intake (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  msg_id INTEGER,
+  text TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  updated REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -652,9 +666,28 @@ def subject_key(text: str) -> str:
 
 
 def _fact_norm(text: str) -> str:
-    """Plain lowercase alnum shape of a fact, filler kept."""
-    return " ".join(
-        re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower()).split())
+    """Plain lowercase alnum shape of a fact, filler kept, spellings joined.
+
+    A restatement differs from the original in how it is WRITTEN more often
+    than in what it says (COMPARISON row 15): "2 pm" against "2pm", "rs
+    40000" against "40000 rupees", "64k" against "64000". Those are joined
+    here, before any comparison, so the two shapes are the same shape."""
+    t = (text or "").lower()
+    t = t.replace("\u20b9", " rupees ").replace("\u20ac", " rupees ")
+    t = re.sub(r"(\d)\s*(am|pm)\b", r"\1\2", t)      # 2 pm -> 2pm
+    t = re.sub(r"\brs\.?\b|\binr\b", "rupees", t)
+
+    def _scale(m):
+        try:
+            return str(int(float(m.group(1)) * {"k": 1000, "lakh": 100000,
+                                                "lakhs": 100000,
+                                                "cr": 10000000,
+                                                "crore": 10000000}[
+                                                    m.group(2)]))
+        except (TypeError, ValueError):
+            return m.group(0)
+    t = re.sub(r"\b(\d+(?:\.\d+)?)\s?(k|lakhs?|crores?|cr)\b", _scale, t)
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", t).split())
 
 
 _MONTHS = {m[:3]: m for m in (
@@ -734,6 +767,23 @@ def first_person_fact(text: str) -> str:
         if pat.search(t):
             return pat.sub(rep, t, count=1)
     return t
+
+
+def _currency_only_diff(ns: set, rs: set) -> bool:
+    """Whether two keys differ by nothing but an unstated currency word.
+
+    Both sides carry the same numbers, and the only token one side has and
+    the other lacks is a currency word. "the deposit is 20000" and "the
+    deposit is rs 20000" are one fact written twice; "the deposit is 20000
+    rupees" against "... 20000 dollars" is two facts, and the key turns
+    every rupee spelling into one token, so that pair still differs by a
+    word this function refuses."""
+    diff = ns ^ rs
+    if not diff or diff - _CURRENCY:
+        return False
+    nums = sorted(t for t in ns if any(c.isdigit() for c in t))
+    return bool(nums) and nums == sorted(
+        t for t in rs if any(c.isdigit() for c in t))
 
 
 def _fact_key(text: str) -> str:
@@ -872,7 +922,9 @@ def _event_shape(words: list):
 def _value_swap(a: list, b: list) -> bool:
     """One fact restated with a new value (C2: "lands 6pm" -> "lands
     7pm"): the same two or more subject words, each side holds a
-    time/number value, and the values differ. Times lose their am/pm.
+    time/number/date value, and the values differ. A month with a day
+    beside it is part of the date value, so "22 december" to "5 january"
+    is one date corrected rather than a new subject. Times lose their am/pm.
 
     Two, not three (live 12-16): the shortest real subject in this store
     is two words - "mom's flight", "the plumber" - and a three-word floor
@@ -880,7 +932,7 @@ def _value_swap(a: list, b: list) -> bool:
     for. The subset test still keeps "mom's flight 6pm" and "dad's
     flight 9pm" apart, and a bare one-word subject stays out."""
     def shape(ws):
-        vals = _value_tokens(ws)
+        vals = _date_values(ws)
         ent = {w for w in ws if w not in vals and w not in ("am", "pm")
                and w not in _EVENT_SYN and w not in _VAGUE_WORDS
                and w not in _CUE_WORDS}
@@ -899,8 +951,8 @@ def _value_change(new_words: list, old_words: list) -> bool:
     dedupe and the older-row pass, so a correction cannot land through
     one and be missed by the other."""
     nset, rset = set(new_words), set(old_words)
-    nnums = _value_tokens(new_words)
-    rnums = _value_tokens(old_words)
+    nnums = _date_values(new_words)
+    rnums = _date_values(old_words)
     # change verbs and discourse cues say HOW it changed, never what it is
     # about: "moved to 8pm", "no, 8pm" and "is 8pm" are one correction
     n_rest = nset - rset - nnums - _CHANGE_WORDS - _CUE_WORDS
@@ -945,6 +997,23 @@ def _value_tokens(words: list) -> set:
             out.add(w)
         prev = w
     return out
+
+
+def _date_values(words: list) -> set:
+    """The changeable values of a row, with a MONTH counted as a value when
+    the row also carries a number.
+
+    "passport expires 22 december" then "passport expires 5 january" is one
+    expiry date corrected, but the month sat in the subject set, so the two
+    rows failed the subject-subset test and both stayed live (found 12-16
+    while pinning the reworded corrections). A month only counts when a
+    number is there to anchor it: "goa in december" against "goa in january"
+    names two things, not one date changed, and a month with no day stays
+    out of the value set exactly as before."""
+    vals = set(_value_tokens(words))
+    if any(any(c.isdigit() for c in v) for v in vals):
+        vals |= {w for w in words if w in _MONTHS or w in _MONTHS.values()}
+    return vals
 
 
 # WHAT KIND OF VALUE a token is: a time and a price are both numbers, but
@@ -2398,11 +2467,28 @@ class Store:
                         and _value_swap(nt.split(), rt.split()):
                     supersede_old = r["id"]
                     break
+                if rt and _currency_only_diff(set(nt.split()),
+                                              set(rt.split())):
+                    # ONE NUMBER, ONE CURRENCY WORD LEFT OUT (row 15): "rent
+                    # is 40000 per month" against "rent is rs 40000 a
+                    # month". The currency word names the unit of a number
+                    # already in the fact, so one side spelling it and the
+                    # other not is a spelling of one fact. Two different
+                    # units never meet here: the key canonicalises every
+                    # rupee spelling to one token, and a dollar row keeps
+                    # its own word, so only an absent word is forgiven.
+                    rr = self._restatement(r, source)
+                    if rr:
+                        return rr
+                    return None
                 if rt and set(nt.split()) == set(rt.split()):
                     if source in ("app", "chat") and nt != rt:
-                        # same words, his new order: his wording stands
-                        supersede_old = r["id"]
-                        break
+                        # SAME WORDS, OTHER ORDER, SAME FACT (COMPARISON
+                        # row 15): a restatement adds no row. Retiring the
+                        # old one made a duplicate out of a fact he simply
+                        # said again, and the retired row then showed up as
+                        # "replaced" when nothing was replaced.
+                        return None
                     # pure reorder: his restatement confirms a tentative
                     rr = self._restatement(r, source)
                     if rr:
@@ -2721,6 +2807,77 @@ class Store:
                    "lives", "sent", "gave", "needs", "knows", "thinks",
                    "wrote", "came", "went"}
 
+    # the values a sentence states that a fact row must carry: a clock
+    # time, a date, a weekday, or a number of two digits or more (a single
+    # stray digit is an item number, not something he stated)
+    _STATED_VALUE = re.compile(
+        r"(?<![\w])(\d{1,2}(:\d{2})?\s?(?:am|pm)"
+        r"|\d{1,2}:\d{2}"
+        r"|\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep"
+        r"|oct|nov|dec)[a-z]*"
+        r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*"
+        r"\s+\d{1,2}(?:st|nd|rd|th)?"
+        r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?"
+        r"|(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+        r"|\d{2,})(?![\w])", re.I)
+
+    def intake_add(self, text: str, msg_id: int | None = None,
+                   now: float | None = None) -> int:
+        """A turn whose facts are about to be extracted: kept until the
+        extraction succeeds, not until it starts."""
+        now = time.time() if now is None else now
+        cur = self.db.execute(
+            "INSERT INTO memory_intake(ts, msg_id, text, state, updated) "
+            "VALUES (?,?,?,'pending',?)", (now, msg_id, str(text), now))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def intake_done(self, rid: int) -> None:
+        """The row is deleted only on success."""
+        self.db.execute("DELETE FROM memory_intake WHERE id=?", (int(rid),))
+        self.db.commit()
+
+    def intake_fail(self, rid: int, why: str = "",
+                    now: float | None = None) -> None:
+        now = time.time() if now is None else now
+        self.db.execute(
+            "UPDATE memory_intake SET state='failed', attempts=attempts+1, "
+            "last_error=?, updated=? WHERE id=?",
+            (str(why)[:200], now, int(rid)))
+        self.db.commit()
+
+    def intake_rows(self, state: str = "failed", limit: int = 20) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM memory_intake WHERE state=? ORDER BY id DESC "
+            "LIMIT ?", (state, int(limit))).fetchall()]
+
+    def stated_not_stored(self, text: str,
+                          msg_id: int | None = None) -> dict:
+        """The numbers and dates he stated that no live row carries.
+
+        PARITY K2 and COMPARISON row 17: "mom's flight lands 6pm sunday"
+        was said and memory never heard it, and nothing anywhere said so.
+        This is the check the turn runs after the extraction: it reads his
+        words, lists what he stated, and reports the ones the store does
+        not hold. A drop becomes a state that can be seen, not a bug that
+        is discovered later by the wrong answer."""
+        stated = []
+        for m in self._STATED_VALUE.finditer(str(text or "")):
+            v = " ".join(m.group(0).split()).lower()
+            if v not in stated:
+                stated.append(v)
+        if not stated:
+            return {"stated": [], "missing": []}
+        try:
+            rows = [str(r[0] or "").lower() for r in self.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()]
+        except sqlite3.OperationalError:
+            rows = []
+        hay = " \n ".join(rows)
+        missing = [v for v in stated if v not in hay]
+        return {"stated": stated, "missing": missing}
+
     def people_audit(self, limit: int = 1000) -> dict:
         """The people table against the chat he actually wrote.
 
@@ -3028,8 +3185,21 @@ class Store:
                              limit: int = 5) -> list:
         """Top FTS matches among live rows for a write-time supersede
         check: the light model decides, this just gathers the candidates
-        (idea: Nod's candidate recall + Graphiti's edge invalidation)."""
-        words = [w for w in re.findall(r"\w+", text or "") if len(w) > 2][:6]
+        (idea: Nod's candidate recall + Graphiti's edge invalidation).
+
+        A CANDIDATE HAS TO SHARE SOMETHING THAT NAMES THE FACT (COMPARISON
+        row 16). The first six words over two letters used to go into the
+        FTS query as they came, filler included, and FTS5 matches "the" in
+        every row that has "the" in it - so a write about the wifi password
+        produced the gate-code row as a candidate and the light model was
+        asked whether one replaces the other. Measured on a two-row store:
+        three of four unrelated writes got a candidate. Filler is now
+        dropped with the same list recall uses (one definition of filler),
+        and the six slots go to words that can name the fact, so a write
+        with nothing in common with what is stored makes no candidate and
+        never reaches the model."""
+        words = [w for w in re.findall(r"\w+", text or "")
+                 if len(w) > 2 and w.lower() not in self._QUERY_STOP][:6]
         if not words:
             return []
         fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
@@ -3207,64 +3377,140 @@ class Store:
             "m.superseded_by IS NULL",
             (packed, k)).fetchall()
 
-    def _vec_recall(self, query: str, rows: list, limit: int) -> list:
+    def _vec_recall(self, query: str, rows: list, limit: int) -> tuple:
         """Append semantic-lane hits the FTS lane missed. Returns the
-        merged row list, capped at limit. Superseded rows never come
-        back; cosine floor keeps loose neighbours out."""
+        merged row list, capped at limit, and the cosine of every row the
+        vector lane found. Superseded rows never come back; cosine floor
+        keeps loose neighbours out."""
         if not self._vec_ready() or not query:
-            return rows
+            return rows, {}
         try:
             from . import embedding as embed
             vecs = embed.embed([query], self.data_dir)
             if not vecs:
-                return rows
+                return rows, {}
             import struct
             packed = struct.pack("<%df" % len(vecs[0]), *vecs[0])
             have = {r["id"] for r in rows}
             hits = self._vec_candidates(packed, max(limit * 2, 6))
             extra = []
+            sims = {}
             for h in hits:
                 if h["id"] in have:
                     continue
                 stored = struct.unpack("<%df" % (len(h["emb"]) // 4),
                                        h["emb"])
-                if embed.cosine(vecs[0], list(stored)) < 0.40:
+                cos = embed.cosine(vecs[0], list(stored))
+                if cos < 0.40:
                     continue
                 row = self.db.execute(
                     "SELECT id, text, status, ts, trust FROM memory "
                     "WHERE id=?", (h["id"],)).fetchone()
                 if row:
                     extra.append(row)
+                    sims[int(h["id"])] = float(cos)
                     have.add(h["id"])
             if extra:
                 rows = list(rows) + extra
                 rows = rows[:limit]
-            return rows
+            return rows, sims
         except Exception:
-            return rows
+            return rows, {}
 
     RECALL_HALF_LIFE_DAYS = 30.0
+    # A FACT HE PINNED DOES NOT AGE OUT OF RECALL (COMPARISON row 18, the
+    # pin half of "mild recency/pin boost"): zeroclaw's decay.rs and
+    # NullClaw's temporal_decay both exempt core entries from the half-life,
+    # and a pin is the same statement in Solus - the owner marked this one as
+    # always worth showing. Recency is 0.3 of the score, so a pin takes an
+    # aged row up to where a fresh row of the same trust already sits and
+    # stops there: it removes the age penalty and adds nothing above a
+    # fresh row, so relevance still decides between them (measured: an old
+    # pinned row with the better match now leads, and one with the weaker
+    # match stays behind). False restores plain decay for every row.
+    RECALL_PIN_FULL_RECENCY = True
+    # RELEVANCE IS THE UNION OF THE TWO LANES (COMPARISON row 18, main
+    # 12-16): rel = 1 - (1 - lex_share)(1 - sem_share), where each share is
+    # the row's own score as a share of the best in that lane for THIS
+    # query. A lane the row is absent from contributes 0, so a lexical-only
+    # row keeps exactly its bm25 share and nothing changes for the common
+    # case; a row BOTH lanes found scores above either alone, which is the
+    # one thing rank fusion was doing right; and the result never exceeds 1,
+    # so the 0.5/0.3/0.2 weights keep their meaning.
+    #
+    # Rank fusion itself was measured and rejected (12-15): folded through
+    # 1/(k+rank), a near tie became a full gap and the exact answer ranked
+    # third behind two rows that matched one word each. 1/(k+rank) is kept
+    # for the case with no bm25 and no cosine anywhere in the candidate set,
+    # where there is no magnitude to share.
+    #
+    # What the old flat 0.5 for a semantic row cost: a cosine of 0.95 and a
+    # cosine of 0.41 scored identically, so the lane's own signal was
+    # thrown away. A semantic row now takes its cosine share.
+    #
+    # THE LANE'S OWN FLOOR SCALES ITS SHARE (main 12-16). A share of the
+    # best alone made a lone semantic row its own best, so one hit at the
+    # 0.40 floor scored full relevance - the flat 0.5 coming back through a
+    # different door. The cosine multiplies its own share, so the leader at
+    # 0.95 contributes 0.95 and the lone hit at 0.40 contributes 0.40, while
+    # the order inside the lane is unchanged. bm25 has no absolute scale to
+    # multiply by, so lex_share stays a share of the best and nothing else.
+    RECALL_LANE_SHARE = True
     _TRUST_WEIGHT = {"owner": 1.0, "agent": 0.6, "peer": 0.4, "web": 0.3}
 
+    def _pinned_ids(self, rows: list) -> set:
+        """The ids among these rows the owner pinned.
+
+        Read from the table rather than carried in every recall SELECT:
+        the row shape the rest of recall depends on (id, text, status, ts,
+        trust, b) is positional in places, and a pinned flag that arrives
+        on some lanes and not others is worse than one query. A caller with
+        no database (the arithmetic tests build rows by hand) gets an empty
+        set and plain decay."""
+        ids = []
+        for r in rows:
+            try:
+                ids.append(int(r["id"]))
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        if not ids or getattr(self, "db", None) is None:
+            return set()
+        try:
+            q = ",".join("?" * len(ids))
+            return {int(x[0]) for x in self.db.execute(
+                f"SELECT id FROM memory WHERE pinned=1 AND id IN ({q})",
+                ids).fetchall()}
+        except sqlite3.Error:
+            return set()
+
     def _rank_recall(self, rows: list, lexical_n: int, limit: int,
-                     now: float, explain: dict | None = None) -> list:
+                     now: float, explain: dict | None = None,
+                     pinned: set | None = None,
+                     sims: dict | None = None) -> list:
         """Fuse the lexical and semantic lanes (reciprocal rank, k=60) with
         recency (30 day half-life) and source trust: 0.5 relevance, 0.3
         recency, 0.2 trust (idea: zeroclaw memory rerank + Nod recall
         weights; original code). Rows 0..lexical_n are the BM25 lane in
-        order, the rest the semantic lane in order. Stable: equal scores
-        keep their incoming order."""
+        order, the rest the semantic lane in order. A pinned row keeps full
+        recency (RECALL_PIN_FULL_RECENCY) and relevance is the union of the
+        two lanes' shares (RECALL_LANE_SHARE; sims carries each semantic
+        row's cosine). Stable: equal scores keep their incoming order."""
+        pins = self._pinned_ids(rows) if pinned is None else set(pinned)
         if len(rows) <= 1:
             if explain is not None and rows:
                 r = rows[0]
                 age = max(0.0, now - float(r["ts"] or now)) / 86400.0
-                rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
+                _pin = bool(self.RECALL_PIN_FULL_RECENCY
+                            and int(r["id"]) in pins)
+                rec = 1.0 if _pin else 0.5 ** (age
+                                               / self.RECALL_HALF_LIFE_DAYS)
                 tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
                 if (r["status"] or "") == "tentative":
                     tw = min(tw, 0.3)
                 explain["scored"] = [{"id": r["id"], "score": 0.5 + 0.3 * rec
                                       + 0.2 * tw, "rel": 1.0, "rec": rec,
-                                      "tw": tw, "lane": "lexical", "rank": 0,
+                                      "tw": tw, "pin": _pin,
+                                      "lane": "lexical", "rank": 0,
                                       "row": r}]
                 explain["best_mag"] = 0.0
             return list(rows)[:limit]
@@ -3317,27 +3563,62 @@ class Store:
         # rescaled_into_a_full_gap and ::test_recent_and_owner_facts_outrank_
         # old_weak_ones, which fails without this line.
         best = max(mags.values()) if mags else 0.0
+        # THE OTHER LANE'S SHARE, same rule as bm25: a cosine is comparable
+        # within one query and not across queries, so it is the row's share
+        # of the best cosine in this candidate set.
+        coss = {}
+        for r in rows:
+            try:
+                c = (sims or {}).get(int(r["id"]))
+            except (KeyError, IndexError, TypeError, ValueError):
+                c = None
+            if c is not None:
+                coss[int(r["id"])] = float(c)
+        best_cos = max(coss.values()) if coss else 0.0
         scored = []
         detail = [] if explain is not None else None
         for i, r in enumerate(rows):
             rank = i if i < lexical_n else i - lexical_n
-            if best > 0:
-                _m = mags.get(r["id"])
-                rel = self._MAG_MISSING_REL if _m is None \
-                    else min(1.0, _m / best)
+            _m = mags.get(r["id"])
+            lex = min(1.0, _m / best) if (best > 0 and _m is not None) \
+                else 0.0
+            _c = coss.get(int(r["id"]))
+            # the share of the best cosine, scaled by the cosine itself: a
+            # semantic row's absolute closeness is what a share of the best
+            # alone cannot say (see RECALL_LANE_SHARE above)
+            sem = (max(0.0, min(1.0, _c / best_cos))
+                   * max(0.0, min(1.0, _c))) \
+                if (best_cos > 0 and _c is not None) else 0.0
+            if best <= 0 and best_cos <= 0:
+                # no magnitude anywhere: the rank is all there is to use
+                rel = (1.0 / (k + 1 + rank)) / top
+            elif self.RECALL_LANE_SHARE:
+                rel = 1.0 - (1.0 - lex) * (1.0 - sem)
             else:
-                rel = (1.0 / (k + 1 + rank)) / top    # no magnitude to use
+                # the switch off restores the flat value for a row with no
+                # bm25, which is what this code did before the union
+                rel = self._MAG_MISSING_REL if _m is None else lex
             age = max(0.0, now - float(r["ts"] or now)) / 86400.0
-            rec = 0.5 ** (age / self.RECALL_HALF_LIFE_DAYS)
+            _pin = bool(self.RECALL_PIN_FULL_RECENCY
+                        and int(r["id"]) in pins)
+            rec = 1.0 if _pin else 0.5 ** (age
+                                           / self.RECALL_HALF_LIFE_DAYS)
             tw = self._TRUST_WEIGHT.get(r["trust"] or "agent", 0.6)
             if (r["status"] or "") == "tentative":
                 tw = min(tw, 0.3)
             scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))
             if detail is not None:
                 detail.append({"id": r["id"], "score": 0.5 * rel + 0.3 * rec
-                               + 0.2 * tw, "rel": rel, "rec": rec, "tw": tw,
+                               + 0.2 * tw, "rel": rel, "lex": lex,
+                               "sem": sem, "rec": rec, "tw": tw,
+                               "pin": _pin,
                                "lane": "lexical" if i < lexical_n
                                else "semantic", "rank": rank, "row": r})
+        # EQUAL SCORES BREAK BY THE ORDER THE LANES DELIVERED, NEVER BY
+        # dict or set iteration: the second key is the row's position in
+        # the merged list, so the sort is total and two runs over the same
+        # rows return the same order. A ranker whose ties fell out of
+        # iteration order would flake in tests and read as a ranking bug.
         scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
         if detail is not None:
             # the same order the return value has, with the numbers beside it
@@ -3484,13 +3765,14 @@ class Store:
             if carried:
                 rows = carried
         n_lex = len(rows)
-        rows = self._vec_recall(query or "", rows, limit * 3)
+        rows, sims = self._vec_recall(query or "", rows, limit * 3)
         if explain is not None:
             explain.update({"query": query, "words": list(words),
                             "nums": list(nums), "lexical_n": n_lex,
                             "candidates": len(rows),
                             "semantic": len(rows) > n_lex})
-        rows = self._rank_recall(rows, n_lex, limit, now, explain)
+        rows = self._rank_recall(rows, n_lex, limit, now, explain,
+                                 sims=sims)
         win = self._time_window(query or "", now)
         if explain is not None:
             explain["window"] = win

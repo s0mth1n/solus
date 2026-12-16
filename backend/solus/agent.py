@@ -8380,6 +8380,14 @@ class Solus:
         failed - never the cap. The cap tells you the wait happened; only the
         outcome tells you whether the fact landed (main 12-11)."""
         before = self._pending_len()
+        # THE TURN IS KEPT UNTIL THE WRITE SUCCEEDS (COMPARISON row 17): the
+        # intake row is deleted only when the extraction returns, so a crash
+        # or a failed call leaves his words where the heartbeat can see them
+        intake = None
+        try:
+            intake = self.store.intake_add(text, msg_id)
+        except Exception:                              # noqa: BLE001
+            intake = None
         try:
             await self._auto_remember(text, msg_id, _pre_done=pre_done)
         except asyncio.CancelledError:
@@ -8389,8 +8397,35 @@ class Solus:
             raise
         except Exception as e:
             self._persist_extraction(text, msg_id, type(e).__name__)
+            if intake is not None:
+                try:
+                    self.store.intake_fail(intake, type(e).__name__)
+                except Exception:                      # noqa: BLE001
+                    pass
             self.trace("memory_extract_failed", why=type(e).__name__)
             return
+        # A STATED NUMBER OR DATE THAT NEVER LANDED IS A STATE, NOT A BUG
+        # (COMPARISON row 17, PARITY K2): he said "mom's flight lands 6pm
+        # sunday" and memory never heard it, and nothing anywhere said so.
+        # The turn now says what he stated and the store says what it kept;
+        # anything missing is written where it can be seen.
+        try:
+            gap = self.store.stated_not_stored(text, msg_id)
+            if gap["missing"]:
+                self.store.audit_add(
+                    "model", "stated_not_stored",
+                    f"msg={msg_id} missing={','.join(gap['missing'])}")
+                self.trace("stated_not_stored",
+                           missing=",".join(gap["missing"]))
+        except Exception:                              # noqa: BLE001
+            pass
+        # the extraction returned, so the turn is written: the intake row
+        # goes only now
+        if intake is not None:
+            try:
+                self.store.intake_done(intake)
+            except Exception:                          # noqa: BLE001
+                pass
         # the outcome, not the cap: retried means the extraction itself
         # failed and the retry is queued for the next turn
         if self._pending_len() > before:

@@ -22144,20 +22144,28 @@ def test_a_three_paragraph_question_does_not_explode_the_query(tmp_path):
         srv.stop()
 
 
-def test_a_semantic_row_with_no_bm25_sits_at_the_midpoint():
-    """THE REGRESSION THE VERIFIER FOUND (main 12-13).
+def test_a_semantic_row_scores_on_its_cosine_share():
+    """THE REGRESSION THE VERIFIER FOUND (main 12-13), UPDATED 12-16.
 
     The semantic lane's rows carry no bm25. Scoring them as the worst
     magnitude made their relevance 0.0, so a pure semantic hit could never
     outrank any lexical row however good it was - memory could then only
     find what shares words with the question, which is the one case the
-    vector lane exists for.
+    vector lane exists for. A flat midpoint (0.5) fixed that, and this test
+    used to assert the midpoint.
 
-    A row with no bm25 now takes the midpoint, so a strong semantic hit beats
-    a weak lexical one and still sinks below a strong one. The lane is not
-    runnable on this box (_vec_ready() is False, no sqlite-vec, no embedding
-    model), so this is arithmetic on synthetic rows rather than an end-to-end
-    run - and it holds whether or not the lane is live.
+    The midpoint was the wrong fix and main replaced it (COMPARISON row 18,
+    12-16): a cosine of 0.95 and a cosine of 0.41 both scored 0.5, so the
+    lane's own signal was thrown away. A semantic row now takes its cosine
+    as a share of the best cosine in the candidate set, and relevance is
+    the union of the two lanes: 1 - (1 - lex_share)(1 - sem_share). What
+    this test guards is unchanged: a strong semantic hit beats a weak
+    lexical one, and a stronger lexical match still leads.
+
+    The lane is not runnable on this box (_vec_ready() is False, no
+    sqlite-vec, no embedding model), so this is arithmetic on synthetic rows
+    rather than an end-to-end run, and the cosines are handed in the way
+    _vec_recall hands them over.
     """
     from solus.store import Store
     st = Store.__new__(Store)
@@ -22167,12 +22175,14 @@ def test_a_semantic_row_with_no_bm25_sits_at_the_midpoint():
          "status": "confirmed", "b": -10.0},
         {"id": 2, "text": "weak lexical", "ts": now, "trust": "owner",
          "status": "confirmed", "b": -1.0},
-        {"id": 3, "text": "semantic only", "ts": now, "trust": "owner",
+        {"id": 3, "text": "semantic, 0.55", "ts": now, "trust": "owner",
+         "status": "confirmed"},          # no bm25 at all
+        {"id": 4, "text": "semantic, 0.70", "ts": now, "trust": "owner",
          "status": "confirmed"},          # no bm25 at all
     ]
-    out = st._rank_recall(rows, lexical_n=3, limit=3, now=now)
+    out = st._rank_recall(rows, lexical_n=2, limit=4, now=now,
+                          sims={3: 0.55, 4: 0.70})
     order = [r["id"] for r in out]
-    assert order == [1, 3, 2], order       # strong, semantic, weak
-    assert Store._MAG_MISSING_REL == 0.5, Store._MAG_MISSING_REL
-    # and the midpoint is what puts it there: relevance .5 against 1.0 and 0.0
-    assert 0.0 < Store._MAG_MISSING_REL < 1.0
+    # the strong lexical row leads, then the best semantic row, then the
+    # weaker semantic row above the weak lexical one
+    assert order == [1, 4, 3, 2], order
