@@ -19643,7 +19643,14 @@ def test_a_reminder_described_as_set_is_not_an_unbacked_change(tmp_path):
     # a claimed change with nothing behind it is still withdrawn
     claimed = "I have moved your reminder to 11am."
     out = app._back_reminder_claim(claimed)
-    assert "did not go through" in out, out
+    # THE LINE ITSELF, because it is the guard's whole output here. The old
+    # assertion pinned "did not go through", and the guard no longer says it:
+    # that wording read like a status line, the model read it as one, and it
+    # wrote the sentence back unprompted in his chat with no call behind it.
+    # The replacement says what did not happen and why, so the assertion that
+    # guards it is the sentence, not a phrase that survives any rewording.
+    assert out == ("I did not change your reminders: nothing was written, "
+                   "so nothing changed."), out
     assert "moved your reminder to 11am" not in out, out
     srv.stop()
 
