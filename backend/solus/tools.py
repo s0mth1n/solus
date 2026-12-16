@@ -365,12 +365,13 @@ FRONT_TOOLS = [
          "key": {"type": "string"},
          "value": {"type": "string"}},
         ["action"]),
-    _fn("manage_schedule", "Pause, resume or delete a scheduled job by id "
-        "(see list_schedules).",
-        {"schedule_id": {"type": "integer"},
-         "action": {"type": "string",
-                    "enum": ["pause", "resume", "delete"]}},
-        ["schedule_id", "action"]),
+    _fn("manage_schedule", "A scheduled job: list, pause, resume, delete "
+        "or done. Name it in his words in 'query', never an id. An "
+        "ambiguous name comes back to ask about; nothing changes then.",
+        {"action": {"type": "string",
+                    "enum": ["list", "pause", "resume", "delete", "done"]},
+         "query": {"type": "string"}},
+        ["action"]),
     _fn("watch", "Watch a public web page or a topic: mode 'changed' fires "
         "when the page content changes, mode 'contains' fires once when the "
         "pattern text appears (e.g. 'back in stock'); mode 'condition' takes "
@@ -1192,9 +1193,13 @@ def front_default_toolsets() -> set:
 
 # rarely used front tools kept out of the schema until use_toolsets enables
 # "admin" (settings tools also answer to their own "settings" group)
+# manage_schedule is NOT here (12-16): "pause the water filter one" is an
+# ordinary chat request, and a tool the front cannot see made it answer
+# "I can't" or burn a turn on use_toolsets first. list_schedules stays an
+# admin tool - its own list action does the listing in chat, and the front
+# schema has a size cap.
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
-               "list_schedules", "manage_schedule",
-               "memory_update", "device_status",
+               "list_schedules", "memory_update", "device_status",
                # off the front block since 12-16 to hold it under the
                # 5000-byte budget: the fan-out tool and his own message
                # history. Both stay one use_toolsets call away and the
@@ -9283,17 +9288,10 @@ def _list_schedules(args, ctx, app):
         return "no scheduled jobs"
     out = []
     for r in rows:
-        when = time.strftime("%a %d %b %H:%M", time.localtime(r["next_due"]))
-        if r["cron"]:
-            kind = f"cron {r['cron']}"
-        else:
-            kind = (f"every {r['every_seconds'] // 60}min"
-                    if r["every_seconds"] else "once")
-        state = "" if r["active"] else " [paused]"
+        # named the way he talks about it, never a bare id (12-16)
         last = f", last {r['last_status']}" if r["last_status"] else ""
         src = "" if r["creator"] == "owner" else f" [from {r['creator']}]"
-        out.append(f"#{r['id']} {kind}, next {when}{state}{last}{src}: "
-                   f"{r['text'][:50]}")
+        out.append(_sched_name(r) + last + src)
         runs = ctx.store.schedule_runs(r["id"], 2)
         if runs:
             out.append("   last run " + _run_line(runs[0]))
@@ -9315,49 +9313,143 @@ def _strict_id(v):
     return None
 
 
+# words that say nothing about WHICH job he means
+_SCHED_STOP = {"the", "a", "an", "my", "me", "for", "about", "that", "one",
+               "job", "jobs", "schedule", "schedules", "reminder",
+               "reminders", "which", "it", "and", "to", "of", "in", "on",
+               "at", "please", "can", "you", "i", "do", "does", "is", "was",
+               "be", "with", "from", "this", "these", "stop", "cancel",
+               "delete", "pause", "resume", "remove", "done", "mark",
+               "list", "show", "keep", "have", "has", "all", "still",
+               "running", "again", "start", "off", "on"}
+# a part-of-day word also picks a job by the hour it fires at
+_SCHED_PARTS = (("morning", 5, 12), ("afternoon", 12, 17),
+                ("evening", 17, 21), ("night", 21, 5))
+
+
+def _sched_words(text) -> set:
+    return {w for w in re.findall(r"[a-z0-9]+", (text or "").lower())
+            if len(w) > 2 and w not in _SCHED_STOP}
+
+
+def _sched_matches(row, query: str) -> int:
+    """How well his words fit this job: the words it shares with the job's
+    own text, plus a part-of-day word against the hour it fires at."""
+    qw = _sched_words(query)
+    if not qw:
+        return 0
+    score = len(qw & _sched_words(row["text"]))
+    try:
+        hour = time.localtime(row["next_due"]).tm_hour
+    except (TypeError, ValueError, OSError):
+        hour = None
+    for word, lo, hi in _SCHED_PARTS:
+        if word in qw and hour is not None:
+            inside = (lo <= hour < hi) if lo < hi else (hour >= lo or hour < hi)
+            if inside:
+                score += 1
+    return score
+
+
+def _sched_name(r) -> str:
+    """The job the way he talks about it: its own words first, then what
+    it does. Never a bare id - that is not how he names it."""
+    when = time.strftime("%a %d %b %H:%M", time.localtime(r["next_due"]))
+    if r["cron"]:
+        kind = f"cron {r['cron']}"
+    else:
+        kind = (f"every {r['every_seconds'] // 60}min"
+                if r["every_seconds"] else "once")
+    if r["active"]:
+        state = ""
+    elif (r["last_status"] or "").startswith("done"):
+        state = ", done"
+    else:
+        state = ", paused"
+    return f'"{r["text"][:80]}" ({kind}, next {when}{state})'
+
+
+def _sched_resolve(store, query: str):
+    """(job, candidates) for his words: one best match is the job; several
+    equally good ones are the candidates to ask about; none is (None, [])."""
+    scored = []
+    for r in store.schedules_all():
+        score = _sched_matches(r, query)
+        if score:
+            scored.append((score, r))
+    if not scored:
+        return None, []
+    best = max(sc for sc, _ in scored)
+    top = [r for sc, r in scored if sc == best]
+    return (top[0] if len(top) == 1 else None), top
+
+
 async def _manage_schedule(args, ctx, app):
-    sid = _strict_id(args.get("schedule_id"))
-    if sid is None:
-        return "error: schedule_id must be an integer id from list_schedules"
     action = str(args.get("action", "")).lower()
-    if action not in ("pause", "resume", "delete"):
-        return "error: action must be pause, resume or delete"
-    row = ctx.store.schedule_get(sid)
-    if row is None:
-        return f"error: no schedule {sid}"
+    if action not in ("list", "pause", "resume", "delete", "done"):
+        return "error: action must be list, pause, resume, delete or done"
+    if action == "list":
+        return _list_schedules(args, ctx, app)
+    sid = _strict_id(args.get("schedule_id"))
+    query = str(args.get("query") or "").strip()
+    if sid is not None:
+        row = ctx.store.schedule_get(sid)
+        if row is None:
+            return f"error: no schedule {sid}"
+    else:
+        if not query:
+            return ("error: name the schedule in his words (query), or pass "
+                    "an id from list_schedules")
+        row, cands = _sched_resolve(ctx.store, query)
+        if row is None:
+            if cands:
+                listed = "; ".join(_sched_name(c) for c in cands)
+                return (f'ambiguous: {len(cands)} jobs fit "{query[:60]}": '
+                        f"{listed}. Ask which one he means; nothing changed.")
+            return f'no schedule matches "{query[:60]}"'
+    sid = row["id"]
+    name = _sched_name(row)
     if action == "resume" and not row["active"]:
         if not row["cron"] and not row["every_seconds"] \
                 and row["next_due"] <= time.time():
-            return (f"error: schedule {sid} is a one-time job past its "
-                    "time; delete it and create a new one")
+            return (f"error: {name} is a one-time job past its time; delete "
+                    "it and create a new one")
         if ctx.store.schedule_count_active() >= 20:
-            return ("error: 20 active jobs is the cap; pause or delete "
-                    "one before resuming this one")
+            return ("error: 20 active jobs is the cap; pause or delete one "
+                    "before resuming this one")
+    if action == "pause" and not row["active"]:
+        return f"{name} is already paused; nothing changed."
+    if action == "resume" and row["active"]:
+        return f"{name} is already running; nothing changed."
     tid = getattr(ctx, "task_id", None)
     # a model call (front or worker) asks before changing jobs the owner
     # can see; a front pause is reversible, so it goes through
-    needs_ask = bool(tid) or action in ("delete", "resume")
+    needs_ask = bool(tid) or action in ("delete", "resume", "done")
     if needs_ask and app is not None:
         from .agent import ApprovalTooLong
         try:
-            granted = await app._ask_request(
-                f"{action} schedule #{sid}: {row['text'][:200]}")
+            granted = await app._ask_request(f"{action} {name}")
         except ApprovalTooLong:
             # not the owner's refusal: the card could not fit one message
-            return (f"error: schedule {sid} text is too long to approve "
-                    "in one message")
+            return (f"error: {name} is too long to approve in one message")
         if not granted:
-            return (f"denied: the owner did not approve {action} on "
-                    f"schedule {sid}")
+            return f"denied: the owner did not approve {action} on {name}"
     tz = getattr(ctx.cfg, "timezone", None)
     if action == "pause":
         ctx.store.schedule_set_active(sid, False, tz=tz)
-        return f"schedule {sid} paused"
+        return (f"paused {name}; the next fire is kept, so resuming puts "
+                "back the same one.")
     if action == "resume":
         ctx.store.schedule_set_active(sid, True, tz=tz)
-        return f"schedule {sid} resumed"
+        after = ctx.store.schedule_get(sid)
+        return (f"resumed {_sched_name(after)}; it fires at the time it "
+                "already had, not a shifted one.")
+    if action == "done":
+        ctx.store.schedule_mark_done(sid)
+        return (f"marked {name} done; it will not fire again. It is still "
+                "in the list, so delete it if you want it gone.")
     ctx.store.schedule_delete(sid)
-    return f"schedule {sid} deleted"
+    return f"deleted {name}; it will not fire again."
 
 
 def _skills_dir(ctx, learned=False):

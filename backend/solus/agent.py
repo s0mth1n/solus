@@ -10467,6 +10467,11 @@ class Solus:
             parked = []
         if not parked:
             if re.match(r"^\s*(resume|unpark)\b", text, re.I):
+                # "resume" (or "resume it") is about parked work; "resume
+                # the water filter one" is about a schedule and must reach
+                # the model, which manages it with a tool (12-16)
+                if _words(text) - {"resume", "unpark", "it", "that"}:
+                    return False
                 await self._say("Nothing is parked right now.",
                                    reply_to=msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text)
