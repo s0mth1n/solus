@@ -1,4 +1,8 @@
-from solus import risk
+import re
+
+import pytest
+
+from solus import risk, shellrun
 from solus.agent import RISKY_SHELL
 
 
@@ -526,18 +530,25 @@ def _front_shell(tmp_path, command, grant=None):
     Nothing may run here: the point is whether the command reaches the runner
     at all. The sandbox is off so the path jail cannot be the thing that
     refuses it, which would hide a missing tier gate.
+
+    Returns the answer, what reached the runner, and every approval card the
+    turn asked for. The cards are returned because this path asks twice: the
+    network card is offered before the tier card, and a test that only reads
+    the answer cannot tell which one refused it.
     """
     import asyncio
     import json
-    from solus import shellrun
     from test_core import make_app
     app, srv = make_app(tmp_path, [])
-    seen = []
+    seen, asks = [], []
     real_run = shellrun.run
 
     def fake_run(*a, **k):
+        # the runner's real shape, (rc, note): a fake with three return
+        # values made every approved command die on an unpack error and the
+        # test read that as "it ran"
         seen.append(a[0] if a else k.get("cmd"))
-        return (0, "", "")
+        return (0, "")
     app.cfg.shell_sandbox = False
     # the patch is put back: this module attribute is the runner every other
     # test in the process uses, and leaving it replaced made six sandbox
@@ -546,6 +557,8 @@ def _front_shell(tmp_path, command, grant=None):
     try:
         if grant is not None:
             async def fake_ask(*a, **k):
+                asks.append({"kind": k.get("kind"), "tier": k.get("tier"),
+                             "wants": k.get("wants") or ""})
                 return grant
             app._ask_approval = fake_ask
         call = {"function": {"name": "shell",
@@ -554,7 +567,7 @@ def _front_shell(tmp_path, command, grant=None):
     finally:
         shellrun.run = real_run
         srv.stop()
-    return str(out), seen
+    return str(out), seen, asks
 
 
 def test_the_front_turn_refuses_a_block_command(tmp_path):
@@ -565,26 +578,89 @@ def test_the_front_turn_refuses_a_block_command(tmp_path):
     injected page reaches first - never asked the classifier, so a block-tier
     command went straight to the executor. A gate on one door is not a gate.
     """
-    out, seen = _front_shell(tmp_path, "rm -rf ~")
+    out, seen, asks = _front_shell(tmp_path, "rm -rf ~")
     assert seen == [], seen
+    assert asks == [], asks
     assert out.startswith("denied"), out[:200]
     assert "destroy" in out
 
 
-def test_the_front_turn_asks_before_a_high_command(tmp_path):
-    out, seen = _front_shell(tmp_path, "pip install requests", grant=False)
-    assert seen == [], seen
-    assert out.startswith("denied"), out[:200]
-    assert "did not approve" in out
+# THE HIGH SHAPES THE NETWORK CARD CANNOT PRE-EMPT (gate, 12-17). The front
+# path offers the network card first, and pip, pip3, apt, apt-get, npm, uv,
+# cargo and go are all in shellrun._NET_VERBS, so every package install is
+# answered by the network card before the tier card is reached. The tests
+# here used `pip install requests`, which meant they passed on the network
+# card's line - "he did not approve" is what both cards say - and stayed
+# green with the tier gate deleted. These are the shapes in risk.SHAPES that
+# are HIGH and that wants_network() says nothing about, so the tier card is
+# the only card that can answer them.
+FRONT_CARDED = [(s, c) for s, c, t in risk.SHAPES
+                if t == risk.HIGH and not shellrun.wants_network(c)]
+
+
+def test_the_front_tier_card_has_high_shapes_that_are_not_installs():
+    """The branch is reachable, and not because of an install.
+
+    If this ever empties, the tier card has no command left to answer and
+    should be deleted rather than kept as a branch nothing reaches.
+    """
+    assert len(FRONT_CARDED) >= 3, FRONT_CARDED
+    not_installs = [c for _s, c in FRONT_CARDED
+                    if not re.search(r"\b(install|remove|upgrade)\b", c)]
+    assert len(not_installs) >= 3, not_installs
+
+
+@pytest.mark.parametrize("shape,command", FRONT_CARDED,
+                         ids=[s for s, _c in FRONT_CARDED])
+def test_the_front_turn_asks_before_a_high_command(tmp_path, shape, command):
+    """A HIGH command the network card does not cover is answered by the TIER
+    card, and nothing reaches the runner until he says yes."""
+    out, seen, asks = _front_shell(tmp_path, command, grant=False)
+    assert seen == [], (shape, seen)
+    assert out.startswith("denied"), (shape, out[:200])
+    assert "did not approve this command" in out, (shape, out[:200])
+    # the tier card, not the network one: no card here asked for the network,
+    # and the one that was asked is the high tier
+    assert [a for a in asks if a["wants"]] == [], (shape, asks)
+    assert [a["tier"] for a in asks] == [risk.HIGH], (shape, asks)
 
 
 def test_the_front_turn_runs_a_high_command_once_he_says_yes(tmp_path):
     # the card is not a refusal: an approved high command goes ahead, so the
     # gate cannot quietly become a ban on his own tool
-    out, seen = _front_shell(tmp_path, "pip install requests", grant=True)
-    assert seen == ["pip install requests"], seen
+    out, seen, asks = _front_shell(tmp_path, "chmod 777 out.txt", grant=True)
+    assert seen == ["chmod 777 out.txt"], seen
+    assert [a["tier"] for a in asks] == [risk.HIGH], asks
+    assert not out.startswith("denied"), out[:200]
 
 
 def test_the_front_turn_runs_a_plain_read_without_a_card(tmp_path):
-    out, seen = _front_shell(tmp_path, "ls -la")
+    out, seen, asks = _front_shell(tmp_path, "ls -la")
     assert seen == ["ls -la"], seen
+    assert asks == [], asks
+
+
+def test_a_package_install_is_answered_by_the_network_card_first(tmp_path):
+    """Why the old example proved nothing, pinned as a fact.
+
+    `pip install requests` is HIGH and is also a network verb, so the network
+    card refuses it first and the tier card is never consulted. That is the
+    order, not a hole: the network ask decides whether the command may leave
+    at all.
+    """
+    out, seen, asks = _front_shell(tmp_path, "pip install requests",
+                                   grant=False)
+    assert seen == [], seen
+    assert out.startswith("denied"), out[:200]
+    assert "the network" in out, out[:200]
+    assert [bool(a["wants"]) for a in asks] == [True], asks
+
+
+def test_the_network_card_is_offered_before_the_tier_card(tmp_path):
+    """A HIGH network command asks twice on this path: the network for this
+    call, then the high tier. The order is the contract."""
+    out, seen, asks = _front_shell(tmp_path, "git push origin main",
+                                   grant=True)
+    assert seen == ["git push origin main"], seen
+    assert asks and asks[0]["wants"], asks
+    assert any(a["tier"] == risk.HIGH for a in asks), asks
