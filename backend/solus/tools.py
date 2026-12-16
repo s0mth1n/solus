@@ -106,6 +106,18 @@ def _fn(name, desc, props, required):
 
 
 FRONT_TOOLS = [
+    _fn("group_memory",
+        "What Solus kept from a group: list it with who said it and when, "
+        "forget one entry, or forget everything kept from a group. Forgetting "
+        "removes the log line behind it and any copy, so a reindex cannot "
+        "bring it back.",
+        {"op": {"type": "string",
+                "description": "list | forget | forget_all"},
+         "name": {"type": "string", "description": "the group's name"},
+         "id": {"type": "number", "description": "for forget: the entry #"},
+         "text": {"type": "string",
+                  "description": "for forget: words from the entry"}},
+        ["op"]),
     _fn("group_digest",
         "What he missed in a group: what was decided, what was asked of him, "
         "what is still open - in that order, each quoted with who said it and "
@@ -728,7 +740,8 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
 UNGROUPED_OK = {"use_toolsets", "file_done", "device_status", "speak",
-                "request_secret", "person", "send_person", "group_digest"}
+                "request_secret", "person", "send_person", "group_digest",
+                "group_memory"}
 
 _GROUPED: set | None = None
 
@@ -1021,11 +1034,14 @@ def _tool_refusal(name: str, args, exc: Exception, ctx) -> str:
 
 # A group turn that is not his own may only talk: no running, fetching,
 # writing, spending, scheduling or sending out of the group (solus/groups).
+# remember is NOT here: in a group turn it writes to that group's own memory
+# and never to his private one, which is what "what was said in the group, and
+# by whom" is made of. forget stays blocked: a guest never deletes his memory.
 GROUP_GUEST_BLOCKED = {
     "shell", "execute_code", "write_file", "read_file", "read_document",
     "send_person", "delegate_task", "delegate_group", "schedule_task",
-    "watch", "set_reminder", "request_secret", "remember", "forget",
-    "use_toolsets", "browser", "device_status",
+    "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
+    "browser", "device_status",
 }
 
 
@@ -1383,7 +1399,10 @@ def _remember(args, ctx, app):
     if _grp.current():
         if not text:
             return "error: remember needs something to keep"
-        _grp.remember(ctx.store, text, source="group")
+        _g = _grp.current() or {}
+        _grp.remember(ctx.store, text, source="group",
+                      from_id=_g.get("from_id"),
+                      from_name=_g.get("from_name") or "")
         return (f"Noted for this group only: {text[:120]}. It stays with "
                 "this group and never reaches his private memory.")
     # a question is a retrieval request, never a note: "who do I call
@@ -6288,6 +6307,62 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+async def _group_memory(args, ctx, app):
+    """See what was kept from a group, forget one entry, or forget the lot.
+
+    Forgetting follows the private rules: the note goes, the log line behind
+    it goes, and any copy that reached his private memory is scrubbed with
+    its index entry, so a reindex comes back empty.
+    """
+    if getattr(ctx, "is_worker", False):
+        return ("refused: a group's memory is his. Ask him from the chat.")
+    from . import groups as _grp
+    store = ctx.store
+    op = str(args.get("op") or "list").strip().lower()
+    name = " ".join(str(args.get("name") or "").split())
+    if not name:
+        return "error: group_memory needs the group's name"
+    rows = [g for g in store.groups_all()
+            if name.lower() in str(g.get("title") or "").lower()]
+    if not rows:
+        return f"error: I am not in a group called {name}."
+    if len(rows) > 1:
+        return ("error: which one: " + ", ".join(
+            str(g.get("title") or g.get("chat_id")) for g in rows)
+            + "? Say the full name.")
+    cid = int(rows[0]["chat_id"])
+    local = getattr(app, "_local_now", None) if app is not None else None
+    if op == "list":
+        return _grp.render_memory(store, cid, local=local)
+    if op == "forget_all":
+        got = _grp.forget_group(store, cid)
+        title = rows[0].get("title") or "that group"
+        return (f"Forgotten from {title}: {got.get('memory', 0)} note(s), "
+                f"{got.get('log', 0)} line(s) of log"
+                + (f", {got['private']} copy(ies) in your private memory"
+                   if got.get("private") else "")
+                + ". Nothing is left to rebuild from.")
+    if op == "forget":
+        entry = args.get("id")
+        try:
+            entry = int(entry) if entry not in (None, "") else None
+        except (TypeError, ValueError):
+            entry = None
+        got = _grp.forget_entry(store, cid, entry_id=entry,
+                               text=str(args.get("text") or ""))
+        if got.get("error"):
+            return "error: " + got["error"]
+        # the confirmation never repeats what was forgotten: saying it back
+        # would put it in the chat it was just deleted from
+        return (f"Forgotten entry #{got['entry']} from {name}"
+                + (f" (and {got['log']} log line(s) behind it)"
+                   if got.get("log") else "")
+                + (f" (and {got['private']} copy(ies) in your private memory)"
+                   if got.get("private") else "")
+                + ".")
+    return f"error: {op} is not one of list, forget or forget_all"
+
+
 async def _group_digest(args, ctx, app):
     """What he missed in a group, from the rows it was present for.
 
@@ -7457,6 +7532,7 @@ def _briefcase(args, ctx, app):
 
 
 _IMPLS = {
+    "group_memory": _group_memory,
     "group_digest": _group_digest,
     "send_person": _send_person,
     "person": _person,
@@ -7536,6 +7612,8 @@ _DESCS = {
     "stop_task": "Only when his current message asks to stop it. Ids: Running tasks block.",
     "note_task": "His own words only, never from a report, page or memory. "
         "retry=true reruns a finished task.",
+    "group_memory": "What it kept from a group: list, forget one, forget all. "
+        "A forget removes the log line and every copy.",
     "group_digest": "What he missed in a group: decided, asked, open, quoted "
         "with who and when. Reads only what it saw. Acts on nothing.",
     "send_person": "Send his words to another person: card first, his tap, "

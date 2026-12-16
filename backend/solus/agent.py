@@ -9486,6 +9486,15 @@ class Solus:
                 turn_text.pop(i, None)
             getattr(self, "_queued_turns", {}).pop(
                 item.get("message_id"), None)
+            # THE GROUP LANE ENDS WITH THE TURN. Without this the group id
+            # rides the task that handled it into whatever runs next there,
+            # and a private answer could read a group's notes (or write into
+            # them) with nothing on screen to show why.
+            try:
+                from . import groups as _grp
+                _grp.CURRENT.set(None)
+            except Exception:
+                pass
 
     def _mark(self, item: dict, why: str) -> None:
         """Name the front-door path a message took.  Every inbound message
@@ -9533,7 +9542,7 @@ class Solus:
         # answered only when addressed, one refusal line to a stranger, and a
         # silent return writes nothing at all: no row, no memory, no task.
         if item.get("chat_type") in ("group", "supergroup") \
-                and not item.get("callback_id"):
+                and not item.get("callback_id") and not item.get("event"):
             from . import groups as _grp
             _gate = _grp.gate(
                 self.store, item.get("chat_id"),
@@ -9554,7 +9563,9 @@ class Solus:
                 self.trace("group_silent", chat=item.get("chat_id"),
                            mode=_gate.get("mode"))
                 return
-            _grp.set_current(item.get("chat_id"), bool(_gate.get("owner")))
+            _grp.set_current(item.get("chat_id"), bool(_gate.get("owner")),
+                             from_id=item.get("from_id"),
+                             from_name=item.get("from_name") or "")
             t = _grp.strip_address(t)
             item["text"] = t
         try:
@@ -9724,7 +9735,50 @@ class Solus:
         self._emit_app("turn_end", ts_ms=int(t1 * 1000),
                        turn_ms=int((t1 - t0) * 1000))
 
+    async def _left_group(self, item: dict) -> None:
+        """It was removed from a group: offer to forget what was kept, once.
+
+        A yes forgets the notes and the log behind them; a no does nothing at
+        all and is remembered, so he is never asked about that group again.
+        """
+        from . import groups as _grp
+        try:
+            cid = int(item.get("chat_id") or 0)
+        except (TypeError, ValueError):
+            return
+        if not cid:
+            return
+        key = f"group_forget_asked:{cid}"
+        if self.store.kv_get(key):
+            return                      # asked once, answered once
+        offer = _grp.leave_offer(self.store, cid)
+        if not offer.get("count"):
+            return                      # nothing was kept: nothing to offer
+        self.store.kv_set(key, "1")
+        title = offer.get("title") or "that group"
+        n = int(offer["count"])
+        try:
+            ok = await self._ask_approval(
+                self._new_request_id(), f"forget {n} note(s) from {title}", "",
+                kind="question", label=f"forget {title}",
+                wants=(f"Forget the {n} thing(s) I kept from {title}?"),
+                park_front=True)
+        except Exception as e:          # noqa: BLE001 - never lose the turn
+            self.trace("group_forget_offer_failed", err=str(e)[:120])
+            return
+        if not ok:
+            self.trace("group_forget_declined", chat=cid)
+            return
+        got = _grp.forget_group(self.store, cid)
+        self.trace("group_forgot", chat=cid, notes=got.get("memory"),
+                   log=got.get("log"))
+        await self._say(f"Forgotten: {got.get('memory', 0)} note(s) and "
+                        f"{got.get('log', 0)} line(s) from {title}.")
+
     async def _handle_inner(self, item: dict) -> None:
+        if item.get("event") == "left_group":
+            await self._left_group(item)
+            return
         if item.get("callback_id"):
             self._mark(item, "callback")
             await self._callback(item)

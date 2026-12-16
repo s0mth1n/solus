@@ -43,13 +43,16 @@ def current() -> dict | None:
     return CURRENT.get()
 
 
-def set_current(chat_id: int, owner: bool):
+def set_current(chat_id: int, owner: bool, from_id=None,
+                from_name: str = ""):
     """Mark this turn as a group turn. Returns the token to reset with.
 
     A turn sets this inside its own task, so it never leaks into the next
     turn. Callers outside a task (tests) should reset with the token.
     """
-    return CURRENT.set({"chat_id": int(chat_id), "owner": bool(owner)})
+    return CURRENT.set({"chat_id": int(chat_id), "owner": bool(owner),
+                        "from_id": int(from_id or 0),
+                        "from_name": str(from_name or "")})
 
 
 def reset(token) -> None:
@@ -250,12 +253,112 @@ def render(d: dict, local=None) -> str:
     return "\n".join(lines)
 
 
-def remember(store, text: str, source: str = "group") -> int:
+def remember(store, text: str, source: str = "group", from_id=None,
+             from_name: str = "", message_id=None, ts=None) -> int:
     """A note from a group goes to that group's memory, never his."""
     g = current()
     if not g:
         return 0
-    return store.group_memory_add(int(g["chat_id"]), text, source=source)
+    return store.group_memory_add(int(g["chat_id"]), text, source=source,
+                                  from_id=from_id, from_name=from_name,
+                                  message_id=message_id, ts=ts)
+
+
+# ---- what it kept, and forgetting it ------------------------------------
+#
+# Forgetting follows the private rules: the row goes, the log line behind it
+# goes, and any copy that leaked into his private memory is scrubbed the same
+# way private forget scrubs it (the row, its FTS entry, the vault index, the
+# vector). The FTS index is rebuilt from the memory table on every start, so
+# deleting the row is what makes a reindex come back empty.
+
+
+def memory_entries(store, chat_id: int) -> list:
+    """What it kept from this group, newest first, with who said it."""
+    return store.group_memory_all(int(chat_id))
+
+
+def render_memory(store, chat_id: int, local=None) -> str:
+    """The list he can read: each line with when and by whom."""
+    row = store.group_get(int(chat_id)) or {}
+    title = row.get("title") or "that group"
+    rows = memory_entries(store, chat_id)
+    if not rows:
+        return f"Nothing is kept from {title}."
+    lines = [f"Kept from {title}:"]
+    for r in rows[:20]:
+        who = str(r.get("from_name") or "someone")
+        lines.append(f'- #{r["id"]} "{str(r.get("text") or "")[:160]}" - '
+                     f"{who}, {_clock(r.get('ts'), local)}")
+    if len(rows) > 20:
+        lines.append(f"...and {len(rows) - 20} more.")
+    return "\n".join(lines)
+
+
+def _scrub_private(store, text: str) -> int:
+    """A copy that reached his private memory goes too, with its index."""
+    key = " ".join(str(text or "").split())[:60]
+    if not key:
+        return 0
+    rows = store.db.execute(
+        "SELECT id, text FROM memory WHERE text LIKE ?",
+        (f"%{key}%",)).fetchall()
+    for r in rows:
+        store.db.execute(
+            "INSERT INTO memory_fts(memory_fts, rowid, text) "
+            "VALUES('delete', ?, ?)", (r["id"], r["text"]))
+        store.db.execute("DELETE FROM memory WHERE id=?", (r["id"],))
+        for fn in (lambda: store.vault_fts_del("memory", str(r["id"])),
+                   lambda: store._vec_del(r["id"])):
+            try:
+                fn()
+            except Exception:
+                pass
+    store.db.commit()
+    return len(rows)
+
+
+def forget_entry(store, chat_id: int, entry_id: int | None = None,
+                 text: str = "") -> dict:
+    """Forget one thing, and everything derived from it."""
+    row = None
+    if entry_id:
+        row = store.group_memory_get(int(entry_id))
+    elif text:
+        for cand in memory_entries(store, chat_id):
+            if str(text).lower() in str(cand.get("text") or "").lower():
+                row = cand
+                break
+    if not row or int(row.get("chat_id") or 0) != int(chat_id):
+        return {"error": "no entry of that group matches, so nothing was "
+                         "forgotten"}
+    store.group_memory_delete(int(row["id"]))
+    log = store.group_log_delete_text(int(chat_id), str(row.get("text") or ""),
+                                      message_id=row.get("message_id"))
+    private = _scrub_private(store, str(row.get("text") or ""))
+    return {"entry": int(row["id"]), "text": str(row.get("text") or ""),
+            "log": log, "private": private}
+
+
+def forget_group(store, chat_id: int) -> dict:
+    """Forget everything kept from one group."""
+    texts = [str(r.get("text") or "") for r in memory_entries(store, chat_id)]
+    for r in store.group_log_since(int(chat_id), 0):
+        texts.append(str(r.get("text") or ""))
+    got = store.group_forget_all(int(chat_id))
+    private = 0
+    for t in texts:
+        private += _scrub_private(store, t)
+    got["private"] = private
+    return got
+
+
+def leave_offer(store, chat_id: int) -> dict:
+    """What to offer when it is removed from a group: the count, or nothing
+    to offer at all."""
+    rows = memory_entries(store, chat_id)
+    row = store.group_get(int(chat_id)) or {}
+    return {"count": len(rows), "title": row.get("title") or "that group"}
 
 
 def recall(store, query: str = "", limit: int = 5) -> list:

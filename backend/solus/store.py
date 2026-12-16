@@ -324,6 +324,9 @@ CREATE TABLE IF NOT EXISTS group_memory (
   chat_id INTEGER NOT NULL,
   text TEXT NOT NULL,
   source TEXT NOT NULL DEFAULT '',
+  from_id INTEGER,                     -- who said it
+  from_name TEXT NOT NULL DEFAULT '',
+  message_id INTEGER,                  -- the message it came from
   ts REAL NOT NULL
 );
 
@@ -1120,6 +1123,17 @@ class Store:
         return int(row["n"] or 0)
 
     def add_message(self, session: str, role: str, content) -> None:
+        # A GROUP TURN'S LINES ARE NOT HIS PRIVATE CHAT. They are kept under
+        # that group's own session, so a private search or recall cannot
+        # quote a group back at him, and forgetting the group takes its
+        # conversation with it (solus/groups).
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+            if _g and session == "chat":     # agent.CHAT_SESSION
+                session = f"group:{int(_g['chat_id'])}"
+        except Exception:
+            pass
         g = TURN_GEN.get()
         if g is not None and g != self.session_gen:
             return                  # straggler from before /new
@@ -1811,6 +1825,22 @@ class Store:
         """Check-then-insert is one critical section: under load the chat
         extractor, the remember tool and a worker wrote the same fact in
         parallel and each saw no duplicate (dogfood K3 under a long chat)."""
+        # A GROUP TURN NEVER WRITES HIS PRIVATE MEMORY. Every path that
+        # stores a fact comes through here, so this is the one place that has
+        # to hold: what is learned in a group is kept for that group
+        # (solus/groups) and nothing else. Returns 0 so callers read it as
+        # "not stored privately" rather than as a failure.
+        try:
+            from . import groups as _grp
+            _g = _grp.current()
+            if _g:
+                # nothing is stored here: the note itself was written by
+                # the remember tool, and what reaches this point in a group
+                # turn is a derived line (a date claim, a rewrite) - exactly
+                # the copy this row keeps out of both memories
+                return 0
+        except Exception:
+            pass
         log = kw.pop("log_action", True)
         with getattr(self.db, "_lock", threading.RLock()):
             before = self.db.execute(
@@ -4972,14 +5002,64 @@ class Store:
             " ORDER BY ts LIMIT ?",
             (float(since or 0), end, int(limit))).fetchall()]
 
-    def group_memory_add(self, chat_id: int, text: str,
-                         source: str = "") -> int:
+    def group_memory_add(self, chat_id: int, text: str, source: str = "",
+                         from_id=None, from_name: str = "",
+                         message_id=None, ts: float | None = None) -> int:
         cur = self.db.execute(
-            "INSERT INTO group_memory(chat_id, text, source, ts)"
-            " VALUES(?,?,?,?)",
-            (int(chat_id), str(text or ""), str(source or ""), time.time()))
+            "INSERT INTO group_memory(chat_id, text, source, from_id,"
+            " from_name, message_id, ts) VALUES(?,?,?,?,?,?,?)",
+            (int(chat_id), str(text or ""), str(source or ""),
+             int(from_id or 0), str(from_name or ""),
+             int(message_id or 0), float(ts or time.time())))
         self.db.commit()
         return int(cur.lastrowid)
+
+    def group_memory_all(self, chat_id: int) -> list:
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM group_memory WHERE chat_id = ? ORDER BY ts DESC",
+            (int(chat_id),)).fetchall()]
+
+    def group_memory_get(self, entry_id: int):
+        r = self.db.execute("SELECT * FROM group_memory WHERE id = ?",
+                            (int(entry_id),)).fetchone()
+        return dict(r) if r else None
+
+    def group_memory_delete(self, entry_id: int) -> int:
+        cur = self.db.execute("DELETE FROM group_memory WHERE id = ?",
+                              (int(entry_id),))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
+    def group_forget_all(self, chat_id: int) -> dict:
+        """Everything kept from one group: its notes and the log behind
+        them, so nothing is rebuilt from what is left."""
+        mem = self.db.execute(
+            "DELETE FROM group_memory WHERE chat_id = ?", (int(chat_id),))
+        log = self.db.execute(
+            "DELETE FROM group_log WHERE chat_id = ?", (int(chat_id),))
+        hist = self.db.execute(
+            "DELETE FROM messages WHERE session = ?",
+            (f"group:{int(chat_id)}",))
+        self.db.execute(
+            "UPDATE groups SET first_seen = NULL, last_seen = NULL"
+            " WHERE chat_id = ?", (int(chat_id),))
+        self.db.commit()
+        return {"memory": int(mem.rowcount or 0),
+                "log": int(log.rowcount or 0),
+                "chat": int(hist.rowcount or 0)}
+
+    def group_log_delete_text(self, chat_id: int, text: str,
+                              message_id=None) -> int:
+        if message_id:
+            cur = self.db.execute(
+                "DELETE FROM group_log WHERE chat_id = ? AND message_id = ?",
+                (int(chat_id), int(message_id)))
+        else:
+            cur = self.db.execute(
+                "DELETE FROM group_log WHERE chat_id = ? AND text LIKE ?",
+                (int(chat_id), f"%{text}%"))
+        self.db.commit()
+        return int(cur.rowcount or 0)
 
     def group_memory_search(self, chat_id: int, query: str = "",
                             limit: int = 5) -> list:

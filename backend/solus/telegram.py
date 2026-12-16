@@ -359,6 +359,21 @@ class Telegram:
                         await self.answer_callback(cb["id"],
                                                    "This bot is private.")
                 continue
+            # it being removed from a group is not a message, so nothing saw
+            # it at all: the group-memory offer needs it (solus/groups)
+            _mc = u.get("my_chat_member")
+            if _mc:
+                _chat = _mc.get("chat") or {}
+                _new = (_mc.get("new_chat_member") or {}).get("status")
+                _frm = _mc.get("from") or {}
+                if _new in ("left", "kicked") \
+                        and _frm.get("id") == self.owner_id:
+                    out.append({"event": "left_group",
+                                "chat_id": _chat.get("id"),
+                                "chat_title": _chat.get("title") or "",
+                                "chat_type": _chat.get("type", "group"),
+                                "from_id": _frm.get("id")})
+                continue
             m = u.get("message") or u.get("edited_message")
             if not m:
                 continue
@@ -419,6 +434,8 @@ class Telegram:
                     "chat_title": chat.get("title") or "",
                     "chat_type": chat_type,
                     "from_id": frm.get("id"),
+                    "from_name": (frm.get("first_name")
+                                  or frm.get("username") or ""),
                     "mentioned": mentioned,
                     "reply_to_bot": replied_to_bot}
             if m.get("message_thread_id"):
