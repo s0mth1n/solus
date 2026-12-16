@@ -119,3 +119,61 @@ def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):
     assert len(set(nudges)) == 3, nudges
     # the result is the last thing said
     assert "orker done" in sent[-1], sent
+
+
+def test_a_two_hour_task_says_the_three_then_one_an_hour(tmp_path):
+    """Three lines at ten, twenty and thirty minutes, then hourly for as long
+    as it runs - a task that has run two hours says so twice, not once at
+    thirty minutes and then nothing (main 12-17)."""
+    app, _s = make_app(tmp_path, _script(0.6))
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append(str(t))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+    app.progress_after = 0.05
+    app.progress_every = 0.05
+    app.progress_hourly = 0.05
+    app.progress_cap = 3
+    # the figure each line carries: ten, twenty and thirty minutes, then an
+    # hour and two hours
+    # after the fifth mark the clock keeps returning the same figure, so any
+    # further attempt is deduped by the product's own rule and the count stays
+    # at five whatever the loop timing is
+    marks = itertools.chain([600, 1200, 1800, 3600, 7200],
+                            itertools.repeat(7200))
+    base = {}
+
+    def clock():
+        if "created" not in base:
+            base["created"] = float(app.store.db.execute(
+                "SELECT created FROM tasks ORDER BY id DESC LIMIT 1"
+            ).fetchone()[0])
+        return base["created"] + next(marks)
+    app._clock = clock
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "do the slow thing", "message_id": 1})
+            for _ in range(400):
+                if any("orker done" in m for m in sent):
+                    await asyncio.sleep(0.2)
+                    return
+                await asyncio.sleep(0.05)
+            raise AssertionError("the result never arrived: %r" % (sent,))
+        finally:
+            delivery.cancel()
+    run(go())
+
+    nudges = [m for m in sent if m.startswith("Still on it")]
+    assert len(nudges) == 5, sent
+    assert "10 minutes" in nudges[0], nudges
+    assert "20 minutes" in nudges[1], nudges
+    assert "30 minutes" in nudges[2], nudges
+    assert "60 minutes" in nudges[3], nudges
+    assert "120 minutes" in nudges[4], nudges
+    assert len(set(nudges)) == 5, nudges
+    assert "orker done" in sent[-1], sent

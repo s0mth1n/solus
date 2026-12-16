@@ -1526,7 +1526,8 @@ class Solus:
         # task may send before it goes quiet until the result.
         self.progress_after = 600                # seconds to the first line
         self.progress_every = 600                # seconds between them after
-        self.progress_cap = 3                    # most a single task may send
+        self.progress_cap = 3                    # lines in the fast phase
+        self.progress_hourly = 3600              # then one an hour, no cap
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
@@ -26443,6 +26444,18 @@ class Solus:
                 await self._progress_nudge(task_id, title)
                 delay = float(getattr(self, "progress_every", delay))
             self.trace("progress_cap_reached", id=task_id)
+            # HOURLY FROM HERE (main 12-17): a task that has run two hours
+            # should say so twice, not once at thirty minutes and then nothing.
+            # The elapsed figure is what makes each hourly line new, so this
+            # phase has no cap - the number is the information, and a task that
+            # is still going after two hours is the one case where a line an
+            # hour is the least it can say.
+            _hourly = float(getattr(self, "progress_hourly", 3600) or 3600)
+            while True:
+                await asyncio.sleep(_hourly)
+                if not self._task_running(task_id):
+                    return
+                await self._progress_nudge(task_id, title, delay=0)
         except asyncio.CancelledError:
             pass
 
