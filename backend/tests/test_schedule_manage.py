@@ -290,3 +290,35 @@ def test_a_worker_cannot_manage_his_schedules(tmp_path, clock):
     assert "nothing ran" in out or "is off" in out, out
     row = app.store.schedule_get(sid)
     assert row["active"] == 1 and row["next_due"] == before
+
+
+def test_a_worker_with_no_catalog_and_the_schedule_group_still_cannot(tmp_path, clock):
+    """The shape the gate found: ctx.offered is None (a worker whose catalog
+    build raised), enabled_toolsets includes "schedule" (manage_schedule is
+    in that group for the front's benefit), task_id set. Both outer gates
+    pass, so the refusal has to be the tool's own - otherwise a worker puts
+    a schedule change in front of him as an approval card."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    sid = _job(app, 7200, clock.at + 3600)
+    before = app.store.schedule_get(sid)["next_due"]
+    asked = []
+
+    async def ask(summary, action_key="", **kw):
+        asked.append(summary)
+        return True
+    app._ask_request = ask
+    ctx = tools.ToolContext(app.cfg, app.store)
+    ctx.offered = None
+    ctx.enabled_toolsets = {"schedule"}
+    ctx.task_id = 7
+    ctx.is_worker = True
+    try:
+        out = asyncio.run(tools.run_tool(
+            "manage_schedule", {"action": "pause",
+                                "query": "water filter"}, ctx, app=app))
+    finally:
+        srv.stop()
+    assert out.startswith("error: manage_schedule is not a tool a worker"), out
+    assert asked == [], "a worker reached the approval card"
+    row = app.store.schedule_get(sid)
+    assert row["active"] == 1 and row["next_due"] == before

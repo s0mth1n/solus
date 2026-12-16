@@ -1137,6 +1137,13 @@ TOOLSETS = {
                "forget", "memory_update", "memory_file",
                "commitment", "constraint",
                "history_search"},
+    # The schedule group is the FRONT's, not a worker's entitlement:
+    # manage_schedule sits here so the front's own toolset pin carries it,
+    # and it refuses a worker on its own flags (below) rather than relying
+    # on this line or on the worker catalog. A worker whose catalog build
+    # raised has offered=None, and then tool_allowed falls through to this
+    # table - which is exactly how a worker reached the approval card for a
+    # schedule change on 12-16.
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
                  "manage_schedule", "watch", "watch_stop"},
     "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin"},
@@ -9534,6 +9541,18 @@ def _sched_resolve(store, query: str):
 
 
 async def _manage_schedule(args, ctx, app):
+    # A WORKER NEVER MANAGES HIS SCHEDULES (12-16). Checked on the worker's
+    # own flags, before anything else, because the other two gates cannot be
+    # trusted to answer: the catalog gate only runs when ctx.offered is set,
+    # and a worker whose catalog build raised has offered=None; the toolset
+    # gate passes for a worker pinned to "schedule", since manage_schedule
+    # is in that group for the front's benefit. Either way the card below is
+    # his decision, and a job that changes his schedules behind his back is
+    # not a task.
+    if getattr(ctx, "is_worker", False) or getattr(ctx, "task_id", None):
+        return ("error: manage_schedule is not a tool a worker can use: "
+                "nothing ran. Do this piece with the tools you have and "
+                "report it.")
     action = str(args.get("action", "")).lower()
     if action not in ("list", "pause", "resume", "delete", "done"):
         return "error: action must be list, pause, resume, delete or done"
