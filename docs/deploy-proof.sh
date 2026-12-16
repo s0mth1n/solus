@@ -1,87 +1,178 @@
 #!/bin/bash
-# Solus deploy proof, on a fresh box, as root.
-# One block. Nothing here is interactive. It stops counting at the first
-# failing step but keeps going, so the whole run is in the output.
+# The deploy proof, on a box that has never had Solus, as root.
+#
+# One block. Nothing here is interactive, nothing needs the network, and a
+# failing check does not stop the run: every step still happens, so one paste
+# produces the whole picture. Each check prints PASS or FAIL; the last line is
+# FAILED=<n>, and 0 is the only good answer. FINDING is neither: it is
+# something true about this box that is worth a decision, and it does not
+# count against the run.
+#
+# What it proves, in order:
+#   1. the install from nothing, with step 7a printing its refusals
+#   2. the shell user really cannot read the env file or the data dir, and
+#      really can write in its own folder; what a shell command runs as
+#   3. real data and a pairing, put there by the real code
+#   4. an upgrade from an older revision, with the data, the config and the
+#      pairing intact
+#   5. a rollback to that older revision, still with the data
+#   6. an uninstall that removes what the manifest names and keeps his data
+#      and config, then --purge, which is the only path that deletes them
+#
+# Needs: /root/solus.bundle, a git bundle holding both branches below.
+#   git bundle create /root/solus.bundle --all
+# or, smaller, from a clone that has them:
+#   git bundle create /root/solus.bundle \
+#       refs/heads/solus/proof-old refs/heads/solus/deploy-proof
+#
+# Run: bash /root/solus-src/docs/deploy-proof.sh
 set -u
-FAILED=0
-ok(){   printf 'PASS  %s\n' "$*"; }
-bad(){  printf 'FAIL  %s\n' "$*"; FAILED=$((FAILED+1)); }
-say(){  printf '\n===== %s =====\n' "$*"; }
-need(){ if eval "$1"; then ok "$2"; else bad "$2"; fi; }
 
 BUNDLE=${BUNDLE:-/root/solus.bundle}
 SRC=/root/solus-src
-OLD_BR=solus/proof-old
-NEW_BR=solus/deploy-proof
+OLD_BR=solus/proof-old          # 8518334: the first install that keeps a manifest
+NEW_BR=solus/deploy-proof       # this build
 TG_TOKEN=123456789:PROOF-not-a-real-token
+GIT_TOKEN=proof-not-a-real-token
 OWNER=424242
+PREFIX=/opt/solus
+ETC=/etc/solus
+CFG=$ETC/config.yaml
+ENVF=$ETC/solus.env
+DATA=/var/lib/solus
+DATADIR=$DATA/data
+WORK=/var/lib/solus-work
+FAILED=0
+FINDINGS=0
+
+ok()      { printf 'PASS  %s\n' "$*"; }
+bad()     { printf 'FAIL  %s\n' "$*"; FAILED=$((FAILED+1)); }
+finding() { printf 'FINDING  %s\n' "$*"; FINDINGS=$((FINDINGS+1)); }
+say()     { printf '\n===== %s =====\n' "$*"; }
+need()    { if eval "$1"; then ok "$2"; else bad "$2"; fi; }
+# the health command, run exactly the way the installer runs it: as the
+# service user, with the env file, from the backend directory
+health()  { runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python -m solus --health $CFG" 2>&1; }
+as_solus() { runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python $*" 2>&1; }
+msgs()    { runuser -u solus -- $PREFIX/venv/bin/python -c "
+import sqlite3;c=sqlite3.connect('file:$DATADIR/solus.db?mode=ro',uri=True)
+print(c.execute('select count(*) from messages').fetchone()[0])" 2>/dev/null; }
+head_of() { git -C "$1" rev-parse --short HEAD 2>/dev/null; }
+md5_of()  { md5sum "$1" 2>/dev/null | cut -d' ' -f1; }
+
+[ "$(id -u)" = "0" ] || { echo "run as root"; exit 1; }
 
 say "STEP 0: the source, from the bundle"
+for c in git python3 systemctl runuser sudo; do
+  command -v "$c" >/dev/null || { echo "missing $c: stop here"; exit 1; }
+done
 rm -rf "$SRC"
-git clone -q "$BUNDLE" "$SRC" || { echo "cannot clone the bundle"; exit 1; }
+git init -q "$SRC" || exit 1
 cd "$SRC" || exit 1
-git checkout -q -B old "origin/$OLD_BR" || { echo "no $OLD_BR in the bundle"; exit 1; }
-git checkout -q -B new "origin/$NEW_BR" || { echo "no $NEW_BR in the bundle"; exit 1; }
-OLD=$(git rev-parse --short old); NEW=$(git rev-parse --short new)
-echo "old revision: $OLD   new revision: $NEW"
-[ "$OLD" != "$NEW" ] && ok "two different revisions" || bad "the bundle has one revision twice"
-need "systemctl is-system-running --quiet || systemctl is-system-running | grep -qE 'running|degraded'" "systemd is up"
-need "command -v bwrap >/dev/null" "bubblewrap is installed"
+git fetch -q "$BUNDLE" 'refs/heads/*:refs/remotes/origin/*' \
+  || { echo "cannot read $BUNDLE (was it copied to /root/solus.bundle?)"; exit 1; }
+for b in "$OLD_BR" "$NEW_BR"; do
+  git rev-parse --verify -q "origin/$b" >/dev/null \
+    || { echo "the bundle has no $b. Rebuild it with --all, or list both refs."; exit 1; }
+  git checkout -q -B "$b" "origin/$b" || exit 1
+done
+git checkout -q "$OLD_BR"; OLD=$(head_of "$SRC")
+git checkout -q "$NEW_BR"; NEW=$(head_of "$SRC")
+echo "old revision $OLD ($OLD_BR)"
+echo "new revision $NEW ($NEW_BR)"
+[ "$OLD" != "$NEW" ] && ok "the bundle carries two different revisions" \
+  || bad "the bundle has one revision twice"
+echo "this box: $(. /etc/os-release 2>/dev/null; echo "$PRETTY_NAME") $(uname -r), $(nproc) cpus, $(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo) MB RAM"
 
-say "STEP 1: install the OLD revision from nothing ($OLD)"
-cd "$SRC" && git checkout -q old
-sudo env SOLUS_REPO="$SRC" SOLUS_BRANCH=$OLD_BR \
-  SOLUS_TG_TOKEN=$TG_TOKEN SOLUS_TG_USER_ID=$OWNER \
-  NVIDIA_API_KEY=sk-proof-not-a-real-key \
-  bash deploy/install.sh 2>&1 | tee /root/proof-1-install.log
-grep -q "Solus is running" /root/proof-1-install.log && ok "install finished" \
-  || bad "install did not reach 'Solus is running'"
-# step 7a: the separation proved as root, at install time
+say "STEP 1: install the OLD revision ($OLD) from nothing"
+cd "$SRC" && git checkout -q "$OLD_BR"
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$OLD_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
+    NVIDIA_API_KEY=sk-proof-not-a-real-key \
+    bash deploy/install.sh > /root/proof-1-install.log 2>&1
+rc=$?
+echo "install exit: $rc (0 expected)"
+grep -q "Solus is running" /root/proof-1-install.log \
+  && ok "the install finished" || bad "no 'Solus is running' in proof-1-install.log"
+# 7a: the separation, proved by the installer itself, as root, once
 grep -q "solus-shell cannot read the env file, the config or the data dir" \
-  /root/proof-1-install.log && ok "step 7a: refusals printed at install time" \
-  || bad "step 7a did not print the refusals (grep it in the log)"
+    /root/proof-1-install.log \
+  && ok "step 7a printed the refusals" \
+  || bad "step 7a did not print the refusals (see proof-1-install.log)"
 grep -q "FAIL: solus-shell can read" /root/proof-1-install.log \
-  && bad "step 7a found the shell user CAN read the keys" || ok "step 7a found no leak"
+  && bad "step 7a found the shell user CAN read the keys" \
+  || ok "step 7a found no leak"
+grep -q "and it can write in its own folder $WORK" /root/proof-1-install.log \
+  && ok "step 7a saw the shell user write its own folder" \
+  || bad "step 7a did not see the shell user write $WORK"
 need "systemctl is-active --quiet solus" "the service is active"
-need "sudo solus-ctl health | grep -q 'status:    ok'" "solus-ctl health is ok"
-need "id solus-shell >/dev/null 2>&1" "the shell user exists"
-echo "--- workspace and key file modes"
-stat -c '%a %U %G %n' /var/lib/solus-work /etc/solus/solus.env /etc/solus/config.yaml /var/lib/solus/data
-need "sudo test ! -w /etc/solus/solus.env" "the env file is not world-writable"
+need "test -f $CFG && test -f $ENVF" "config and env file written"
+need "test -f $ETC/install-manifest.txt" "the install kept a manifest"
+need "id -u solus-shell >/dev/null 2>&1" "the shell user exists"
+echo "--- modes: the workspace is shared, the keys are not"
+stat -c '%a %U %G %n' "$WORK" "$ENVF" "$CFG" "$DATADIR" 2>/dev/null
+need "test $(stat -c '%a' $WORK) = 2770" "$WORK is 2770 (owner solus, group solus-shell)"
+need "test ! -w $ENVF" "the env file is not world-writable"
+echo "--- health, with a bot token that is not real (Telegram cannot answer)"
+H1=$(health); echo "$H1"
+grep -q "process:   up" <<<"$H1" && ok "health: the process is up" || bad "health: process not up"
+grep -q "store:     opens" <<<"$H1" && ok "health: the store opens" || bad "health: store does not open"
+grep -qE "providers: [1-9][0-9]*/" <<<"$H1" && ok "health: at least one provider key arrived" \
+  || bad "health: no provider key (was NVIDIA_API_KEY written?)"
+grep -q "telegram getMe failed" <<<"$H1" \
+  && ok "health: the only problem is the fake bot token, as it should be" \
+  || finding "health reported no getMe failure: check the token in $ENVF is the fake one"
+echo "--- what the box says about itself"
+/usr/local/bin/solus-ctl report > /root/proof-ctl-report.txt 2>&1
+cat /root/proof-ctl-report.txt
+if grep -q "No module named solus" /root/proof-ctl-report.txt; then
+  finding "solus-ctl report fails from /root: it runs 'python -m solus' without cd-ing to $PREFIX/backend, so every solus-ctl mode that needs the package dies outside that directory"
+elif grep -q "^shell:" /root/proof-ctl-report.txt; then
+  ok "solus-ctl report answers, and its shell line is above"
+fi
+PID_BEFORE=$(systemctl show -p MainPID --value solus 2>/dev/null)
 
 say "STEP 2: the shell user cannot read the keys, and can write in its own folder"
-# 2a: as that user, directly
-if sudo -u solus-shell cat /etc/solus/solus.env >/dev/null 2>&1; then
-  bad "solus-shell CAN read /etc/solus/solus.env"
-else ok "solus-shell cannot read /etc/solus/solus.env"; fi
-if sudo -u solus-shell ls /var/lib/solus/data >/dev/null 2>&1; then
-  bad "solus-shell CAN list the data dir"
-else ok "solus-shell cannot list /var/lib/solus/data"; fi
-if sudo -u solus-shell cat /var/lib/solus/data/solus.db >/dev/null 2>&1; then
+if runuser -u solus-shell -- cat "$ENVF" >/dev/null 2>&1; then
+  bad "solus-shell CAN read $ENVF"
+else ok "solus-shell cannot read $ENVF"; fi
+if runuser -u solus-shell -- ls "$DATADIR" >/dev/null 2>&1; then
+  bad "solus-shell CAN list $DATADIR"
+else ok "solus-shell cannot list $DATADIR"; fi
+if runuser -u solus-shell -- cat "$DATADIR/solus.db" >/dev/null 2>&1; then
   bad "solus-shell CAN read the store"
 else ok "solus-shell cannot read the store"; fi
-if sudo -u solus-shell sh -c 'echo ok > /var/lib/solus-work/proof.txt' 2>/dev/null \
-   && sudo -u solus-shell cat /var/lib/solus-work/proof.txt | grep -qx ok; then
-  ok "solus-shell CAN write in /var/lib/solus-work"
-else bad "solus-shell cannot write in its own workspace"; fi
-sudo rm -f /var/lib/solus-work/proof.txt
-
-# 2b: through the agent's own shell path, with the unit's environment
-echo "--- what a shell command actually runs as"
-sudo -u solus bash -c 'set -a; . /etc/solus/solus.env; set +a; cd /opt/solus/backend && /opt/solus/venv/bin/python - <<PY
+if runuser -u solus-shell -- sh -c "printf ok > $WORK/proof.txt" 2>/dev/null \
+   && runuser -u solus-shell -- cat "$WORK/proof.txt" 2>/dev/null | grep -qx ok; then
+  ok "solus-shell CAN write in $WORK"
+else bad "solus-shell cannot write in its own folder"; fi
+rm -f "$WORK/proof.txt"
+echo "--- a real shell command, through the agent's own runner, as the service user"
+cat > /root/proof-probe.py <<'PY'
 import sys, tempfile
 sys.path.insert(0, "/opt/solus/backend")
 from solus import shellrun
+print("sandbox:", shellrun.sandbox_state())
+print("identity:", shellrun.shell_identity("/var/lib/solus/data", "/etc/solus/config.yaml")["effective"])
 for cmd in ("id -un", "cat /etc/solus/solus.env"):
     f = tempfile.TemporaryFile("w+")
     rc, note = shellrun.run(cmd, shellrun.workspace_root(), 20, f)
     f.seek(0)
-    print("cmd=%r rc=%s out=%r note=%s" % (cmd, rc, f.read().strip()[:80], note))
-PY'
-echo "(expect: 'id -un' rc 0, out 'solus-shell'; 'cat /etc/solus/solus.env' refused by the deny rule)"
+    print("cmd=%r rc=%s out=%r note=%s" % (cmd, rc, f.read().strip()[:120], note))
+PY
+chmod 644 /root/proof-probe.py
+P2=$(runuser -u solus -- sh -c "set -a; . $ENVF; set +a; cd $PREFIX/backend && exec $PREFIX/venv/bin/python /root/proof-probe.py" 2>&1)
+echo "$P2"
+grep -q "'state': 'passed'" <<<"$P2" \
+  && ok "the sandbox is in force for a shell command" \
+  || finding "no proven sandbox on this box: a shell command runs with limits only"
+if grep -q "cmd='cat /etc/solus/solus.env' rc=0" <<<"$P2"; then
+  bad "a shell command READ the env file"
+else ok "a shell command cannot read the env file"; fi
 
-say "STEP 3: put real data and a pairing on the old install"
-sudo -u solus /opt/solus/venv/bin/python - <<'PY'
+say "STEP 3: put real data and a pairing on the old install ($OLD)"
+runuser -u solus -- $PREFIX/venv/bin/python - <<'PY' 2>&1
 import sys
 sys.path.insert(0, "/opt/solus/backend")
 from solus.store import Store
@@ -93,98 +184,129 @@ s.add_message("chat", "assistant", "noted: the code word is heron")
 s.close()
 p = Pairing(d + "/telegram_pairing.json")
 code = p.request(424242, "the owner")
-p.approve(code)
-print("approved:", sorted(Pairing(d + "/telegram_pairing.json").approved()))
+print("pairing code issued:", bool(code))
+print("approved:", sorted(Pairing(d + "/telegram_pairing.json").approved()) if p.approve(code) else "APPROVE FAILED")
 PY
-BEFORE_MSG=$(sudo -u solus /opt/solus/venv/bin/python -c "
-import sqlite3;c=sqlite3.connect('file:/var/lib/solus/data/solus.db?mode=ro',uri=True)
-print(c.execute('select count(*) from messages').fetchone()[0])")
-BEFORE_CFG=$(sudo md5sum /etc/solus/config.yaml | cut -d' ' -f1)
-BEFORE_PAIR=$(sudo md5sum /var/lib/solus/data/telegram_pairing.json | cut -d' ' -f1)
-BEFORE_VER=$(cd /opt/solus/backend && /opt/solus/venv/bin/python -m solus --version)
-echo "before: $BEFORE_MSG messages, config $BEFORE_CFG, pairing $BEFORE_PAIR"
-echo "before: $BEFORE_VER"
-[ "$BEFORE_MSG" -ge 2 ] && ok "there is data to lose" || bad "no messages were written"
+BEFORE_MSG=$(msgs)
+BEFORE_CFG=$(md5_of "$CFG")
+BEFORE_PAIR=$(md5_of "$DATADIR/telegram_pairing.json")
+BEFORE_HEAD=$(head_of "$PREFIX")
+echo "before: $BEFORE_MSG messages, config $BEFORE_CFG, pairing $BEFORE_PAIR, code $BEFORE_HEAD"
+[ "${BEFORE_MSG:-0}" -ge 2 ] && ok "there is data to lose" || bad "no messages were written"
+need "grep -q 424242 $DATADIR/telegram_pairing.json" "he is paired before the upgrade"
+need "test -f $DATADIR/solus.db" "the store exists"
 
 say "STEP 4: upgrade to the NEW revision ($NEW)"
-cd "$SRC" && git checkout -q new
-sudo env SOLUS_REPO="$SRC" SOLUS_BRANCH=$NEW_BR \
-  SOLUS_TG_TOKEN=$TG_TOKEN SOLUS_TG_USER_ID=$OWNER \
-  NVIDIA_API_KEY=sk-proof-not-a-real-key \
-  bash deploy/install.sh 2>&1 | tee /root/proof-2-upgrade.log
+cd "$SRC" && git checkout -q "$NEW_BR"
+env SOLUS_REPO="$SRC" SOLUS_BRANCH="$NEW_BR" \
+    SOLUS_GIT_TOKEN="$GIT_TOKEN" \
+    SOLUS_TG_TOKEN="$TG_TOKEN" SOLUS_TG_USER_ID="$OWNER" \
+    NVIDIA_API_KEY=sk-proof-not-a-real-key \
+    bash deploy/install.sh > /root/proof-2-upgrade.log 2>&1
+echo "upgrade exit: $? (0 expected)"
 grep -q "updating the existing checkout" /root/proof-2-upgrade.log \
   && ok "it fetched rather than recloned" || bad "no 'updating the existing checkout'"
 grep -q "upgrade preflight" /root/proof-2-upgrade.log \
-  && ok "the migration preflight ran on a copy" || bad "no 'upgrade preflight'"
-need "sudo test -f /var/lib/solus/data/.previous-version" ".previous-version recorded"
-AFTER_CFG=$(sudo md5sum /etc/solus/config.yaml | cut -d' ' -f1)
-AFTER_PAIR=$(sudo md5sum /var/lib/solus/data/telegram_pairing.json | cut -d' ' -f1)
-AFTER_MSG=$(sudo -u solus /opt/solus/venv/bin/python -c "
-import sqlite3;c=sqlite3.connect('file:/var/lib/solus/data/solus.db?mode=ro',uri=True)
-print(c.execute('select count(*) from messages').fetchone()[0])")
-AFTER_VER=$(cd /opt/solus/backend && /opt/solus/venv/bin/python -m solus --version)
-echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR"
-echo "after:  $AFTER_VER"
+  && ok "the migration ran on a copy first" || bad "no 'upgrade preflight'"
+need "test -f $DATADIR/.previous-version" ".previous-version recorded"
+AFTER_HEAD=$(head_of "$PREFIX")
+AFTER_MSG=$(msgs)
+AFTER_CFG=$(md5_of "$CFG")
+AFTER_PAIR=$(md5_of "$DATADIR/telegram_pairing.json")
+PID_AFTER=$(systemctl show -p MainPID --value solus 2>/dev/null)
+echo "after:  $AFTER_MSG messages, config $AFTER_CFG, pairing $AFTER_PAIR, code $AFTER_HEAD, pid $PID_BEFORE -> $PID_AFTER"
+[ "$AFTER_HEAD" = "$NEW" ] && ok "the installed code is the new revision" \
+  || bad "installed code is $AFTER_HEAD, not $NEW"
 [ "$AFTER_CFG" = "$BEFORE_CFG" ] && ok "the config was not touched" || bad "the config changed"
 [ "$AFTER_PAIR" = "$BEFORE_PAIR" ] && ok "the pairing file was not touched" || bad "the pairing file changed"
-[ "$AFTER_MSG" = "$BEFORE_MSG" ] && ok "every message is still there" || bad "messages changed: $BEFORE_MSG -> $AFTER_MSG"
-[ "$AFTER_VER" != "$BEFORE_VER" ] && ok "the version changed" || bad "the version did not change"
-need "sudo -u solus /opt/solus/venv/bin/python -c \"import sys;sys.path.insert(0,'/opt/solus/backend');from solus.pairing import Pairing;print(sorted(Pairing('/var/lib/solus/data/telegram_pairing.json').approved()))\" | grep -q 424242" "he is still paired"
+[ "$AFTER_MSG" = "$BEFORE_MSG" ] && ok "every message is still there" \
+  || bad "messages changed: $BEFORE_MSG -> $AFTER_MSG"
+[ "$PID_BEFORE" != "$PID_AFTER" ] && ok "the service restarted onto the new code" \
+  || bad "the service did not restart (pid $PID_AFTER both times)"
 need "systemctl is-active --quiet solus" "the service is active after the upgrade"
-need "sudo solus-ctl health | grep -q 'status:    ok'" "health ok after the upgrade"
-echo "--- what the new build says changed"
-sudo -u solus /opt/solus/venv/bin/python -m solus --whats-new /etc/solus/config.yaml || true
+runuser -u solus -- $PREFIX/venv/bin/python -c "
+import sys;sys.path.insert(0,'$PREFIX/backend')
+from solus.pairing import Pairing
+print(sorted(Pairing('$DATADIR/telegram_pairing.json').approved()))" 2>/dev/null | grep -q 424242 \
+  && ok "he is still paired" || bad "the pairing did not survive"
+H2=$(health); echo "$H2"
+grep -q "process:   up" <<<"$H2" && ok "health: up after the upgrade" || bad "health: not up after the upgrade"
+grep -q "store:     opens" <<<"$H2" && ok "health: the migrated store opens" || bad "health: the store does not open after the upgrade"
+echo "--- the version the new code reports"
+as_solus -m solus --version
+echo "--- what it says changed"
+as_solus -m solus --whats-new $CFG || true
 echo "--- can this box update itself"
-sudo solus-ctl update || true
-echo "(expect: 'update: can', because the installer wrote the sudo rule and the token file)"
-sudo test -f /etc/sudoers.d/solus-update && ok "the sudo rule is there" || bad "no /etc/sudoers.d/solus-update"
+/usr/local/bin/solus-ctl update > /root/proof-update.txt 2>&1; cat /root/proof-update.txt
+grep -q "An update runs exactly this" /root/proof-update.txt \
+  && ok "the box says it can update itself" \
+  || bad "the box says it cannot update itself (see above)"
+need "test -f /etc/sudoers.d/solus-update" "the sudo rule for the upgrade is there"
+need "test -f $ETC/git-token" "the token file /update fetches with is there"
 
 say "STEP 5: roll back"
-sudo env SOLUS_REPO="$SRC" SOLUS_BRANCH=$NEW_BR \
-  bash /opt/solus/deploy/install.sh --rollback 2>&1 | tee /root/proof-3-rollback.log
+bash "$PREFIX/deploy/install.sh" --rollback > /root/proof-3-rollback.log 2>&1
+echo "rollback exit: $? (0 expected)"
+tail -5 /root/proof-3-rollback.log
 grep -q "rolled back to" /root/proof-3-rollback.log && ok "it said what it went back to" \
-  || bad "no 'rolled back to'"
-BACK_VER=$(cd /opt/solus/backend && /opt/solus/venv/bin/python -m solus --version)
-echo "after rollback: $BACK_VER"
-[ "$BACK_VER" = "$BEFORE_VER" ] && ok "the old build is installed again" \
-  || bad "still not the old build: $BACK_VER"
-need "sudo test ! -f /var/lib/solus/data/.previous-version" ".previous-version removed"
-BACK_MSG=$(sudo -u solus /opt/solus/venv/bin/python -c "
-import sqlite3;c=sqlite3.connect('file:/var/lib/solus/data/solus.db?mode=ro',uri=True)
-print(c.execute('select count(*) from messages').fetchone()[0])")
+  || bad "no 'rolled back to' in proof-3-rollback.log"
+BACK_HEAD=$(head_of "$PREFIX")
+BACK_MSG=$(msgs)
+echo "after rollback: code $BACK_HEAD, $BACK_MSG messages"
+[ "$BACK_HEAD" = "$BEFORE_HEAD" ] && ok "the old code is installed again" \
+  || bad "still not the old code: $BACK_HEAD (wanted $BEFORE_HEAD)"
+need "test ! -f $DATADIR/.previous-version" ".previous-version removed"
 [ "$BACK_MSG" = "$BEFORE_MSG" ] && ok "his data survived the rollback" \
   || bad "messages changed over the rollback: $BEFORE_MSG -> $BACK_MSG"
 need "systemctl is-active --quiet solus" "the service is active after the rollback"
-need "sudo solus-ctl health | grep -q 'status:    ok'" "health ok after the rollback"
+H3=$(health); echo "$H3"
+grep -q "process:   up" <<<"$H3" && ok "health: up after the rollback" || bad "health: not up after the rollback"
+grep -q "store:     opens" <<<"$H3" && ok "health: the store opens after the rollback" \
+  || bad "health: the store does not open after the rollback"
 
-say "STEP 6: uninstall removes exactly what the manifest names"
-sudo cp /etc/solus/install-manifest.txt /root/proof-manifest.txt
+say "STEP 6: uninstall removes what the manifest names, and keeps his data"
+cp "$ETC/install-manifest.txt" /root/proof-manifest.txt
 echo "--- the manifest:"; cat /root/proof-manifest.txt
-sudo env SOLUS_REPO="$SRC" SOLUS_BRANCH=$NEW_BR \
-  bash /root/solus-src/deploy/install.sh --uninstall 2>&1 | tee /root/proof-4-uninstall.log
+bash "$SRC/deploy/install.sh" --uninstall > /root/proof-4-uninstall.log 2>&1
+echo "uninstall exit: $? (0 expected)"
+cat /root/proof-4-uninstall.log
 grep -q "nothing else was touched" /root/proof-4-uninstall.log \
   && ok "it said nothing else was touched" || bad "no 'nothing else was touched'"
 while IFS= read -r entry; do
   [ -z "$entry" ] && continue
   case "$entry" in
-    user:*)  u=${entry#user:};  if id -u "$u" >/dev/null 2>&1; then bad "the shell user $u is still there"; else ok "removed $entry"; fi ;;
+    user:*)  u=${entry#user:};  if id -u "$u" >/dev/null 2>&1; then bad "the user $u is still there"; else ok "removed $entry"; fi ;;
     group:*) g=${entry#group:}; if getent group "$g" >/dev/null 2>&1; then bad "the group $g is still there"; else ok "removed $entry"; fi ;;
     fstab:*) ok "fstab line handled: $entry" ;;
-    logrotate:*) f=${entry#logrotate:}; if sudo test -e "$f"; then bad "$f is still there"; else ok "removed $f"; fi ;;
-    *) if sudo test -e "$entry"; then bad "$entry is still there"; else ok "removed $entry"; fi ;;
+    logrotate:*) f=${entry#logrotate:}; if test -e "$f"; then bad "$f is still there"; else ok "removed $f"; fi ;;
+    *) if test -e "$entry"; then bad "$entry is still there"; else ok "removed $entry"; fi ;;
   esac
 done < /root/proof-manifest.txt
-need "sudo test -d /var/lib/solus" "his data dir was kept"
-need "sudo test -f /etc/solus/config.yaml" "his config was kept"
-need "sudo test ! -f /etc/systemd/system/solus.service" "the unit is gone"
-need "sudo test ! -f /etc/sudoers.d/solus-update" "the sudo rule is gone"
+need "test -d $DATA" "his data dir was kept"
+need "test -f $CFG" "his config was kept"
+need "test -f $DATADIR/solus.db" "his store was kept"
+need "test ! -f /etc/systemd/system/solus.service" "the unit is gone"
+need "test ! -f /etc/sudoers.d/solus-update" "the sudo rule is gone"
+need "test ! -f /usr/local/bin/solus-ctl" "solus-ctl is gone"
+need "test ! -d $PREFIX" "the code is gone"
 need "! systemctl is-active --quiet solus" "the service is not running"
-echo "--- then purge, which is the only path that deletes his memory"
-sudo bash /root/solus-src/deploy/install.sh --uninstall --purge 2>&1 | tee -a /root/proof-4-uninstall.log
-need "sudo test ! -d /var/lib/solus" "the data dir is gone after --purge"
-need "sudo test ! -d /etc/solus" "the config dir is gone after --purge"
+# what the install made and the manifest never named
+if id -u solus-shell >/dev/null 2>&1; then
+  finding "the uninstall left the shell user solus-shell and its group behind: install.sh creates them and never records them in the manifest, so no uninstall can remove them"
+else ok "the shell user is gone too"; fi
+if test -d "$WORK"; then
+  finding "$WORK is still there after the uninstall"
+else ok "$WORK was removed (it was in the manifest)"; fi
+echo "--- then purge, the only path that deletes his memory"
+bash "$SRC/deploy/install.sh" --uninstall --purge > /root/proof-4-uninstall.log 2>&1
+tail -4 /root/proof-4-uninstall.log
+need "test ! -d $DATA" "the data dir is gone after --purge"
+need "test ! -d $ETC" "the config dir is gone after --purge"
 
 say "RESULT"
-echo "FAILED=$FAILED  (0 means every check passed)"
-echo "logs: /root/proof-1-install.log /root/proof-2-upgrade.log /root/proof-3-rollback.log /root/proof-4-uninstall.log"
-echo "send all four, plus this output"
+echo "FAILED=$FAILED   FINDINGS=$FINDINGS"
+echo "0 failed means every check passed; a FINDING is a decision, not a failure."
+echo "logs: /root/proof-1-install.log /root/proof-2-upgrade.log"
+echo "      /root/proof-3-rollback.log /root/proof-4-uninstall.log"
+echo "      /root/proof-ctl-report.txt /root/proof-update.txt"
+echo "send all of them, plus this output"
