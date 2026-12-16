@@ -59,8 +59,13 @@ def message(finding: dict, change: dict) -> str:
 
 
 def build(root: str, branch: str = "", limit: int = 5, test: str = "",
-          sweep: dict | None = None) -> dict:
-    """One commit per fixable finding, on a new branch."""
+          sweep: dict | None = None, keep: str = "") -> dict:
+    """One commit per fixable finding, on a new branch.
+
+    `keep` is the data dir where the version of each file as it was is put
+    before this overwrites it, so a fix that goes wrong can be put back. A
+    batch that rewrites files with nothing kept is how a file's previous
+    content disappears (12-16)."""
     if not _clean(root):
         raise BatchError("the tree has uncommitted changes, so a commit per "
                          "finding would mix them together. Commit or stash "
@@ -84,7 +89,8 @@ def build(root: str, branch: str = "", limit: int = 5, test: str = "",
             continue
         path = finding["path"]
         before = open(path, encoding="utf-8", newline="").read()
-        done = codepatch.apply(path, change["old"], change["new"])
+        done = codepatch.apply(path, change["old"], change["new"],
+                               keep=keep, root=root)
         if not done["ok"]:
             codepatch._write(path, before)
             out["left"].append({"finding": finding, "why": done["why"]})
