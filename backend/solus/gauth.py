@@ -342,7 +342,7 @@ async def _post_token(client: httpx.AsyncClient) -> dict:
             f"{CLIENT_SECRET}.")
     if r.status_code >= 400:
         raise GoogleError(f"the Google token endpoint answered "
-                          f"{r.status_code}. Try again in a moment.")
+                          f"{r.status_code}.")
     try:
         return r.json() or {}
     except ValueError:
@@ -521,6 +521,31 @@ async def _fetch_bytes(url: str, *, params: dict | None = None,
     raise GoogleError(f"Google kept failing ({last}); nothing was downloaded.")
 
 
+def _retry_after_s(r) -> int:
+    """Retry-After in whole seconds, or 0 when the header is absent or not
+    a number. A date form is read as a wait from now."""
+    try:
+        raw = (r.headers.get("retry-after") or "").strip()
+    except Exception:
+        return 0
+    if not raw:
+        return 0
+    try:
+        return max(0, int(float(raw)))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        import datetime as _dt
+        when = parsedate_to_datetime(raw)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=_dt.timezone.utc)
+        return max(0, int((when - _dt.datetime.now(_dt.timezone.utc))
+                          .total_seconds()))
+    except Exception:
+        return 0
+
+
 def _refusal(r: httpx.Response) -> str:
     """A 4xx turned into the one line the model (and he) can act on."""
     code, reason, msg = r.status_code, "", ""
@@ -543,8 +568,11 @@ def _refusal(r: httpx.Response) -> str:
     if code == 404:
         return f"Google has no such item (404). {tail}".strip()
     if code == 429:
-        return ("Google is rate limiting this account right now (429). "
-                "Try again in a minute.")
+        # a 429 usually carries Retry-After: state the interval Google
+        # itself asked for, and say nothing about time when it did not
+        wait = _retry_after_s(r)
+        return ("Google is rate limiting this account right now (429)."
+                + (f" It asked for {wait} seconds." if wait else ""))
     return f"Google refused it ({code}{' ' + reason if reason else ''}): {tail}"
 
 async def connect(args, ctx=None, app=None) -> str:

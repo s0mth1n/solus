@@ -7468,7 +7468,7 @@ class Solus:
                 else:
                     await self._say(
                         f"{name} is still downloading on my side. Ask me for "
-                        "it in a bit and I'll send it.", reply_to=reply_to)
+                        "it again and I'll send it.", reply_to=reply_to)
                 continue
             limit = self._file_limit()
             if size > limit:
@@ -7777,8 +7777,8 @@ class Solus:
         except VisionUnavailable:
             self.trace("queued_retry_vision_failed")
             _vf = ("I couldn't read that image just now - the model that "
-                   "reads images returned an error. Try again in a few "
-                   "minutes, or describe it and I'll work with that.")
+                   "reads images returned an error. Describe it and I'll "
+                   "work with that.")
             self.store.add_message(CHAT_SESSION, "assistant", _vf)
             await self._say(_vf, reply_to=reply_to)
             return
@@ -15323,8 +15323,8 @@ class Solus:
                 self.trace("turn_vision_failed", photo=bool(photo_id),
                            retried=bool(photo_id))
                 _vf = ("I couldn't read that image just now - the model that "
-                       "reads images returned an error. Try again in a few "
-                       "minutes, or describe it and I'll work with that.")
+                       "reads images returned an error. Describe it and "
+                       "I'll work with that.")
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
                 await self._say(_vf, reply_to=reply_to)
                 return
@@ -16785,8 +16785,7 @@ class Solus:
                  else f"about {max(1, round(wait_s))}s")
         self.trace("rate_limit_wait_noted", wait=round(wait_s, 1),
                    provider=provider)
-        await self._say(f"{name} is still rate-limited, back in {human}. "
-                        "Trying again in a moment.",
+        await self._say(f"{name} is still rate-limited, back in {human}.",
                         reply_to=getattr(self, "_current_msg_id", None))
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
@@ -22753,7 +22752,7 @@ def _human_error(raw: str) -> str:
     if "quota" in r or "billing" in r or "402" in r or "insufficient" in r:
         return "A provider is out of quota; check its balance"
     if "429" in r or "rate limit" in r or "rate-limit" in r:
-        return "All the free models are rate-limited; give it a minute"
+        return "All the free models are rate-limited right now"
     if re.search(r"context (?:length|window)|maximum context|too many "
                  r"tokens|prompt is too long", r):
         # only when the provider said so: a bare "context" in an unrelated
@@ -22762,7 +22761,7 @@ def _human_error(raw: str) -> str:
         return "The model's context limit was hit on this one, so it stopped."
     if "timeout" in r or "connect" in r or "network" in r or "dns" in r \
             or "unreachable" in r:
-        return "The network dropped; try again in a moment"
+        return "The network dropped; say it again"
     return "something broke on my side"
 
 

@@ -1044,12 +1044,12 @@ _GOOGLE_TIMEOUT_KIND = {
 
 _GOOGLE_TIMEOUT_WORDS = {
     "read": ("Google did not answer within {n:g} seconds, so nothing was "
-             "read. Try again in a minute."),
+             "read."),
     "send": ("Google did not answer within {n:g} seconds, so I cannot tell "
              "whether the email went out. Check Sent before sending it "
              "again."),
     "draft": ("Google did not answer within {n:g} seconds, so the draft was "
-              "not saved. Try again in a minute."),
+              "not saved."),
     "create": ("Google did not answer within {n:g} seconds, so it may not "
                "have been created. Check Drive before trying again."),
     "connect": ("Google did not answer within {n:g} seconds, so the code "

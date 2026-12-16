@@ -10,6 +10,7 @@ Both lanes (the front and a worker) reach Google through tools.run_tool, so
 these tests drive the same path a turn does.
 """
 
+import re
 import asyncio
 from types import SimpleNamespace
 
@@ -107,7 +108,10 @@ def test_a_hung_search_ends_the_turn_in_words(ctx, hanging, tmp_path):
     connect(tmp_path)
     out = run(run_tool("mail_search", CALLS["mail_search"], ctx))
     assert out.startswith("Google did not answer within")
-    assert READ_WORDS in out and "Try again in a minute" in out
+    # the number is the timeout that actually fired; the invented "try again
+    # in a minute" is gone (no-time-promises, 12-16)
+    assert READ_WORDS in out and "Try again in a minute" not in out
+    assert not re.search(r"(?i)moment|minute", out), out
     assert "GoogleError" not in out and not out.startswith("error:")
 
 
