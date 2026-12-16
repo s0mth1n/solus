@@ -88,3 +88,43 @@ def test_an_empty_query_is_refused_before_any_walk(tmp_path):
     out = _search(app, query="   ", path="out/docs")
     srv.stop()
     assert out.startswith("error:"), out
+
+
+def test_another_workers_scratch_is_refused_in_the_guard_words(tmp_path):
+    """The path guard is the same one list_files uses, and it is driven
+    through the tool: another worker's scratch is refused in those words, not
+    searched (gate, 12-17)."""
+    from types import SimpleNamespace
+    from solus import tools
+    os.makedirs(tmp_path / "out" / "w7")
+    (tmp_path / "out" / "w7" / "secret.md").write_text("the deposit is due\n")
+    cfg = SimpleNamespace(data_dir=str(tmp_path), shell_timeout=30,
+                          shell_sandbox=False, shell_env_pass=())
+    ctx = tools.ToolContext(cfg, None)
+    ctx.is_worker = True
+    ctx.task_id = 5
+    out = run(run_tool("search_files", {"query": "deposit", "path": "out/w7"},
+                       ctx, None))
+    assert out.startswith("denied:"), out
+    assert "another worker's scratch" in out, out
+    assert "deposit is due" not in out, out
+
+
+def test_a_file_over_the_limit_is_counted_and_its_text_never_appears(
+        tmp_path, monkeypatch):
+    """The 4 MB skip is a limit, not a comment: a file over it is counted as
+    skipped and nothing from inside it reaches the answer (gate, 12-17)."""
+    from solus import filefind
+    app, srv, root = _app(tmp_path, {
+        "big.md": "the deposit is due\n" + ("x" * 400),
+        "small.md": "the deposit cleared\n"})
+    monkeypatch.setattr(filefind, "MAX_FILE_BYTES", 100)
+    out = _search(app, query="deposit", path="out/docs")
+    srv.stop()
+    assert "out/docs/small.md:1:" in out, out
+    assert "big.md" not in out, out
+    # and the count of what was not read is said
+    got = filefind.search(root, "deposit", show_path=app.cfg.data_dir)
+    assert got["skipped_big"] == 1, got
+    miss = _search(app, query="zzz-nothing", path="out/docs")
+    assert "1 over" in miss, miss
