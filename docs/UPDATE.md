@@ -77,6 +77,10 @@ If `visudo` is missing at install time, no rule is written and the installer
 says so; `/update` then refuses and says why, and updating from a shell on the
 box still works.
 
+The rule appears on the next install or upgrade run, so on a box that was
+installed before it existed, `/update` refusing and naming
+`/etc/sudoers.d/solus-update` is expected, not a fault.
+
 ## Where the token comes from
 
 The clone's remote is plain https, so a fetch with no credential waits for a
