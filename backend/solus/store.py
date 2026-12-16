@@ -7885,7 +7885,12 @@ class Store:
             "SELECT count(*) FROM constraints WHERE active=1").fetchone()[0]
         if n >= cap:
             raise ValueError("too many constraints; remove one first")
-        replaced = self._retire_narrowed(text)
+        # ONLY THE OWNER'S RULE RETIRES HIS OLDER ONE (main 12-17): the tool
+        # path is the model imposing a constraint on itself, and a model that
+        # can retire the owner's rule by sharing two words with it has been
+        # handed the pen. The app and the chat both arrive as origin owner.
+        replaced = (self._retire_narrowed(text)
+                    if str(origin or "").lower() == "owner" else [])
         cur = self.db.execute(
             "INSERT INTO constraints(text, origin, created_at) "
             "VALUES (?,?,?)", (text, origin, time.time()))

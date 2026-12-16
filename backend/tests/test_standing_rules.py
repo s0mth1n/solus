@@ -72,3 +72,62 @@ def test_a_revoked_rule_is_not_applied_at_all(tmp_path):
         assert "answer prices in rupees" not in _rules(app)
     finally:
         srv.stop()
+
+
+# ---- the two gates the owner asked for ----
+
+def test_a_rule_is_stored_with_auto_memory_off(tmp_path):
+    """A rule is an instruction he gave, not something the product decided to
+    remember. Dropping it because memory is off would be the product silently
+    ignoring an instruction, which is the worst of the three outcomes - so the
+    rule path must not be behind auto_memory, and this holds it there."""
+    app, srv = _app(tmp_path)
+    app.cfg.auto_memory = False
+    try:
+        _say(app, "never book anything without asking me first", 1)
+        assert "never book anything" in _rules(app)
+        assert [c["text"] for c in app.store.constraints()] == \
+            ["never book anything without asking me first"]
+    finally:
+        srv.stop()
+
+
+def test_a_rule_added_in_the_app_retires_a_rule_from_chat(tmp_path):
+    """The app and the chat are the same kind of thing: both go through
+    store.constraint_add, so the same-subject retirement runs for both. A
+    fourth writer that inserts directly would break this."""
+    from test_appapi import make as make_api, req
+
+    app, srv = _app(tmp_path)
+    try:
+        _say(app, "always answer prices in rupees", 1)
+
+        async def go():
+            api, _ = make_api(tmp_path)
+            await api.start()
+            s, b = await req(api, "POST", "/v1/constraints",
+                             {"text": "only answer prices in rupees for "
+                                      "flights, dollars otherwise"})
+            return s, b
+        status, body = run(go())
+        assert status == 200, (status, body)
+        rules = [c["text"] for c in app.store.constraints()]
+        assert rules == ["only answer prices in rupees for flights, "
+                         "dollars otherwise"], rules
+        assert "always answer prices in rupees" not in _rules(app)
+    finally:
+        srv.stop()
+
+
+def test_a_rule_the_model_adds_does_not_retire_the_owners(tmp_path):
+    """The tool path is the model constraining itself. A model that can retire
+    the owner's rule by sharing two words with it has been handed the pen."""
+    app, srv = _app(tmp_path)
+    try:
+        _say(app, "always answer prices in rupees", 1)
+        app.store.constraint_add("answer prices in rupees and dollars both",
+                                 origin="tool")
+        rules = [c["text"] for c in app.store.constraints()]
+        assert "always answer prices in rupees" in rules, rules
+    finally:
+        srv.stop()
