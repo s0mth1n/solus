@@ -915,6 +915,37 @@ def _value_tokens(words: list) -> set:
     return out
 
 
+# WHAT KIND OF VALUE a token is: a time and a price are both numbers, but
+# one changing says nothing about the other. Two rows are two values for one
+# thing only when their values are the same kind.
+_VALUE_CLASSES = (
+    ("time", re.compile(r"^\d{1,2}(:\d{2})?(am|pm)$")),
+    ("date", re.compile(r"^\d{4}-\d{2}-\d{2}$|^\d{1,2}/\d{1,2}(/\d{2,4})?$")),
+    ("amount", re.compile(r"^[\u20b9$\u20ac\u00a3#]?\d")),
+)
+
+
+def _id_numbers(text: str) -> set:
+    """The numbers in a text that label an item rather than state a value:
+    "file 40", "milestone 3", "order 1042". Two rows whose identifier
+    numbers differ are two facts, not one fact with a changing value."""
+    out = set()
+    prev = ""
+    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        if w.isdigit() and prev in _ID_NOUNS:
+            out.add(w)
+        prev = w
+    return out
+
+
+def _value_class(tok: str):
+    """'time', 'date', 'amount', or None for a word that is not a value."""
+    for name, rx in _VALUE_CLASSES:
+        if rx.match(tok or ""):
+            return name
+    return None
+
+
 _DATE_TOKEN = re.compile(
     r"(?i)\b(?:\d{1,2}(?::\d{2})?\s?(?:am|pm)|(?:mon|tues|wednes|thurs|"
     r"fri|satur|sun)day|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
@@ -3376,6 +3407,13 @@ class Store:
                     {"winner": w, "loser": l, "why": why}
                     for w, l, why in _conf.values()]
             rows = [r for r in rows if _recall_id(r) not in _conf]
+            # THE VALUE HE HOLDS NOW LEADS (this row): a correction he made
+            # is the answer, and the older mentions of the same thing - the
+            # ones worded so differently that they were not paired with it -
+            # follow with their dates rather than sitting above it
+            _wins = {_recall_id(w) for w, _l, _why in _conf.values()}
+            rows = ([r for r in rows if _recall_id(r) in _wins]
+                    + [r for r in rows if _recall_id(r) not in _wins])
         _replaced_on = {_recall_id(w): _recall_ts(l)
                         for w, l, _why in _conf.values()}
         rows = self._link_people(rows, _via)
@@ -3866,6 +3904,50 @@ class Store:
                     groups.setdefault(key, []).append(a)
                     groups.setdefault(key, []).append(b)
                     _done |= {ia, ib}
+        # THE SAME THING SAID ANOTHER WAY IS STILL ONE SUBJECT (this row):
+        # "mom's flight is now 9pm" and "mom's flight lands 6pm friday" are
+        # one subject with two times, but their entity keys differ by the
+        # words the second one happens to use, so neither pass above paired
+        # them and the old time went on being served beside the new one.
+        # They pair when one subject contains the other, they share at least
+        # two words, and the values are the same KIND - a time against a
+        # time, never a time against a price.
+        shapes = {_recall_id(r): self._fact_shape(r) for r in rows}
+        # a row alone in its own group is not paired with anything yet: only
+        # a group of two or more counts as done
+        _paired = {_recall_id(r) for g in groups.values() if len(g) > 1
+                   for r in g}
+        for i, a in enumerate(rows):
+            ia = _recall_id(a)
+            if ia in _paired:
+                continue
+            ea, va = shapes[ia]
+            if len(va) != 1:
+                continue
+            for b in rows[i + 1:]:
+                ib = _recall_id(b)
+                if ib in _paired:
+                    continue
+                eb, vb = shapes[ib]
+                if len(vb) != 1:
+                    continue
+                v1, v2 = next(iter(va)), next(iter(vb))
+                if v1 == v2:
+                    continue
+                kind = _value_class(v1)
+                if kind is None or kind != _value_class(v2):
+                    continue
+                small, big = (ea, eb) if len(ea) <= len(eb) else (eb, ea)
+                if len(small) < 2 or not small <= big:
+                    continue
+                if _id_numbers(str(a[1])) != _id_numbers(str(b[1])):
+                    # "file 39" and "file 40" are two appointments, not one
+                    # appointment whose date changed
+                    continue
+                key = ("~subject", small)
+                groups.setdefault(key, []).append(a)
+                groups.setdefault(key, []).append(b)
+                _paired |= {ia, ib}
         out = {}
         for _ent, group in groups.items():
             if len(group) < 2:
