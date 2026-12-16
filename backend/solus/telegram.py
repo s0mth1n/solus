@@ -182,6 +182,14 @@ class Telegram:
         self._last_turn = -1
         self.sent_this_turn = 0
         self.merged_this_turn = 0
+        #: the inbound message the last real send answered. THE TURN IS A FACT
+        #: ABOUT THE MESSAGE, NOT A COUNTER (gate 12-17): keying the merge on a
+        #: turn number meant every path that answers before the turn body - a
+        #: plain "what time is it?" answered in place - shared turn 0, so the
+        #: same-turn rule said yes and the second answer EDITED the first. A
+        #: message id cannot be forgotten by a path that never runs.
+        self._last_reply_to = None
+        self._merges_into = None
         # why the last send failed, as the transport said it: a flood wait
         # and a dead target are different failures and a retry policy can
         # only tell them apart if the real error is kept (12-16)
@@ -746,7 +754,7 @@ class Telegram:
         self.sent_this_turn = 0
         self.merged_this_turn = 0
 
-    def _mergeable(self, text: str) -> bool:
+    def _mergeable(self, text: str, reply_to=None) -> bool:
         """Whether this text is a FRAGMENT that belongs on the message before it.
 
         A merge is for a one-line follow-up, and it must be impossible for it to
@@ -761,7 +769,7 @@ class Telegram:
         t = str(text or "").strip()
         if not t or len(t) > MERGE_MAX or "\n" in t:
             return False
-        return self._last_turn == self._turn
+        return reply_to is not None and reply_to == self._last_reply_to
 
     async def send(self, text: str, reply_to: int | None = None,
                    buttons: list | None = None,
@@ -773,6 +781,9 @@ class Telegram:
         target = int(chat_id) if chat_id else self.chat_id
         if target is None:
             return None
+        # the inbound message this text answers, kept before the payload code
+        # clears reply_to: it is what tells a follow-up from a new answer
+        _answered = reply_to
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
         if not buttons:
             # one choke point: every string that leaves for him passes
@@ -780,7 +791,7 @@ class Telegram:
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
             if (_points_back(text) and getattr(self, "_last_mid", None)
-                    and self._mergeable(text)):
+                    and self._mergeable(text, _answered)):
                 # a message that opens by pointing at an earlier one only
                 # means anything next to it: append it to the message
                 # already sent rather than sending a fragment alone
@@ -855,6 +866,7 @@ class Telegram:
             # counts as one (a merge above does not reach this line)
             self._last_turn = self._turn
             self.sent_this_turn += 1
+            self._last_reply_to = _answered
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)

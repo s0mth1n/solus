@@ -55,9 +55,9 @@ def _tg():
 def test_a_long_answer_that_points_back_is_sent_not_merged():
     tg = _tg()
     tg.begin_turn()
-    asyncio.run(tg.send("Here is the log you asked for."))
+    asyncio.run(tg.send("Here is the log you asked for.", reply_to=1))
     assert len(tg.sent) == 1
-    asyncio.run(tg.send(HIS_LINE))
+    asyncio.run(tg.send(HIS_LINE, reply_to=1))
     assert len(tg.sent) == 2, (
         "a complete answer must reach him as its own message: " + repr(tg.sent))
     assert tg.edited == [], tg.edited
@@ -69,21 +69,32 @@ def test_a_short_follow_up_in_the_same_turn_still_merges():
     as its own bubble."""
     tg = _tg()
     tg.begin_turn()
-    asyncio.run(tg.send("Here is the log you asked for."))
-    asyncio.run(tg.send("That is the one I meant."))
+    asyncio.run(tg.send("Here is the log you asked for.", reply_to=1))
+    asyncio.run(tg.send("That is the one I meant.", reply_to=1))
     assert len(tg.sent) == 1, tg.sent
     assert tg.edited and "That is the one I meant." in tg.edited[0][1]
     assert tg.merged_this_turn == 1
 
 
-def test_a_short_follow_up_in_a_later_turn_is_not_merged():
-    """It belongs to a different turn, so the message it would join is not the
-    one he is looking at."""
+def test_a_follow_up_to_a_different_message_is_not_merged():
+    """THE TURN IS THE MESSAGE, NOT A COUNTER (gate 12-17). Two questions he
+    sent are two turns, whatever a counter says: the second answer must not
+    edit the first message he is still reading."""
     tg = _tg()
     tg.begin_turn()
-    asyncio.run(tg.send("Here is the log you asked for."))
-    tg.begin_turn()
-    asyncio.run(tg.send("That is the one I meant."))
+    asyncio.run(tg.send("It is 02:49.", reply_to=1))
+    asyncio.run(tg.send("That is 02:50 now.", reply_to=2))
+    assert len(tg.sent) == 2, tg.sent
+    assert tg.edited == []
+
+
+def test_two_clock_questions_are_two_messages_with_no_turn_started():
+    """The gate's case, driven on the real class: nothing calls begin_turn, he
+    asks the time twice, and the second answer must arrive as its own message
+    rather than silently rewriting the first."""
+    tg = _tg()
+    asyncio.run(tg.send("It is 02:49.", reply_to=1))
+    asyncio.run(tg.send("That is the same time I gave you.", reply_to=2))
     assert len(tg.sent) == 2, tg.sent
     assert tg.edited == []
 
@@ -123,10 +134,10 @@ def test_a_turn_that_really_sent_says_nothing_twice():
 
     class TG:
         sent_this_turn = 1
-        merged_this_turn = 0
+        merged_this_turn = 1     # a merge AND a real send: he has the words
     a.tg = TG()
     asyncio.run(a._ensure_the_turn_spoke("an answer", 7))
-    assert said == []
+    assert said == [], "a turn that also really sent must not send twice"
 
 
 def test_a_channel_that_does_not_count_is_left_alone():
