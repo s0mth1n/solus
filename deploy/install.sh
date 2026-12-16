@@ -1,8 +1,21 @@
 #!/usr/bin/env bash
 # One command from a fresh Linux VPS to a running Solus.
 #
-#   sudo SOLUS_GIT_TOKEN=<pat> SOLUS_TG_TOKEN=<token> SOLUS_TG_USER_ID=<id> \
-#        bash deploy/install.sh
+#   sudo bash deploy/install.sh --secrets /root/solus-secrets
+#
+# THE SECRETS GO IN A FILE, NEVER ON THE COMMAND LINE (main 12-16). systemd
+# records the command line of every session scope in the journal, so
+# `sudo SOLUS_TG_TOKEN=... bash install.sh` writes the bot token and the
+# provider key into /var/log/journal in plain text, where they outlive the
+# install. The file is a shell fragment, root-owned and 0600:
+#
+#   install -m 600 /dev/null /root/solus-secrets
+#   printf 'SOLUS_GIT_TOKEN=%s\nSOLUS_TG_TOKEN=%s\nSOLUS_TG_USER_ID=%s\n' \
+#       "<pat>" "<token>" "<id>" >> /root/solus-secrets
+#
+# The environment form is still read when it is set, because a caller may
+# have it from a file already; it is not what this script tells you to type,
+# and a value that arrives on the command line is called out in the log.
 #
 # It installs the host packages, creates the solus system user, puts the code
 # in /opt/solus, builds the venv, writes /etc/solus/config.yaml and
@@ -27,6 +40,36 @@
 #   /opt/solus  code + venv      /etc/solus  config.yaml + solus.env
 #   /var/lib/solus  the data dir (the agent's memory, database, backups)
 set -euo pipefail
+
+# a secret on the command line is already in the journal: say so, once, and
+# carry on - refusing would leave the operator with no install and the token
+# still recorded
+_secret_on_line() {
+  printf '%s\n' "$1" | grep -qE '(SOLUS_[A-Z_]*(TOKEN|KEY|PAT)|OPENROUTER_API_KEY|NVIDIA_API_KEY|GROQ_API_KEY|ZAI_API_KEY)='
+}
+_self=$(tr '\0' ' ' < /proc/self/cmdline 2>/dev/null || true)
+_parent=$(ps -o args= -p "${PPID:-0}" 2>/dev/null || true)
+if _secret_on_line "$_self" || _secret_on_line "$_parent"; then
+  printf 'WARNING: a secret was passed on the command line, so systemd has\n' >&2
+  printf '         written it to the journal. Use --secrets FILE next time\n' >&2
+  printf '         and treat that credential as recorded.\n' >&2
+fi
+
+# --secrets FILE: source a root-owned fragment instead of the environment
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --secrets) SEEN_SECRETS="${2:-}"; shift 2 ;;
+    --secrets=*) SEEN_SECRETS="${1#*=}"; shift ;;
+    *) break ;;
+  esac
+done
+if [ -n "${SEEN_SECRETS:-}" ]; then
+  [ -r "$SEEN_SECRETS" ] || { echo "--secrets $SEEN_SECRETS is not readable" >&2; exit 2; }
+  set -a
+  # shellcheck disable=SC1090
+  . "$SEEN_SECRETS"
+  set +a
+fi
 
 ROOT="${SOLUS_ROOT:-}"          # a temp root for the tests; empty on a real host
 PREFIX="${ROOT}${SOLUS_PREFIX:-/opt/solus}"
@@ -429,7 +472,7 @@ fi
 step 3/9 "system user $USER_NAME"
 if [ -n "$ROOT" ]; then
   printf '  test root: no system user\n'
-  run install -d -m 0750 "$DATA" "$DATA/data"
+  run install -d -m 0700 "$DATA" "$DATA/data"
   OWNER=""
 elif id -u "$USER_NAME" >/dev/null 2>&1; then
   printf '  exists\n'
@@ -439,9 +482,9 @@ else
 fi
 [ -n "${OWNER+set}" ] || OWNER="-o $USER_NAME -g $USER_NAME"
 # shellcheck disable=SC2086
-run install -d $OWNER -m 0750 "$DATA"
+run install -d $OWNER -m 0700 "$DATA"
 # shellcheck disable=SC2086
-run install -d $OWNER -m 0750 "$DATA/data"
+run install -d $OWNER -m 0700 "$DATA/data"
 
 # ------------------------------------------- 3b. a separate shell identity
 # The service runs as $USER_NAME, and that user holds the keys: the env file,
@@ -1149,7 +1192,7 @@ Next:
   health   solus-ctl health
   smoke    solus-ctl smoke        (fake token, mocked model: proves the path)
   restart  solus-ctl restart
-  update   sudo SOLUS_GIT_TOKEN=<pat> bash $PREFIX/deploy/install.sh
+  update   sudo bash $PREFIX/deploy/install.sh --secrets /root/solus-secrets
 
 Message the bot on Telegram from the allowed account to use it.
 EOF

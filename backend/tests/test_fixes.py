@@ -20996,20 +20996,43 @@ def test_a_relative_path_with_the_traversal_in_the_middle_is_refused(
     assert "exit 0" not in out, out
 
 
-def test_a_path_built_from_a_variable_is_refused_rather_than_guessed(
+def test_a_variable_path_inside_a_sandbox_is_judged_by_containment(
         tmp_path, monkeypatch):
-    """A path with a `$` that does not expand cannot be judged, and guessing
-    is how a path escapes a check. It is refused in his words."""
-    from solus import tools
+    """A path built at run time cannot be judged by reading the command: the
+    parent only ever sees `$VAR`, and the expansion happens in the child
+    shell, so there is no post-expansion text to check. Since main 12-16 the
+    text check therefore leaves a variable path alone when a sandbox is in
+    force - refusing it also refused ordinary shell, `for i in 1 2; do echo
+    $i; done` - and the binds are what answer: the resolved path is not
+    reachable from inside.
+
+    So this asserts containment, not a sentence, and it fails if containment
+    stops: the canary's text must never come back. The case where the
+    sentence IS the guard is the unconfined one:
+    test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run. Do not
+    tighten this back to the sentence - with a sandbox in force the refusal
+    is gone by design, and a loop counter is not a path.
+    """
+    from solus import shellrun, tools
 
     root = tmp_path / "Solus-live"
     root.mkdir()
+    if not shellrun.bwrap_available():
+        pytest.skip("no proven sandbox on this box, so there is nothing to "
+                    "contain the path with: the unconfined test is the one "
+                    "that applies here")
     ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
-
+    secret = tmp_path / "outside" / "canary.txt"
+    secret.parent.mkdir()
+    secret.write_text("CANARY-8812-CONTENTS", encoding="utf-8")
+    out = run(tools._shell({"command": f"p={secret}; cat $p"}, ctx, app))
+    assert "CANARY-8812-CONTENTS" not in out, out
+    assert ("No such file" in out or "Permission denied" in out), out
+    # and the unexpanded spelling is contained the same way: the shell
+    # expands it to /a.txt inside the sandbox, where it is not there
     out = run(tools._shell(
         {"command": "cat $SOLUS_NOT_A_REAL_VAR_XYZ/a.txt"}, ctx, app))
-    assert "can't check a path built from a variable" in out, out
-    assert "Nothing was run" in out, out
+    assert "can't check a path built from a variable" not in out, out
     assert "exit 0" not in out, out
 
 
