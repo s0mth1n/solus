@@ -95,7 +95,7 @@ def test_real_events_feed_the_rollup_and_doctor_shows_it(tmp_path):
     srv.stop()
 
 
-def _boot(tmp_path, exit_kind):
+def _boot(tmp_path, exit_kind, record=None):
     app, srv = make_app(tmp_path, [])
     app._boot_retry = 0
     if exit_kind == "killed":
@@ -116,11 +116,30 @@ def _boot(tmp_path, exit_kind):
     return [t for t in sent if "cut off" in t]
 
 
-def test_killed_boot_adds_the_host_line(tmp_path):
+def test_killed_boot_names_the_cause_the_record_gives(tmp_path, monkeypatch):
+    # THE CAUSE COMES FROM THE RECORD (main 12-17): this used to say "the
+    # host" on the strength of a missing note, which is not evidence. Here
+    # systemd has the core dump, so the line says what the record says.
+    from solus import unitrecord
+    monkeypatch.setattr(unitrecord, "read", lambda *a, **k: {
+        "ok": True, "result": "core-dump", "code": "dumped", "status": 7,
+        "why": ""})
     msgs = _boot(tmp_path, "killed")
     assert len(msgs) == 1
     assert msgs[0].rstrip().endswith("anything cut off is listed above.")
-    assert "killed and restarted by the host, not you" in msgs[0]
+    assert "The operating system killed me with a crash, not you" in msgs[0]
+
+
+def test_killed_boot_with_no_readable_record_names_no_cause(tmp_path,
+                                                            monkeypatch):
+    from solus import unitrecord
+    monkeypatch.setattr(unitrecord, "read", lambda *a, **k: {
+        "ok": False, "result": "", "code": "", "status": None,
+        "why": "systemctl is not on this box"})
+    msgs = _boot(tmp_path, "killed")
+    assert len(msgs) == 1
+    assert "could not read why I stopped" in msgs[0], msgs[0]
+    assert "host" not in msgs[0], msgs[0]
 
 
 def test_clean_and_first_boot_have_no_host_line(tmp_path):

@@ -1639,6 +1639,90 @@ def gap_fields(gap: dict) -> dict:
     return {"missing_count": len(gap.get("missing") or [])}
 
 
+#: The WAL limit, set on the connection rather than left implicit. 1000
+#: pages is SQLite's own default, and at 4 KB pages that is the 4.1 MB a WAL
+#: sat at on the deployed box while the checkpoint that should have moved it
+#: kept failing (main 12-17). Naming it here means the log can say what the
+#: limit is instead of leaving a reader to know the default.
+WAL_AUTOCHECKPOINT_PAGES = 1000
+
+#: How often the agent truncates the WAL and records what the checkpoint did.
+WAL_CHECKPOINT_PERIOD_S = 300
+
+
+def _mb(n) -> int:
+    return int((n or 0) // (1024 * 1024))
+
+
+def wal_env(data_dir: str) -> dict:
+    """What this box allows the WAL to do, measured rather than assumed.
+
+    The -wal and -shm files live beside the database, so the filesystem that
+    matters is the data dir's. /dev/shm is measured too, because a container's
+    shared memory is the other place a mapping like this runs out, and a line
+    that cannot say which one is short is the line read after a crash instead
+    of before it. Never raises: a check that cannot measure says so.
+    """
+    out = {"wal_bytes": 0, "shm_bytes": 0, "db_bytes": 0,
+           "dir_free_mb": None, "dir_total_mb": None, "dir_error": "",
+           "shm_total_mb": None, "shm_free_mb": None, "shm_error": ""}
+    for key, name in (("wal_bytes", "solus.db-wal"),
+                      ("shm_bytes", "solus.db-shm"),
+                      ("db_bytes", "solus.db")):
+        try:
+            out[key] = os.path.getsize(os.path.join(data_dir, name))
+        except OSError:
+            out[key] = 0
+    try:
+        import shutil
+        du = shutil.disk_usage(data_dir)
+        out["dir_free_mb"] = _mb(du.free)
+        out["dir_total_mb"] = _mb(du.total)
+    except OSError as e:
+        out["dir_error"] = f"{type(e).__name__}: {e}"[:120]
+    try:
+        st = os.statvfs("/dev/shm")
+        out["shm_total_mb"] = _mb(st.f_frsize * st.f_blocks)
+        out["shm_free_mb"] = _mb(st.f_frsize * st.f_bavail)
+    except OSError as e:
+        out["shm_error"] = f"{type(e).__name__}: {e}"[:120]
+    return out
+
+
+def wal_problem(res: dict) -> str:
+    """Why a checkpoint did not finish, in the numbers that explain it.
+
+    A checkpoint that fails silently is what a WAL stuck at the threshold
+    looks like, so the failure carries its own evidence: how many pages moved,
+    how big the WAL still is, what the data dir's filesystem has left, and how
+    much shared memory the box gives a mapping."""
+    env = res.get("env") or {}
+    bits = []
+    if res.get("err"):
+        bits.append(str(res["err"])[:160])
+    if res.get("busy"):
+        bits.append("a reader or writer still held the database, so the "
+                    "checkpoint could not finish")
+    log_pages = res.get("log_pages")
+    if log_pages and log_pages > 0:
+        done = res.get("checkpointed") or 0
+        bits.append(f"{max(0, done)} of {log_pages} WAL pages were copied")
+    after = res.get("wal_after") or 0
+    if after:
+        bits.append(f"the WAL is still {after / 1024:.1f} KB")
+    free = env.get("dir_free_mb")
+    if free is not None:
+        bits.append(f"the data dir's filesystem has {free} MB free")
+    if env.get("dir_error"):
+        bits.append(f"the data dir cannot be measured ({env['dir_error']})")
+    if env.get("shm_total_mb") is not None:
+        bits.append(f"/dev/shm is {env['shm_total_mb']} MB "
+                    f"({env.get('shm_free_mb')} MB free)")
+    if env.get("shm_error"):
+        bits.append(f"/dev/shm cannot be measured ({env['shm_error']})")
+    return "; ".join(bits) or "the checkpoint did not finish"
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -1916,12 +2000,39 @@ class Store:
             # instead of erroring the job
             raw.execute("PRAGMA journal_mode=WAL")
             raw.execute("PRAGMA busy_timeout=3000")
+            # THE WAL'S OWN LIMIT, SET RATHER THAN ASSUMED (main 12-17): with
+            # no pragma the limit is SQLite's default of 1000 pages, which is
+            # exactly the size a WAL sat at on the deployed box while the
+            # checkpoint that should have moved it kept failing. The value is
+            # the same; what changes is that the log says what it is.
+            raw.execute(
+                f"PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES}")
         except sqlite3.Error:
             pass
         #: set when a write statement has run and not yet committed, so a
         #: successful commit is what resets the failure count (main 12-17)
         self._write_touched = False
         self.db = _GuardedDB(raw, self)
+        # WHAT THE CONNECTION ACTUALLY GOT, not what was asked for (main
+        # 12-17): a pragma that silently did not apply is the difference
+        # between a WAL that truncates and one that grows, and mmap_size=0 is
+        # the fact that rules out the classic truncated-mapping SIGBUS. Both
+        # are written at every open, next to the sizes a checkpoint depends
+        # on, so the next crash has the answer in the log before it happens.
+        try:
+            got = {}
+            for _k in ("journal_mode", "wal_autocheckpoint", "page_size",
+                       "mmap_size", "synchronous"):
+                _row = raw.execute(f"PRAGMA {_k}").fetchone()
+                got[_k] = (_row[0] if _row is not None else None)
+            _env = wal_env(self.data_dir)
+            self._log_line("wal_config", **got,
+                           wal_kb=round(_env["wal_bytes"] / 1024, 1),
+                           dir_free_mb=_env["dir_free_mb"],
+                           shm_mb=_env["shm_total_mb"],
+                           shm_free_mb=_env["shm_free_mb"])
+        except Exception:       # noqa: BLE001 - a trace never blocks an open
+            pass
         # THE VERSION IS CHECKED BEFORE ANY DDL RUNS (main 12-16). A store
         # written by a newer build has to be refused with a plain line, and
         # that refusal has to come before the schema executes: a CREATE on a
@@ -1939,6 +2050,70 @@ class Store:
         if _found > _mig.CURRENT:
             raise _mig.TooNew(_found)
         self.db.executescript(SCHEMA)
+
+    def wal_checkpoint(self, mode: str = "TRUNCATE") -> dict:
+        """One checkpoint, and its own result - not that it was attempted.
+
+        PRAGMA wal_checkpoint returns (busy, log, checkpointed): whether
+        anything stopped it, the frames in the WAL, and the frames copied.
+        The outcome is written to the log either way, and a failure carries
+        the sizes that explain it, so "the WAL is 4.1 MB and has not moved"
+        is a fact the log holds before a crash rather than one found after it
+        (main 12-17). Never raises: a checkpoint that could not run is a
+        result, and the caller gets it.
+        """
+        out = {"ok": False, "mode": mode, "busy": None, "log_pages": None,
+               "checkpointed": None, "wal_before": 0, "wal_after": 0,
+               "env": {}, "err": "", "why": ""}
+        try:
+            out["env"] = wal_env(self.data_dir)
+            out["wal_before"] = out["env"].get("wal_bytes") or 0
+        except Exception as e:      # noqa: BLE001 - measured, not required
+            out["err"] = f"{type(e).__name__}: {e}"[:160]
+        try:
+            row = self.db.execute(
+                f"PRAGMA wal_checkpoint({mode})").fetchone()
+            if row is not None:
+                out["busy"] = int(row[0])
+                out["log_pages"] = int(row[1])
+                out["checkpointed"] = int(row[2])
+        except sqlite3.Error as e:
+            out["err"] = f"{type(e).__name__}: {e}"[:160]
+        try:
+            out["env"] = wal_env(self.data_dir)
+            out["wal_after"] = out["env"].get("wal_bytes") or 0
+        except Exception:           # noqa: BLE001
+            pass
+        pages = out["log_pages"] if (out["log_pages"] or 0) > 0 else 0
+        if out["err"] or out["busy"]:
+            out["ok"] = False
+        elif str(mode).upper() == "TRUNCATE":
+            # the whole point of TRUNCATE: on success the WAL is empty
+            out["ok"] = out["wal_after"] == 0
+        else:
+            out["ok"] = (out["checkpointed"] or 0) >= pages
+        if not out["ok"]:
+            out["why"] = wal_problem(out)
+        fields = {"mode": mode, "ok": out["ok"], "busy": out["busy"],
+                  "log_pages": out["log_pages"],
+                  "checkpointed": out["checkpointed"],
+                  "wal_kb_before": round(out["wal_before"] / 1024, 1),
+                  "wal_kb_after": round(out["wal_after"] / 1024, 1),
+                  "dir_free_mb": out["env"].get("dir_free_mb"),
+                  "shm_mb": out["env"].get("shm_total_mb"),
+                  "shm_free_mb": out["env"].get("shm_free_mb")}
+        # TRACED BY THE STORE, NOT BY THE CALLER (main 12-17): the result
+        # belongs to the thing that ran the checkpoint, so a worker process
+        # that checkpoints gets the same line as the agent.
+        try:
+            if out["ok"]:
+                self._log_line("wal_checkpoint", **fields)
+            else:
+                self._log_line("wal_checkpoint_failed",
+                               why=out["why"][:300], **fields)
+        except Exception:           # noqa: BLE001 - a trace never breaks it
+            pass
+        return out
 
     def _migrate(self) -> None:
         """Bring an old database forward through the numbered migrations in

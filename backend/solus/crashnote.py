@@ -17,6 +17,10 @@ import traceback
 
 NAME = "last_crash.json"
 
+#: the other half of the record: a stop the process chose, in a file because
+#: the store is the thing a SIGBUS takes with it (main 12-17)
+CLEAN = "last_stop.json"
+
 
 def data_dir(args=None) -> str:
     """Where the store lives, from the same argv the process was given."""
@@ -62,6 +66,42 @@ def read(directory: str):
 def clear(directory: str) -> None:
     try:
         os.remove(os.path.join(directory, NAME))
+    except OSError:
+        pass
+
+
+def write_clean(directory: str, reason: str = "shutdown") -> None:
+    """Record a stop the process chose, where a broken store cannot hide it.
+
+    The store's clean_exit flag says the same thing and is written by the
+    same shutdown. This file exists because the store is exactly what a
+    SIGBUS takes with it: a boot that cannot read its own database still has
+    to be able to tell a deploy from a kill. Never raises."""
+    path = os.path.join(directory, CLEAN)
+    try:
+        os.makedirs(directory, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            json.dump({"ts": time.time(), "reason": str(reason)[:60]}, fh)
+    except OSError:
+        pass
+
+
+def read_clean(directory: str):
+    """The clean-stop marker, or None. Read once at boot, never trusted
+    twice: the boot that reads it removes it."""
+    try:
+        with open(os.path.join(directory, CLEAN), encoding="utf-8") as fh:
+            note = json.load(fh)
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(note, dict) or not note.get("ts"):
+        return None
+    return note
+
+
+def clear_clean(directory: str) -> None:
+    try:
+        os.remove(os.path.join(directory, CLEAN))
     except OSError:
         pass
 

@@ -32,16 +32,22 @@ def _said(app):
 
 def test_every_loop_in_the_code_is_registered():
     assert loops.unregistered(ROOT) == [], loops.unregistered(ROOT)
-    # and the registry is not a museum: every wrapped loop is started
+    # and the registry is not a museum: every wrapped loop has a function in
+    # the table boot starts them from. This used to look for the loop's NAME
+    # in run_forever's source, which a loop listed in the registry and never
+    # given a function satisfied - the hole gate 3 found on 12-17. The table
+    # is the thing that starts a loop, so the table is what is checked.
     import inspect
     from solus import agent as agentmod
-    src = inspect.getsource(agentmod.Solus.run_forever)
+    src = inspect.getsource(agentmod.Solus._loop_functions)
     for name, spec in loops.LOOPS.items():
         if not spec.get("wrapped"):
             continue
-        assert name in src or name == "heartbeat", name
-    assert "self._loop_supervisor" in src
-    assert "self._loop_stall_watch" in src
+        assert f'"{name}":' in src, name
+    run_src = inspect.getsource(agentmod.Solus.run_forever)
+    assert "_loop_table_or_raise(self._loop_functions())" in run_src
+    assert "self._loop_supervisor" in run_src
+    assert "self._loop_stall_watch" in run_src
 
 
 def test_a_new_loop_nobody_registered_fails_the_build(tmp_path):
