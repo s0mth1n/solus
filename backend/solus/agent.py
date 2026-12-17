@@ -11392,6 +11392,19 @@ class Solus:
                 new_id = row2["id"] if row2 else None
             if new_id:
                 retired = bool(self.store.supersede(r["id"], new_id))
+                if not retired and self.store.retired_into(r["id"], new_id):
+                    # ALREADY RETIRED IS NOT REFUSED (main 12-17).
+                    # Store.remember runs its own write-time supersede check,
+                    # so the old row is often retired before this call runs,
+                    # and supersede() then reports "no row changed" for a
+                    # change that already happened. Reading that as a refusal
+                    # told him nothing about a correction the store had made -
+                    # REG-615 wearing the opposite coat. The line that says
+                    # what happened is emitted after this, so it says the
+                    # truth rather than the bool.
+                    retired = True
+                    self.trace("correction_swap_already_retired",
+                               old=r["id"], new=new_id)
                 self.trace("correction_swap", old=r["id"], new=new_id,
                            text=fixed[:60], retired=retired)
                 if not retired:

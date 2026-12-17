@@ -4544,6 +4544,20 @@ class Store:
                 pass
         return cur.rowcount > 0
 
+    def retired_into(self, old_id: int, new_id: int) -> bool:
+        """Was old_id retired in favour of new_id?
+
+        supersede() answers "did THIS CALL change a row", which is False for a
+        row a write-time check already retired - the same False it gives for a
+        refusal. One word with two meanings is what made a correction that had
+        landed look refused (main 12-17), so a caller that has to tell him
+        whether his correction landed asks this rather than reading the bool.
+        """
+        row = self.db.execute(
+            "SELECT superseded_by FROM memory WHERE id=?",
+            (int(old_id),)).fetchone()
+        return bool(row) and row["superseded_by"] == int(new_id)
+
     def begin_turn(self) -> int:
         """Start a turn: one monotonic sequence number, inherited by every
         task this turn spawns, so a late write is still ordered by the turn

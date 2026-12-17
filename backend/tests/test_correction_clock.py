@@ -40,7 +40,7 @@ def _live(app):
 
 
 def _swap(app, q):
-    run(app._correction_swap(q, 11))
+    return run(app._correction_swap(q, 11))
 
 
 def test_a_stored_24_hour_clock_can_be_corrected(tmp_path):
@@ -84,6 +84,26 @@ def test_the_row_he_is_correcting_is_the_newest_one_carrying_a_clock(tmp_path):
     live = _live(app)
     assert "mom's flight is at 5pm" in live, live
     assert "the plumber comes on tuesday" in live, live
+    srv.stop()
+
+
+def test_a_correction_that_landed_is_not_reported_as_refused(tmp_path):
+    """THE SAME DEFECT WEARING THE OPPOSITE COAT (main 12-17).
+
+    Store.remember runs its own write-time supersede check, so by the time
+    _correction_swap calls supersede() the old row is often already retired.
+    supersede() then answers "no row changed in this call" - the same False
+    it gives for a refusal - and the lane read that as refused: no line, no
+    "changed", nothing said about a change the store had just made.
+
+    A bool with two meanings is the defect, so this asserts what he gets: the
+    swap reports the change and the line that says it.
+    """
+    app, srv = _app(tmp_path, "mom's flight is at 6pm")
+    app._corr_line = None
+    assert _swap(app, "no wait, 5pm") is True
+    assert app._corr_line == "Changed it - that now says 5pm.", app._corr_line
+    assert _live(app) == ["mom's flight is at 5pm"], _live(app)
     srv.stop()
 
 
