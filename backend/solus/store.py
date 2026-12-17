@@ -8691,6 +8691,24 @@ class Store:
             "SELECT id, role, content FROM messages WHERE session=? "
             "AND id>? ORDER BY id", (session, int(upto_id))).fetchall()
 
+    def chat_row(self, row_id, session: str = "chat") -> dict | None:
+        """One stored message by id, exactly as it was written.
+
+        The record, not a reading of it: nothing on this path regenerates
+        text, so a caller paging a turn back gets the turn. None for an id
+        that is not a message in this session, which is what keeps a miss a
+        miss instead of a near miss."""
+        try:
+            rid = int(row_id)
+        except (TypeError, ValueError):
+            return None
+        if rid <= 0:
+            return None
+        r = self.db.execute(
+            "SELECT id, role, content, ts FROM messages WHERE session=? "
+            "AND id=?", (session, rid)).fetchone()
+        return dict(r) if r else None
+
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
                        archived_only: bool = False) -> list:
@@ -8730,16 +8748,17 @@ class Store:
         arch_own = "session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
         if archived_only:
             message_rows = (
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         else:
             message_rows = (
-                "SELECT 'live' AS source, session, role, content, ts "
+                "SELECT 'live' AS source, id, session, role, content, ts "
                 f"FROM messages WHERE {live_own} UNION ALL "
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         rows = self.db.execute(
-            f"SELECT source, session, role, content, ts FROM ({message_rows}) "
+            f"SELECT source, id, session, role, content, ts FROM "
+            f"({message_rows}) "
             f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
             params).fetchall()
         out = []
@@ -8755,7 +8774,13 @@ class Store:
                             "role": str(r["role"]),
                             "ts": float(r["ts"]), "quote": quote})
             else:
-                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}: " + quote)
+                # A LIVE ROW CARRIES ITS ID (row 1): the id is what opens the
+                # message word for word with history_search ids=[...], and
+                # only a live row has one that resolves - the archive is a
+                # separate table with its own ids.
+                tag = f" #{int(r['id'])}" if r["source"] == "live" else ""
+                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}{tag}: "
+                           + quote)
         # The rolling summaries outlive the raw messages: search them too,
         # words in any order, best match first. These logs belong to `chat`.
         try:
