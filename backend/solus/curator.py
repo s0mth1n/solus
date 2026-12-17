@@ -135,17 +135,20 @@ def propose(store, data_dir: str, task_id: int, title: str,
         return None
     name, text = built
     dd = drafts_dir(data_dir)
-    with writing(data_dir, f"the skill {name}"):
-        taken = (_bundled_names() | set(_names(dd))
-                 | set(_names(approved_dir(data_dir))))
-        if name in taken or len(_names(dd)) >= MAX_DRAFTS:
-            return None
-        mine = set(name.split("-"))
-        for other in taken:              # a near-duplicate adds nothing
-            theirs = set(other.split("-"))
-            if len(mine) >= 2 and len(mine & theirs) / len(mine | theirs) >= 0.75:
+    from . import skillledger
+    with skillledger.record(data_dir, "draft", name, actor="curator"):
+        with writing(data_dir, f"the skill {name}"):
+            taken = (_bundled_names() | set(_names(dd))
+                     | set(_names(approved_dir(data_dir))))
+            if name in taken or len(_names(dd)) >= MAX_DRAFTS:
                 return None
-        _write_now(os.path.join(dd, name + ".md"), text)
+            mine = set(name.split("-"))
+            for other in taken:          # a near-duplicate adds nothing
+                theirs = set(other.split("-"))
+                if len(mine) >= 2 and \
+                        len(mine & theirs) / len(mine | theirs) >= 0.75:
+                    return None
+            _write_now(os.path.join(dd, name + ".md"), text)
     return name
 
 
@@ -445,14 +448,16 @@ def create(data_dir: str, name: str, description: str, body: str,
     desc = _clean_desc(description)
     gate(name, desc, body or "")
     ad = approved_dir(data_dir)
-    with writing(data_dir, f"the skill {name}"):
-        if _locate(data_dir, name) or name in _bundled_names():
-            raise CuratorError(409, "a skill with that name already exists")
-        if len(_names(ad)) >= MAX_LEARNED:
-            raise CuratorError(400, f"limit of {MAX_LEARNED} learned skills "
-                                    "reached; delete one first")
-        _write(os.path.join(ad, name + ".md"), name, desc, "[learned]",
-               source if source in ("owner", "worker") else "owner", body)
+    from . import skillledger
+    with skillledger.record(data_dir, "create", name, actor=source):
+        with writing(data_dir, f"the skill {name}"):
+            if _locate(data_dir, name) or name in _bundled_names():
+                raise CuratorError(409, "a skill with that name already exists")
+            if len(_names(ad)) >= MAX_LEARNED:
+                raise CuratorError(400, f"limit of {MAX_LEARNED} learned skills "
+                                        "reached; delete one first")
+            _write(os.path.join(ad, name + ".md"), name, desc, "[learned]",
+                   source if source in ("owner", "worker") else "owner", body)
     return {"name": name, "state": "approved"}
 
 
@@ -469,8 +474,10 @@ def edit(data_dir: str, name: str, description=None, body=None) -> dict:
         else meta.get("description", "")
     new_body = body if body is not None else old_body
     gate(name, desc, new_body)
-    _write(os.path.join(d, name + ".md"), name, desc,
-           meta.get("tags", "[learned]"), _source(meta), new_body)
+    from . import skillledger
+    with skillledger.record(data_dir, "edit", name):
+        _write(os.path.join(d, name + ".md"), name, desc,
+               meta.get("tags", "[learned]"), _source(meta), new_body)
     return {"name": name, "state": state}
 
 
@@ -595,8 +602,10 @@ class CuratorError(Exception):
 
 
 def approve(data_dir: str, name: str) -> dict:
-    with writing(data_dir, f"the skill {name}"):
-        return _approve(data_dir, name)
+    from . import skillledger
+    with skillledger.record(data_dir, "approve", name):
+        with writing(data_dir, f"the skill {name}"):
+            return _approve(data_dir, name)
 
 
 def reason(e: "CuratorError") -> str:
@@ -668,8 +677,10 @@ def _approve(data_dir: str, name: str) -> dict:
 def delete(data_dir: str, name: str) -> bool:
     if not _NAME.match(name or ""):
         return False
-    with writing(data_dir, f"the skill {name}"):
-        return _delete(data_dir, name)
+    from . import skillledger
+    with skillledger.record(data_dir, "delete", name):
+        with writing(data_dir, f"the skill {name}"):
+            return _delete(data_dir, name)
 
 
 def _delete(data_dir: str, name: str) -> bool:

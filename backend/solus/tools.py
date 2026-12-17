@@ -454,11 +454,14 @@ FRONT_TOOLS = [
         "the last run went.", {}, []),
     _fn("skills_admin", "Manage the owner's skills from chat: list, read, "
         "enable, disable, approve (a draft), update (re-fetch an imported "
-        "skill into a draft he must approve) or delete (asks him first).",
+        "skill into a draft he must approve), delete (asks him first), "
+        "history (what changed a skill and when) or rollback (undo one "
+        "entry; asks him first, and refuses if the skill changed since).",
         {"action": {"type": "string", "enum": [
             "list", "read", "enable", "disable", "approve", "update",
-            "delete"]},
-         "name": {"type": "string"}}, ["action"]),
+            "delete", "history", "rollback"]},
+         "name": {"type": "string"}, "entry": {"type": "string"}},
+        ["action"]),
     _fn("agent_settings", "Show or change the agent's own settings: model "
         "(a provider name, or empty for automatic), reasoning_level, fast "
         "(true/false), quiet_start and quiet_end (hours 0-23). action get "
@@ -10864,6 +10867,38 @@ async def _skills_admin(args, ctx, app):
                 f"{r.get('name')} ({r.get('state')}"
                 f"{'' if r.get('enabled', True) else ', off'}): "
                 f"{str(r.get('description', ''))[:80]}" for r in rows)
+        if act == "history":
+            from . import skillledger
+            rows = skillledger.list_entries(d, 20)
+            if not rows:
+                return "no skill changes recorded yet"
+            return "\n".join(
+                f"{r.get('id')} {r.get('ts')} {r.get('actor')} "
+                f"{r.get('action')} {r.get('skill')}" for r in rows)
+        if act == "rollback":
+            # THE SECOND FACTOR, like approve and delete: an undo rewrites
+            # model context. It also fails closed by itself - the ledger
+            # refuses when the skill changed after the entry, so the card is
+            # the owner's yes to the undo, not the safety check.
+            from . import skillledger
+            entry_id = str(args.get("entry") or "").strip()
+            entry = skillledger.get_entry(d, entry_id)
+            if entry is None:
+                return f"error: no ledger entry {entry_id!r}"
+            if app is None:
+                return ("error: undoing a skill change needs the owner's card, "
+                        "and there is no card on this turn")
+            from .agent import ApprovalTooLong
+            try:
+                ok = await app._ask_request(
+                    f"undo the {entry.get('action')} of skill "
+                    f"{entry.get('skill')} from {entry.get('ts')}")
+            except ApprovalTooLong:
+                return "denied: the approval card was too long"
+            if not ok:
+                return "denied: the owner did not approve the undo"
+            ok, why = skillledger.rollback_entry(d, entry_id)
+            return why if ok else f"error: {why}"
         if not name:
             return "error: name is needed"
         if act == "read":
@@ -12161,9 +12196,11 @@ def _skill_save(args, ctx, app):
         oldest = sorted((os.path.join(d, f) for f in existing),
                         key=os.path.getmtime)[0]
         os.remove(oldest)
-    with open(os.path.join(d, name + ".md"), "w", encoding="utf-8") as f:
-        f.write(f"---\nname: {name.lower().replace('_', '-')}\n"
-                f"description: {desc}\ntags: [learned]\n---\n{body}")
+    from . import skillledger as _ledger
+    with _ledger.record(ctx.data_path("."), "save", name, actor="agent"):
+        with open(os.path.join(d, name + ".md"), "w", encoding="utf-8") as f:
+            f.write(f"---\nname: {name.lower().replace('_', '-')}\n"
+                    f"description: {desc}\ntags: [learned]\n---\n{body}")
     return f"skill {name} saved"
 
 
