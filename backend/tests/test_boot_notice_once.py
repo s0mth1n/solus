@@ -41,6 +41,12 @@ def _report(message="the shell sandbox did not answer its probe.",
 def _drive(tmp_path, rep=None, twice=False):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     monkey_report = rep or _report()
+    # A BARE ASSIGNMENT LEAKS (main 12-17): this used to be
+    # `_doctor.doctor = lambda a: monkey_report` with no restore, so every
+    # later file in the same process called the stub instead of the real
+    # doctor. test_confinement_report's sandbox row then read the stub's
+    # message and failed in a batch while passing alone. Put it back.
+    _real_doctor = _doctor.doctor
     _doctor.doctor = lambda a: monkey_report
 
     async def go():
@@ -53,6 +59,7 @@ def _drive(tmp_path, rep=None, twice=False):
         run(go())
     finally:
         srv.stop()
+        _doctor.doctor = _real_doctor
     rows = [r[1] for r in app.store.db.execute(
         "SELECT role, content FROM messages WHERE session='chat'"
         " AND role='assistant' ORDER BY id").fetchall()]
