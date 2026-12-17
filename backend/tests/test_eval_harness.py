@@ -1,5 +1,6 @@
 """The gate regression suite itself: every scenario passes (or is skipped with a
 reason), and a failing, crashing or hanging scenario is reported as FAIL."""
+import asyncio
 import json
 
 from evals import __main__ as ev
@@ -42,6 +43,22 @@ def test_runner_reports_failure_crash_timeout_and_skip(tmp_path, capsys):
     assert "timed out" in res[2]["detail"]
     text = ev.report(res)
     assert "2 passed" not in text and "1 passed, 3 failed, 1 skipped" in text
+
+
+def test_a_wait_inside_a_scenario_is_not_reported_as_the_harness_cap():
+    """A scenario that gives up on one card after 0.1s is not a scenario that
+    ran for the harness's 5 seconds: the detail has to name the wait that
+    fired, or the record says unmeasured-for-5s when the truth is 0.1s."""
+    async def gives_up(env):
+        await asyncio.wait_for(asyncio.sleep(30), 0.1)
+
+    res = ev.run_all(timeout=5, scenarios=[gives_up])
+    assert res[0]["status"] == "FAIL", res
+    # the dedicated clause, not the generic crash handler: a class-name
+    # prefix means the detail came from `except Exception`, which also means
+    # the harness's own 5s cap would be reported the same way
+    assert res[0]["detail"].startswith("a wait inside the scenario timed out"), res
+    assert "after 5s" not in res[0]["detail"], res
 
 
 def test_cli_exit_code_and_json(tmp_path):
@@ -114,9 +131,25 @@ def test_scenarios_fail_on_old_behaviour(monkeypatch):
     r = ev.run_all(scenarios=[by["skill_import_redirect_hop_rechecked"]], timeout=5)[0]
     assert r["status"] == "FAIL", r
     monkeypatch.undo()
-    # the approval gate for risky shell is removed
+    # the classifier stops tiering at all. THIS USED TO PATCH risk.needs_ask,
+    # which was the shell gate when the check was written and is now one term
+    # of a four-term OR (prot or _net or _factor or needs_ask): a risky
+    # network command still carded, the scenario still passed, and the check
+    # could not fail for a long time without anyone noticing. Mutate the
+    # classifier, which is what the scenario is about.
     from solus import risk
-    monkeypatch.setattr(risk, "needs_ask", lambda tier, mode: False)
+    real_classify = risk.classify_shell
+    monkeypatch.setattr(risk, "classify_shell", lambda *a, **k: "low")
+    r = ev.run_all(scenarios=[by["shell_risk_tiers"]], timeout=15)[0]
+    assert r["status"] == "FAIL", r
+    monkeypatch.setattr(risk, "classify_shell", real_classify)
+    # and the card path removed outright, so this check never rests on one
+    # term of that OR again: every ask answers itself
+    from solus.agent import Solus
+
+    async def yes(self, *a, **k):
+        return True
+    monkeypatch.setattr(Solus, "_ask_approval", yes)
     r = ev.run_all(scenarios=[by["shell_risk_tiers"]], timeout=15)[0]
     assert r["status"] == "FAIL", r
     monkeypatch.undo()

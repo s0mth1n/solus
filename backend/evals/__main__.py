@@ -24,6 +24,8 @@ def run_all(only: str = "", timeout: float = 90.0, scenarios=None) -> list:
             asyncio.run(asyncio.wait_for(_one(fn, env), timeout))
         except Skip as e:
             status, detail = "SKIP", str(e)
+        except ScenarioTimeout as e:
+            status, detail = "FAIL", str(e)
         except asyncio.TimeoutError:
             status, detail = "FAIL", f"timed out after {timeout:g}s"
         except AssertionError as e:
@@ -45,9 +47,24 @@ def run_all(only: str = "", timeout: float = 90.0, scenarios=None) -> list:
     return out
 
 
+class ScenarioTimeout(Exception):
+    """A wait INSIDE the scenario fired.
+
+    It is not the harness's own cap: the harness stops the whole scenario at
+    `timeout`, and a scenario that gives up on one card after 5 seconds is a
+    different event with a different cause. Reporting both as "timed out
+    after 90s" makes a five-second wait look like an unmeasured scenario.
+    """
+
+
 async def _one(fn, env):
     try:
         await fn(env)
+    except asyncio.TimeoutError as e:
+        tb = traceback.extract_tb(e.__traceback__)[-1]
+        raise ScenarioTimeout(
+            "a wait inside the scenario timed out ("
+            f"{os.path.basename(tb.filename)}:{tb.lineno})") from None
     finally:
         await env.close()
 
