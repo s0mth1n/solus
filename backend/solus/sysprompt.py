@@ -83,6 +83,32 @@ def budget_chars(window_tokens: int | None, tool_chars: int = 0) -> int | None:
     return max(usable * CHARS_PER_TOKEN - tools, 0)
 
 
+def min_window(floor_chars: int, tool_chars: int = 0) -> int | None:
+    """The smallest window that can hold this message and these tools.
+
+    THE FLOOR IS NOT NEGOTIABLE AND AN 8K ROUTE CANNOT HOLD IT (12-17). The
+    typed rules are behaviour, every clause argued for after something went
+    wrong, so the answer to a window too small for them is a bigger window,
+    never a shorter rule. This answers "how big" instead of leaving the next
+    reader to work it out: the smallest window whose budget_chars covers the
+    floor, searched rather than solved, because budget_chars has a floor of
+    its own (w // 2) and algebra over it would be a second implementation of
+    the thing being measured."""
+    try:
+        floor = int(floor_chars or 0)
+    except (TypeError, ValueError):
+        return None
+    if floor <= 0:
+        return None
+    w = 1000
+    while w <= 2_000_000:
+        room = budget_chars(w, tool_chars)
+        if room is not None and room >= floor:
+            return w
+        w += 250 if w < 32_000 else 2_000
+    return None
+
+
 def fit(base_chars: int, blocks: list, window_tokens: int | None) -> tuple:
     """The optional blocks that fit, and the names of those that did not.
 

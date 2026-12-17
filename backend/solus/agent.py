@@ -1418,6 +1418,32 @@ def _removed_words(old: str, new: str) -> list:
     return [x for x in out if x]
 
 
+class PromptDoesNotFit(Exception):
+    """The route's window cannot hold the floor: rules, capabilities and the
+    tool schemas, with every droppable block already gone.
+
+    A refusal, not a trim (main 12-17). The typed rules are behaviour and the
+    schemas are the tools; shortening either to fit a window that still would
+    not hold the result is the worst trade available. So the turn says it
+    cannot answer on this route and nothing is sent, rather than a request
+    that comes back refused or truncated."""
+
+    def __init__(self, window, floor, room, needs):
+        self.window = window
+        self.floor = floor
+        self.room = room
+        self.needs = needs
+        super().__init__(f"window {window} holds {room} chars, floor is "
+                         f"{floor}, needs {needs}")
+
+    def say(self) -> str:
+        need = (f" It needs a window of about {self.needs} tokens."
+                if self.needs else "")
+        return ("I can't answer on this model: its window is too small for "
+                "what I have to send." + need + " Nothing was sent. Pick a "
+                "bigger-window model and ask again.")
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -25013,12 +25039,21 @@ class Solus:
                        window=_win, chars=len(text_out), tools=_tools)
         _room = _sysp.budget_chars(_win, _tools)
         if _room is not None and len(text_out) > _room:
-            # nothing droppable is left and the request still does not fit:
-            # the typed rules and the schemas are the only things that can
-            # give, and neither is this function's to cut. Say it rather than
-            # send a request the route cannot hold.
+            # NOTHING DROPPABLE IS LEFT AND THE REQUEST STILL DOES NOT FIT
+            # (main 12-17). The typed rules and the schemas are the only
+            # things that can give, and neither is this function's to cut: the
+            # rules are behaviour and the schemas are what the tools are. So
+            # the turn is refused rather than sent, and the record names the
+            # numbers and what would have to change - a bigger window or
+            # fewer tools - so the next reader is not left guessing which.
+            _need = _sysp.min_window(len(text_out), _tools)
             self.trace("system_prompt_over_window", window=_win,
-                       chars=len(text_out), room=_room, tools=_tools)
+                       chars=len(text_out), room=_room, tools=_tools,
+                       needs_window=_need,
+                       change=("a window of at least %s tokens" % _need
+                               if _need else "a bigger window"),
+                       refused=True)
+            raise PromptDoesNotFit(_win, len(text_out), _room, _need)
         return text_out
 
     def _his_blocks(self) -> dict:
@@ -25209,6 +25244,14 @@ class Solus:
         self._wait_noted = False
         try:
             reply = await self._front_loop_raw(user_content, needs_vision)
+        except PromptDoesNotFit as _nf:
+            # refused, recorded, and said in one sentence: a route that cannot
+            # hold the floor is not a route, and the owner hears that rather
+            # than a turn that goes out and comes back truncated
+            self.trace("turn_refused_over_window", window=_nf.window,
+                       chars=_nf.floor, room=_nf.room,
+                       needs_window=_nf.needs)
+            return _nf.say()
         finally:
             self.llm.on_wait = None
         # a reply that answers for a task reads that task's rows: this is the

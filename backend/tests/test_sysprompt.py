@@ -127,8 +127,10 @@ def test_a_real_front_turn_is_fitted_to_its_window(tmp_path):
     app.trace = lambda event, **kw: (traced.append((event, kw)),
                                      real_trace(event, **kw))[1]
 
-    # a window that cannot hold his box
-    app._context_info = lambda: {"full_tokens": 6000, "used_tokens": 0,
+    # a window that cannot hold his box but can hold the floor: below about
+    # 11,600 tokens the turn is refused outright (see test_window_refusal), so
+    # the drop path is exercised where dropping can still save the turn
+    app._context_info = lambda: {"full_tokens": 12000, "used_tokens": 0,
                                  "source": "estimate"}
     big = app._front_messages("what did i say")[0]["content"]
     assert "Owner profile" not in big
@@ -188,7 +190,10 @@ def test_a_real_turn_that_loses_the_profile_says_which_block_went(tmp_path):
         app._context_info = lambda w=window: {"full_tokens": w,
                                               "used_tokens": 0,
                                               "source": "estimate"}
-        app._front_messages("what did i say")
+        try:
+            app._front_messages("what did i say")
+        except Exception:
+            continue      # a window under the floor is refused, not fitted
         for event, kw in traced:
             if event == "system_prompt_reduced" and "profile" in \
                     str(kw.get("dropped", "")):
