@@ -401,7 +401,8 @@ same shape; "risk" is "high".
 ### MCP hardening
 - `mcp.json` is never trusted on its own: until the owner approves it, `GET /v1/mcp` shows `locked: true` with `pending` (name, transport, command, args, url, env and header names, allow_local) and nothing starts. `POST /v1/mcp/approve {"config_hash": <config_hash from GET /v1/mcp>}` pins that exact file (409 if it changed since). A later edit locks it again. Existing installs approve once.
 - write_file refuses config/secret/db files; a shell command naming one (or a glob that could match one) always asks. Best effort, not a guarantee.
-- MCP approval cards list every argument; calls whose arguments do not fit are refused. No "Always" for MCP; only `safe_tools` skip the prompt. safe_tools must be read-only and must not return third-party content.
+- MCP approval cards list every argument; calls whose arguments do not fit are refused. No "Always" for MCP: the call path passes no action key, so nothing can be
+remembered for it, and only `safe_tools` skip the prompt. safe_tools must be read-only and must not return third-party content.
 - http servers on loopback or private addresses need `"allow_local": true` in their entry; link-local (cloud metadata), multicast and reserved addresses are never allowed. The file is read once, so the approved hash and the started servers come from the same bytes.
 - Tool schemas are rebuilt from an allowlist, descriptions cut to 120 chars, max 40 tools; results and errors are wrapped as untrusted; replies capped at 2 MB.
 
