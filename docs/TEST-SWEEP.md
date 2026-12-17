@@ -25,7 +25,8 @@ Anything not listed here has not been run and says nothing about its state.
 | 121-140 | 125 passed |
 | 141-160 | 6 failed, 239 passed: `test_code_verified.py` three (`test_the_check_runs_on_a_copy_and_never_his_files`, `test_a_failure_is_named_not_guessed` TypeError, `test_dependencies_are_named_and_stdlib_is_not`); `test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction`; `test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction` and `::test_a_condition_stays_beside_the_instruction_it_qualifies` |
 | 161-170 | every file passed when run alone
-| 181-200 | 2 failed, 200 passed: `test_cron_manage.py::test_recurring_missed_beyond_grace_runs_once_late_with_one_note` (row 40's standing red, a fix is in the queue), `test_day_fact_guard.py::test_a_reminder_with_a_weekday_still_works` | (9, 6, 5, 3, 2, 18, 21, 4, 4, 11 tests) |
+| 161-170 | every file passed when run alone (9, 6, 5, 3, 2, 18, 21, 4, 4, 11 tests) |
+| 181-200 | 2 failed, 200 passed: `test_cron_manage.py::test_recurring_missed_beyond_grace_runs_once_late_with_one_note` (row 40's standing red, a fix is in the queue), `test_day_fact_guard.py::test_a_reminder_with_a_weekday_still_works` |
 
 ## Chunks that did not finish
 
