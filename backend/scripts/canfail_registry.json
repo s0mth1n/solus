@@ -63,6 +63,13 @@
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  },
  {
+  "name": "a failed step the run never recovered is called done",
+  "file": "backend/solus/agent.py",
+  "find": "    if status == \"done\" and failed:",
+  "replace": "    if False:  # mutation: the runner ignores its own failed step",
+  "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_not_done"
+ },
+ {
   "name": "a form upload is invisible to the upload rule",
   "file": "backend/solus/egress.py",
   "find": "            if \"=@\" not in raw and \"=<\" not in raw:\n                continue          # -F name=value: data the command carries",

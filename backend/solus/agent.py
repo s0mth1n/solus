@@ -30054,13 +30054,16 @@ class Solus:
             # and no row is not a success, and a run a cap stopped is partial
             # when it has something to hand over.
             try:
+                _last = (self.__dict__.get("_worker_tool_last", {})
+                         .pop(task_id, {}) or {})
+                _failed = _unrecovered_tool_failures(_last)
                 status, _stop_reason, _partial = _sealed_outcome(
                     status, text, stop_reason=locals().get("force_reason"),
                     produced=bool(locals().get("real") or _has_rows),
-                    declared=_declared)
+                    declared=_declared, failed=_failed)
                 self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
-                     "partial": _partial}))
+                     "partial": _partial, "failed_tools": _failed}))
                 # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
                 # already has one for an empty run - "the work came back with
                 # no answer and no file" - and writing a second one into
@@ -31193,6 +31196,14 @@ class Solus:
                                   **extra})
             self.trace("tool_call", task=task_id, tool=name, ok=ok, ms=ms,
                        args=args_r, result=result_r, result_len=len(out))
+            if isinstance(task_id, int) and task_id > 0:
+                # THE RUNNER'S OWN RECORD, KEPT IN MEMORY (row 33, 12-17):
+                # the task_events rows for this run are buffered and flush
+                # later, so they cannot be read at finish time. The last
+                # outcome per tool is what _sealed_outcome needs, and it is
+                # one dict entry rather than a query.
+                self.__dict__.setdefault("_worker_tool_last", {}) \
+                    .setdefault(task_id, {})[name] = bool(ok)
             if isinstance(task_id, int) and task_id > 0:
                 self._record_task_event(task_id, name, args_r, result_r,
                                         ok, fn)
@@ -37112,9 +37123,31 @@ _HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
 _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
 
+def _unrecovered_tool_failures(last: dict) -> list:
+    """The tools whose LAST call in this run failed, in name order.
+
+    `last` is {tool: ok} for the run, kept by the tool lane as it goes. A step
+    the worker retried and got right is not a hole; the same tool failing and
+    never succeeding is.
+
+    READ AT HKUDS/nanobot main 3013211 (nanobot/agent/subagent.py), and what
+    it gives and does not: _settle_child computes the state the announcement
+    carries - cancelled / error / incomplete / done - from the RUNNER's own
+    outcome and stop_reason, and _announce_result passes that state and
+    stop_reason into agent/subagent_announce.md, so the child's prose is not
+    the verdict. Their stop reasons come from the loop (error,
+    empty_final_response, max_iterations, cancelled; see runner.py around the
+    finish_reason handling), NOT from failed tool calls - nothing in that file
+    keys on a tool failure. Keying on the runner's own tool-call record is
+    this row's extension of that shape, not a copy of their mechanism.
+    """
+    return sorted(n for n, ok in (last or {}).items() if not ok)
+
+
 def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
                     produced: bool = False,
-                    declared: str | None = None) -> tuple:
+                    declared: str | None = None,
+                    failed: list | None = None) -> tuple:
     """The runner's verdict for one worker run: (status, stop_reason, partial).
 
     THE RUNNER KNOWS THINGS THE CHILD DOES NOT (12-17): whether the loop ended
@@ -37136,6 +37169,13 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
                 stop_reason, bool(produced or text.strip()))
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
+    if status == "done" and failed:
+        # A STEP THE FRAMEWORK SAW FAIL AND THE RUN NEVER RECOVERED (row 33,
+        # 12-17): the report can be read, the work is not done. The child's
+        # closing STATUS line does not get to overrule the runner's record of
+        # its own tool calls, which is the whole point of a framework-owned
+        # terminal state.
+        return "partial", "tool_failed", True
     return status, stop_reason, status != "done"
 
 
