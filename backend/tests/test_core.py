@@ -2837,7 +2837,15 @@ def test_send_retries_and_never_raises(tmp_path):
     async def flaky(method, **kw):
         calls["n"] += 1
         if calls["n"] < 3:
-            raise ConnectionError("blip")
+            # A PROVABLE NON-DELIVERY (12-17, 449703cf "a send that may have
+            # landed is never queued for a second attempt"). The retry this
+            # half pins now exists only for a failure that proves the request
+            # never left: refused connection, DNS, TLS, a dead target. "blip"
+            # is an error nobody recognises, and the product stopped re-sending
+            # those, because a send that may have landed is the same words to a
+            # real person twice. The other half of that rule is pinned by
+            # tests/test_a_send_that_may_have_landed.py and by phase three.
+            raise ConnectionError("[Errno 111] Connection refused")
         return {"message_id": 9}
 
     tg._post = flaky
@@ -2845,11 +2853,18 @@ def test_send_retries_and_never_raises(tmp_path):
     assert mid == 9 and calls["n"] == 3
 
     async def dead(method, **kw):
+        calls["n"] += 1
         raise ConnectionError("down")
 
     tg._post = dead
+    calls["n"] = 0
     mid = run(tg.send("hello again"))   # swallowed, no exception
     assert mid is None
+    # AND NOT SENT TWICE: "down" is an error nobody recognises, which is not
+    # proof the request never left, so the send stops at the first attempt and
+    # the ledger records the doubt instead of repeating it. The old pin
+    # asserted a retry of every failure, which is the shape that duplicates.
+    assert calls["n"] == 1, calls
 
 
 def test_task_ids_never_reach_user():
