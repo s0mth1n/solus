@@ -12661,6 +12661,23 @@ class Solus:
             return True
         if not running:
             return await self._revise_finished(text, msg_id)
+        if self._pending_offer() and self._is_yes(text):
+            # A PENDING OFFER WINS (main 12-17): if the product asked him
+            # something and he says yes, that is an answer to the question he
+            # was asked, whatever else is running. He is looking at the offer,
+            # not at the task, and folding his yes into a running task loses
+            # the answer.
+            self.trace("steer_skipped_pending_offer", text=text[:40])
+            return False
+        if _CONTINUATION.match(text):
+            # A CONTINUATION IS AN ACKNOWLEDGEMENT (main 12-17): "keep
+            # working" tells the running task to carry on, which it is already
+            # doing. It is not noted on the row - that would put a sentence the
+            # worker cannot act on in front of it - and it is not a turn.
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self._react_pick(msg_id, reacts.STEERING)
+            self.trace("continuation_acknowledged", text=text[:40])
+            return True
         if _CREATION_ASK.match(text) and not _REFERS_BACK.search(text) \
                 and not _PRONOUN_REF.search(text) \
                 and not _FILENAME.search(text):
@@ -16052,6 +16069,33 @@ class Solus:
                                         path="corrections")
             self.trace("corrections_plain", text=text[:40])
             return True
+        if isinstance(text, str) and _CONTINUATION.match(text):
+            # A CONTINUATION IS NEVER A RULE (main 12-17). With nothing
+            # running, "keep working" fell past the pin cue and past
+            # _maybe_steer and was stored as a STANDING RULE - a phrase meaning
+            # "carry on" in force on every later turn, which is worse than the
+            # useless sentence it replaced because it wrote something. Nothing
+            # running means there is nothing to continue, and that is what he
+            # is told. With work running it falls through to the steer path,
+            # which acknowledges it.
+            try:
+                _running = bool(self.store.running_tasks())
+            except Exception:          # noqa: BLE001 - never lose the message
+                _running = False
+            # AND A PENDING OFFER STILL WINS (main 12-17): if the product
+            # asked him something, "okay keep working" is the answer to that
+            # question, not a request to continue nothing. The yes path is
+            # further down and it must get the message.
+            if not _running and not self._pending_offer():
+                mid = item.get("message_id")
+                out = ("Nothing is running to carry on with. Tell me what to "
+                       "start and I will.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="continuation")
+                self.trace("continuation_nothing_running", text=text[:40])
+                return True
         if isinstance(text, str) and _PIN_CUE.search(text):
             # "don't ever forget the gate code" is a keep, and it was being
             # read as a standing rule and stored as a preference - a second
@@ -39273,11 +39317,29 @@ _KEEP_MEMORY_WORD = re.compile(
     r"do\s+not\s+forget|for\s+good|permanently)\b")
 
 
+# A CONTINUATION, not an amendment and not a keep (main 12-17): he is telling
+# the work already running to carry on. It needs an acknowledgement and
+# nothing else - a note reading "okay keep working" is an instruction the
+# worker cannot act on, and answering it with "there was nothing stored about
+# that to keep" was the bug that started this.
+_CONTINUATION = re.compile(
+    r"(?i)^\s*(?:(?:ok|okay|alright|right|sure|yes|yeah|yep|please|just)\s+)*"
+    r"(?:keep\s+(?:working|going|at\s+it|it\s+up|on\b|to\s+it)|"
+    r"carry\s+on|continue|go\s+on)\b")
+
+
 _PIN_CUE = re.compile(
     r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
     r"(?:(?:can|could|would)\s+you\s+(?:please\s+)?)?"
     r"(?:(?:never|don'?t|do\s+not)\s*,?\s*(?:ever\s*,?\s*)?forget"
-    r"|always\s+remember|remember\s+forever|keep|pin)\b")
+    r"|always\s+remember|remember\s+forever"
+    # A CONTINUATION IS NOT A KEEP (main 12-17): "keep working", "keep going",
+    # "keep at it", "keep it up", "keep on" are instructions to carry on with
+    # what is already running, and there is nothing in them to pin. The cue
+    # claimed them (its optional prefix even ate the leading "okay"), so
+    # "okay keep working" was answered "There was nothing stored about that to
+    # keep" - a request to carry on met with a sentence about memory.
+    r"|keep(?!\s+(?:working|going|at\s+it|it\s+up|on\b|to\s+it))|pin)\b")
 
 
 # A KEEP IS AN ACKNOWLEDGEMENT, NOT THE WHOLE ANSWER (main 12-17): the cue
