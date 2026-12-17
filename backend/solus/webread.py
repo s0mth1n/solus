@@ -27,6 +27,7 @@ plain "could not":
 """
 from __future__ import annotations
 
+from . import egress
 from .words import words
 
 import asyncio
@@ -87,14 +88,21 @@ _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
 
 async def _get(url: str, timeout: float):
     """GET with backoff on the transient failures only. A 404 is an answer,
-    not a reason to retry, so it returns here and is classified later."""
+    not a reason to retry, so it returns here and is classified later.
+
+    THROUGH EGRESS, BECAUSE THESE URLs COME FROM SEARCH RESULTS (12-17). This
+    was a bare httpx client with follow_redirects on, and `read_page` checked
+    only the domain policy - which returns nothing for a private address
+    (measured: netpolicy.blocked is "" for 127.0.0.1, 10.1.2.3, 169.254.169.254
+    and localhost). A hostile search result pointing at the metadata address
+    was read and quoted into the research text. guarded_get applies the address
+    rule to the URL and to every redirect hop, and pins the address it judged.
+    """
     last: Exception | None = None
     for attempt in range(len(RETRY_DELAYS) + 1):
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(timeout, connect=10),
-                    follow_redirects=True, headers={"User-Agent": UA}) as c:
-                r = await c.get(url)
+            r = await egress.guarded_get(
+                url, timeout=timeout, headers={"User-Agent": UA})
             if r.status_code in (429, 500, 502, 503, 504) \
                     and attempt < len(RETRY_DELAYS):
                 await asyncio.sleep(RETRY_DELAYS[attempt])
@@ -131,13 +139,16 @@ async def read_page(url: str, *, timeout: float = 20.0,
     """Fetch one URL and return the record: text when it was read, the
     reason when it was not. Never raises for a page-level failure."""
     page = Page(url=url)
-    why = netpolicy.blocked(url)
+    why = egress.check(url)
     if why:
         page.reason = f"blocked by the domain policy: {why}"
         return page
     started = time.monotonic()
     try:
         r = await asyncio.wait_for(_get(url, timeout), timeout=FETCH_DEADLINE)
+    except egress.EgressRefused as e:
+        page.reason = "refused: " + e.why
+        return page
     except (asyncio.TimeoutError, TimeoutError):
         # the same correction as the web_fetch tool's own deadline line:
         # two causes on the far side, and ours left out (12-17)

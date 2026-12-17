@@ -118,6 +118,20 @@ DRY="${SOLUS_DRY_RUN:-0}"
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [ -z "$BRANCH" ]; then
   BRANCH=$(git -C "$SRC_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+  # A DETACHED CHECKOUT HAS NO BRANCH NAME (main 12-17). `rev-parse --abbrev-ref`
+  # answers the literal word HEAD there, and HEAD is not lowercase hex, so the
+  # commit test below left REF_SHA empty and the run reached `git clone
+  # --branch HEAD`, which dies with "Remote branch HEAD not found" and exit 128
+  # before the venv exists. A gated tree is a detached merge commit and a
+  # rollback leaves one behind, so the shape that most needs to install was the
+  # shape that could not. The commit it is detached at is the ref to install.
+  #
+  # --verify IS NOT DECORATION: it makes the answer either a commit or nothing.
+  # A bare `rev-parse HEAD` will echo a name it cannot resolve instead of
+  # failing, which is the same class of answer as the word HEAD above.
+  case "$BRANCH" in
+    ""|HEAD) BRANCH=$(git -C "$SRC_DIR" rev-parse --verify --quiet HEAD 2>/dev/null || true) ;;
+  esac
   BRANCH="${BRANCH:-main}"
 fi
 # A COMMIT IS NOT A BRANCH (main 12-16). Every path below resolved

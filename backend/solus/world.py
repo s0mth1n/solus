@@ -113,6 +113,91 @@ def place_line(results: list, asked: str) -> str:
     return "%s (%s)" % (name, tail) if tail else name
 
 
+def haversine_km(lat1, lon1, lat2, lon2) -> float:
+    """The straight-line distance between two points, in kilometres.
+
+    Ours rather than the router's: it is the figure that still answers when the
+    routing service cannot be read, and it is arithmetic on the coordinates the
+    geocoder returned, not a number recalled from anywhere.
+    """
+    from math import asin, cos, radians, sin, sqrt
+    p1, p2 = radians(float(lat1)), radians(float(lat2))
+    dphi = p2 - p1
+    dlam = radians(float(lon2) - float(lon1))
+    a = sin(dphi / 2) ** 2 + cos(p1) * cos(p2) * sin(dlam / 2) ** 2
+    return 2 * 6371.0088 * asin(sqrt(a))
+
+
+def place_label(result: dict, asked: str) -> str:
+    """A geocoder's own label for a place, with the point it picked.
+
+    Nominatim's display_name already reads as a sentence ("Pune, Maharashtra,
+    India"), so it is used as given; the coordinates ride in brackets because
+    they are the values the distance call needs, and a reader should see which
+    point was chosen for a name that may match several.
+    """
+    top = result or {}
+    name = str(top.get("display_name") or asked).strip()
+    lat, lon = top.get("lat"), top.get("lon")
+    if lat in (None, "") or lon in (None, ""):
+        return name
+    return "%s (%s, %s)" % (name, _num(lat), _num(lon))
+
+
+def _duration(secs) -> str:
+    try:
+        total = int(round(float(secs) / 60.0))
+    except (TypeError, ValueError):
+        return "a time I could not read"
+    if total < 60:
+        return "%d min" % total
+    hours, minutes = divmod(total, 60)
+    if hours < 24:
+        return "%d h %02d min" % (hours, minutes) if minutes else "%d h" % hours
+    days, hours = divmod(hours, 24)
+    return "%d d %d h" % (days, hours)
+
+
+def _short(label: str) -> str:
+    """The first name in a geocoder label, with the point it picked kept.
+
+    Nominatim's display_name is a full postal sentence ("Pune, Pune City
+    Subdistrict, Pune, Maharashtra, 411001, India"). A sentence comparing two
+    distances needs which place and which point, not the postal hierarchy -
+    measured live, the full labels made the line 240 characters long.
+    """
+    text = str(label or "").strip()
+    point = ""
+    if text.endswith(")") and " (" in text:
+        text, _, point = text.rpartition(" (")
+        point = " (" + point
+    head = text.split(",")[0].strip() or text
+    return (head + point).strip()
+
+
+def distance_line(a: str, b: str, straight_km: float, route: dict | None) -> str:
+    """The distance between two places: straight-line always, road when read.
+
+    THE STRAIGHT LINE IS NOT THE ROAD (12-17): a road figure invented or a
+    straight line presented as a drive would both be a number he plans a trip
+    around. They are said apart, and a missing route is said out loud rather
+    than left for the model to fill in.
+    """
+    head = "%s to %s: %s km as the crow flies" % (
+        _short(a), _short(b), _num(round(float(straight_km), 1)))
+    if not route:
+        return head + "; the road distance could not be read."
+    km, secs = route.get("distance"), route.get("duration")
+    if km is None or secs is None:
+        return head + "; the road distance could not be read."
+    try:
+        road = round(float(km) / 1000.0, 1)
+    except (TypeError, ValueError):
+        return head + "; the road distance could not be read."
+    return "%s; %s km by road (driving), about %s" % (
+        head, _num(road), _duration(secs))
+
+
 def _num(value) -> str:
     try:
         f = float(value)

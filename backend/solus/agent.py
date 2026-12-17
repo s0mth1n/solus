@@ -4195,11 +4195,18 @@ class Solus:
         cwd = os.path.join(self.cfg.data_dir, "out")
         os.makedirs(cwd, exist_ok=True)
         with tempfile.TemporaryFile(prefix="solus-pre-") as tf:
+            # data_dir IS REQUIRED (12-17): shellrun.run grew it as a
+            # keyword-only argument with no default, and this call site did
+            # not follow - so every precheck raised TypeError and the gate
+            # reported "failed (run() missing 1 required keyword-only
+            # argument: 'data_dir')" instead of running the command. Row 39
+            # claimed this gate green while it could not run one check.
             rc, _n = await asyncio.to_thread(
                 shellrun.run, cmd, cwd, 30, tf,
                 sandbox=bool(getattr(self.cfg, "shell_sandbox", True)),
                 require=bool(getattr(self.cfg, "shell_sandbox_required",
-                                     False)))
+                                     False)),
+                data_dir=self.cfg.data_dir)
             tf.seek(0)
             out = tf.read(4000).decode("utf-8", "replace").strip()
         if rc != 0:
@@ -4863,6 +4870,14 @@ class Solus:
         today = time.strftime("%Y-%m-%d")
         _rollup.flush(self.store)       # survey 16: day counts into kv
         _rollup.prune(self.store)
+        # THE DAY FOLD (row 111): yesterday, summarised with its sources
+        # named. Its own guard, like the passes below, because a fold that
+        # fails must not take housekeeping with it.
+        try:
+            from . import periods as _periods
+            await _periods.night_fold(self)
+        except Exception as e:      # noqa: BLE001 - never break the night
+            self.trace("day_fold_import_error", err=type(e).__name__)
         await self._weekly_digest()     # survey 17 (Sundays only)
         try:
             res = self.store.prune(out_dir=os.path.join(
@@ -6587,6 +6602,35 @@ class Solus:
             pass
         return True
 
+    def _missed_slots(self, r, now: float) -> int:
+        """HOW MANY OF THIS JOB'S SLOTS WENT BY UNFIRED (main 12-17).
+
+        The skip line named the one slot it noticed - "missed 08:00" - which
+        understates a real gap: a box down for two days on an hourly job
+        misses forty-eight runs and the record said one. The count changes
+        what he is told and the run row, never how many times anything runs:
+        a missed slot is still skipped, not replayed.
+
+        Capped, because an every-minute job off for a month does not need
+        counting past the second one - only "more than one" changes the
+        sentence."""
+        due = float(r["next_due"])
+        every = r["every_seconds"]
+        if every:
+            return max(1, int(max(0.0, now - due) // max(1.0, float(every)))
+                       + 1)
+        from .cron import cron_next
+        n, t = 0, due
+        for _ in range(64):
+            if t > now:
+                break
+            n += 1
+            try:
+                t = cron_next(r["cron"], t, tz=self.cfg.timezone)
+            except (ValueError, KeyError):
+                break
+        return max(1, n)
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -6647,14 +6691,18 @@ class Solus:
                                              + ", ran late)")
                                 # fall through: it fires now, once
                             else:
+                                n_missed = self._missed_slots(r, now)
+                                note = f"missed {missed} (down)"
+                                if n_missed > 1:
+                                    note += f", {n_missed} slots skipped"
                                 self.store.schedule_missed(sid, nxt, missed)
-                                self.store.schedule_run_add(
-                                    sid, f"missed {missed} (down)")
+                                self.store.schedule_run_add(sid, note)
                                 self.trace("schedule_missed", id=sid,
-                                           missed=missed)
+                                           missed=missed, slots=n_missed)
                                 await self._say(backonline.missed_line(
                                     r["text"], missed,
-                                    _owner_str(self.cfg, nxt, "%H:%M")))
+                                    _owner_str(self.cfg, nxt, "%H:%M"),
+                                    n=n_missed))
                                 continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
@@ -6983,16 +7031,18 @@ class Solus:
             await self._check_topic(w, now)
             return
         try:
-            # THE PAGE'S OWN HOST IS THE DECLARATION. A watch that followed a
-            # redirect somewhere else would be a watch on a page he never
-            # asked for, so every hop is checked (solus/egress.py).
+            # NO DECLARATION, BECAUSE NOTHING HERE CAN MAKE ONE HONESTLY (12-17).
+            # This used to declare the watch URL's own host, which was worse
+            # than useless: a model that chose a watch on 127.0.0.1:8000
+            # declared 127.0.0.1:8000 and the fetch path let it through. A
+            # watch is created on a URL the model picked, so it gets the same
+            # treatment as a fetch - no self-declaration, private addresses
+            # refused however the URL was written. Every redirect hop is still
+            # address-checked by guarded_get, so a public page that bounces to
+            # a private one is still refused at the hop.
             from . import egress
-            from .netpolicy import host_of
-            _host = host_of(w["url"])
-            allowed = [h for h in (_host, ("www." + _host) if _host else "")
-                       if h]
             resp = await egress.guarded_get(
-                w["url"], allowed=allowed, timeout=30,
+                w["url"], timeout=30,
                 headers={"User-Agent": "solus-watch/1.0"})
             status = int(getattr(resp, "status_code", 200) or 200)
             body = resp.text
@@ -7000,7 +7050,7 @@ class Solus:
             self.trace("watch_egress_refused", watch=w["id"], why=e.why,
                        url=w["url"][:120])
             await self._watch_failed(
-                w, now, "the page points somewhere it did not declare")
+                w, now, "the page went somewhere I do not fetch")
             return
         except Exception as e:
             await self._watch_failed(w, now, _cause_words(e))
@@ -7864,8 +7914,13 @@ class Solus:
     MAX_ACTIVE_JOBS = 20
     MIN_INTERVAL = 300            # 5 minutes between recurring fires
 
-    def _schedule_check(self, text: str, parsed) -> str | None:
-        """Creation limits shared by chat and the app API."""
+    def _schedule_check(self, text: str, parsed,
+                        changing: bool = False) -> str | None:
+        """Creation limits shared by chat and the app API.
+
+        `changing`: this ask edits a job that already exists, so the cap on
+        how many jobs may be live does not apply - refusing to change one
+        because there are twenty is refusing the wrong thing."""
         if not str(text or "").strip():
             # a job with nothing to do fires, spends a model call on an
             # empty brief and answers nothing. The app is a plain JSON
@@ -7887,7 +7942,8 @@ class Solus:
                 if nxt - prev < self.MIN_INTERVAL:
                     return ("recurring jobs need at least 5 minutes "
                             "between fires")
-        if self.store.schedule_count_active() >= self.MAX_ACTIVE_JOBS:
+        if not changing \
+                and self.store.schedule_count_active() >= self.MAX_ACTIVE_JOBS:
             return (f"{self.MAX_ACTIVE_JOBS} active jobs is the cap; "
                     "delete one first")
         return None
@@ -7926,9 +7982,35 @@ class Solus:
                     "'tomorrow 8am', 'friday 8am', 'every 6 hours', "
                     "'daily 08:00', 'every weekday 7am' "
                     "or a cron expression.")
-        err = self._schedule_check(text, parsed)
+        # SAME WORDS, SAME JOB (main 12-17). "every 3 hours, check the
+        # boiler" after "every 2 hours, check the boiler" used to insert a
+        # second row and leave the first running: two jobs, double the work,
+        # and he believes he changed it. A live recurring job with exactly
+        # this text is the job he means, so the ask changes its repeat in
+        # place - same id, same run history, same pause state - and the
+        # reply names both cadences so the change is visible.
+        _same = (self.store.schedule_live_recurring_by_text(text)
+                 if (parsed[0] or parsed[2]) else None)
+        err = self._schedule_check(text, parsed, changing=_same is not None)
         if err:
             return f"error: {err}"
+        if _same is not None:
+            from .cron import cadence_words
+            old_words = cadence_words(_same["every_seconds"], _same["cron"])
+            self.store.schedule_set_cadence(_same["id"], parsed[0],
+                                            parsed[2], parsed[1])
+            _after = self.store.schedule_get(_same["id"])
+            new_words = cadence_words(_after["every_seconds"],
+                                      _after["cron"])
+            _d = _tz_dt(_after["next_due"], self.cfg.timezone)
+            when = _d.strftime("%a %d %b, ") + _both_clocks(_d)
+            when += self._quiet_note(_after["next_due"], text)
+            line = (f'changed #{_after["id"]} ("{text[:80]}") from '
+                    f"{old_words} to {new_words}")
+            if not _after["active"]:
+                return (line + f". It stays paused, so {when} is when it "
+                        "fires once you resume it.")
+            return line + f"; next fire {when}."
         _turn = _TURN_TEXT.get() or ""
         # a CORRECTION keeps the object of the card it corrects ("actually
         # make it 10pm" corrects "call suresh tomorrow at 9pm"): the object
@@ -9336,16 +9418,16 @@ class Solus:
         # are marked.
         said_ok = False
         try:
-            await self._say(line)
-            said_ok = True
+            # THE SEND'S OWN ANSWER, NOT ONLY ITS EXCEPTION (12-17): a
+            # transport that refuses the line returns 0 and raises nothing, so
+            # this used to mark the orphans as said on a line he never got and
+            # write the row for it. The row is the funnel's, and only when the
+            # line landed.
+            said_ok = self._went_ok(await self._say(line))
         except Exception as e:         # noqa: BLE001 - boot is never blocked
             self.trace("handback_orphan_say_failed", err=type(e).__name__)
         if not said_ok:
             return
-        try:
-            self.store.add_message(CHAT_SESSION, "assistant", line)
-        except Exception:              # noqa: BLE001
-            pass
         for key in keys:
             try:
                 self.store.kv_set(key, "1")
@@ -9781,7 +9863,28 @@ class Solus:
                     _out = self._task_last_outcome(tid) if tid else ""
                     if _out:
                         self.trace("failure_reason_captured", id=tid)
-                    reason = _stopped_line(_t, _out)
+                    # AN EMPTY RUN SAYS WHAT IT IS (row 33, 12-17): the runner
+                    # now calls a run that produced nothing a failure with
+                    # stop_reason empty_final_response, and "stopped partway"
+                    # would lose the one fact that matters - there was no
+                    # answer and no file. The words are the empty-delivery
+                    # sentence's, so the two paths cannot drift apart.
+                    _oc = {}
+                    try:
+                        _oc = json.loads(
+                            self.store.kv_get(f"task_outcome:{tid}")
+                            or "{}") if tid else {}
+                    except Exception:      # noqa: BLE001 - a line, not a crash
+                        _oc = {}
+                    if _oc.get("stop_reason") == _EMPTY_FINAL:
+                        # the empty-delivery sentence, whole: this path uses
+                        # the reason verbatim, so a bare clause would reach
+                        # him without the retry offer
+                        reason = ("Couldn't finish: the work came back with "
+                                  "no answer and no file. Say the word and "
+                                  "I'll try another way.")
+                    else:
+                        reason = _stopped_line(_t, _out)
                 if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason) \
                         and not _claim_only:
                     # a report that is nothing but a claim to have made
@@ -11665,7 +11768,6 @@ class Solus:
         except VisionUnavailable:
             self.trace("queued_retry_vision_failed")
             _vf = self._vision_failed_line()
-            self.store.add_message(CHAT_SESSION, "assistant", _vf)
             await self._say(_vf, reply_to=reply_to)
             return
         except NoVisionProvider:
@@ -11675,7 +11777,6 @@ class Solus:
             _nv = ("I can't read images on this setup - no model here "
                    "can see them. Describe it or paste the text and "
                    "I'll work with that.")
-            self.store.add_message(CHAT_SESSION, "assistant", _nv)
             await self._say(_nv, reply_to=reply_to)
             return
         except AllProvidersDown as e:
@@ -15862,7 +15963,6 @@ class Solus:
                     _what = "; ".join([_clip(t, 40) for t in _run]
                                       or [_clip(_live, 60)])
                     _ty = f"Any time - still on: {_what}"
-                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
                     await self._say(
                         _ty, reply_to=item.get("message_id"))
                 else:
@@ -15870,7 +15970,6 @@ class Solus:
                     # 60s, which reads as a dropped turn. The reaction
                     # stays, and one short line answers him.
                     _ty = "Any time."
-                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
                     await self._say(
                         _ty, reply_to=item.get("message_id"))
                 return
@@ -15943,7 +16042,6 @@ class Solus:
                           if counts["notes"] else "."))
                 self.store.add_message(CHAT_SESSION, "user",
                                        text or f"[he attached {name}]")
-                self.store.add_message(CHAT_SESSION, "assistant", msg)
                 await self._say(msg, reply_to=item["message_id"])
                 return
             _why = docread.unreadable_reason(extracted)
@@ -15953,7 +16051,6 @@ class Solus:
                 # was asked about a file it had never seen and answered from
                 # nothing; he never heard that the file was unreadable.
                 line = _inbound_unreadable_line(name, _why)
-                self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self._say(line, reply_to=item.get("message_id"))
                 self.trace("inbound_unreadable", name=name[:60],
                            why=_why[:60])
@@ -22445,7 +22542,11 @@ class Solus:
                     # a picture no model can be shown: say why, spend nothing
                     self.trace("turn_image_refused", reason=e.why[:120])
                     _bad = e.line()
-                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
+                    # THE ROW IS THE FUNNEL'S (12-17): _say records the line
+                    # only when it landed, and this site wrote the row first,
+                    # so a refused line left the record saying he had been
+                    # told something he never received. One writer, after the
+                    # send result is known.
                     await self._say(_bad, reply_to=reply_to)
                     return
                 except Exception as e:
@@ -22455,7 +22556,6 @@ class Solus:
                     self.trace("turn_image_unfetched", error=type(e).__name__)
                     _bad = _fetch_failed_line(
                         e, "that image", "Send it again and I'll look.")
-                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
                     await self._say(_bad, reply_to=reply_to)
                     return
 
@@ -22539,7 +22639,6 @@ class Solus:
                 _nv = ("I can't read images on this setup - no model here "
                        "can see them. Describe it or paste the text and "
                        "I'll work with that.")
-                self.store.add_message(CHAT_SESSION, "assistant", _nv)
                 await self._say(_nv, reply_to=reply_to)
                 return
             except AllProvidersDown as e:
@@ -22548,7 +22647,6 @@ class Solus:
                     # time, and do not park the turn on a retry that cannot
                     # work
                     _line = _reject_line(e.model or e.provider, e.reason)
-                    self.store.add_message(CHAT_SESSION, "assistant", _line)
                     await self._say(_line, reply_to=reply_to)
                     self.trace("turn_rejected", reason=str(e.reason)[:120])
                     return
@@ -29937,6 +30035,31 @@ class Solus:
             if _declared and _declared != status:
                 self.trace("verdict_reconciled", id=task_id,
                            declared=_declared, stored=status)
+            # THE RUNNER'S VERDICT, SEALED ONCE (row 33, 12-17). The child's
+            # STATUS line has already had its say and can only lower; what is
+            # added here is what only the runner knows - how the loop ended,
+            # and whether anything came out of it. A run with no text, no file
+            # and no row is not a success, and a run a cap stopped is partial
+            # when it has something to hand over.
+            try:
+                status, _stop_reason, _partial = _sealed_outcome(
+                    status, text, stop_reason=locals().get("force_reason"),
+                    produced=bool(locals().get("real") or _has_rows),
+                    declared=_declared)
+                self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
+                    {"state": status, "stop_reason": _stop_reason,
+                     "partial": _partial}))
+                # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
+                # already has one for an empty run - "the work came back with
+                # no answer and no file" - and writing a second one into
+                # task_stop:<id> replaced it with a worse line
+                # (test_never_silent caught exactly that). The state is what
+                # this adds; the words stay where they were tested.
+                if _partial or _stop_reason:
+                    self.trace("worker_outcome", id=task_id, state=status,
+                               stop_reason=_stop_reason, partial=_partial)
+            except Exception:             # noqa: BLE001 - never blocks a finish
+                pass
             if status == "blocked" and _declared == "blocked":
                 _, text = self._blocked_worker_result(task_id, ctx, text)
             # REG-246: the run talking about itself is not the answer
@@ -32215,7 +32338,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # (the model's natural phrasing for "remind me every day at 8am" used
     # to read as no time at all, dogfood 12-09)
     m = re.match(r"(?:every\s*day|each\s*day|daily)\s*(?:at\s+)?(.+)$", w)
-    if m and not re.match(r"daily\s+\d{1,2}[:.h]", w):
+    if m:
+        # "daily 08:00" IS A CLOCK (main 12-17). This branch used to exclude
+        # it - "not daily HH:MM" - so it fell to a 24-hour interval further
+        # down, and an interval advances from the moment it fires
+        # (store.schedule_fired: now + every_seconds). A run 25 minutes late
+        # therefore moved every later fire 25 minutes late: "every day at 8"
+        # became 8:25, then 8:50. "every day at 8am" was already a cron and
+        # held the clock; two ways of saying one thing behaved differently,
+        # and the drifting one is the form the tool description advertises.
         hm = _clock_to_hm(m.group(1))
         if hm:
             expr = f"{hm[1]} {hm[0]} * * *"
@@ -32441,16 +32572,6 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             raise _WhenError(
                 f"{hh}pm today has passed - did you mean tomorrow?")
         return None
-    m = re.match(r"daily\s+(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)", w)
-    if m:
-        # through _clock_to_hm: this branch read the digits itself, so
-        # "daily 12:30 am" was 12:30 - noon - and "daily 7:30 pm" was
-        # 07:30 (12-17)
-        hh, mm = _clock_to_hm(m.group(1))
-        due = _mk(0, hh, mm)
-        if due <= _now:
-            due = _mk(1, hh, mm)
-        return 86400, due, None
     return None
 
 
@@ -36944,6 +37065,53 @@ def _split_status(text: str) -> tuple[str | None, str]:
             m.group(2) or ""):
         declared = "partial"
     return declared, (text[:m.start()] + text[m.end():]).strip()
+
+
+# ---- the runner's own verdict for a worker run (row 33, 12-17) ------------
+# PORTED FROM HKUDS/nanobot main, agent/subagent.py: _SubagentOutcome, the
+# mapping at the tail of _run_admitted_subagent, and _SubagentTask.decide /
+# _SubagentTask.finish. Their announcement carries the runner's state and stop
+# reason rather than the child's words, and the state is sealed once so a late
+# "done" cannot overwrite a crash. What we took is the mechanism; their
+# template file does not match their own call site at that ref (it renders
+# title/state/session_key while _announce_result passes label/status_text/task),
+# so the wording here is ours and no claim is made about their template.
+#
+# WHAT WE ALREADY HAD, so nobody looks for a second copy: the step cap, the
+# clock and the error streak were already recorded as task_stop:<id> at
+# _forced_final, under their own names. What was missing is the state for a run
+# that ended with NOTHING - no text, no file, no row - which used to fall
+# through to whatever the report path made of an empty string.
+_EMPTY_FINAL = "empty_final_response"
+_HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
+_SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
+
+
+def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
+                    produced: bool = False,
+                    declared: str | None = None) -> tuple:
+    """The runner's verdict for one worker run: (status, stop_reason, partial).
+
+    THE RUNNER KNOWS THINGS THE CHILD DOES NOT (12-17): whether the loop ended
+    normally, ran out of steps, or produced nothing at all. A run that ends with
+    no text and no artefact is not a success just because nothing failed, and a
+    run the framework stopped is not done because its own closing words say so.
+
+    Sealed once, by being computed here and written once per task: a later
+    finish cannot raise the state it produced, which is what nanobot's
+    decide()/raise_if_stopping() pair buys on their side.
+    """
+    text = str(text or "")
+    if stop_reason in _HARD_STOPS:
+        return "failed", stop_reason, False
+    if stop_reason in _SOFT_STOPS:
+        # stopped early: partial when there is something to hand over, failed
+        # when there is nothing
+        return ("partial" if produced or text.strip() else "failed",
+                stop_reason, bool(produced or text.strip()))
+    if status == "done" and not text.strip() and not produced:
+        return "failed", _EMPTY_FINAL, False
+    return status, stop_reason, status != "done"
 
 
 def _one_verdict(status: str, text: str) -> tuple:

@@ -59,7 +59,9 @@ recognised on every path it can leave by.
 """
 from __future__ import annotations
 
+import os
 import re
+import shlex
 
 from . import netpolicy
 from .redact import hold_placeholders, redact_credentials
@@ -107,6 +109,245 @@ def _destination(value: str) -> str | None:
     return None
 
 
+# ---- shell egress: where a command's own words would send data (row 59, 12-17)
+# PORTED FROM block/goose, crates/goose/src/security/egress_inspector.rs:
+# extract_destinations, detect_direction and extract_domain_from_url. Their
+# inspector is a LOGGER - it ends in InspectionAction::Allow and writes one
+# event per destination - and that is the right model for a shell command,
+# where a URL can be mentioned without being touched ("echo see https://x").
+# So the port records, and refuses only where our own rules already did: a
+# destination the network policy refuses, or a literal credential, and only
+# when the command's direction is OUTBOUND. Nothing new can be refused.
+_URL_ANY = re.compile(r"(?i)(https?|ftp)://[^\s'\"<>|;&)]+")
+_GIT_SSH = re.compile(r"git@([^:\s]+):([^\s'\"]+)")
+_S3 = re.compile(r"s3://([^/\s'\"]+)(/[^\s'\"]*)?")
+_GCS = re.compile(r"gs://([^/\s'\"]+)(/[^\s'\"]*)?")
+_SCP = re.compile(r"(?:scp|rsync)\s+.*?(?:\S+@)?([a-zA-Z0-9][\w.-]+):")
+_SSH = re.compile(r"ssh\s+(?:-\w+\s+\S+\s+)*(?:\S+@)?([a-zA-Z0-9][\w.-]+)")
+_DOCKER = re.compile(r"docker\s+(?:push|login)\s+(?:--\S+\s+)*([^\s'\"]+)")
+_GENERIC_NET = re.compile(
+    r"(?i)\b(fetch|nc|ncat|netcat|ftp|sftp|socat|httpie|xh)\b[^\n]*?"
+    r"\b((?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,})\b")
+_NPM_PUBLISH = re.compile(r"(?:^|[;&|]\s*|\n)\s*npm\s+publish(?:\s|$)")
+_CARGO_PUBLISH = re.compile(r"(?:^|[;&|]\s*|\n)\s*cargo\s+publish(?:\s|$)")
+_CURL_UPLOAD = re.compile(
+    r"(?i)\bcurl\b.*(-X\s*(POST|PUT|PATCH)|--data|--data-raw|--data-binary"
+    r"|-d\s|-F\s|--form|--upload-file|-T\s)")
+_WGET_UPLOAD = re.compile(r"(?i)\bwget\b.*(--post-data|--post-file|--body-data"
+                          r"|--body-file)")
+
+OUTBOUND_DIRECTION = "outbound"
+
+
+def _domain_of(url: str) -> str:
+    """The host of a URL, the way their extract_domain_from_url reads it."""
+    after = url.split("://", 1)[-1]
+    authority = after.split("/")[0]
+    host_port = authority.split("@")[-1]
+    if "[" in host_port:
+        return host_port.split("]")[0].lstrip("[")
+    return host_port.split(":")[0]
+
+
+def shell_destinations(command: str) -> list:
+    """Every destination a shell command names, as {kind, destination, domain}.
+
+    Their kinds, kept because they are what makes a record readable: a url, a
+    git remote, an s3 or gcs bucket, an scp target, an ssh target, a docker
+    registry, a generic network command's host, and a package publish (which
+    names the registry the tool would publish to, not a host in the text).
+    """
+    text = str(command or "")
+    found, seen = [], set()
+
+    def add(kind, destination, domain):
+        key = (domain or "").lower()
+        if key and key in seen:
+            return
+        if key:
+            seen.add(key)
+        found.append({"kind": kind, "destination": destination,
+                      "domain": domain})
+
+    for m in _URL_ANY.finditer(text):
+        add("url", m.group(0), _domain_of(m.group(0)))
+    for m in _GIT_SSH.finditer(text):
+        add("git_remote", m.group(0), m.group(1))
+    for m in _S3.finditer(text):
+        add("s3_bucket", m.group(0), f"{m.group(1)}.s3.amazonaws.com")
+    for m in _GCS.finditer(text):
+        add("gcs_bucket", m.group(0),
+            f"{m.group(1)}.storage.googleapis.com")
+    for m in _SCP.finditer(text):
+        add("scp_target", m.group(0), m.group(1))
+    for m in _SSH.finditer(text):
+        if not m.group(1).startswith("-"):
+            add("ssh_target", m.group(0), m.group(1))
+    for m in _DOCKER.finditer(text):
+        target = m.group(1)
+        add("docker_registry", target, target.split("/")[0])
+    for m in _GENERIC_NET.finditer(text):
+        add("generic_network", m.group(0), m.group(2))
+    if _NPM_PUBLISH.search(text):
+        add("package_publish", "npm publish", "registry.npmjs.org")
+    if _CARGO_PUBLISH.search(text):
+        add("package_publish", "cargo publish", "crates.io")
+    return found
+
+
+def detect_direction(command: str) -> str:
+    """outbound, inbound or unknown for a shell command, from their table.
+
+    THIS IS THE FACT THAT MAKES AN EGRESS RECORD USEFUL: reading a page and
+    sending his data out are the same shape of command otherwise, and only the
+    direction tells them apart. Unknown is a real answer and is never a block.
+    """
+    low = str(command or "").lower()
+    if "git push" in low or "git remote add" in low:
+        return "outbound"
+    if "git clone" in low or "git pull" in low or "git fetch" in low:
+        return "inbound"
+    if "gh repo create" in low or "gh repo fork" in low:
+        return "outbound"
+    if _CURL_UPLOAD.search(command or "") or _WGET_UPLOAD.search(command or ""):
+        return "outbound"
+    for verb in ("npm publish", "cargo publish", "pip upload", "twine upload",
+                 "gem push"):
+        if verb in low:
+            return "outbound"
+    if "docker push" in low:
+        return "outbound"
+    if "docker pull" in low:
+        return "inbound"
+    if "scp " in low or "rsync " in low:
+        parts = (command or "").split()
+        if parts:
+            # a remote DESTINATION is the last word carrying a colon
+            return "outbound" if ":" in parts[-1] else "inbound"
+    if "curl " in low or "wget " in low:
+        return "inbound"
+    return "unknown"
+
+
+# The flags that make a command READ a local file and send it. Their operand is
+# the upload source: `-d @file`, `--data-binary @file`, `-F name=@file`,
+# `--upload-file file`, `-T file`, wget's `--post-file` / `--body-file`.
+_UPLOAD_SOURCES = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary"
+               r"|-F|--form|--upload-file|-T)[ \t]*@?([^\s'\";|&]+)"),
+    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*@?"
+               r"([^\s'\";|&]+)"),
+)
+
+
+def upload_sources(command: str) -> list:
+    """The local files a command uploads, as written in it.
+
+    Only the flags that read a file: a `-d 'text=hi'` form is data the command
+    carries, not a file it opens, and treating it as one would refuse ordinary
+    work.
+    """
+    out = []
+    for pattern in _UPLOAD_SOURCES:
+        for m in pattern.finditer(str(command or "")):
+            source = m.group(1).strip()
+            if not source or source.startswith("-") or "=" in source:
+                continue
+            out.append(source)
+    return out
+
+
+def _protected_upload(command: str, cfg) -> str:
+    """The reason an upload source is one the shell already refuses to read.
+
+    THE PATH IS RESOLVED BY THE RULE ITSELF, NOT BY STRING MATCHING (12-17):
+    each source is realpath'd and then handed to deny.refuse_command as a
+    `cat`, which is the same check the shell runs on a read. A source inside the
+    data dir, the secrets store or ~/.ssh is therefore refused here for the
+    reason it is refused there, and `../` or a symlink cannot walk past it.
+    A runtime-built source (`@$(echo ...)`) is not visible to a static read, and
+    that limit is named in the test rather than hidden.
+    """
+    from . import deny
+    for source in upload_sources(command):
+        try:
+            path = os.path.realpath(os.path.expanduser(source))
+        except (OSError, ValueError):
+            continue
+        why = deny.refuse_command(f"cat {shlex.quote(path)}", cfg)
+        if why:
+            return why
+    return ""
+
+
+_SHELL_TOOLS = frozenset({"shell", "execute_code"})
+_SHELL_ARG_KEYS = ("command", "cmd", "script", "input", "code")
+
+
+def _shell_command(args) -> str:
+    if not isinstance(args, dict):
+        return ""
+    for key in _SHELL_ARG_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def inspect_shell(name: str, args, cfg=None) -> str | None:
+    """Record what a shell command's words would send, and refuse only what we
+    already refuse: a refused destination or a literal credential, and only
+    when the command's own direction is outbound.
+
+    A mention is not a send. `echo "see https://x"` is direction unknown and is
+    recorded, never refused - which is why the direction check sits in front of
+    both rules rather than beside them.
+    """
+    command = _shell_command(args)
+    if not command:
+        return None
+    destinations = shell_destinations(command)
+    direction = detect_direction(command)
+    if direction == OUTBOUND_DIRECTION and not destinations:
+        # a push or a publish with no host in the text still leaves the box;
+        # their extractor drops it, and a record that says "outbound, no
+        # destination named" is more useful than silence
+        destinations = [{"kind": "implicit", "destination": command[:80],
+                         "domain": ""}]
+    for dest in destinations:
+        try:
+            record("shell", dest["destination"],
+                   "outbound" if direction == OUTBOUND_DIRECTION else direction,
+                   dest["kind"])
+        except Exception:          # noqa: BLE001 - a record never blocks
+            pass
+    if direction != OUTBOUND_DIRECTION:
+        return None
+    for dest in destinations:
+        if not dest["domain"]:
+            continue               # nothing to judge: recorded, not refused
+        url = dest["destination"] if dest["kind"] == "url" else (
+            "https://" + dest["domain"])
+        why = netpolicy.blocked(url)
+        if why:
+            return (f"refused: this {name} command would send to a "
+                    f"destination the network policy refuses ({why}), and "
+                    f"the command names it. Nothing was run.")
+    # AN UPLOAD OF A FILE THE SHELL MAY NOT READ IS REFUSED (12-17): the path
+    # is resolved and judged by the deny rule itself, so this agrees with a
+    # decision already made rather than inventing a second protected set.
+    why = _protected_upload(command, cfg)
+    if why:
+        return (f"refused: this {name} command uploads a file the shell "
+                f"already refuses to read ({why}). Nothing was run.")
+    held = hold_placeholders(command)[0]
+    if redact_credentials(held) != held:
+        return (f"refused: this {name} command sends what looks like a "
+                "credential out, so it was not run. A stored secret is named "
+                "as {{secret:NAME}}, never written out.")
+    return None
+
+
 def inspect(name: str, args, cfg=None) -> str | None:
     """The refusal for an outbound call, or None when it may leave.
 
@@ -114,6 +355,11 @@ def inspect(name: str, args, cfg=None) -> str | None:
     destination passes untouched, and a stored secret written as
     {{secret:NAME}} is a name, not a value, so it passes too (the store
     swaps it in later, on its own host)."""
+    if str(name or "") in _SHELL_TOOLS:
+        # THE SHELL IS A SURFACE TOO (row 59, 12-17): before this, a curl, a
+        # git push, an scp, an npm publish or a docker push inside a command
+        # was never inspected at all.
+        return inspect_shell(str(name), args, cfg)
     if not is_outbound(name):
         return None
     if not isinstance(args, dict):
@@ -207,17 +453,24 @@ def _addr_verdict(ip: str, declared: bool) -> str:
     return ""
 
 
-def resolve_verdict(host: str, declared: bool) -> str:
-    """'' when every answer for this host may be used, else why not."""
+def resolve_addresses(host: str, declared: bool) -> tuple:
+    """(every answer for this host, why not) - ONE RESOLUTION, TWO USES.
+
+    The check needs the answers to judge them, and the connect needs ONE of
+    them to pin: the second resolution at connect time is the hole (12-17), so
+    the address the check approved is the address the socket goes to. Asking
+    the resolver once and handing the answer to both is what makes those the
+    same address rather than two answers that happen to agree.
+    """
     import socket
     if not host:
-        return "that address has no host"
+        return [], "that address has no host"
     if host.lower() in METADATA_HOSTS:
-        return f"{host} is the cloud metadata service"
+        return [], f"{host} is the cloud metadata service"
     try:
         infos = socket.getaddrinfo(host, None)
     except OSError:
-        return ""              # nothing resolved: the connect itself will say
+        return [], ""          # nothing resolved: the connect itself will say
     seen = []
     for info in infos or ():
         ip = info[4][0] if len(info) > 4 else ""
@@ -227,32 +480,109 @@ def resolve_verdict(host: str, declared: bool) -> str:
         _STATS["resolved"] += 1
         why = _addr_verdict(ip, declared)
         if why:
-            return why
-    return ""
+            return seen, why
+    return seen, ""
 
 
-def check(url: str, allowed=None) -> str:
-    """'' when this URL may be fetched, else the plain reason it may not."""
+def resolve_verdict(host: str, declared: bool) -> str:
+    """'' when every answer for this host may be used, else why not."""
+    return resolve_addresses(host, declared)[1]
+
+
+def _pin_of(addresses) -> str:
+    """The one address to connect to: the first IPv4 answer, else the first."""
+    for ip in addresses or ():
+        if ":" not in ip:
+            return ip
+    return addresses[0] if addresses else ""
+
+
+class _PinnedBackend:
+    """httpcore's network backend with the checked address pinned.
+
+    THE SECOND RESOLUTION IS THE HOLE (12-17). The check resolves the name and
+    judges the answer; httpx then resolves it again when it connects, so a name
+    that answered public once can answer 127.0.0.1 the second time. This
+    backend substitutes the checked address for the host it was asked to
+    connect to, and nothing else: the Host header and the TLS server name stay
+    the hostname, so the certificate is still checked against the name and the
+    request is still routed by it.
+    """
+
+    def __init__(self, inner, host: str, ip: str):
+        self._inner = inner
+        self._host = (host or "").lower().rstrip(".")
+        self._ip = ip
+
+    def _target(self, host):
+        h = (host or "").lower().rstrip(".")
+        return self._ip if h == self._host else host
+
+    async def connect_tcp(self, host, port, timeout=None, local_address=None,
+                          socket_options=None):
+        return await self._inner.connect_tcp(
+            self._target(host), port, timeout=timeout,
+            local_address=local_address, socket_options=socket_options)
+
+    async def connect_unix_socket(self, path, timeout=None, socket_options=None):
+        return await self._inner.connect_unix_socket(
+            path, timeout=timeout, socket_options=socket_options)
+
+    async def sleep(self, seconds):
+        return await self._inner.sleep(seconds)
+
+
+def _pinned_transport(host: str, ip: str, **kw):
+    """An httpx transport whose pool connects to the pinned address."""
+    import httpcore
+    import httpx
+    try:
+        make_ctx = httpx.create_ssl_context
+    except AttributeError:                      # older/odd httpx
+        from httpx._config import create_ssl_context as make_ctx
+    transport = httpx.AsyncHTTPTransport(**kw)
+    transport._pool = httpcore.AsyncConnectionPool(
+        ssl_context=make_ctx(verify=True, trust_env=False),
+        network_backend=_PinnedBackend(httpcore.AnyIOBackend(), host, ip))
+    return transport
+
+
+def check_addresses(url: str, allowed=None) -> tuple:
+    """(why, host, declared, answers) - the check AND the answer it judged.
+
+    ONE RESOLUTION PER REQUEST (12-17). `check` used to resolve and throw the
+    answers away, and `guarded_get` resolved again to pin - so a name that
+    answered one address for the check could answer another for the pin, which
+    is the rebinding hole rebuilt inside the fix. The answers handed back here
+    are the ones the verdict was made on, and they are what the socket is
+    pinned to.
+    """
     u = str(url or "").strip()
     if not re.match(r"^https?://", u, re.I):
-        return "that is not an http(s) address"
+        return "that is not an http(s) address", "", False, []
     _STATS["checks"] += 1
     why = netpolicy.blocked(u)
     if why:
-        return why
+        return why, "", False, []
     host = netpolicy.host_of(u)
     declared = _declared(host, allowed)
     # THE ANSWER FIRST: a link-local or metadata address is refused whatever
     # was declared, and saying so is more use than "not on the list"
-    why = resolve_verdict(host, declared)
+    answers, why = resolve_addresses(host, declared)
     if why:
-        return why
+        return why, host, declared, answers
     if allowed and not declared:
         # A TOOL IS HELD TO ITS OWN LIST: declaring one host and reaching
         # another is the declaration being ignored, not a network fault.
         return (f"{host} is not one of the hosts this tool declared "
-                f"({', '.join(sorted(str(a) for a in allowed))})")
-    return ""
+                f"({', '.join(sorted(str(a) for a in allowed))})"), host, \
+            declared, answers
+    return "", host, declared, answers
+
+
+def check(url: str, allowed=None) -> str:
+    """'' when this URL may be fetched, else the plain reason it may not."""
+    return check_addresses(url, allowed)[0]
 
 
 def record(method: str, url: str, verdict: str, why: str = "",
@@ -305,7 +635,10 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
     hop, seen = 0, set()
     target = url
     while True:
-        why = check(target, allowed)
+        # THE ADDRESS THE CHECK JUDGED IS THE ADDRESS THE SOCKET GOES TO
+        # (12-17): one resolution, its answers judged, and the same answers
+        # pinned into the transport below.
+        why, host, declared, answers = check_addresses(target, allowed)
         if why:
             raise _refuse(target, why, hop=hop)
         record("GET", target, "allowed", hop=hop)
@@ -314,10 +647,33 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
                 f"I stopped following redirects: {netpolicy.host_of(target)} "
                 "sent me back to a page I had already checked.", "loop")
         seen.add(target)
-        async with httpx.AsyncClient(
-                timeout=httpx.Timeout(timeout, connect=10),
-                follow_redirects=False, headers=headers or {}) as c:
+        pin = _pin_of(answers)
+        kw = {"timeout": httpx.Timeout(timeout, connect=10),
+              "follow_redirects": False, "headers": headers or {}}
+        transport = None
+        if pin:
+            try:
+                transport = _pinned_transport(host, pin)
+            except Exception:                  # noqa: BLE001 - say it, do not skip
+                transport = None
+        if transport is None:
+            # WITHOUT THE PIN THERE IS NO REBINDING PROTECTION, so a fetch that
+            # cannot pin is refused rather than run on the hope that the second
+            # resolution agrees with the first.
+            raise _refuse(target, "could not pin the address it resolved to",
+                          hop=hop)
+        async with httpx.AsyncClient(transport=transport, **kw) as c:
             r = await c.get(target)
+            # THE BELT (12-17): the pin is the version-sensitive part, so the
+            # name is resolved once more after the response and a different
+            # answer is a refusal, not a page.
+            again, _ = resolve_addresses(host, declared)
+            if set(again) != set(answers):
+                raise _refuse(
+                    target,
+                    "changed address while I was reading it ("
+                    + ", ".join(answers or ("nothing",)) + " then "
+                    + ", ".join(again or ("nothing",)) + ")", hop=hop)
         if r.status_code in (301, 302, 303, 307, 308):
             nxt = str(r.headers.get("location") or "").strip()
             if not nxt:

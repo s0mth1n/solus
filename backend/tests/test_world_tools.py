@@ -28,6 +28,8 @@ from solus import tools as T
 from solus import world
 
 NEW = ("weather", "convert", "date_math")
+# maps lives in the world group too and has its own file (tests/test_maps_tool.py);
+# it is not in NEW because its fetcher is stubbed differently.
 
 
 class _Resp:
@@ -50,8 +52,10 @@ def test_new_tools_are_offered_grouped_and_handled(name):
     assert T._REQUIRED.get(name) is not None
 
 
-def test_the_world_group_is_only_these_three():
-    assert sorted(T.TOOLSETS["world"]) == ["convert", "date_math", "weather"]
+def test_the_world_group_is_only_these():
+    """Four since 12-17: maps joined weather, convert and date_math."""
+    assert sorted(T.TOOLSETS["world"]) == ["convert", "date_math", "maps",
+                                           "weather"]
 
 
 # ---------- dates ----------

@@ -125,14 +125,19 @@ _INJECTION_PATTERNS = [
 
 
 def looks_injection(text: str) -> bool:
-    """Instruction-shaped text aimed at whatever model reads memory next
-    (memory rebuild step 8; idea: Hermes' threat scan). A fact about the
-    owner's world never needs to tell a model what to do, so a hit is a
-    payload, not a fact. Tuned narrow: a false hit only skips one
-    unprompted save, and the owner can always dictate it explicitly."""
+    """Instruction-shaped text aimed at whatever model reads memory next.
+
+    THE ONE TABLE, AT THE STRICTEST SCOPE (row 51, 12-17): this is a memory
+    write, the place a block is resolvable, so it gets every pattern including
+    the aggressive ones. The nine patterns that used to live here are in
+    solus/threatscan.py with ids, bounded filler, NFKC folding and the invisible
+    codepoint check - two lists with two behaviours is how a detector drifts
+    from the thing it is meant to detect.
+    """
     if not text:
         return False
-    return any(p.search(text) for p in _INJECTION_PATTERNS)
+    from . import threatscan
+    return bool(threatscan.scan(text, scope="strict"))
 
 
 # the session generation a front turn started in; a write from a turn whose
@@ -214,6 +219,31 @@ CREATE TABLE IF NOT EXISTS daily_notes (
 );
 CREATE INDEX IF NOT EXISTS idx_daily_day ON daily_notes(day);
 
+-- A ROLLUP IS NOT A FACT (main 12-17, row 111). A day summary lives here
+-- and never in `memory`: recall ranks facts, and a summary sitting among
+-- them would be recalled as one. source_ids and input_hash are what make a
+-- rollup checkable and reversible - "what did he actually say" is one join
+-- away, and a fold built from a day that changed underneath it is refused
+-- rather than written. Nothing here ever deletes or rewrites a day.
+CREATE TABLE IF NOT EXISTS memory_periods (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                 -- day (week/month/year later)
+  key TEXT NOT NULL,                  -- YYYY-MM-DD
+  body TEXT NOT NULL,
+  source_ids TEXT NOT NULL,           -- json list of the message ids it read
+  input_hash TEXT NOT NULL,           -- hash of those rows as they read
+  tokens INTEGER NOT NULL DEFAULT 0,  -- what the fold cost, from usage
+  model TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL
+);
+-- a unique INDEX, not a table-level UNIQUE(...) constraint: the adoption
+-- pass in migrations._schema_columns reads every line inside a CREATE TABLE
+-- as a column and only skips a bare PRIMARY/FOREIGN/UNIQUE/CHECK keyword, so
+-- "UNIQUE(kind, key)" there is read as a column named "UNIQUE(kind," and the
+-- ALTER TABLE it builds is a syntax error (12-17).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_periods
+  ON memory_periods(kind, key);
+
 CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
@@ -290,7 +320,17 @@ CREATE TABLE IF NOT EXISTS delivery (
   error_kind TEXT NOT NULL DEFAULT '',
   wait_s REAL,
   last_try REAL,
-  done_ts REAL
+  done_ts REAL,
+  -- when he was told the doubt about this row. A doubt is said once, and
+  -- "once" has to mean once across restarts, not once per process: the
+  -- sentence lives in his chat, and a second copy of it is worse than a
+  -- slightly late one (main 12-17).
+  told_at REAL,
+  -- A REDELIVERY THAT MAY BE A DUPLICATE (main 12-17): set when this row was
+  -- sent again after an attempt that may have landed. The state stays what it
+  -- is - a marked row is not a new state and not a retry of its own - so a
+  -- reader can tell a repeat from a clean send without the record lying.
+  dup_risk INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
 
@@ -7556,6 +7596,71 @@ class Store:
             "SELECT COUNT(*) AS n FROM schedules WHERE active=1"
         ).fetchone()["n"]
 
+    # ---- memory periods: the day fold (row 111) ----
+
+    def memory_period_get(self, kind: str, key: str):
+        """One rollup row, or None."""
+        return self.db.execute(
+            "SELECT * FROM memory_periods WHERE kind=? AND key=?",
+            (kind, key)).fetchone()
+
+    def memory_period_put(self, kind: str, key: str, body: str,
+                          source_ids: list, input_hash: str,
+                          tokens: int = 0, model: str = "") -> int:
+        """Write a rollup, replacing an older one for the same period.
+
+        The caller has already checked the hash: this only stores. Replacing
+        is safe because the row it replaces was built from the same source
+        rows, and the days themselves are untouched either way."""
+        import json as _json
+        cur = self.db.execute(
+            "INSERT INTO memory_periods(kind, key, body, source_ids,"
+            " input_hash, tokens, model, created) VALUES (?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(kind, key) DO UPDATE SET body=excluded.body,"
+            " source_ids=excluded.source_ids, input_hash=excluded.input_hash,"
+            " tokens=excluded.tokens, model=excluded.model,"
+            " created=excluded.created",
+            (kind, key, body, _json.dumps(list(source_ids)), input_hash,
+             int(tokens), model or "", time.time()))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def memory_day_rows(self, start: float, end: float, session: str):
+        """The rows a day fold reads: that day's messages in one chat, in
+        order, with their ids - the ids are what the rollup cites."""
+        return self.db.execute(
+            "SELECT id, role, content, ts FROM messages"
+            " WHERE session=? AND ts>=? AND ts<? ORDER BY ts, id",
+            (session, start, end)).fetchall()
+
+    def schedule_set_cadence(self, sid: int, every_seconds,
+                             cron: str | None, next_due: float) -> None:
+        """Change a job's REPEAT IN PLACE (main 12-17): same id, same run
+        history, and active is left exactly as it was - a cadence change is
+        not a resume, so a paused job stays paused and a running one keeps
+        running. next_due is the caller's: computed from HIS clock, never
+        from the moment of the edit, so "every day at 8" is 8 o'clock and
+        not eight hours after he changed it."""
+        self.db.execute(
+            "UPDATE schedules SET every_seconds=?, cron=?, next_due=?"
+            " WHERE id=?", (every_seconds, cron, next_due, sid))
+        self.db.commit()
+        self.action_log("schedule", sid)
+
+    def schedule_live_recurring_by_text(self, text: str):
+        """The live recurring job with exactly this text, if there is one.
+
+        Used to make a second ask about the same thing a CHANGE rather than
+        a second job: the text is the thing he names, so the same words are
+        the same job (12-17). Exact, after trim and case fold - a substring
+        match would catch "check the boiler pressure" as the boiler job."""
+        rows = self.db.execute(
+            "SELECT * FROM schedules WHERE active=1"
+            " AND (every_seconds IS NOT NULL OR cron IS NOT NULL)"
+            " AND lower(trim(text))=?", ((text or "").strip().lower(),)
+        ).fetchall()
+        return rows[0] if rows else None
+
     def schedule_defer(self, sid: int, when: float) -> None:
         """Push a job's next run (quiet hours hold job starts)."""
         self.db.execute("UPDATE schedules SET next_due=? WHERE id=?",
@@ -8040,6 +8145,35 @@ class Store:
         self.db.execute(
             "UPDATE delivery SET state='unconfirmed', error=?, next_at=NULL"
             " WHERE id=?", (str(error or "")[:300], did))
+        self.db.commit()
+
+    def delivery_told(self, did: int) -> None:
+        """The doubt about this row has been said. Recorded, not remembered:
+        a restart must not say it again (main 12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET told_at=? WHERE id=?", (time.time(), did))
+        self.db.commit()
+
+    def delivery_untold(self, limit: int = 200) -> list:
+        """Doubts he has not been told about yet, oldest first.
+
+        A row in 'unconfirmed' says it left and nothing said it landed. If
+        told_at is empty, nobody has said so out loud, and a restart is
+        exactly when that is most likely to be forgotten."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM delivery WHERE state='unconfirmed'"
+            " AND told_at IS NULL ORDER BY id LIMIT ?", (int(limit),))]
+
+
+    def delivery_dup_risk(self, did: int, error: str = "") -> None:
+        """This row was sent again after an attempt that may have landed.
+
+        The state does not move: a marked row is not unconfirmed (that one is
+        never sent again) and not sent (nothing proved it arrived). It is the
+        same row, saying on its face that a second copy may exist (12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET dup_risk=1, error=? WHERE id=?",
+            (str(error or "")[:300], did))
         self.db.commit()
 
     def delivery_ack(self, did: int) -> None:

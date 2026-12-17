@@ -88,7 +88,16 @@ def late_line(what: str, when: str) -> str:
             "I am running it now, late.")
 
 
-def missed_line(what: str, when: str, nxt: str) -> str:
-    """A schedule too old to run: named, so nothing is dropped quietly."""
-    return (f"The {when} run of \"{what[:60]}\" was missed while I was "
-            f"down and is too old to run now; next at {nxt}.")
+def missed_line(what: str, when: str, nxt: str, n: int = 1) -> str:
+    """A schedule too old to run: named, so nothing is dropped quietly.
+
+    `n` is how many of its slots went by. One is the slot just named; more
+    than one is said out loud, because "missed 08:00" on an hourly job that
+    was down two days hides forty-seven more runs he did not get (main
+    12-17)."""
+    head = (f"The {when} run of \"{what[:60]}\" was missed while I was "
+            f"down and is too old to run now; ")
+    if n and n > 1:
+        return (head + f"{n} of its runs went by, so I am picking up at "
+                f"{nxt}.")
+    return head + f"next at {nxt}."

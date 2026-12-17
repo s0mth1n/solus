@@ -22,13 +22,22 @@ def no_backoff(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", _sleep)
 
 
-def _telegram(monkeypatch):
+# THE ERROR DECIDES THE PATH (main 12-17). A refused connection provably never
+# left, so the words are kept and retried; "network down" proves nothing about
+# whether they arrived, so they are recorded as a doubt and never resent. The
+# tests here about the queue drive the first, the doubt test at the end drives
+# the second.
+NEVER_LEFT = "ConnectError: connection refused"
+MAY_HAVE_LANDED = "ReadTimeout"
+
+
+def _telegram(monkeypatch, err=NEVER_LEFT):
     tg = T.Telegram(token="t", allowed_users=[1])
-    state = {"fail": True, "sent": []}
+    state = {"fail": True, "sent": [], "err": err}
 
     async def post(method, **kw):
         if state["fail"]:
-            raise RuntimeError("network down")
+            raise RuntimeError(state["err"])
         state["sent"].append(kw.get("json", {}).get("text", ""))
         return {"message_id": len(state["sent"])}
 
@@ -95,7 +104,7 @@ def test_a_kept_message_survives_a_restart(tmp_path, monkeypatch):
         first = T.Telegram(token="t", allowed_users=[1], store=app.store)
 
         async def down(method, **kw):
-            raise RuntimeError("network down")
+            raise RuntimeError(NEVER_LEFT)
 
         monkeypatch.setattr(first, "_post", down)
         assert asyncio.run(first.send("the answer he waited for")) is None
@@ -129,7 +138,7 @@ def test_the_queue_is_capped(tmp_path, monkeypatch):
         tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
 
         async def down(method, **kw):
-            raise RuntimeError("network down")
+            raise RuntimeError(NEVER_LEFT)
 
         monkeypatch.setattr(tg, "_post", down)
         for i in range(T.OUTBOX_CAP + 5):
@@ -189,7 +198,7 @@ def test_a_document_that_fails_is_kept_with_its_name(tmp_path, monkeypatch):
         tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
 
         async def down(method, **kw):
-            raise RuntimeError("network down")
+            raise RuntimeError(NEVER_LEFT)
 
         monkeypatch.setattr(tg, "_post", down)
         assert asyncio.run(tg.send_document(
@@ -257,3 +266,19 @@ def test_a_whatsapp_document_keeps_its_name_across_the_retry(tmp_path,
         assert second.undelivered() == 0
     finally:
         srv.stop()
+
+
+def test_a_telegram_send_that_may_have_landed_is_not_kept(monkeypatch):
+    """The other class: the failure proves nothing about whether the words
+    arrived, so they are not held for a second attempt. He is told once, on
+    the next send that works, and the words are never repeated."""
+    tg, state = _telegram(monkeypatch, err=MAY_HAVE_LANDED)
+    assert asyncio.run(tg.send("the answer he waited for")) is None
+    assert tg.undelivered() == 0, "it kept words that may have landed"
+    state["fail"] = False
+    assert asyncio.run(tg.send("the next line")) is not None
+    sent = " ".join(state["sent"]).lower()
+    assert T.Telegram.UNCONFIRMED_LINE.lower() in sent
+    assert "the answer he waited for" not in sent, (
+        "it sent the words again", state["sent"])
+    assert tg.undelivered() == 0

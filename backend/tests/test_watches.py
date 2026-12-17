@@ -14,9 +14,32 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from solus import tools
+import pytest
+
+from solus import egress, tools
 from search_fake import install_fake_search
 from test_core import make_app, run
+
+
+@pytest.fixture(autouse=True)
+def _this_box_can_serve_the_page():
+    """A watch now refuses a private address however the URL was written, and
+    the only server a test can run is on 127.0.0.1. The address rule itself is
+    tests/test_egress.py's subject - what is left for these tests is what the
+    watch SAYS about a body it really fetched, so the verdict is lifted here
+    and only here, while the socket still goes to the answer it resolved to.
+    """
+    real = egress.resolve_addresses
+
+    def permissive(host, declared=False):
+        answers, _why = real(host, declared)
+        return answers, ""
+
+    egress.resolve_addresses = permissive
+    try:
+        yield real          # a test that wants the rule back puts it back
+    finally:
+        egress.resolve_addresses = real
 
 
 class PageServer:
@@ -259,3 +282,17 @@ def test_a_topic_watch_needs_its_words_and_no_url(tmp_path):
     assert "takes a topic, not a url" in out
     assert app.store.watch_list() == []
     srv.stop()
+
+
+# ---- and the address rule still holds where it matters ----
+
+def test_a_watch_on_a_private_page_is_refused_and_never_fetched(
+        tmp_path, _this_box_can_serve_the_page):
+    """The baseline fetch is where a watch reaches the network first, so the
+    refusal has to land there: nothing fetched, nothing armed."""
+    egress.resolve_addresses = _this_box_can_serve_the_page
+    page = PageServer("INTERNAL-ADMIN-PAGE")
+    app = _arm(tmp_path, {"url": page.url, "mode": "changed",
+                          "every_minutes": 30})
+    assert app.store.watch_list() == []
+    assert page.requests == 0
