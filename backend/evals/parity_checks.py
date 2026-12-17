@@ -114,24 +114,31 @@ async def a1_a_burst_of_messages_is_one_turn():
 async def c1_a_split_thought_is_one_turn():
     """C1: a sentence finished in a second message is one turn.
 
-    Same path: the first message ends mid-thought, the app holds it for the
-    rest of the sentence, and the model is asked once with the whole
-    thought."""
+    THE GAP IS THE POINT, AND IT IS LONGER THAN THE MERGE WINDOW. A burst
+    folded inside burst_debounce proves the merge, not the chain: with the
+    two set the same, disabling _chain_open changed nothing (measured, and
+    that measurement is in the commit that added this check). Here the merge
+    window is 0.2s and the second fragment arrives 0.5s later, so the first
+    has already come due; only the chain hold keeps the thought open. With
+    the hold, one turn and one reply. Without it, two turns and the app
+    answers the half-sentence with "? (Part of this is unfinished.)"."""
     import asyncio
-    script = {"front": [{"content": "On it."}, {"content": "second turn"}],
-              "worker": []}
+    script = {"front": [{"content": "On it."}] * 4, "worker": []}
     async with Door(script) as d:
         d.app.cfg.burst_debounce = 0.2
-        d.app.cfg.chain_hold = 0.5
-        d.app.cfg.chain_max_hold = 3.0
+        d.app.cfg.chain_hold = 2.0
+        d.app.cfg.chain_max_hold = 4.0
         turns = d.count_turns()
-        await d.burst(["i want to", "research laptops under 60k"], gap=0.1)
+        await d.burst(["i want to", "research laptops under 60k"], gap=0.5)
         for _ in range(200):
             if d.texts():
                 break
             await asyncio.sleep(0.05)
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(1.0)      # past the chain hold, so a late
+        #                               second turn would have shown
         assert turns["n"] == 1, f"{turns['n']} turns for one split thought"
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) == 1, texts
         said = " ".join(str(m.get("content", ""))
                         for r in d.srv.requests
                         for m in r.get("messages", [])
