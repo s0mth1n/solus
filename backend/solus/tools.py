@@ -1844,6 +1844,10 @@ _WATCH_SKIP_DIRS = {"checkpoints", "memory", "skills", "inbox", "logs",
 _WATCH_SKIP_SUFFIX = (".db", ".db-wal", ".db-shm", ".sqlite",
                       ".sqlite-wal", ".sqlite-shm", ".log", ".tmp",
                       ".lock")
+#: A changed file larger than this is not hashed for the ledger: it is over
+#: the checkpoint cap, so no copy of it exists and a put-back of it cannot
+#: succeed whatever the record says.
+_WATCH_MAX_BYTES = 32 * 1024 * 1024
 
 
 #: A tool whose failure must not stay between the model and him (main 12-16).
@@ -8066,6 +8070,12 @@ def _record_writes(ctx, before) -> str:
         after = _watch_state(ctx)
         changed = [p for p, sig in after.items() if before.get(p) != sig]
         gone = [p for p in before if p not in after]
+        # A FILE TOO BIG TO HAVE A COPY IS NOT HASHED (row 76). A file over
+        # the checkpoint cap has no kept version, so a put-back of it cannot
+        # succeed whatever the record says; reading a large download twice
+        # per call would be a wait for an answer nothing can use.
+        changed = [p for p in changed
+                   if (after.get(p) or (0, 0))[0] <= _WATCH_MAX_BYTES]
         if not changed and not gone:
             return ""
         from . import checkpoints as _cp
