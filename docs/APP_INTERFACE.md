@@ -1,5 +1,9 @@
 # App <-> agent interface (v1, design)
 
+Every behavioural sentence in this file is executed by a test: the six that read as
+specification are in `backend/tests/test_app_interface_claims.py`, named there by the
+sentence they hold. A sentence added here without a test is prose, and should say so.
+
 Transport: the agent runs a small HTTP server on 127.0.0.1:8787 (stdlib
 asyncio, no new deps). Loopback only. Every request carries
 `Authorization: Bearer <token>`; the token lives in the agent data dir and is
