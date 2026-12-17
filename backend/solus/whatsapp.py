@@ -1179,22 +1179,23 @@ class WhatsApp:
                    if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
-            # never promise "here it is" when what is left is only the
-            # notice that says it is not coming (12-16)
+            # THE LEAD-IN IS NOT A SEND OF ITS OWN (12-18). Same defect as the
+            # Telegram flush, and worse here: it had no once-only flag, so a
+            # channel that kept refusing posted "One message didn't get through
+            # earlier. Here it is:" on every pass with nothing behind it. It
+            # now rides in the first due message's own send.
             if not all(it.get("notice") for it in due):
-                mid = await self._send_text(
-                    "One message didn't get through earlier. Here it is:")
-                if mid is None:
-                    await self._after_failure(
-                        due[0], self._last_send_error or "lead-in failed")
-                    return
+                due[0]["_lead_in"] = True
             for item in list(due):
                 if item not in self._outbox:
                     continue
                 mine = self._age_of(item)
                 if (not item.get("notice")
                         and (mine is None or mine > OUTBOX_LATE)):
-                    await self._say_late(mine)
+                    # the late note rides with the message it introduces, for
+                    # the same reason: on its own it promises a message the
+                    # next pass may drop as too old
+                    item["_late_note"] = self._late_line(mine)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -1265,20 +1266,30 @@ class WhatsApp:
             return ok
         # THE ITEM'S OWN ROW IS THE ROW (main 12-17): opening another here
         # left a second row for one thing he was told
-        mid = await self._send_text(for_whatsapp(
-            redact_literals(outgoing_text(item.get("text", "")))),
-            obligation=False)
+        _body = for_whatsapp(
+            redact_literals(outgoing_text(item.get("text", ""))))
+        _late = item.get("_late_note")
+        if _late:
+            _body = _late + "\n" + _body
+        if item.get("_lead_in"):
+            _body = ("One message didn't get through earlier. Here it is:\n"
+                     + _body)
+        mid = await self._send_text(_body, obligation=False)
         return mid is not None
 
-    async def _say_late(self, age: float) -> None:
+    @staticmethod
+    def _late_line(age) -> str:
         if age is None:
             when = "earlier"
         else:
             mins = int(age // 60)
             when = (f"{mins} minutes" if mins < 90
                     else f"{round(mins / 60)} hours")
-        await self._send_text(f"This was ready {when} ago, so it may be out "
-                              "of date.")
+        return f"This was ready {when} ago, so it may be out of date."
+
+    async def _say_late(self, age: float) -> None:
+        """The note on its own; the flush rides it in the message instead."""
+        await self._send_text(self._late_line(age))
 
     async def _after_failure(self, item: dict, error: str) -> None:
         kind, wait = classify_send_error(error)

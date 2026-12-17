@@ -381,11 +381,18 @@ def test_the_doubt_is_about_the_words_and_not_about_itself(tmp_path,
 def test_a_queued_message_retries_on_its_own_row(tmp_path, monkeypatch):
     """One message, one row, across every attempt (12-17).
 
-    A flush says a lead-in line before the words it is introducing, and that
-    line has a row of its own. A retry of the message must be charged to the
-    message's row: charging it to the lead-in's made one row describe two
-    messages, and opening a fresh one per attempt left a pending row nothing
-    would ever close.
+    A retry of the message must be charged to the message's row: charging it to
+    another row made one row describe two messages, and opening a fresh one per
+    attempt left a pending row nothing would ever close.
+
+    THE TRANSPORT REFUSES EVERYTHING HERE (12-18). This used to accept anything
+    starting "One message" - the lead-in, which was a send of its own - so the
+    message's own attempt failed while the lead-in's row was the one that read
+    sent. The lead-in now rides inside the message it introduces, so a
+    transport that accepts by that prefix would accept the message too and this
+    test would be asserting about a shape that no longer exists. Refusing every
+    send is the shape it was written for: the attempt fails, the row stays
+    pending, and it is the message's own row that carries the attempt.
     """
     app, srv = make_app(tmp_path, {})
     try:
@@ -394,10 +401,6 @@ def test_a_queued_message_retries_on_its_own_row(tmp_path, monkeypatch):
         assert tg.undelivered() == 1
 
         async def post(method, **kw):
-            text = (kw.get("json") or {}).get("text", "")
-            if text.startswith("One message"):
-                state["sent"].append(text)
-                return {"message_id": 99}
             raise RuntimeError(NEVER_LEFT)
 
         monkeypatch.setattr(tg, "_post", post)

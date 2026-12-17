@@ -98,8 +98,17 @@ def test_an_hour_down_is_not_sent_and_the_line_names_its_age(tmp_path,
         assert "went stale and were not sent" in joined, state["sent"]
         rows = tg.deliveries()
         # recoverable, not dead: only the boot sweep may abandon it (12-16)
-        assert rows[0]["state"] == "stale", rows
-        assert "too old" in (rows[0]["error"] or ""), rows
+        # THE ROW FOR THE ANSWER, NOT THE NEWEST ROW (12-18). This used to read
+        # rows[0], which is whichever row was written last: once the product
+        # says "1 answer(s) went stale and were not sent" - the honest line -
+        # that notice is the newest row and the assertion could never hold. The
+        # row under test is the answer's own row, found by its summary.
+        mine = [r for r in rows if r["summary"] == "The answer he waited for"]
+        assert len(mine) == 1, rows
+        assert mine[0]["state"] == "stale", mine
+        assert "too old" in (mine[0]["error"] or ""), mine
+        # and the notice that says so did go out
+        assert any("went stale and were not sent" in r["summary"] for r in rows), rows
     finally:
         srv.stop()
 
@@ -156,5 +165,32 @@ def test_whatsapp_keeps_the_same_rule(tmp_path, monkeypatch, clock):
                  if str(r.get("summary") or "").lower().startswith(
                      "the answer he waited for")]
         assert stale and stale[0]["state"] == "stale", ch.deliveries(limit=20)
+    finally:
+        srv.stop()
+
+
+def test_a_preamble_never_travels_without_its_message(tmp_path, monkeypatch,
+                                                      clock):
+    """A promise with nothing behind it is worse than silence.
+
+    Live on the box (12-18): "One message didn't get through earlier. Here it
+    is:" went out as its own message, the queued message then failed or was
+    dropped, and he was told a thing existed and given nothing - once per flush
+    pass, because the flag is set again each time. The late note had the same
+    shape. Both are preambles to a message, so they now ride in that message's
+    own send: either the preamble and the message arrive together, or neither
+    does.
+    """
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, clock)
+        asyncio.run(tg.send("the answer he waited for"))
+        _down_for(tg, clock, 600)
+        state["down"] = False
+        _back(tg, clock)
+        for text in state["sent"]:
+            low = text.lower()
+            if "here it is" in low or "may be out of date" in low:
+                assert "the answer he waited for" in low, state["sent"]
     finally:
         srv.stop()
