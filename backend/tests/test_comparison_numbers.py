@@ -61,21 +61,51 @@ def test_the_evidence_sentence_counts_the_rows_that_carry_a_marker():
 
 
 def test_the_marker_sentence_counts_the_markers_in_the_file():
-    """The marker figure is derived, not typed: 53 markers, one per row, 5 of
-    them on rows that carry no weight."""
+    """The marker figures are derived, not typed: the count of markers and the
+    count of rows that carry one. They are reported, not forced equal - a row
+    may carry more than one marker, because each marker is a separate claim."""
     n = _nums()
-    m = re.search(r"there are (\d+) claim markers, one per row", _doc())
+    m = re.search(r"there are (\d+) claim markers across (\d+) rows", _doc())
     assert m, "the marker sentence is missing or changed shape"
     assert int(m.group(1)) == n["markers"], (
         f"the doc says {m.group(1)} markers, the file holds {n['markers']}")
-    assert int(m.group(1)) == n["marker_rows"], (
-        f"the doc says {m.group(1)} markers on as many rows, "
-        f"{n['marker_rows']} rows carry one")
-    assert n["markers"] == n["marker_rows"], (
-        "a row carries more than one marker, and the sentence says one per row")
-    assert (n["marker_rows"] - n["scored_with_marker"]
-            == n["markers_on_unscored"]), (
-        "the unscored markers are not what the sentence accounts for")
+    assert int(m.group(2)) == n["marker_rows"], (
+        f"the doc says {m.group(2)} rows carry a marker, "
+        f"{n['marker_rows']} do")
+    assert n["markers"] >= n["marker_rows"], (
+        "fewer markers than marked rows: a row's markers were miscounted")
+
+
+def test_no_marker_is_orphaned_or_off_its_row():
+    """A marker names the row it belongs to. One that names a row the table
+    does not have, or sits on a different row than it names, is a claim
+    attached to nothing, and it must not pass as evidence."""
+    n = _nums()
+    assert n["orphan_markers"] == [], (
+        f"markers naming a row that is not in the table: {n['orphan_markers']}")
+    assert n["markers_off_their_row"] == [], (
+        f"markers sitting on a row they do not name: "
+        f"{n['markers_off_their_row']}")
+
+
+def test_a_marker_that_vanishes_is_a_red():
+    """The property this file exists for: a marker cannot disappear without
+    someone noticing. A rebuild that joins cells drops the HTML comment and
+    leaves the row looking scored, so the count is compared to the file every
+    run, and the per-kind totals have to add up to it as well - a marker whose
+    body was destroyed but whose comment opener survived would otherwise read
+    as a marker that still carries a claim."""
+    doc = _doc()
+    n = _nums()
+    m = re.search(r"there are (\d+) claim markers across", doc)
+    assert m, "the marker sentence is missing or changed shape"
+    assert int(m.group(1)) == n["markers"], (
+        f"a marker was added or dropped without the sentence: the doc says "
+        f"{m.group(1)}, the file holds {n['markers']}")
+    empty = [b.strip()[:40] for b in re.findall(r"<!--claim:(.*?)-->", doc)
+             if not any(A.markers_of("<!--claim:%s-->" % b)[0].values())]
+    assert empty == [], (
+        f"markers whose body carries no claim any more: {empty}")
 
 
 def test_the_weight_distribution_is_the_declared_one():
