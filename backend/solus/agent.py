@@ -60,6 +60,8 @@ from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
 from .visible import strip_placeholders, scrub_ids
 from .telegram import Telegram
+from datetime import datetime as _dt_cls
+from zoneinfo import ZoneInfo
 
 # history id of the owner message whose work is running (app events carry it)
 _TURN_HIST: contextvars.ContextVar = contextvars.ContextVar(
@@ -22440,7 +22442,8 @@ class Solus:
         from . import tools as _tools
         turn = text if isinstance(text, str) else ""
         if not turn or not _TIME_ASK.search(turn) \
-                or _TIME_IN_TEXT.search(turn) \
+                or _turn_has_a_time(turn, self.cfg.timezone,
+                                    self._local_now().timestamp()) \
                 or _tools._DAY_WORDS.search(turn):
             return reply
         body = self._reminder_action_from(turn)
@@ -30443,8 +30446,77 @@ def _owner_hm(cfg, ts: float) -> str:
     return _owner_str(cfg, ts, "%H:%M")
 
 
+def _word_clock_to_hm(text: str):
+    """'nine', 'nine pm', 'half nine', 'quarter past nine', 'nine thirty'.
+
+    THE RESOLVER LEARNS THE WORDS PEOPLE SAY (gate 3, 12-17). It read digits
+    only, so "at nine" was not a time to the setter at all - and a guard that
+    asks the resolver is only as good as the resolver, which is the point: one
+    reader, and everything downstream inherits it.
+
+    "half nine" is 09:30 here, his reading, and the ambiguity is named in the
+    code rather than guessed at quietly: the British 08:30 reading is not what
+    he means.
+    """
+    t = re.sub(r"(?i)^\s*at\s+", "", (text or "").lower().strip())
+    mer = ""
+    m = re.search(r"\b(pm|in\s+the\s+afternoon|in\s+the\s+evening)\b", t)
+    if m:
+        mer = "pm"
+    elif re.search(r"\b(am|in\s+the\s+morning)\b", t):
+        mer = "am"
+    hour = mins = None
+    m = re.search(r"\b(half)\s+(?:past\s+)?([a-z]+)\b", t)
+    if m and m.group(2) in _REL_NUM_WORD:
+        hour, mins = _REL_NUM_WORD[m.group(2)], 30
+    if hour is None:
+        m = re.search(r"\b(quarter)\s+(past|to)\s+([a-z]+)\b", t)
+        if m and m.group(3) in _REL_NUM_WORD:
+            hour = _REL_NUM_WORD[m.group(3)]
+            mins = 15 if m.group(2) == "past" else 45
+            if m.group(2) == "to":
+                hour = (hour - 1) % 12 or 12
+    if hour is None:
+        m = re.search(r"\b([a-z]+)\s+(twenty[- ]five|thirty[- ]five|"
+                      r"forty[- ]five|fifty[- ]five|thirty|forty|fifty|"
+                      r"fifteen|ten|five)\b", t)
+        if m and m.group(1) in _REL_NUM_WORD:
+            hour = _REL_NUM_WORD[m.group(1)]
+            # the minute words through the same reader the offsets use, so
+            # "twenty five" cannot mean one thing here and another there
+            mins = int(_rel_qty(re.findall(r"[a-z]+", m.group(2)), 0)[0])
+    if hour is None:
+        m = re.search(r"\b([a-z]+)\b", t)
+        if m and m.group(1) in _REL_NUM_WORD:
+            hour, mins = _REL_NUM_WORD[m.group(1)], 0
+    if hour is None:
+        return None
+    if mer == "pm":
+        hour = hour % 12 + 12
+    elif mer == "am":
+        hour = hour % 12
+    return hour, mins
+
+
 def _clock_to_hm(text: str):
-    """'7am', '7:30pm', '19:00', '7.30' -> (hh, mm) or None."""
+    """'7am', '7:30pm', '19:00', '7.30', 'noon', 'midnight' -> (hh, mm) or None.
+
+    THE NAMED CLOCKS COME FROM THE TABLE THE PARSER ALREADY KEEPS (main 12-17).
+    "at midnight" returned None, so a reminder he asked for at midnight could
+    not be set at all - and the offset-versus-clock guard, which now asks this
+    resolver, was blind in the same place. The words are read from
+    _PART_OF_DAY_H, the vocabulary that already maps noon and midday, with
+    midnight added there; there is no second list beside it.
+    """
+    # the "at" the setter passes in is not part of the clock: the named check
+    # read "at midnight" as no clock while the guard saw the marker
+    _t = re.sub(r"(?i)^\s*at\s+", "", (text or "").lower().strip())
+    named = re.match(r"\s*(noon|midday|midnight)\s*$", _t)
+    if named:
+        return _PART_OF_DAY_H[named.group(1)], 0
+    word = _word_clock_to_hm(text)
+    if word:
+        return word
     m = re.search(r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?", text)
     if not m:
         return None
@@ -30497,8 +30569,18 @@ def _is_a_reminder_request(turn: str) -> bool:
         return False
     if "?" in t:
         return False
-    if re.match(r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
-                r"was|were|can|could|should|would|will|have|has|am)\b", t):
+    # A POLITE ASK IS STILL AN ASK (12-17). "can you remind me at 6 to call
+    # mom" opens with a modal and carries no question mark; the opener check
+    # below refused it, so the commonest way he asks for a reminder went to
+    # the model and the deterministic lane never saw it. A modal followed by
+    # "you" and a request cue is a request; a modal followed by "my/I" is a
+    # question about a reminder that exists, and the checks below still catch
+    # those.
+    _polite = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:can|could|would|"
+                            r"will|are|do)\s+you\b", t))
+    if not _polite and re.match(
+            r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
+            r"was|were|can|could|should|would|will|have|has|am)\b", t):
         return False
     if re.search(r"(?i)\b(i already|i have|i've|there is|there's|"
                  r"i had|i got)\b", t):
@@ -30590,6 +30672,15 @@ def _when_from_turn(turn: str):
     m = re.search(r"\bat\s+" + _TURN_CLOCK, t)
     if m:
         return "at " + m.group(1).replace(" ", "")
+    # A CLOCK SAID IN WORDS (gate 3, 12-17): the resolver reads "at nine" and
+    # "at midnight" now, so the phrase that reaches it must carry them. Same
+    # alternation as the marker and _parse_when - not a second list.
+    m = re.search(r"\b(at\s+" + _WORD_CLOCK + r")", t)
+    if m:
+        return re.sub(r"\s+", " ", m.group(1))
+    m = re.search(r"\b(noon|midday|midnight)\b", t)
+    if m:
+        return "at " + m.group(1)
     return None
 
 
@@ -30852,6 +30943,26 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             if due <= _now:
                 due += 7 * 86400
             return None, due, None
+    # THE CLOCKS HE SAYS IN WORDS COME FROM ONE ALTERNATION (gate 3, 12-17).
+    # "at midnight" fell through every branch that reads digits, so a reminder
+    # he asked for at midnight could not be set at all - and the guard that
+    # asks this resolver was blind in the same place. The first fix wrote the
+    # hours out again here, which is the fault _WORD_CLOCK exists to prevent:
+    # "half past nine" read fine in _clock_to_hm and was not a time to this
+    # gate, so the setter dropped a clock the reader understood. The gate now
+    # IS _WORD_CLOCK, and the hour comes from _PART_OF_DAY_H through
+    # _clock_to_hm, the same table noon already uses.
+    m = re.match(r"(?:at\s+)?" + _WORD_CLOCK +
+                 r"(?:\s*(?:am|pm))?"
+                 r"(?:\s+in\s+the\s+(?:morning|afternoon|evening))?$", w)
+    if m:
+        hm = _clock_to_hm(w)
+        if hm:
+            hh, mm = hm
+            due = _mk(0, hh, mm)
+            if due <= _now:
+                due = _mk(1, hh, mm)
+            return None, due, None
     # one-off clock time: 'at 6pm', '18:30', '6.30 pm'. Minutes may be
     # missing ONLY with am/pm - bare '6' is not a time. 'at 6pm' used
     # to fall through to the error, and the model's retry then picked
@@ -30901,6 +31012,7 @@ _TIME_TOKEN = re.compile(r"(?i)\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
 
 _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "night": 20, "tonight": 20, "noon": 12,
+                  "midnight": 0,
                   "lunchtime": 13, "midday": 12,
                   # the moments people name with no clock at all (12-17):
                   # one table, so "around dinner" and "friday dinner" cannot
@@ -31056,6 +31168,128 @@ _REL_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
               "half a": 0.5}
 
 
+# THE WORD CLOCK, WRITTEN ONCE (gate 3, 12-17): the resolver's vocabulary,
+# the guard's marker and the phrase extractor all read this one alternation, so
+# a form _parse_when learns is a form the guard can see. A second copy of these
+# words beside it is the defect this whole row exists to remove.
+_WORD_HOUR = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+              r"eleven|twelve)")
+_WORD_MINUTE = (r"(?:five|ten|fifteen|twenty|twenty[- ]five|thirty|"
+                r"thirty[- ]five|forty|forty[- ]five|fifty|fifty[- ]five)")
+_NAMED_CLOCK = r"(?:noon|midday|midnight)"
+_WORD_CLOCK = (r"(?:" + _NAMED_CLOCK + r"|half\s+(?:past\s+)?" + _WORD_HOUR +
+               r"|quarter\s+(?:past|to)\s+" + _WORD_HOUR + r"|" +
+               _WORD_HOUR + r"(?:\s+" + _WORD_MINUTE + r")?)")
+
+_CLOCK_MARK = re.compile(
+    r"(?i)(\b" + _NAMED_CLOCK + r"\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
+    r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
+
+
+def _clock_candidates(turn: str, tz: str, now: float):
+    """The clock times his sentence names, read by the RESOLVER.
+
+    THE GUARD MUST READ THE CLOCK THE WAY THE SETTER DOES (gate 3, 12-17). Two
+    versions of this decided on a phrase list and both were wrong in the same
+    direction: the first did not know word forms at all, so the offset won
+    silently; the second read "at nine thirty" as 09:00, a time he never said.
+    A list next to a resolver is a second opinion that can only lose.
+
+    So every window of his sentence that could be a clock is handed to
+    _parse_when - the same function that will set the time - and whatever it
+    resolves is the answer. Windows that begin with "in" are skipped: those
+    are relative offsets, which the offset reader owns, and counting them here
+    would make "in an hour and a half" disagree with itself.
+
+    Returns HH:MM strings in his zone. Empty means he named no clock, which is
+    the only negative the caller may treat as "no clock".
+    """
+    words = (turn or "").split()
+    found = {}
+    for i in range(len(words)):
+        if words[i].lower() == "in":
+            continue
+        for n in (1, 2, 3, 4, 5, 6):
+            if i + n > len(words):
+                break
+            phrase = " ".join(words[i:i + n])
+            # a WINDOW has to carry a clock marker, not merely a digit: a
+            # bare "1" parses to 13:00 and would put a time in his sentence
+            # that he never said.
+            if not _CLOCK_MARK.search(phrase):
+                continue
+            try:
+                parsed = _parse_when(phrase, tz, now=now)
+            except Exception:      # noqa: BLE001 - not a clock, try the next
+                continue
+            if parsed and parsed[1]:
+                # THE LONGEST WINDOW AT A POSITION WINS (12-17): "at nine
+                # thirty" also matches the window "at nine", and keeping both
+                # would let an offset at 09:00 agree with a sentence that says
+                # 09:30 - a misread by another name.
+                found[i] = (n, _dt_cls.fromtimestamp(
+                    parsed[1], ZoneInfo(tz)).strftime("%H:%M"))
+    return {hm for _n, hm in found.values()}
+
+
+_REL_UNIT_MIN = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
+                 "day": 1440, "week": 10080}
+_REL_NUM_WORD = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "ninety": 90,
+}
+_REL_TENS = {"twenty", "thirty", "forty", "fifty", "sixty", "ninety"}
+_REL_ONES = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+             "six": 6, "seven": 7, "eight": 8, "nine": 9}
+
+
+def _rel_unit(word: str):
+    """The multiplier for a unit word, singular or plural."""
+    w = word[:-1] if word.endswith("s") and word[:-1] in _REL_UNIT_MIN \
+        else word
+    return _REL_UNIT_MIN.get(w)
+
+
+def _rel_qty(tokens, i):
+    """(quantity, next_index) for a spoken number, or (None, i).
+
+    "a", "an", "2", "1.5", "2 and a half", "a couple of", "a few",
+    "half an", "forty five" - the ways people say how much."""
+    if i >= len(tokens):
+        return None, i
+    w = tokens[i]
+    if w in ("a", "an") and i + 1 < len(tokens):
+        nxt = tokens[i + 1]
+        if nxt == "couple" and i + 2 < len(tokens) and tokens[i + 2] == "of":
+            return 2.0, i + 3
+        if nxt == "few":
+            return 3.0, i + 2
+        if nxt == "half":
+            return 0.5, i + 2
+    if w == "half" and i + 1 < len(tokens) and tokens[i + 1] in ("a", "an"):
+        return 0.5, i + 2
+    if re.match(r"^\d+(?:\.\d+)?$", w):
+        val, j = float(w), i + 1
+        if j + 2 < len(tokens) and tokens[j] == "and" \
+                and tokens[j + 1] == "a" and tokens[j + 2] == "half":
+            return val + 0.5, j + 3
+        return val, j
+    if w in _REL_NUM_WORD:
+        val, j = float(_REL_NUM_WORD[w]), i + 1
+        if w in _REL_TENS and j < len(tokens) and tokens[j] in _REL_ONES:
+            val += _REL_ONES[tokens[j]]
+            j += 1
+        if j + 2 < len(tokens) and tokens[j] == "and" \
+                and tokens[j + 1] == "a" and tokens[j + 2] == "half":
+            return val + 0.5, j + 3
+        return val, j
+    return None, i
+
+
 def _relative_minutes(turn: str):
     """Minutes from "in an hour and a half", "in 20 minutes", "in two days".
 
@@ -31065,41 +31299,69 @@ def _relative_minutes(turn: str):
     silently, with a confirmation naming the time. Whatever the model offers,
     a relative offset in his own words is arithmetic, and the row is built from
     it. None when his message carries no relative offset.
+
+    READ AS A SUM, NOT A SINGLE QUANTITY (12-17). The first version matched one
+    "<qty> <unit>" and stopped, so "in 1 hour 30 minutes" returned 60: thirty
+    minutes he said, dropped without a word. Parts joined by "and", a comma or
+    just a space add up, and the number words people actually say ("forty
+    five", "twenty five", "a couple of", "2 and a half") are read here rather
+    than only in the digits.
     """
-    m = re.search(r"(?i)\bin\s+(?:(\d+)|([a-z]+(?:\s+(?:a|of|an)\b)?|"
-                  r"half\s+an?|a\s+couple\s+of|a\s+few))\s*"
-                  r"(minute|min|hour|hr|day|week)s?\b"
-                  r"(\s+and\s+a\s+half)?", turn or "")
-    if not m:
-        return None
-    if m.group(1):
-        n = float(m.group(1))
-    else:
-        n = _REL_WORDS.get(" ".join(m.group(2).lower().split()), None)
-        if n is None:
-            return None
-    unit = m.group(3).lower()
-    mult = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
-            "day": 1440, "week": 10080}[unit]
-    if m.group(4):
-        n += 0.5
-    return int(round(n * mult))
+    tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?|,", (turn or "").lower())
+    for i, w in enumerate(tokens):
+        if w != "in":
+            continue
+        j, total, last_mult, got = i + 1, 0.0, None, False
+        while j < len(tokens):
+            if tokens[j] in (",", "and"):
+                j += 1
+                continue
+            q, nj = _rel_qty(tokens, j)
+            if q is None:
+                break
+            mult = _rel_unit(tokens[nj]) if nj < len(tokens) else None
+            if mult is not None:
+                total += q * mult
+                last_mult, got = mult, True
+                j = nj + 1
+                continue
+            # "and a half" with no unit after it: half of the unit before it
+            if last_mult is not None and q == 0.5:
+                total += 0.5 * last_mult
+                got = True
+                j = nj
+                continue
+            break
+        if got:
+            return int(round(total))
+    return None
 
 
-_TIME_IN_TEXT = re.compile(
-    r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
-    r"|\b\d{1,2}:\d{2}\b"
-    r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
-    # THE WAYS PEOPLE SAY A TIME, NOT THE WAYS THE PARSER ALREADY READS ONE
-    # (main 12-17). The numeric arm alone refused "remind me in an hour to
-    # call the electrician" - _TIME_ASK true, _TIME_IN_TEXT false - so an
-    # ordinary phrasing was answered with "his message gives no time". Word
-    # forms of the small numbers are a time he gave, and a guard that decides
-    # whether his sentence contains one has to know them.
-    r"|\bin\s+(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"a\s+few|a\s+couple\s+of|half\s+an?)\s*"
-    r"(?:min(?:ute)?|hour|hr|day|week)s?\b"
-    r"|\bhalf\s+an?\s+hour\b)")
+_DAY_PART_IN_TEXT = re.compile(
+    r"(?i)\b(?:noon|midday|midnight|morning|afternoon|evening|tonight)\b")
+
+
+def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
+    """Does HIS sentence carry a time? Asked of the resolver, not a list.
+
+    A WORD-NUMBER LIST BESIDE THE RESOLVER IS THE SAME FAULT (main 12-17).
+    The first version of this check knew "in 60 minutes" and not "in an hour",
+    so an ordinary phrasing was answered with "his message gives no time"; the
+    second added the word numbers as a phrase list, which is one sentence away
+    from the next miss. The resolver already knows what a time looks like, so
+    the question is put to it: an offset by _relative_minutes, a clock by
+    _clock_candidates. What is left over is a part of day or a day word, which
+    is a time he gave but not a clock, and is named here once.
+    """
+    t = turn or ""
+    if not t:
+        return False
+    if _relative_minutes(t) is not None:
+        return True
+    if _clock_candidates(t, tz or "UTC",
+                         time.time() if now is None else now):
+        return True
+    return bool(_DAY_PART_IN_TEXT.search(t) or re.search(_DAY_WORDS, t, re.I))
 
 
 # a clock time he actually gave. A part of day ("friday morning") is not

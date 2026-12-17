@@ -9559,6 +9559,7 @@ async def _set_reminder(args, ctx, app):
     defaulted = False
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
+        from datetime import timedelta as _td_rel
         _turn = _ag._TURN_TEXT.get() or ""
         # HIS OWN OFFSET WINS (main 12-17). "in an hour and a half" passed the
         # guard and could still be written as sixty minutes, because the
@@ -9573,27 +9574,27 @@ async def _set_reminder(args, ctx, app):
         # gets the hour he sent the message. So when both are present and do
         # not land on the same minute, ask - naming both readings, in his own
         # words, in one line.
-        # the CLOCK, even when an offset is also there: _when_from_turn
-        # deliberately returns None for a relative phrase, which is exactly
-        # the sentence this has to catch.
-        _cm = _ag._CLOCK_IN_TEXT.search(_turn)
-        _clock_when = ("at " + _cm.group(0).replace(" ", "")
-                       if _cm else "")
-        if _rel and _clock_when:
-            try:
-                _clock_ts = _ag._parse_when(
-                    _clock_when, app.cfg.timezone,
-                    now=app._local_now().timestamp())[1]
-            except Exception:      # noqa: BLE001 - an unreadable clock
-                _clock_ts = None
-            _rel_ts = app._local_now().timestamp() + _rel * 60
-            if _clock_ts and abs(_clock_ts - _rel_ts) > 60:
+        # THE GUARD ASKS THE RESOLVER, NOT A PHRASE LIST (gate 3, 12-17).
+        # Two versions of this read the clock with their own patterns and both
+        # were wrong the same way: one did not know word forms, so the offset
+        # won silently; the next read "at nine thirty" as 09:00, a time he
+        # never said. A list beside a resolver is a second opinion that can
+        # only lose, so the windows of his sentence are handed to _parse_when
+        # - the function that will set the time - and whatever it resolves is
+        # the clock. Nothing parsed is the only negative.
+        _cands = _ag._clock_candidates(
+            _turn, app.cfg.timezone, app._local_now().timestamp())
+        if _rel and _cands:
+            _rel_at = (app._local_now()
+                       + _td_rel(minutes=_rel)).strftime("%H:%M")
+            if _rel_at not in _cands:
                 return (
                     "error: his message carries two different times - the "
-                    "offset (" + str(_rel) + " minutes from now) and the "
-                    "clock time he named (" + str(_clock_when) + "). Ask "
-                    "which one he means, in one short line, naming both, "
-                    "and do not set anything until he answers.")
+                    "offset (" + str(_rel) + " minutes from now, which is "
+                    + _rel_at + ") and the clock time he named ("
+                    + " or ".join(sorted(_cands)) + "). Ask which one he "
+                    "means, in one short line, naming both, and do not set "
+                    "anything until he answers.")
         if _rel:
             if minutes is not None and int(minutes) != _rel:
                 when_model, minutes = minutes, _rel
@@ -9619,7 +9620,9 @@ async def _set_reminder(args, ctx, app):
             return ("error: his message gives no time and no cadence. Ask "
                     "him when, in one short line, and never say it is set.")
         if _turn and _ag._TIME_ASK.search(_turn) \
-                and not _ag._TIME_IN_TEXT.search(_turn) \
+                and not _ag._turn_has_a_time(
+                    _turn, app.cfg.timezone,
+                    app._local_now().timestamp()) \
                 and not _DAY_WORDS.search(_turn) \
                 and not _ag._recurrence_from_turn(_turn):
             # HE ASKED FOR A REMINDER AND GAVE NO TIME (owner ruling 12-17).
