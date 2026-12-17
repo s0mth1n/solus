@@ -3476,9 +3476,22 @@ def test_example_config_nim_pool_only(tmp_path, monkeypatch):
 
 
 def test_two_empty_completions_in_a_row_stop_the_chain(tmp_path):
+    """Two empties in a row end the ladder, and they end it as a FAILURE.
+
+    This used to assert that chat() RETURNED {"content": "", "empty": True} -
+    a success shape carrying a key no caller reads - so a turn whose model
+    spent its whole budget in reasoning was handed an empty reply and said
+    nothing at all (main 12-17). The ladder now stops and raises the same
+    AllProvidersDown every other failure raises, with kind "empty" and the
+    reason already recorded per provider, so the turn can say one honest
+    sentence instead of going quiet. The chain still stops where it did:
+    each provider is asked, and an empty is boosted once before it counts.
+    """
+    from solus.llm import AllProvidersDown
     app, srv = make_app(tmp_path, [{"content": ""}] * 4, two_providers=True)
-    out = run(app.llm.chat([{"role": "user", "content": "hi"}]))
-    assert out["empty"] is True and out["content"] == ""
+    with pytest.raises(AllProvidersDown) as _raised:
+        run(app.llm.chat([{"role": "user", "content": "hi"}]))
+    assert _raised.value.kind == "empty", _raised.value
     n = len(srv.requests)
     assert n == 4                      # each provider asked, boosted once
     # the counter resets after a real answer
