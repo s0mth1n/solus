@@ -14685,7 +14685,13 @@ class Solus:
         if not picked:
             return False
         for r, n in picked:
-            await self._say(
+            # THE RESUME LINE IS THE PROMISE, AND IT SAYS MORE THAN THE ACK
+            # CAN (main 12-17): the grant is the news. The ack that followed
+            # four seconds later said only that work had started, which this
+            # line already said - so the task is marked told and the start
+            # line stands down, unless this send was refused (then the task
+            # stays unacked and the sweep can still speak for it).
+            spoke = await self._say(
                 f"Resumed: {r['title'][:60]} ({n['label']} granted).",
                 reply_to=reply_to)
             brief = (_original_brief(r["brief"]) or r["title"]) + (
@@ -14695,8 +14701,9 @@ class Solus:
             if r["result"]:
                 brief += ("\n\nWhat the blocked attempt reported: "
                           + _record_of(self.store, _row_id(r), r["result"])[:2000])
-            await self.delegate(f"{r['title'][:50]} (resumed)", brief,
-                                origin=reply_to, same_origin_ok=True)
+            await self._delegate_after_own_line(
+                f"{r['title'][:50]} (resumed)", brief, origin=reply_to,
+                spoke=spoke, same_origin_ok=True)
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
         return True
 
@@ -21909,17 +21916,23 @@ class Solus:
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("text_offer", "null")
                 _fresh_say = str(fresh.get("say") or "")
+                _fresh_spoke = False
                 if _fresh_say:
                     # only an offer that asked for words gets them: the
                     # gone-file rebuild says what it is building and under
                     # which name, so a new document is never mistaken for
                     # the old one (main 12-17)
-                    await self._say(_fresh_say,
-                                    reply_to=self._current_msg_id)
-                _fresh_tid = await self.delegate(
+                    # THE OFFER'S OWN LINE IS THE PROMISE (main 12-17): for
+                    # a gone-file rebuild it names what is being built and
+                    # under which name, which "Working on it now" does not.
+                    # Marked told after it lands, so the start line stands
+                    # down; a refused line leaves the task unacked.
+                    _fresh_spoke = await self._say(
+                        _fresh_say, reply_to=self._current_msg_id)
+                _fresh_tid = await self._delegate_after_own_line(
                     fresh["title"], fresh["brief"],
                     origin=fresh.get("origin") or self._current_msg_id,
-                    same_origin_ok=True)
+                    spoke=_fresh_spoke, same_origin_ok=True)
                 if _fresh_tid and fresh.get("expect"):
                     # what the brief asked the file to be called, so delivery
                     # can tell him if it came back under another name
@@ -26989,6 +27002,13 @@ class Solus:
         out: a refused send leaves the task unacked, and the silence sweep is
         then still able to speak for it. A route that marks acked after a
         failed send would silence the only promise there was."""
+        # DID IT GO, NOT IS THE ID TRUTHY (gate 2, main 12-17). _say returns
+        # the transport's answer, which is the message id where there is one:
+        # on the app channel a line that DID go out returns 0, and reading
+        # that as "refused" fired the start line and gave him two promises
+        # again - on the very channel this branch exists to fix. _went_ok is
+        # False only when the send really failed.
+        spoke = self._went_ok(spoke)
         tid = await self.delegate(title, brief, origin=origin, **kw)
         if tid and spoke:
             try:

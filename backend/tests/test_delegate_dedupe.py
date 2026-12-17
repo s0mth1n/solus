@@ -3712,3 +3712,111 @@ def test_a_refused_route_line_leaves_the_task_unacked(tmp_path):
     assert refused and not app.store.task_acked(refused), (
         "a refused line marked the task told, so nothing promises it")
     assert spoke and app.store.task_acked(spoke)
+
+
+def test_a_granted_resume_does_not_also_get_a_start_line(tmp_path):
+    """The resume line is the promise, and it says more than the ack can.
+
+    Driven: before this, one grant produced three sends - "Resumed: read the
+    drive folder (google drive granted).", then "Working on read the drive
+    folder (resumed) now...", then the answer. The grant is the news; the
+    start line repeated only that work had begun, four seconds later, for one
+    more message. The route marks its own task told now, so the second line
+    stands down, and a refused resume line leaves the task unacked.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0].startswith("Resumed: read the drive folder"), texts
+    assert not any(t.startswith("Working on read the drive folder") for t in texts), texts
+
+
+def test_a_fresh_offer_yes_does_not_also_get_a_start_line(tmp_path):
+    """Same shape, and the offer's line is the more informative one: for a
+    gone-file rebuild it names the file and the name it is saved under, which
+    "Working on it now" cannot. Driven: three sends before, two after."""
+    import json, time
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "rebuilt"}]})
+    app.store.kv_set("fresh_offer", json.dumps({
+        "title": "rebuild the report", "brief": "rebuild it as report-v2.pdf",
+        "say": "Rebuilding it as report-v2.pdf.", "origin": 1,
+        "expect": "report-v2.pdf", "ts": time.time()}))
+    try:
+        async def go():
+            await app.handle({"text": "yes", "message_id": 2})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0] == "Rebuilding it as report-v2.pdf.", texts
+    assert not any(t.startswith("Working on rebuild the report") for t in texts), texts
+
+
+def test_an_idless_transport_does_not_get_a_second_promise(tmp_path):
+    """A send that went out with no id is not a refused send (gate 2).
+
+    _say returns the transport's answer, which is a message id where there is
+    one: on the app channel the line DID go out and returns 0. Reading that 0
+    as "refused" took the unacked branch, the delegate's start line fired, and
+    the same ask cost two promise lines again - on the channel this whole
+    branch exists to fix. The route asks _went_ok now, which is False only
+    when the send really failed.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    app.tg.has_message_ids = False          # the app channel: no ids at all
+    # the line goes out at once, so a start line that wrongly fires does so
+    # before the instant mock answer can drop it
+    app.cfg.ack_delay_s = 0.0
+    orig = app.tg.send
+    seen = []
+
+    async def send(text, *a, **k):
+        seen.append(str(text))
+        await orig(text, *a, **k)
+        return 0                            # it went out, with no id to give
+    app.tg.send = send
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(seen) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    assert seen and seen[0].startswith("Resumed: read the drive folder"), seen
+    assert not any(t.startswith("Working on read the drive folder")
+                   for t in seen), seen
+    assert app.store.task_acked(tid) or any(
+        "resumed" in (r["title"] or "").lower()
+        for r in app.store.db.execute("SELECT title FROM tasks")), seen
