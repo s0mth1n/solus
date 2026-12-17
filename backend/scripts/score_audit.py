@@ -192,8 +192,29 @@ def _save_test_cache(key, value) -> None:
         pass
 
 
+def _counts_of(stdout: str) -> dict:
+    """How many tests passed, failed, skipped or errored in one run.
+
+    A SKIPPED TEST IS NOT A RED (main 12-17, and this document already says
+    so). Row 63 was called proven on a box where ten of its fifteen tests
+    skipped, because the red was seen somewhere else and the cell carried no
+    conditions; on a box without the mcp SDK the same mutation leaves the file
+    green. So the counts travel with the verdict and a row with skips cannot
+    be called proven on any box.
+    """
+    out = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    for line in (stdout or "").strip().splitlines()[-4:]:
+        for word, key in (("passed", "passed"), ("failed", "failed"),
+                          ("skipped", "skipped"), ("error", "errors"),
+                          ("errors", "errors")):
+            m = re.search(r"(\d+) " + word + r"\b", line)
+            if m:
+                out[key] = max(out[key], int(m.group(1)))
+    return out
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None,
-                  disk: bool = True):
+                  disk: bool = True, counts: dict | None = None):
     """(ok, why). One file, serially: this box is shared.
 
     `root` runs it against a copy of the tree instead of the working tree.
@@ -250,6 +271,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     except Exception as e:
         cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
         return cache[key]
+    if counts is not None:
+        counts.update(_counts_of(got.stdout))
     ok = got.returncode == 0
     why = ""
     # A COLLECTION ERROR IS NOT A FAILING TEST (gate 6, 12-17): pytest exits 2
@@ -679,6 +702,27 @@ def _neuter(source: str, literal: str):
     return None, _construct(stmt)
 
 
+def _skip_cell(reds: list, skips: int, passed: int):
+    """(verdict, detail) for a row whose tests did not all run, or None.
+
+    The rule this exists for: a skipped test is not a red, and it is not a
+    green either, so a row that had skips cannot be called proven on this box
+    however its other tests behaved. Row 63 was called proven on a box where
+    ten of its fifteen tests skipped; on a box without the mcp SDK the same
+    mutation leaves the file green, which means the word "proven" was a claim
+    with its conditions stripped off.
+    """
+    if not skips:
+        return None
+    detail = (f"{skips} of the tests this row names skipped on this box "
+              f"({passed} passed, {skips} skipped), so a green here is not "
+              "evidence and a red here may be a test that never ran")
+    if reds:
+        detail += ("; breaking " + repr(reds[0][0]) + " in " + reds[0][1]
+                   + " did turn " + reds[0][2] + " red")
+    return "skipped", detail
+
+
 def prove_row(marks: list, test_cache: dict) -> dict | None:
     """Can the tests a row names fail on the code that row names?
 
@@ -728,9 +772,12 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                          "nothing to break")
         return rec
     root = proof_root()
+    base_counts = {}
     for t in tests:
         rel = t.partition("::")[0]
-        ok, why = run_test_file(rel, test_cache, root)
+        _c = {}
+        ok, why = run_test_file(rel, test_cache, root, counts=_c)
+        base_counts[rel] = _c
         if not ok:
             rec.update(result="red-baseline", detail=why)
             return rec
@@ -796,12 +843,13 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 # a fresh cache and no disk cache: the baseline run above
                 # cached the green result for this same file, and the cache
                 # is keyed by root and file, not by what the file now says
-                ok, why = run_test_file(rel, {}, root, disk=False)
-                got.append((rel, ok, why))
+                _c = {}
+                ok, why = run_test_file(rel, {}, root, disk=False, counts=_c)
+                got.append((rel, ok, why, _c))
         finally:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(orig)
-        for rel, ok, why in got:
+        for rel, ok, why, _c in got:
             if not ok and "did not collect" in (why or ""):
                 # the mutation broke the file rather than the behaviour
                 uncollectable.append(f"{literal!r} made {rel} uncollectable")
@@ -829,6 +877,18 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         rec["detail"] = ("; ".join(ambiguous[:3])
                          + " - a literal that is not unique in its file "
                            "cannot prove which line a red came from")
+        return rec
+    # A ROW WITH SKIPS CANNOT BE PROVEN ON THE BOX THAT SAW THEM (main 12-17).
+    # The count goes in the cell so a reader knows what the red was worth.
+    # one run's worth, not the sum of both: the baseline and the broken run
+    # execute the same tests, so adding them would double every count
+    skips = max([c.get("skipped", 0) for c in base_counts.values()]
+                + [c.get("skipped", 0) for _rel, _ok, _why, c in got] + [0])
+    passed = max([c.get("passed", 0) for c in base_counts.values()]
+                 + [c.get("passed", 0) for _rel, _ok, _why, c in got] + [0])
+    cell = _skip_cell(reds, skips, passed)
+    if cell:
+        rec["result"], rec["detail"] = cell
         return rec
     if reds:
         rec["result"] = "proven"
@@ -1861,7 +1921,8 @@ def _numbers(out: dict, behind: list) -> dict:
     hyp = round(p["score"] + 0.5 * wb / p["weight"] * 100.0, 1) \
         if p["weight"] else 0.0
     proofs = out.get("proofs") or {}
-    by = {"proven": 0, "vacuous": 0, "unproven": 0, "red-baseline": 0}
+    by = {"proven": 0, "vacuous": 0, "unproven": 0, "red-baseline": 0,
+          "skipped": 0}
     for v in proofs.values():
         by[v["result"]] = by.get(v["result"], 0) + 1
     return {"score": p["score"], "scored": p["scored"], "weight": p["weight"],
@@ -1873,6 +1934,7 @@ def _numbers(out: dict, behind: list) -> dict:
             "proven": by["proven"], "vacuous": by["vacuous"],
             "unproven": by["unproven"], "red_base": by["red-baseline"],
             "uncollectable": by.get("uncollectable", 0),
+            "skipped": by.get("skipped", 0),
             "proof_seconds": round(sum(v.get("seconds", 0)
                                        for v in proofs.values()), 1)}
 
@@ -2025,6 +2087,9 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
               f"not evidence for their row. {n['unproven']} name no code "
               f"literal to break, and {n['red_base']} name a test that "
               "already fails here. "
+              f"{n['skipped']} red only where every test the row names "
+              "actually ran: a skipped test is not evidence either way, so "
+              "those rows carry their counts and are not called proven here. "
               f"{n['uncollectable']} could not be broken without breaking "
               "the module's import, which is not proof either way, and the "
               "table below names each one and says what the break did. "
@@ -2142,7 +2207,8 @@ def _verify(text: str, nums: dict) -> list:
                        f"table has {len(proof_rows)}")
         for word, key in (("proven", "proven"), ("vacuous", "vacuous"),
                           ("unproven", "unproven"),
-                          ("red-baseline", "red_base")):
+                          ("red-baseline", "red_base"),
+                          ("skipped", "skipped")):
             if proof_rows and proof_rows.count(word) != nums.get(key):
                 bad.append(f"the table has {proof_rows.count(word)} {word} "
                            f"rows, the run computed {nums.get(key)}")
