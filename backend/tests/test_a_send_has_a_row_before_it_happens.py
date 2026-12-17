@@ -231,3 +231,31 @@ def test_a_card_piece_that_did_not_go_is_kept_not_dropped(tmp_path):
         assert str(tg._outbox[0].get("text") or "").strip(), tg._outbox
     finally:
         srv.stop()
+
+
+def test_a_queued_message_in_pieces_keeps_the_row_it_already_has(tmp_path):
+    """The flush path opened a second row for every piece of a queued
+    message, on top of the row the item already carried: a three-piece item
+    left four rows for one thing he was told (main 12-17)."""
+    app, srv, tg = _app(tmp_path)
+    try:
+        async def ok_post(method, **kw):
+            return {"message_id": 3}
+        tg._post = ok_post
+        body = " ".join(f"w{i}" for i in range(900))      # two pieces, no
+        # overflow tail: past the burst cap the rest is its own delivery and
+        # its own row, which is a different fact from this one
+        did = app.store.delivery_add("telegram", "text", body[:40])
+        import time as _time
+        tg._outbox = [{"kind": "text", "text": body, "id": did,
+                       "attempts": 0, "next_at": 0.0,
+                       "queued_at": _time.time()}]   # not a late line
+        tg._outbox_note = False
+        run(tg._flush_outbox(force=True))
+        rows = _states(app)
+        assert len(rows) == 1, rows
+        assert rows[0]["id"] == did, rows
+        assert rows[0]["state"] == "sent", rows
+        assert tg._outbox == [], tg._outbox
+    finally:
+        srv.stop()

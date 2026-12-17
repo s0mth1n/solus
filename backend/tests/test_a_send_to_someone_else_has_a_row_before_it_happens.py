@@ -105,6 +105,7 @@ def test_a_failure_that_may_have_landed_marks_the_row(tmp_path):
         rows = _rows(app)
         assert len(rows) == 1, rows
         assert rows[0]["dup_risk"] == 1, rows
+        assert "read timed out" in str(rows[0]["dup_error"]), rows
         assert "part of it had already gone" in str(rows[0]["error"]), rows
     finally:
         srv.stop()

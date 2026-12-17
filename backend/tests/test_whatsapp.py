@@ -314,7 +314,12 @@ def test_a_failed_send_is_retried_then_delivered(tmp_path, monkeypatch):
             assert len(graph.calls) == 3          # two failures, then it lands
             sent = json.loads(graph.calls[-1]["body"])
             assert sent["to"] == OWNER
-            assert sent["text"]["body"] == "The answer is 42"
+            # A 500 IS NOT PROOF THE FIRST TWO ATTEMPTS DID NOT LAND (12-17):
+            # the redelivery carries the mark, so a second copy reads as a
+            # repeat and not as a new message, and the row says the same
+            assert sent["text"]["body"].startswith(wa.WhatsApp.DUP_MARK), sent
+            assert sent["text"]["body"].endswith("The answer is 42"), sent
+            assert ch.deliveries()[0]["dup_risk"] == 1, ch.deliveries()
             assert graph.calls[-1]["auth"].startswith("Bearer ")
         finally:
             await ch.close()

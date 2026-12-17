@@ -354,8 +354,14 @@ FRONT_TOOLS = [
     _fn("history_search",
         "Search what the owner said in his own threads: this chat, his side "
         "chats, and conversations filed in the archive. A group's thread is "
-        "never searched.",
-        {"query": {"type": "string"}}, ["query"]),
+        "never searched. Give ids instead of a query to open those messages "
+        "word for word: the ones behind the running summary, at most 6 a "
+        "call.",
+        {"query": {"type": "string",
+                   "description": "words to search for"},
+         "ids": {"type": "array", "items": {"type": "number"},
+                 "description": "message ids from a hit, to open them"}},
+        []),
     _fn("schedule_task", "Schedule work: 'in 30 minutes', 'every 6 hours', "
         "'daily 08:00'. The text is the task brief when it fires.",
         {"when": {"type": "string"}, "text": {"type": "string"}},
@@ -889,6 +895,18 @@ WORKER_TOOLS = [
          "queries": {"type": "array", "items": {"type": "string"}},
          "max_pages": {"type": "integer"}},
         ["question"]),
+    _fn("spreadsheet",
+        "Write a spreadsheet FILE (.xlsx) and hand it over: rows is a list of "
+        "rows, each a list of cells (text, numbers or true/false), and the "
+        "first row is the header. Use this for a spreadsheet he asked for as a "
+        "file: it needs no account and no connection, unlike sheet_create, "
+        "which makes a Google Sheet and needs the write permission. One sheet, "
+        "no styling. Read the file back before you say it is there.",
+        {"title": {"type": "string"},
+         "rows": {"type": "array"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"}},
+        ["rows"]),
     _fn("pdf", "Build a polished PDF brief. Set kind='table' for a table of "
         "flights, fares or options and send it as 'rows' - never as a pipe "
         "table in the body, which is a table document without rows and is "
@@ -1305,7 +1323,8 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files", "search_files", "documents", "project_map",
-              "pdf", "image_generate", "restore_file", "file_done",
+              "pdf", "spreadsheet", "image_generate", "restore_file",
+              "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "list_commands", "verify",
@@ -1401,10 +1420,15 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "fact_history",
                "list_schedules", "memory_update", "device_status",
                # off the front block since 12-16 to hold it under the
-               # 5000-byte budget: the fan-out tool and his own message
-               # history. Both stay one use_toolsets call away and the
-               # front prompt says which (prompts.py rule 19).
-               "delegate_group", "history_search",
+               # 5000-byte budget: the fan-out tool. It stays one
+               # use_toolsets call away and the front prompt says which
+               # (prompts.py rule 19).
+               "delegate_group",
+               # history_search came BACK on 12-17 (row 1): the front is the
+               # only turn that reads the rolling summary, and the ids it
+               # prints are how a message the summary replaced is opened
+               # again - an admin-only tool the front never sees is a way
+               # back that no turn can take.
                # THE MEMORY DIAGNOSTICS, off the front block 12-17. They are
                # the tools that inspect the memory rather than use it - how
                # old a fact is, why a recall matched, what changed, a
@@ -1493,7 +1517,8 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done",
+READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "image_generate",
+                 "file_done",
                  "send_download"}
 # a worker names the access it lacks; the front never does (keeps the
 # front schema lean)
@@ -4932,11 +4957,23 @@ async def _web_search_uncached(args, ctx, app, key):
             errors.append("time budget spent")
             break
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(10, connect=_SEARCH_CONNECT),
-                    follow_redirects=True,
-                    headers=_WIKI_UA if name == "wikipedia" else _UA) as c:
-                r = await c.get(tmpl.format(q=q))
+            # THROUGH THE GUARD (12-17). The host is fixed by the template,
+            # so this is the lowest-risk fetch in the tree - but
+            # follow_redirects here was the same shape as the watch baseline
+            # and the research read: an engine that answers 302 to a private
+            # address was a redirect nothing checked, and one unguarded
+            # follow_redirects left in the tree is how the next one gets
+            # written. guarded_get checks every hop and pins the address it
+            # judged.
+            from . import egress as _egress
+            try:
+                r = await _egress.guarded_get(
+                    tmpl.format(q=q), timeout=10,
+                    headers=_WIKI_UA if name == "wikipedia" else _UA)
+            except _egress.EgressRefused as e:
+                _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
+                errors.append(f"{name}:refused ({e.why})")
+                continue
         except _NET_ERRORS as e:
             _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
             # the engine's own sentence: this list is joined into the line
@@ -8165,6 +8202,34 @@ def _checkpoint_before_mutation(ctx) -> str:
     return ""
 
 
+def _spreadsheet(args, ctx, app):
+    """A local .xlsx: the file path with nothing connected (row 67).
+
+    Deliberately small next to _pdf: no brief, no sources, no title figures.
+    The rows are what he asked for, and the file is the deliverable.
+    """
+    from . import docread, sheetwrite
+    rows = args.get("rows") or []
+    title = str(args.get("title") or "").strip()
+    name = str(args.get("filename") or "").strip()
+    if not name:
+        stem = re.sub(r"[^A-Za-z0-9 ._-]+", " ", title).strip()[:60]
+        stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or "sheet"
+        name = stem if stem.lower().endswith(".xlsx") else stem + ".xlsx"
+    elif not name.lower().endswith(".xlsx"):
+        name += ".xlsx"
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    got = sheetwrite.write_xlsx(path, rows, sheet=title[:31] or "Sheet1")
+    if not got.get("ok"):
+        return got.get("error") or "the spreadsheet could not be written"
+    # read it back through the reader that predates the writer, so "it is
+    # there" is a fact about the file and not about the call
+    back = docread.extract_text(path)
+    head = "\n".join(back.splitlines()[:3])
+    return (f"Written: {os.path.basename(path)} ({got['rows']} rows, "
+            f"{got['columns']} columns). Read back:\n{head}")
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -10252,8 +10317,60 @@ async def _request_secret(args, ctx, app):
 
 
 def _history_search(args, ctx, app):
+    ids = args.get("ids")
+    if ids not in (None, [], ""):
+        return _history_open(args, ctx)
+    if not str(args.get("query") or "").strip():
+        return ("error: history_search needs a query to search, or ids to "
+                "open the messages behind the summary")
     hits = ctx.store.history_search(args["query"])
     return "\n".join(hits) if hits else "no matching messages"
+
+
+def _history_open(args, ctx):
+    """The detail behind the rolling summary, opened by id (row 1).
+
+    picoclaw's shape, ported: a search returns ids and an expand returns the
+    messages themselves (pkg/seahorse/short_retrieval.go::ExpandMessages,
+    tool_expand.go). Two things are load-bearing and both are here rather
+    than in a prompt. Every word returned is read out of the stored row, so
+    this cannot invent a line he never wrote. And the range is the summary's
+    own last folded id, so this reopens what compaction replaced instead of
+    replacing compaction.
+    """
+    from . import summ as _summ
+    store = ctx.store
+    try:
+        upto = int((store.chat_summary() or {}).get("upto", 0) or 0)
+    except (TypeError, ValueError):
+        upto = 0
+    if upto <= 0:
+        return ("there is no running summary yet, so no message is behind "
+                "one. Give a query to search instead.")
+    ids = args.get("ids")
+    if isinstance(ids, (int, float, str)):
+        ids = [ids]
+    if not isinstance(ids, list) or not ids:
+        return "error: give the ids of the messages to open"
+    if len(ids) > _summ.REOPEN_MAX_IDS:
+        return (f"refused: one call opens at most {_summ.REOPEN_MAX_IDS} "
+                f"messages and {len(ids)} were asked for. Nothing was "
+                "returned. Ask again for the ones you need.")
+    rows, missing, not_behind = [], [], []
+    for raw in ids:
+        try:
+            rid = int(str(raw).strip())
+        except (TypeError, ValueError):
+            missing.append(str(raw)[:20])
+            continue
+        row = store.chat_row(rid)
+        if row is None:
+            missing.append(rid)
+        elif rid > upto:
+            not_behind.append(rid)
+        else:
+            rows.append(row)
+    return _summ.render_expanded(rows, missing, not_behind, upto)
 
 
 # a worker/model-created schedule runs unattended later, so every one
@@ -11967,6 +12084,7 @@ _IMPLS = {
     "web_research": _web_research,
     "image_generate": _image_generate,
     "pdf": _pdf,
+    "spreadsheet": _spreadsheet,
     "restore_file": _restore_file,
     "file_done": _file_done,
     "wasm_tool": _wasm_tool,
