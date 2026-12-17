@@ -296,3 +296,85 @@ def render(brief: Brief) -> str:
         out.append("Sources for the answer (the pages actually quoted):")
         out.extend(urls)
     return "\n".join(out)
+
+
+# ------------------------------------------------------------------ the check
+def check(brief, claims) -> dict:
+    """Each claim, against the excerpts this run actually read.
+
+    ROW 65 (main 12-17): "a cross-check for claims that rest on a single page".
+    One page is not corroboration - a single page can be wrong, stale, or the
+    only one saying it - so a claim carried by exactly one page comes back
+    grounded AND flagged as resting on one source, rather than as verified.
+    A claim no excerpt carries is refused with the words it was missing, the
+    same way docanswer.ground refuses a sentence that is not in his files.
+
+    Scoring is docanswer's own rule (its content words, all of them, at least
+    MIN_WORDS of them), so a claim checked here and a claim checked against
+    his documents are judged by one standard rather than two.
+    """
+    from . import docanswer as _da
+    out = {"grounded": [], "refused": []}
+    for claim in claims or []:
+        text = " ".join(str(claim or "").split())
+        if not text:
+            continue
+        want = _da.words(text)
+        if not want:
+            out["refused"].append({
+                "claim": text,
+                "why": "that sentence has no words in it to check against "
+                       "the pages read"})
+            continue
+        hits = [e for e in (brief.excerpts or []) if want <= _da.words(e.text)]
+        sids = []
+        for e in hits:
+            if e.sid not in sids:
+                sids.append(e.sid)
+        if sids:
+            out["grounded"].append({
+                "claim": text,
+                "sids": sids,
+                "urls": [e.url for e in hits if e.url][:len(sids) or 1],
+                "single": len(sids) == 1})
+            continue
+        best, best_score = None, 0.0
+        for e in brief.excerpts or []:
+            have = _da.words(e.text)
+            if not have:
+                continue
+            score = len(want & have) / len(want)
+            if score > best_score:
+                best, best_score = e, score
+        missing = sorted(want - _da.words(best.text)) if best else sorted(want)
+        out["refused"].append({
+            "claim": text,
+            "sid": best.sid if best else "",
+            "url": best.url if best else "",
+            "score": round(best_score, 2),
+            "why": ("none of the pages read has anything to do with that"
+                    if best is None else
+                    "the closest excerpt (" + best.sid + ") does not carry "
+                    + ", ".join(missing[:4])
+                    + ("..." if len(missing) > 4 else ""))})
+    return out
+
+
+def render_claims(result: dict) -> str:
+    """The check as text a person reads: what is carried, what is not, and
+    which of the carried claims stand on one page alone."""
+    grounded = result.get("grounded") or []
+    refused = result.get("refused") or []
+    if not grounded and not refused:
+        return ""
+    lines = ["CLAIM CHECK (each sentence checked against the excerpts above):"]
+    for r in grounded:
+        where = ", ".join(r.get("sids") or [])
+        lines.append(f"- carried: {r['claim']} [{where}]")
+        if r.get("single"):
+            lines.append("  RESTS ON ONE PAGE: nothing else that was read says "
+                         "this, so it is one source and not corroboration.")
+    for r in refused:
+        lines.append(f"- not in the pages read: {r['claim']} "
+                     f"({r.get('why') or 'no excerpt supports it'})")
+    return "\n".join(lines)
