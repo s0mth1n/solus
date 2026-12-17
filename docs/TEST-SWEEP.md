@@ -5,7 +5,7 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 (not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 520 of the 883 files in the list at `c2acee39` have been attempted.
+tree: 565 of the 883 files in the list at `c2acee39` have been attempted.
 Anything not listed here has not been run and says nothing about its state.
 
 ## Two heads, and why it matters
@@ -123,10 +123,10 @@ shape of app-building test.
 - `test_gate_env.py` - box. It needs `pytest_timeout` importable and this box does
   not have it.
 
-## Files 321-520 at c2acee39, one file at a time
+## Files 321-565 at c2acee39, one file at a time
 
-200 files measured with a 20-second cap each: 186 green, 5 red, 9 that did not
-finish.
+245 files measured with a 20-second cap each: 231 green, 5 red, 9 that did not
+finish. Everything from 521 to 565 is green.
 
 | File | First reading |
 | --- | --- |
@@ -146,6 +146,6 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 
 ## Not run
 
-Files 521-883 of the 883-file list at `c2acee39` have not been run. Nothing here
+Files 566-883 of the 883-file list at `c2acee39` have not been run. Nothing here
 covers them.
 >>>>>>> Stashed changes
