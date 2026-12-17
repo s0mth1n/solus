@@ -45,9 +45,11 @@ def test_a_missing_file_is_missing():
     assert any("not in the tree" in m for m in a["missing"])
 
 
-def test_a_present_file_is_backed():
+def test_a_present_file_is_present_and_not_called_proven():
     a = A.audit_row("store.py holds the schema", {}, False)
-    assert a["state"] == "backed" and not a["missing"]
+    # a file that exists is present, not proven: existence is weaker than
+    # evidence that behaviour depends on the code (12-17)
+    assert a["state"] == "present" and not a["missing"]
 
 
 def test_a_missing_symbol_is_missing():
@@ -55,21 +57,23 @@ def test_a_missing_symbol_is_missing():
     assert a["state"] == "missing"
 
 
-def test_a_real_symbol_is_backed():
+def test_a_real_symbol_is_present():
+    """A symbol the tree has is present. Behaviour needs a marker and a
+    mutation; a name in prose proves only that the name is there."""
     a = A.audit_row("store.recall returns facts", {}, False)
-    assert a["state"] == "backed", a
+    assert a["state"] == "present", a
 
 
 def test_a_route_is_checked_against_appapi():
     ok = A.audit_row("the app answers /v1/memory/probe", {}, False)
-    assert ok["state"] == "backed"
+    assert ok["state"] == "present"
     bad = A.audit_row("the app answers /v1/nothing_like_this_xyz", {}, False)
     assert bad["state"] == "missing"
 
 
 def test_a_config_field_is_checked_against_config():
     ok = A.audit_row("config: probe_enabled = True", {}, False)
-    assert ok["state"] == "backed"
+    assert ok["state"] == "present"
     bad = A.audit_row("config: no_such_field_xyz = True", {}, False)
     assert bad["state"] == "missing"
 
@@ -280,7 +284,7 @@ def test_a_missing_marker_asserts_absence_and_goes_out_of_date_when_closed():
     gone = ('| 92 | WhatsApp | no adapter | peers | Unknown | Hermes ahead | '
             '3 core. | note | D <!--claim: row_92 | '
             'missing=solus/nothing_xyz.py:: --> |')
-    assert A.audit_row("no adapter", {}, False, gone)["state"] == "backed"
+    assert A.audit_row("no adapter", {}, False, gone)["state"] == "present"
     closed = ('| 48 | Shell risk | x | peers | Unknown | OpenHands ahead | '
               '3 core. | note | D <!--claim: row_48 | '
               'missing=solus/risk.py::_INTERP --> |')
@@ -597,7 +601,7 @@ def test_a_pending_mention_is_not_a_claim_the_tree_must_satisfy():
     cell = ("mcp.py holds the client. The spawn validator is pending at a "
             "gate in nosuchmodule_xyz.py and is not counted.")
     a = A.audit_row(cell, {}, False)
-    assert a["state"] == "backed", a
+    assert a["state"] == "present", a
     # and a real claim in the same cell is still checked
     b = A.audit_row("mcp.py holds the client. It also has "
                     "nosuchmodule_xyz.py inside.", {}, False)
@@ -822,3 +826,17 @@ def test_a_frozen_marker_proves_what_a_rename_cannot():
     renamed = A.prove_row([{"code": [lit], "test": [test]}], {})
     assert frozen["result"] == "proven", frozen
     assert renamed["result"] == "vacuous", renamed
+
+
+def test_a_file_that_does_not_collect_is_not_a_failed_test():
+    """An ImportError is not evidence that behaviour changed.
+
+    Gate 6 found two rows "proven" by a collection error: the mutation made
+    the module unimportable, pytest exited 2 with zero tests run, and the
+    prover counted the red as the mutation being caught. A file that does not
+    collect proves nothing, so it has its own result and is never "proven".
+    """
+    rec = A.prove_row([{"code": ["solus/carddisplay.py::sanitize_command_for_display"],
+                        "test": ["tests/test_carddisplay.py"]}], {})
+    assert rec["result"] == "uncollectable", rec
+    assert "no test ran" in rec["detail"] or "uncollectable" in rec["detail"], rec
