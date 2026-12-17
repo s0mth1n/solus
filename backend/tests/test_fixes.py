@@ -3572,13 +3572,23 @@ def test_light_call_raised_to_reasoning_floor(tmp_path):
 
 
 def test_empty_completion_never_escalates(tmp_path):
+    """The raise is the new shape of the call; the name is about escalation.
+
+    An empty answer became a failed answer on 12-17, so chat() no longer
+    returns a success shape no caller reads and this test asks for the raise
+    instead. What the test has always been about is the other half of its
+    name, and that is asserted in full: an empty never escalates the ladder
+    and never dents a healthy key. A version that only expected the raise
+    would pass while testing nothing.
+    """
     app, srv = make_app(tmp_path, [{"content": ""}] * 4, two_providers=True)
-    out = run(app.llm.chat([{"role": "user", "content": "hi"}],
-                           max_tokens=80, light=True))
-    assert out["empty"] is True             # honest empty, not "all down"
+    with pytest.raises(AllProvidersDown) as box:
+        run(app.llm.chat([{"role": "user", "content": "hi"}],
+                         max_tokens=80, light=True))
+    assert box.value.kind == "empty"        # an empty, not "all down"
     assert not app.llm._down_until          # no cooldown written
     assert not app.llm._fails               # no health dent
-    # each provider got one boosted retry before being skipped
+    # each provider got one boosted retry before being skipped (the ladder's stop is per key, not per provider - measured here, 12-17)
     caps = [r["max_tokens"] for r in srv.requests]
     assert caps == [1024, 2048, 1024, 2048]
     srv.stop()
@@ -4034,7 +4044,14 @@ def test_error_retry_is_not_a_stuck_repeat(tmp_path):
     tid = app.store.task_create("t", "b")
     run(app._worker_run(tid, "t", "b"))
     t = app.store.task_get(tid)
-    assert t["status"] in ("done", "failed", "running")
+    # THE GUARD'S BEHAVIOUR, not its setting: this test used to assert only
+    # REPEAT_HARD_BREAK == 3, which is the number the guard is configured
+    # with and says nothing about whether a retry became a repeat. Two
+    # identical failed calls must still reach the third step.
+    assert len(srv.requests) >= 3, len(srv.requests)
+    # partial is the terminal state of a run that stopped on a failed tool
+    # with something to hand over (row 33); neither done nor failed
+    assert t["status"] in ("done", "failed", "running", "partial")
     srv.stop()
 
 
