@@ -28,6 +28,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 
@@ -73,6 +74,61 @@ def _docstring_of(test: str, root: str = "") -> str:
     return src[j:k] if k > 0 else ""
 
 
+_MUTATED = {}          # path -> its source, while a mutation is live
+
+
+def _restore_all() -> list:
+    """Put every live mutation back. Returns the paths it restored.
+
+    Called from the finally, from the signal handler, and from the exit check,
+    so the tree comes back whether the run ends, is interrupted, or is killed
+    with SIGTERM. A finally alone is not enough: `timeout` sends SIGTERM, and a
+    run killed between the write and the restore left a product file carrying
+    an entry's own mutation - the next run then measured a tree that was not
+    the code and called a live pin stale (12-17).
+    """
+    done = []
+    for path in list(_MUTATED):
+        src = _MUTATED.pop(path)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(src)
+            shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
+                          ignore_errors=True)
+            done.append(path)
+        except OSError as e:
+            print("canfail: COULD NOT RESTORE %s: %s" % (path, e),
+                  file=sys.stderr)
+    return done
+
+
+def _on_signal(signum, _frame):
+    done = _restore_all()
+    print("canfail: signal %d - restored %s"
+          % (signum, ", ".join(done) or "nothing"), file=sys.stderr)
+    raise SystemExit(3)
+
+
+def _git_dirty(rel: str, root: str = "") -> list:
+    """The paths among `rel` that git already reports as modified.
+
+    A run that starts on a dirty file cannot tell its own mutation from what
+    was there before, so it refuses instead of reporting a verdict about a tree
+    nobody can identify. Outside a git checkout there is nothing to ask, and
+    the check is skipped rather than failing the run.
+    """
+    where = root or ROOT
+    try:
+        proc = subprocess.run(["git", "-C", where, "status", "--porcelain",
+                               "--"] + list(rel),
+                              capture_output=True, text=True)
+    except OSError:
+        return []
+    if proc.returncode != 0:
+        return []
+    return [ln[3:] for ln in proc.stdout.splitlines() if ln.strip()]
+
+
 def run_entry(entry: dict, root: str = "") -> dict:
     """Apply one entry's mutation, run its test, restore. Returns what happened."""
     where = root or ROOT
@@ -114,10 +170,16 @@ def run_entry(entry: dict, root: str = "") -> dict:
         return {"name": name, "verdict": "bad_entry",
                 "why": "the mutation changes nothing, so no test could fail"}
     try:
+        _MUTATED[path] = src
         with open(path, "w", encoding="utf-8") as f:
             f.write(src.replace(find, replace))
+        if os.environ.get("CANFAIL_SELFTEST_KILL"):
+            # a seam for the test that proves the restore survives a signal:
+            # the mutation is on disk and the process kills itself here
+            os.kill(os.getpid(), signal.SIGTERM)
         mutated = _pytest(test, where)
     finally:
+        _MUTATED.pop(path, None)
         with open(path, "w", encoding="utf-8") as f:
             f.write(src)
         # A same-size mutation inside one second leaves a .pyc that Python
@@ -166,12 +228,29 @@ def main(argv=None) -> int:
     ap.add_argument("--registry", default="")
     args = ap.parse_args(argv)
     _require_pytest()
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(_sig, _on_signal)
+        except (ValueError, OSError):
+            pass
     entries = load(args.registry)
     if args.only:
         entries = [e for e in entries if args.only in (e.get("name") or "")]
     if not entries:
         print("no entries to check")
         return 1
+    # A DIRTY FILE CANNOT BE MEASURED (12-17): its mutation cannot be told
+    # from what was already there, so this refuses rather than reporting.
+    targets = sorted({str(e.get("file") or "") for e in entries
+                      if e.get("file") and not e.get("manual")})
+    dirty = _git_dirty(targets)
+    if dirty:
+        print("canfail: refusing to run - already modified: "
+              + ", ".join(dirty), file=sys.stderr)
+        print("  a mutation in a dirty file cannot be told from what was "
+              "already there. Restore it (git checkout -- <path>) or commit "
+              "it first.", file=sys.stderr)
+        return 2
     bad = 0
     for e in entries:
         got = run_entry(e)
@@ -181,6 +260,17 @@ def main(argv=None) -> int:
               % ("ok" if ok else "FAIL", got["name"][:44], got["verdict"],
                  got["why"][:90]))
     print("\n%d entries, %d could not be failed" % (len(entries), bad))
+    # THE TREE, WHATEVER HAPPENED (12-17): say which files were put back and
+    # refuse a green summary over a tree that is not the code.
+    left = _git_dirty(targets)
+    if left:
+        print("canfail: THE TREE IS NOT CLEAN after this run: "
+              + ", ".join(left), file=sys.stderr)
+        print("  restore them before measuring anything else.", file=sys.stderr)
+        return 3
+    if targets:
+        print("tree clean: %d file(s) checked, every mutation restored"
+              % len(targets))
     return 1 if bad else 0
 
 
