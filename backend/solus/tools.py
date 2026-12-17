@@ -9358,6 +9358,9 @@ async def _speak(args, ctx, app):
         return ("error: no speech engine is set up on this host, so nothing "
                 "can be spoken. Reply in text and say voice is not set up.")
     got = await _tts.synthesize(text, app.cfg, trace=app.trace)
+    if got:
+        # the turn spoke, so the voice backstop must not speak it again
+        app._spoke_this_turn = True
     if not got:
         return ("error: the voice note could not be made. Reply in text, and "
                 "say the voice note failed.")
