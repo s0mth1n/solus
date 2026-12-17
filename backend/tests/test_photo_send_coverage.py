@@ -3,19 +3,28 @@
 The batch of 18 photo and vision files (150 tests, all green on 12-17) had no
 opinion about a refused send: none of them patches _say or fakes a transport
 refusal. So the lane could write a row claiming a line went out and stay green,
-which is what _say_photo_doc did until it was fixed.
+which is what _say_photo_doc still does on main (see the map below).
 
 The map, so the next person does not have to re-derive it:
 
   site                              sends                    row of its own
-  _say_photo_doc                    the one line of a        yes, before the
-                                    photo-document turn      send - the defect
-                                                             fixed on 12-17
+  _say_photo_doc                    the one line of a        YES, written before
+                                    photo-document turn      the send and
+                                                             unconditionally
   _photo_wait_note                  "Still reading it."      none
   _relay_worker_event kind=photo    the worker's picture     none
   _say_photo                        transport wrapper        none
   _send_document                    the built document       none (a refused
                                                              file says a line)
+
+On main 2168ba94 the first row is STILL BROKEN: _say_photo_doc writes the user
+and assistant rows at agent.py 21471-21472 before `await self._say(...)`, so a
+refused photo-document line leaves an assistant row claiming a line that never
+landed. The fix is on branch solus/card-ack-refused-is-not-an-answer (90496b4c),
+NOT landed as of this commit, and that branch is what adds
+tests/test_card_ack_delivery.py with its two cases. The pre-existing
+tests/test_ack_delivery.py is the schedule-ack file and holds no photo case at
+all. When 90496b4c lands, this paragraph is what to delete.
 
 The funnel writes the row, not the call sites: _say -> _record_said records one
 assistant row for every line that LANDS, and none for a line the transport
@@ -24,11 +33,11 @@ must hold exactly one row for a delivered line and none for a refused one, and
 a site that starts writing its own row reds these tests instead of quietly
 doubling the record or claiming a refusal was delivered.
 
-_say_photo_doc's two cases live in test_card_ack_delivery.py, where the fix
-and its proof are. This file pins the "none" column: each of those sites is
-driven with a refused send AND with a delivered one, and the record must be
-unchanged either way. A site that grows a row later reds here, which is the
-point - the judgement that these write nothing should be a test, not my word.
+This file pins the "none" column: each of the sites with no row of its own is
+driven with a refused send AND with a delivered one, and the record must hold
+none in the first case and exactly one, written by the funnel, in the second.
+A site that grows a row of its own later reds here, which is the point - the
+judgement that these write nothing should be a test, not my word.
 """
 
 import asyncio
