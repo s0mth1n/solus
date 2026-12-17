@@ -4285,13 +4285,30 @@ class Solus:
                 ready = bool(_sf.enrolled())
             except Exception:              # noqa: BLE001 - cannot tell: refuse
                 ready = False
-            if ready:
+            # READY ALSO MEANS THERE IS A PAGE TO ENTER THE CODE ON (12-17).
+            # A gated card with no gate cannot be cleared by any path, so
+            # offering one tells him to open a link that was never issued.
+            # Fail closed before the card, with the setting named.
+            _no_page = False
+            try:
+                from . import consent as _cns_ready
+                _no_page = bool(ready) and not _cns_ready.base_url()
+            except Exception:              # noqa: BLE001 - cannot tell: card it
+                _no_page = False
+            if ready and not _no_page:
                 return True, ""
             link = ""
             try:
                 link = _sf.enrol_link(self)
             except Exception:              # noqa: BLE001 - the line still says it
                 link = ""
+            if _no_page:
+                return True, (
+                    "denied: this deletes something that cannot be brought "
+                    "back, and the code has to be entered on its page. This "
+                    "box has no public_base_url set, so it cannot issue that "
+                    "page - that is the thing to fix first. Nothing was "
+                    "deleted.")
             line = ("denied: this deletes something that cannot be brought "
                     "back, and I ask for a code from your authenticator "
                     "before that. No authenticator is set up yet.")
@@ -4350,10 +4367,18 @@ class Solus:
             link = str(_g.get("link") or "")
         except Exception:                  # noqa: BLE001 - the line still says it
             link = ""
-        line = ("This one cannot be undone, so a tap here is not enough. "
+        if not link:
+            # A CARD WITH NO PAGE CANNOT BE ANSWERED, SO SAY THAT (12-17).
+            # "Open the card's link" when there is no link is an instruction
+            # nobody can follow; the setting is the thing to fix.
+            return ("This one cannot be undone, so a tap here is not "
+                    "enough, and this card has no page to enter the code from "
+                    "your authenticator on (this box has no public_base_url "
+                    "set, or the card was made before one was). Nothing ran "
+                    "- that setting is the thing to fix first.")
+        return ("This one cannot be undone, so a tap here is not enough. "
                 "Open the card's link and enter the 6-digit code from your "
-                "authenticator")
-        return line + (":\n" + link if link else ".")
+                "authenticator:\n" + link)
 
     def _page_cleared(self, pend) -> bool:
         """Whether the durable record says this card's page cleared it.
@@ -20740,6 +20765,14 @@ class Solus:
                     gate_id = _g["id"]
         except Exception:              # noqa: BLE001 - the card still works
             gate_id = ""
+        if needs_factor and not gate_id:
+            # NO PAGE, NO ANSWER (12-17). _factor_for refuses before a card
+            # on this box; if a caller still asks, the card says why it
+            # cannot be cleared instead of telling him to open a link that
+            # does not exist.
+            text += ("\n\nThis one cannot be undone, and no page can be "
+                     "issued for the code on this box (public_base_url is "
+                     "not set), so no answer here can clear it.")
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
             "kind": kind, "command": str(command or ""),

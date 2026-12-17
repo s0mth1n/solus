@@ -12,6 +12,16 @@ narrowest real option: WebAuthn needs a client, a relying party and browser
 support, and buys the same guarantee at many times the surface; a code in the
 chat would be a code the chat can read.
 
+WHY THERE IS NO "REPLY WITH THE CODE" PATH (12-17). The obvious answer to a
+card that cannot be answered is to let him type the code into the chat. That
+would hand the factor to the thing it exists to stop: the code would be a
+message in the same conversation that asked for the command, which is exactly
+the conversation a prompt-injected page controls, and the page can type there
+too. So a box with no page to enter the code on refuses the delete before a
+card is offered (agent._factor_for) instead of offering an answer that cannot
+be given. If that box ever gets a public origin, the page becomes reachable
+and nothing else changes.
+
 WHAT THE APP MAY AND MAY NOT DO. It holds the seed, because a verifier must.
 It never produces a code for him: there is no function here that returns a
 code to the model, to a tool, or to the chat, and `uri()` (the enrolment
