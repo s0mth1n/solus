@@ -6688,6 +6688,19 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
+    def said_for_turn(self, turn_id: int):
+        """The line this turn sent, if the ledger has one.
+
+        One row per line that went to him (mid, the message row it made, the
+        turn that produced it). It is what answers "did the reply a restart cut
+        in half actually leave", instead of a comment assuming it did."""
+        if not turn_id:
+            return None
+        r = self.db.execute(
+            "SELECT mid, row_id, text, ts FROM said WHERE turn_id=?"
+            " ORDER BY id DESC LIMIT 1", (int(turn_id),)).fetchone()
+        return dict(r) if r else None
+
     def said_by_mid(self, mid):
         if mid in (None, ""):
             return None
