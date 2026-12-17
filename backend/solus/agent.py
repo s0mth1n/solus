@@ -3312,6 +3312,8 @@ class Solus:
          "What I remember about you, with ids and what is kept for good",
          False),
         ("/compress", "/compress", "Compress this chat's history now", True),
+        ("/context", "/context [all]",
+         "What the next turn carries, measured here", False),
         ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
          True),
         ("/memory-log", "/memory-log", "Memory change history", False),
@@ -16878,6 +16880,93 @@ class Solus:
         self.trace("time_fact", text=line[:60])
         return line
 
+    # The headers the front prompt's memory blocks are written under, so the
+    # memory share is measured from the prompt that will actually be sent
+    # rather than from a second guess at what the builder does.
+    _CTX_MEMORY_HEADERS = (
+        "People in his life", "Notes that match this message",
+        "Notes from today and yesterday", "Owner profile", "Kept for good",
+        "Recent chat")
+
+    def _context_report(self, everything: bool = False) -> str:
+        """What the next turn carries, measured on this box (find 18, 12-17).
+
+        PORTED SHAPE, read at hermes-agent f19ebcf:
+        apps/docs/content/en/reference/slash-commands.md, `/context [all]` -
+        a per-category estimate of the prompt (system, tools, rules, skills,
+        memory, conversation) against the model window, "read-only and
+        computed locally - no LLM call, no prompt-cache impact", with the
+        messaging form a usage gauge plus a plain-text category table. Not
+        ported, and why: the CLI glyph grid (Solus has no TUI), the MCP and
+        subagent rows (nothing of ours puts those in the front prompt), and
+        the per-file Context files listing (Solus loads no AGENTS.md chain,
+        so there is no chain to explain).
+        """
+        win = self._context_window()
+        last = ""
+        try:
+            rows = self.store.history(CHAT_SESSION, 1)
+            if rows:
+                last = str(rows[-1]["content"] or "")
+        except Exception:
+            last = ""
+        try:
+            msgs = self._front_messages(last)
+        except Exception:
+            msgs = []
+        system = ""
+        conv = []
+        if msgs:
+            if str(msgs[0].get("role")) == "system":
+                system = str(msgs[0].get("content") or "")
+                conv = msgs[1:]
+            else:
+                conv = msgs
+
+        def tok(text):
+            return _compact.est_tokens([{"role": "system", "content": text}])
+
+        memory_chars = 0
+        for head in self._CTX_MEMORY_HEADERS:
+            i = system.find(head)
+            if i < 0:
+                continue
+            j = len(system)
+            for other in self._CTX_MEMORY_HEADERS:
+                k = system.find(other, i + len(head))
+                if 0 <= k < j:
+                    j = k
+            memory_chars += j - i
+        rules = prompts.FRONT
+        tools_json = json.dumps(tools.FRONT_TOOLS)
+        parts = [
+            ("system", max(0, len(system) - memory_chars)),
+            ("tools", len(tools_json)),
+            ("rules", len(rules)),
+            ("memory", memory_chars),
+            ("conversation", sum(len(str(m.get("content") or ""))
+                                 for m in conv)),
+        ]
+        counts = [(name, tok("x" * chars)) for name, chars in parts]
+        total = sum(n for _, n in counts)
+        if win <= 0:
+            return ("I can't size the window right now, so there is nothing "
+                    "honest to compare this against. The prompt is about "
+                    f"{total} tokens.")
+        lines = [f"Context: about {total} of {win} tokens "
+                 f"({round(100 * total / win)}%), and I compress at "
+                 f"{round(win * _compact.TRIGGER_FRAC)}."]
+        for name, n in counts:
+            lines.append(f"  {name:<12} {n:>6}")
+        lines.append(f"  {'free':<12} {max(0, win - total):>6}")
+        if everything:
+            lines.append("  per-tool detail: " + ", ".join(
+                f"{t['function']['name']} "
+                f"{tok(json.dumps(t))}" for t in tools.FRONT_TOOLS[:12]))
+        lines.append("Counted here, no model call. Estimates are characters "
+                     "over four, the same estimate compaction uses.")
+        return "\n".join(lines)
+
     def _find_local_file(self, name: str) -> str:
         """The file the owner named, if it is on this box. A bounded walk of
         the data folder: no host path is ever shown to him."""
@@ -19182,6 +19271,9 @@ class Solus:
                 await self._say(line)
             except ValueError as e:
                 await self._say(f"I can't set that as a goal: {e}.")
+            return True
+        if cmd in ("/context", "/ctx"):
+            await self._say(self._context_report())
             return True
         if cmd == "/compress":
             # Row 8 (slash commands): a long chat had no way to be compressed
