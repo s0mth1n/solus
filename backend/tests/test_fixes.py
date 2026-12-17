@@ -11614,18 +11614,46 @@ def test_fetched_and_seen_urls_survive_the_turn_boundary(tmp_path):
     assert tools._seen_urls(four) == set()
 
 
-def test_a_task_answer_is_marked_when_a_later_turn_was_answered():
+def test_a_task_answer_is_marked_when_a_later_turn_was_answered(tmp_path):
     """REG-153, the task path: the front's choke point cannot see an answer
     that arrives through _deliver, which is exactly the case he hit - two
-    answers and a file with nothing saying which ask the file belonged to."""
-    import inspect
-    from solus.agent import Solus
-    src = inspect.getsource(Solus._deliver_inner)
-    assert "_late_reply_marked(line, origin)" in src, (
-        "the task delivery path does not mark an overtaken answer")
-    src2 = inspect.getsource(Solus._deliver)
-    assert "_note_answered(origin0)" in src2, (
-        "a delivered task answer does not record that its message was answered")
+    answers and a file with nothing saying which ask the file belonged to.
+
+    BEHAVIOUR, NOT SOURCE (main 12-17): this used to grep _deliver_inner's
+    source for `_late_reply_marked(line, origin)` and _deliver's for
+    `_note_answered(origin0)`. A grep like that reds on a rename that broke
+    nothing and stays green on a rename that broke everything, and the
+    behaviour is drivable: deliver a task answer with a later turn already
+    answered, and read what he is actually sent.
+    """
+    def _said(where, later):
+        where.mkdir(parents=True, exist_ok=True)
+        app, srv = make_app(where, [{"content": "ok"}])
+        tid = app.store.task_create("Flights", "flights as a pdf", origin_msg=5)
+        if later:
+            app._note_answered(later)
+        run(app._deliver_inner({"task_id": tid, "ok": True,
+                                "text": "the pdf is attached"}))
+        srv.stop()
+        return " ".join(str(b) for k, b in app.tg.sent if k == "text")
+
+    # a newer message was answered after the ask: the answer says which ask
+    marked = _said(tmp_path / "marked", 9)
+    assert "This answers your earlier message about the flights as a pdf" \
+        in marked, marked
+    # nothing later was answered: the answer is not dressed up as late
+    plain = _said(tmp_path / "plain", 0)
+    assert "This answers your earlier message" not in plain, plain
+
+
+def test_a_delivered_task_answer_records_that_its_message_was_answered(tmp_path):
+    """The other half of REG-153: the delivery records the ask as answered,
+    which is what lets a later result know it has been overtaken."""
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    tid = app.store.task_create("Flights", "flights as a pdf", origin_msg=5)
+    run(app._deliver({"task_id": tid, "ok": True, "text": "the pdf is attached"}))
+    assert app._last_answered_mid == 5, getattr(app, "_last_answered_mid", None)
+    srv.stop()
 
 
 def test_a_refused_table_cannot_be_reshipped_as_prose(tmp_path):
