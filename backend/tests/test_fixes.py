@@ -6190,6 +6190,40 @@ def test_embed_app_only_round_trip_over_http(tmp_path):
         srv.stop()
 
 
+def test_embed_stop_stops_the_run_that_is_alive(tmp_path):
+    """A second start followed at once by a stop must stop the second agent.
+
+    THE STOP THAT SIGNALLED THE PREVIOUS RUN (main 12-17): _state["stop"] is
+    only replaced once the new run has booted far enough to make its own
+    event, so a stop landing in that window signalled the previous run's
+    event - already fired - and returned while the new agent was still
+    starting. Two agents, one stop: the second one keeps the store and the
+    channel, and the app has no handle on it.
+    """
+    import socket
+    import time as _t
+    from solus import embed
+    srv = MockLLMServer([{"content": "hi"}])
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    try:
+        cfg = _app_only_cfg(tmp_path, srv.url, port)
+        st = embed.start(cfg)
+        assert st["running"] and not st["error"], st
+        assert not embed.stop()["running"]
+        # the second cycle, stopped before its run has made its own event
+        st2 = embed.start(cfg, wait=0.0)
+        assert st2["running"] or not st2["error"], st2
+        embed.stop()
+        _t.sleep(0.5)
+        assert not embed.status()["running"], "a second agent is still running"
+    finally:
+        embed.stop()
+        srv.stop()
+
+
 # ---- round 47: tool-call log and blocked-page detection ----
 
 
