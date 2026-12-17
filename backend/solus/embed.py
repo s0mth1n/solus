@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import os
 import threading
+import time
 
 _state: dict = {"thread": None, "loop": None, "stop": None, "error": ""}
 _lock = threading.Lock()
@@ -80,6 +81,12 @@ def start(config_path: str, wait: float = 20.0) -> dict:
         if status()["running"]:
             return status()
         _state["error"] = ""
+        # THE STOP BELONGS TO THIS RUN (main 12-17): _state["stop"] is only
+        # replaced once the new run has booted far enough to make its own, so
+        # a stop that landed before that signalled the previous run's event -
+        # already fired - and returned with the new agent still starting. Two
+        # agents, one stop. Clearing it here makes stop() wait for this run.
+        _state["stop"] = None
         ready = threading.Event()
 
         def target():
@@ -104,8 +111,20 @@ def start(config_path: str, wait: float = 20.0) -> dict:
 
 
 def stop(timeout: float = 15.0) -> dict:
-    """Ask the loop to stop and wait for the thread."""
-    loop, ev, t = _state["loop"], _state["stop"], _state["thread"]
+    """Ask the loop to stop and wait for the thread.
+
+    The event that is signalled is the live run's, not whichever one the last
+    run left behind: start() clears it and this waits for the run to make its
+    own, because a stop that arrives in that window used to signal a fired
+    event and leave the new agent running (main 12-17). The wait is bounded,
+    so a run that never gets that far is still joined or reported."""
+    t = _state["thread"]
+    deadline = time.monotonic() + min(2.0, max(0.0, timeout))
+    while (t and t.is_alive()
+           and (_state["loop"] is None or _state["stop"] is None)
+           and time.monotonic() < deadline):
+        time.sleep(0.01)
+    loop, ev = _state["loop"], _state["stop"]
     if loop and ev and t and t.is_alive():
         loop.call_soon_threadsafe(ev.set)
         t.join(timeout)
