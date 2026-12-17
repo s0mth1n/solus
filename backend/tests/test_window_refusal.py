@@ -69,3 +69,33 @@ def test_min_window_is_the_smallest_window_that_holds_the_floor():
     assert w < 16000          # the floor the ruling sets is comfortably above
     assert sysprompt.min_window(0, tools) is None
     assert sysprompt.min_window(None, tools) is None
+
+
+def test_the_front_turn_tells_the_chain_the_floor():
+    """The pick happens before the request: the turn hands the chain the
+    smallest window that would hold it, so a provider under it is not a
+    candidate at all."""
+    app, srv = _app(16000)
+    try:
+        text = app._front_messages("what did i say")[0]["content"]
+        want = sysprompt.min_window(len(text), app._tool_block_chars())
+        assert app.llm.min_context == want, (app.llm.min_context, want)
+        assert want and want <= 16000
+    finally:
+        srv.stop()
+
+
+def test_the_refusal_names_the_entry_and_two_numbers():
+    """Actionable, not "pick a bigger model": what it needs and what the entry
+    he would get has, in one sentence."""
+    app, srv = _app(8000)
+    app.llm.window_shortfall = lambda need: ("nim-main", 8000)
+    try:
+        with pytest.raises(Exception) as exc:
+            app._front_messages("what did i say")
+        said = exc.value.say()
+        assert "nim-main" in said and "8000" in said
+        assert said.count(".") == 1, said        # one sentence
+        assert "nothing was sent" in said
+    finally:
+        srv.stop()

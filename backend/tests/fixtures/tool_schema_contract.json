@@ -13,7 +13,19 @@
   }
  },
  "date_math": {
-  "enums": {},
+  "enums": {
+   "op": [
+    "weekday",
+    "day",
+    "between",
+    "diff",
+    "days_between",
+    "add",
+    "shift",
+    "plus",
+    "minus"
+   ]
+  },
   "required": [
    "op"
   ],
@@ -168,7 +180,22 @@
   "types": {}
  },
  "person": {
-  "enums": {},
+  "enums": {
+   "op": [
+    "ask",
+    "remember",
+    "correct",
+    "threads",
+    "merge",
+    "split",
+    "followup",
+    "follow_up",
+    "done",
+    "due",
+    "phone",
+    "reach"
+   ]
+  },
   "required": [
    "op"
   ],

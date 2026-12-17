@@ -251,9 +251,16 @@ FRONT_TOOLS = [
         "His people: what he knows about one person, a promise he made them, "
         "a correction, or the open threads. A person is recorded only because "
         "he named them; an ambiguous name asks instead of guessing.",
+        # THE VALUES ARE AN ENUM, NOT A SENTENCE (main 12-17). A prose list
+        # is a value the model can get wrong and only find out after the call;
+        # an enum is checked before it. Exactly what _person accepts, aliases
+        # included, because a value the handler takes must not be excluded
+        # from the schema.
         {"op": {"type": "string",
-                "description": "ask | remember | correct | threads | merge | "
-                               "split | followup | done | due | phone"},
+                "enum": ["ask", "remember", "correct", "threads", "merge",
+                         "split", "followup", "follow_up", "done", "due",
+                         "phone", "reach"],
+                "description": "what to do with the record"},
          "name": {"type": "string"},
          "phone": {"type": "string",
                    "description": "for op=phone: their WhatsApp number, with "
@@ -500,8 +507,8 @@ FRONT_TOOLS = [
          "key": {"type": "string"},
          "value": {"type": "string"}},
         ["action"]),
-    _fn("manage_schedule", "A scheduled job: list, pause, resume, delete, "
-        "done, move it to a new time, or change how often it repeats. Name "
+    _fn("manage_schedule", "A scheduled job: move it to a new time, or "
+        "change how often it repeats. Name "
         "it in his words in 'query', never an id; give the new time in "
         "'when' for move ('7am', 'tomorrow 9am') and the new repeat in "
         "'when' for change ('every 3 hours', 'every day at 8am'). Changing "
@@ -593,7 +600,12 @@ FRONT_TOOLS += [
         "Date arithmetic, never in your head: a date's weekday, days between "
         "two dates, or a date shifted by days. Use it for 'what day is the "
         "3rd' or 'how many days until'.",
-        {"op": {"type": "string", "description": "weekday | between | add"},
+        # the handler's own set (world.date_math): an empty op means weekday,
+        # and the aliases below are what it accepts
+        {"op": {"type": "string",
+                "enum": ["weekday", "day", "between", "diff", "days_between",
+                         "add", "shift", "plus", "minus"],
+                "description": "which calculation"},
          "date": {"type": "string", "description": "2027-02-03"},
          "date2": {"type": "string", "description": "for between"},
          "days": {"type": "integer", "description": "for add"}},

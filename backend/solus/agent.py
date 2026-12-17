@@ -1428,15 +1428,25 @@ class PromptDoesNotFit(Exception):
     cannot answer on this route and nothing is sent, rather than a request
     that comes back refused or truncated."""
 
-    def __init__(self, window, floor, room, needs):
+    def __init__(self, window, floor, room, needs, entry="", have=0):
         self.window = window
         self.floor = floor
         self.room = room
         self.needs = needs
+        self.entry = entry
+        self.have = have
         super().__init__(f"window {window} holds {room} chars, floor is "
-                         f"{floor}, needs {needs}")
+                         f"{floor}, needs {needs}, entry {entry} has {have}")
 
     def say(self) -> str:
+        """ONE SENTENCE, TWO NUMBERS (main 12-17): what it needs and what the
+        model he would get has, with the entry named so he is not left to work
+        out which one is short. A refusal that explains the whole chain is a
+        refusal he has to read twice."""
+        if self.needs and self.have and self.entry:
+            return (f"I can't answer on this: what I have to send needs about "
+                    f"{self.needs} tokens and {self.entry} has {self.have}, "
+                    f"so nothing was sent.")
         need = (f" It needs a window of about {self.needs} tokens."
                 if self.needs else "")
         return ("I can't answer on this model: its window is too small for "
@@ -25049,6 +25059,14 @@ class Solus:
             self.trace("system_prompt_reduced", dropped=",".join(_dropped),
                        window=_win, chars=len(text_out), tools=_tools)
         _room = _sysp.budget_chars(_win, _tools)
+        # THE CHAIN IS TOLD THE FLOOR TOO (main 12-17): a provider that cannot
+        # hold it is not a candidate, so the pick happens before the request
+        # rather than after the refusal. Cleared by the turn's finally, so a
+        # worker or a background job is never held to the front's floor.
+        try:
+            self.llm.min_context = _sysp.min_window(len(text_out), _tools) or 0
+        except Exception:
+            pass
         if _room is not None and len(text_out) > _room:
             # NOTHING DROPPABLE IS LEFT AND THE REQUEST STILL DOES NOT FIT
             # (main 12-17). The typed rules and the schemas are the only
@@ -25064,7 +25082,12 @@ class Solus:
                        change=("a window of at least %s tokens" % _need
                                if _need else "a bigger window"),
                        refused=True)
-            raise PromptDoesNotFit(_win, len(text_out), _room, _need)
+            try:
+                _entry, _have = self.llm.window_shortfall(_need)
+            except Exception:
+                _entry, _have = "", 0
+            raise PromptDoesNotFit(_win, len(text_out), _room, _need,
+                                   entry=_entry, have=_have)
         return text_out
 
     def _his_blocks(self) -> dict:
@@ -25265,6 +25288,7 @@ class Solus:
             return _nf.say()
         finally:
             self.llm.on_wait = None
+            self.llm.min_context = 0     # the floor is the front turn's only
         # a reply that answers for a task reads that task's rows: this is the
         # one place the front turn's text is finalised, so no path that
         # composes its own message can answer around the row set
