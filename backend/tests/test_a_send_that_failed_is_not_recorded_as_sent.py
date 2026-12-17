@@ -41,3 +41,56 @@ def test_a_refused_brief_does_not_spend_the_day(tmp_path, monkeypatch):
         assert "brief_sent" not in seen, seen[-8:]
     finally:
         srv.stop()
+
+
+def _refuse(app):
+    """Refuse every way a line or a file can leave. A delivery can go out as a
+    document built from the answer, so refusing only send() would leave the
+    test green on a path it never blocked."""
+    async def refuse(t, *a, **k):
+        return None
+    app.tg.send = refuse
+    for name in ("send_document", "send_photo", "send_voice", "send_album"):
+        if hasattr(app.tg, name):
+            setattr(app.tg, name, refuse)
+
+
+def _assistant_rows(app):
+    return [r["content"] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+
+
+def _refuse(app):
+    """Refuse every way a line or a file can leave. A delivery can go out as a
+    document built from the answer, so refusing only send() would leave a test
+    green on a path it never blocked."""
+    async def refuse(t, *a, **k):
+        return None
+    app.tg.send = refuse
+    for name in ("send_document", "send_photo", "send_voice", "send_album"):
+        if hasattr(app.tg, name):
+            setattr(app.tg, name, refuse)
+
+
+def _assistant_rows(app):
+    return [r["content"] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+
+
+def test_a_refused_ambiguous_line_does_not_close_the_task(tmp_path):
+    """The ambiguous-artifact line was written as an assistant row here and the
+    task marked delivered, both after a bare call to _say. The funnel already
+    writes the row for a line that goes, so the second writer only ever added
+    the case where nothing went."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("report", "make me a report", origin_msg=3)
+    _refuse(app)
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(
+            {"task_id": tid, "ok": True, "text": "two copies",
+             "files": [], "ambiguous_artifact": "report.pdf"}), 30))
+        assert not app.store.task_get(tid)["delivered"]
+        assert not any("report.pdf" in (c or "") for c in _assistant_rows(app)), \
+            _assistant_rows(app)
+    finally:
+        srv.stop()
