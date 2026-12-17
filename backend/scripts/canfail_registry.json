@@ -173,5 +173,12 @@
   "find": "    if _is_summary(text):",
   "replace": "    if False:  # mutation: the summary is clipped like an ask",
   "test": "tests/test_a_summary_survives_the_digest.py::test_a_fact_from_the_middle_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "the compaction prompt stops asking for preferences and conditions",
+  "file": "backend/solus/compact.py",
+  "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
+  "replace": "",
+  "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
  }
 ]
