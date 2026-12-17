@@ -104,6 +104,61 @@ MAX_IMAGES = 10
 MAX_PIXELS = 50_000_000
 MIN_EDGE = 8
 
+# IS THIS A PICTURE OF A SCREEN OR A PICTURE OF A THING (12-17).
+#
+# A screenshot is the thing he sends when he wants to know what is wrong with
+# a screen, and until now the lane answered it with its words plus one line
+# saying what it was. That is not an answer to "why is this failing": the
+# facts that matter are which screen it is, what state it is in, and what the
+# dialog means. The instruction for that is in note(), and it is gated on this
+# so a photograph of a paper bill is never asked about its controls.
+#
+# Two tests, both from the header we already read - no imaging library and no
+# pixel work:
+#
+#   an exact canvas a screen is made at (a desktop window, a common phone)
+#   an aspect ratio in the band phone and desktop screens sit in, 9:19.5 to
+#   9:16 portrait or 16:9 to 16:10 landscape
+#
+# The band is why this works on a Telegram photo: Telegram recompresses a
+# photo to JPEG and caps the long edge at 1280, which keeps the aspect. A
+# camera photo is 4:3 (0.75) or 3:2 (0.67) portrait and 4:3 or 3:2 landscape,
+# all outside both bands; a 9:16 or 16:9 photograph is a deliberate crop and
+# rare enough that reading it as a screen is the better error. The cost of a
+# false positive is one sentence asking about controls that are not there;
+# the cost of a false negative is the answer he actually wanted.
+SCREEN_CANVASES = frozenset({
+    # phones
+    (1080, 2400), (1080, 2340), (1080, 2280), (1080, 2160), (1080, 1920),
+    (1170, 2532), (1179, 2556), (1284, 2778), (1290, 2796), (1440, 3120),
+    (1440, 3200), (1440, 2560), (720, 1600), (720, 1560), (720, 1280),
+    (480, 800),
+    # desktop windows and monitors
+    (1920, 1080), (2560, 1440), (3840, 2160), (1366, 768), (1440, 900),
+    (1512, 982), (1680, 1050), (1920, 1200), (2560, 1600), (1280, 800),
+    (1024, 768), (1280, 720),
+})
+# w/h bands, inclusive
+_SCREEN_PORTRAIT = (0.40, 0.58)     # 9:19.5 ... 9:16
+_SCREEN_LANDSCAPE = (1.70, 1.85)    # 16:9 ... 16:10-ish
+
+
+def is_screen(width, height) -> bool:
+    """True when the canvas says this is a picture of a screen.
+
+    A guess from the frame alone, so it is deliberately conservative: it is
+    used to add an instruction, never to decide a refusal, and getting it
+    wrong in either direction costs a sentence, not an answer."""
+    if not width or not height:
+        return False
+    if (width, height) in SCREEN_CANVASES:
+        return True
+    if (height, width) in SCREEN_CANVASES:
+        return True
+    ratio = width / height
+    lo, hi = _SCREEN_PORTRAIT if height >= width else _SCREEN_LANDSCAPE
+    return lo <= ratio <= hi
+
 # A PICTURE PAST THIS IS SHRUNK BEFORE THE CALL, AND THE REASON IS TIME AND
 # BYTES, NOT RELIABILITY.
 #
@@ -557,6 +612,9 @@ def read(data: bytes, name: str = "") -> dict:
     # measured on the bytes that will actually be sent, after any shrink:
     # a picture we downscaled ourselves is exactly the case this catches
     out["text"] = text_lines(base64.b64decode(out["b64"]))
+    # measured on what will be sent, like the text measurement above: a
+    # screenshot that was shrunk is still a screenshot
+    out["screen"] = is_screen(out["width"], out["height"])
     small = too_small(out)
     if small:
         raise ImageRefused(
@@ -859,6 +917,15 @@ def note(images: list, left_out: int = 0) -> str:
     # as material, so asking for the transcription inside one gives the mask
     # something to hold; the guard keeps a fallback for a reply that ignores
     # this, because a prompt is not a guarantee.
+    if any(i.get("screen") for i in images):
+        # THE SECOND HALF (12-17). The transcription is what the screen says;
+        # this is what the screen IS. A stack trace still needs its trace, so
+        # the transcription stays first and this is added to it rather than
+        # put in its place.
+        out += ("\n[this is a screenshot of a screen, not a photograph of a "
+                "thing: after the transcription, say which app or screen it "
+                "is, what controls and what state are visible, and what the "
+                "selected item, dialog or error means]")
     out += ("\n[when you transcribe this image, put the transcription inside "
             "a ``` fenced block and write your own answer below it]")
     return out
