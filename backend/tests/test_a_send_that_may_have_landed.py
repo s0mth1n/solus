@@ -68,5 +68,51 @@ def test_a_send_that_never_left_is_still_kept_for_a_retry(
             ["the answer he is waiting for"], tg._outbox
         assert [r["state"] for r in tg.deliveries()] == ["pending"], \
             tg.deliveries()
+        # nothing to say about a send that provably never left: the notice is
+        # for the doubt, and there is no doubt here
+        assert not [c for c in calls
+                    if "may not have gone through" in (c or "")], calls
+    finally:
+        srv.stop()
+
+
+def test_the_doubt_gets_one_sentence_and_no_second_copy(tmp_path, monkeypatch):
+    """A LEDGER ROW IS NOT A MESSAGE (12-17).
+
+    Recording the doubt where /deliveries reads it is right, and it is not
+    enough: he reads the chat. So the doubt gets one sentence, on the first
+    send that works (which is the first moment the channel is known to be
+    back), and the words themselves are never offered to the channel twice.
+    """
+    app, srv = make_app(tmp_path, {})
+    tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    tg.chat_id = 1
+    calls = []
+    failing = {"on": True}
+
+    async def post(method, **kw):
+        calls.append((kw.get("json") or {}).get("text") or "")
+        if failing["on"]:
+            raise TimeoutError("read timed out")
+        return {"message_id": 1}
+    monkeypatch.setattr(tg, "_post", post)
+    try:
+        asyncio.run(tg.send("the answer he is waiting for"))
+        # one attempt, and the words are never offered again
+        assert len(calls) == 1, calls
+        assert [c for c in calls if "waiting for" in c] == \
+            ["The answer he is waiting for"], calls
+
+        failing["on"] = False
+        asyncio.run(tg.send("a later reply"))
+        said = [c for c in calls if "may not have gone through" in c]
+        assert len(said) == 1, calls
+
+        # and once, not on every turn that follows
+        asyncio.run(tg.send("another later reply"))
+        said = [c for c in calls if "may not have gone through" in c]
+        assert len(said) == 1, calls
+        assert [c for c in calls if "waiting for" in c] == \
+            ["The answer he is waiting for"], calls
     finally:
         srv.stop()

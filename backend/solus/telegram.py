@@ -204,6 +204,10 @@ class Telegram:
         #: cannot tell "it did not leave" from "it left and the answer never
         #: came" must not queue the words for a second attempt (12-17)
         self._last_ambiguous = False
+        #: sends that may have landed and are never retried, so the next turn
+        #: that reaches him can say so once (12-17). A ledger row is not a
+        #: message: he reads the chat, not /deliveries.
+        self._unconfirmed: list[dict] = []
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -823,6 +827,13 @@ class Telegram:
         _answered = reply_to
         # a new send starts with no doubt carried over from the last one
         self._last_ambiguous = False
+        if chat_id is None and not buttons:
+            # a send that may have landed is never repeated, so the only way
+            # he can learn about it is here: the first send that works
+            try:
+                await self._report_unconfirmed()
+            except Exception:          # noqa: BLE001 - never block a reply
+                pass
         text = strip_placeholders(text.replace("\x00", ""))   # NUL: rejected
         if not buttons:
             # one choke point: every string that leaves for him passes
@@ -1121,6 +1132,36 @@ class Telegram:
         self._save_outbox()
         return item
 
+    #: what he is told when a send may have landed. Plain words, no ledger
+    #: vocabulary, and it promises nothing that is not true: the words are not
+    #: sent again, and he can ask for them.
+    UNCONFIRMED_LINE = ("That message may not have gone through, and I'm not "
+                        "sending it again in case it did. If you didn't get "
+                        "it, ask me and I'll repeat it.")
+
+    async def _report_unconfirmed(self) -> None:
+        """Say the one sentence, on the next send that works, and once.
+
+        Not a retry: the words are never sent again, because a duplicate to a
+        real person is worse than a delay. Not a timer either: during an
+        outage a notice would fail on the same dead channel and produce a
+        second silent failure. The next send that works is the first moment
+        the channel is known to be back, so that is when the doubt is
+        spoken (12-17)."""
+        due = [u for u in self._unconfirmed if not u.get("told")]
+        if not due or self.chat_id is None:
+            return
+        try:
+            res = await self._post_quiet("sendMessage", json=self._threaded(
+                {"chat_id": self.chat_id, "text": self.UNCONFIRMED_LINE}))
+        except Exception:              # noqa: BLE001 - never block a reply
+            return
+        if res is None:
+            return                     # said when the channel is really back
+        for u in due:
+            u["told"] = True
+        print(f"[telegram] said the doubt about {len(due)} send(s)", flush=True)
+
     def _note_unconfirmed(self, text: str, why: str):
         """A send that is in doubt: recorded, never resent.
 
@@ -1135,6 +1176,8 @@ class Telegram:
                 self._store.delivery_unconfirmed(did, str(why or "")[:300])
             except Exception:      # noqa: BLE001 - never block on the ledger
                 did = None
+        self._unconfirmed.append({"text": first, "why": str(why or "")[:200],
+                                  "id": did, "ts": time.time(), "told": False})
         print(f"[telegram] unconfirmed, not resent: {first!r} ({why})",
               flush=True)
         return did
