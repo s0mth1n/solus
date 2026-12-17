@@ -216,17 +216,15 @@ def _validate(text: str, name: str = ""):
         raise _bad("not a valid skill file: " + err)
     sname = (name or meta.get("name", "")).strip().lower().replace("_", "-")
     desc = curator._clean_desc(meta.get("description", ""))
-    curator._check(sname, desc, body)           # size and secret checks
-    # THE LINTER, BEFORE ANY PACK IS LOADABLE (main 12-17): a guide can talk
-    # the agent into piping a download into a shell or wiping a root, and the
-    # text reads like instructions rather than code, so nothing else looks.
-    _bad_lint = skilllint.why_broken(sname, desc, body)
-    if _bad_lint:
-        raise _bad(_bad_lint)
-    why = curator.injection_reason(sname + "\n" + desc + "\n" + body)
-    if why:
-        raise _bad("refused: the text looks like it tries to instruct the "
-                   f"agent ({why})")
+    # THE ONE DOOR (main 12-17): the same function approval, save and edit
+    # use, so an import cannot be laxer than the door that activates it, or
+    # the other way round. It carries the size and secret checks, the
+    # linter (a guide can talk the agent into piping a download into a
+    # shell) and the injection scan over the name too.
+    try:
+        curator.gate(sname, desc, body)
+    except curator.CuratorError as e:
+        raise _bad("refused: " + curator.reason(e))
     return sname, desc, body, meta.get("tag_list", [])
 
 
