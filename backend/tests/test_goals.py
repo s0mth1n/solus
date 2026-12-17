@@ -191,7 +191,15 @@ def test_goal_pass_flows_through_the_agent(tmp_path):
 
     script = [{"content": "Progress: chapter 1 of the book is fully mapped"}]
     app, srv = make_app(tmp_path, script)
-    app.goals.quiet_start = app.goals.quiet_end = 0   # wall-clock proof
+    # THE APP'S WINDOW IS THE ONE THAT HOLDS (main 12-17). This test used to
+    # disable only the Goals object's window, and the hold is decided by
+    # quiet.window(app.cfg) - so the delivery was held as "quiet_held" and the
+    # test went red for any run between 23:00 and 07:00 local and green in the
+    # day. That is the worst kind of red: it goes green by itself in the
+    # morning and looks fixed. Both knobs are off here; the held case has its
+    # own test below, so this one is about the flow, not about the hour.
+    app.goals.quiet_start = app.goals.quiet_end = 0
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
     goal = app.goals.add("write a short book")
 
     async def go():
@@ -534,3 +542,46 @@ def test_sg3_sg5_sa3_strict_id_watch_retry_and_build_files(tmp_path):
               ".gitattributes", "noxfile.py", "Pipfile"):
         assert protect.is_protected_path(p), p
     assert not protect.is_protected_path("out/report.txt")
+
+
+def test_a_goal_line_inside_quiet_hours_is_held_then_sent(tmp_path):
+    """A 3am progress line about a book is exactly the ping quiet hours exist
+    for: it is HELD, not dropped, and the morning flush hands it back (main
+    12-17). This behaviour was previously covered only by accident - by the
+    flow test above going red at night."""
+    import asyncio as aio
+    from test_core import make_app
+    from solus import quiet as quiet_mod
+
+    script = [{"content": "Progress: chapter 1 of the book is fully mapped"}]
+    app, srv = make_app(tmp_path, script)
+    app.goals.quiet_start = app.goals.quiet_end = 0
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
+    goal = app.goals.add("write a short book")
+    real_hour = quiet_mod.local_hour
+    quiet_mod.local_hour = lambda _app: 3          # his night
+    try:
+        async def go():
+            delivery = aio.create_task(app._delivery_loop())
+            try:
+                assert await app.goals.tick() == "started"
+                for _ in range(200):
+                    if app.store.held_all():
+                        break
+                    await aio.sleep(0.05)
+                await aio.sleep(0.2)
+            finally:
+                delivery.cancel()
+        run(aio.wait_for(go(), timeout=30))
+        assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
+        held = app.store.held_all()
+        assert held, "the line was neither sent nor held"
+        quiet_mod.local_hour = lambda _app: 8
+        run(app._flush_held())
+        texts = [str(b) for k, b in app.tg.sent if k == "text"]
+        assert texts, app.tg.sent
+        assert any("chapter 1" in t for t in texts), texts
+    finally:
+        quiet_mod.local_hour = real_hour
+        srv.stop()
+    app.goals.stop(goal["id"])
