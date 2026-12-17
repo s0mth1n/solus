@@ -9705,6 +9705,18 @@ async def _set_reminder(args, ctx, app):
                 and not _re.search(r"(?i)\bin\s+\d+\s*(min|hour|hr|day)",
                                    _t):
             when = "at " + _m.group(1).lower().replace(" ", "")
+    # A CADENCE IN HIS WORDS BEATS A MODEL-SUPPLIED when (main 12-17). The
+    # recurrence override above sits inside "if not when", so a model that
+    # offered "daily at 9" for "remind me every day at half past nine" won:
+    # cron 0 9, at 09:00, when he said 09:30. That is the offset defect
+    # wearing the other coat - the model standing between him and a time he
+    # gave - and the fix is the same shape: his words win, not only when the
+    # model said nothing.
+    if app is not None and _gate_id(ctx) is None:
+        from . import agent as _ag
+        _his_rec = _ag._recurrence_from_turn(_ag._TURN_TEXT.get() or "")
+        if _his_rec and _his_rec != when:
+            when = _his_rec
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))

@@ -1060,14 +1060,21 @@ def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
     A cadence in his own words is the only thing that makes a cadence his.
     """
     from solus import agent as ag
-    cases = (("remind me every day at nine to stretch", "daily at 9", True),
-             ("remind me every day at 9am to stretch", "daily at 9", True),
+    # EVERY CADENCE CASE ASSERTS THE RESOLVED TIME, not just that no error
+    # came back: a cadence that fires at the wrong hour is the same harm as
+    # one that fires on the wrong days, and a test that only checks "no
+    # error" agrees with the product instead of pinning the property.
+    cases = (("remind me every day at nine to stretch", "daily at 9",
+              "0 9"), ("remind me every day at 9am to stretch", "daily at 9",
+                       "0 9"),
              ("remind me every day at half past nine to stretch",
-              "daily at 9", True),
-             ("remind me tomorrow at nine to stretch", "daily at 9", False),
-             ("remind me at nine to stretch", "daily at 9", False),
-             ("remind me at 9 to stretch", "daily at 9", False))
-    for i, (ask, when, ok) in enumerate(cases):
+              "daily at 9", "30 9"),
+             ("remind me every day at nine pm to stretch", "daily at 9",
+              "0 21"),
+             ("remind me tomorrow at nine to stretch", "daily at 9", None),
+             ("remind me at nine to stretch", "daily at 9", None),
+             ("remind me at 9 to stretch", "daily at 9", None))
+    for i, (ask, when, cron) in enumerate(cases):
         app, srv = make_app(tmp_path / f"c{i}", [])
         ctx = tools.ToolContext(app.cfg, app.store)
         tok = ag._TURN_TEXT.set(ask)
@@ -1078,8 +1085,9 @@ def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
         finally:
             ag._TURN_TEXT.reset(tok)
         srv.stop()
-        if ok:
+        if cron:
             assert not out.startswith("error"), (ask, out)
+            assert f"cron {cron} * * *" in out, (ask, cron, out)
         else:
             assert out.startswith("error"), (ask, out)
             assert "no cadence" in out, (ask, out)
