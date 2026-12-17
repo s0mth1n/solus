@@ -7,7 +7,13 @@ held, a configured local model is tried instead, the outage is detected
 once, and the held asks are listed once when a model is back.
 """
 import json
+import os
 import time
+
+# THE KEY THIS FILE NAMES (12-17): it builds a keyless local provider with
+# api_key_env="OLLAMA", so a machine that happens to carry OLLAMA changed what
+# the test measured. Set here so the test reads the same everywhere.
+os.environ.setdefault("OLLAMA", "local-test-key")
 
 from tests.test_fixes import make_app, run
 from solus import offline

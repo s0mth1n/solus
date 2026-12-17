@@ -1409,8 +1409,24 @@ class LLM:
                         await asyncio.sleep(finite_wait(wait_s))
                         continue
                     wait = self._fail(p, "429", server_wait=ra)
+                    # A DAY CAP IS NAMED AS ONE (12-17): this read only the
+                    # Retry-After, so a provider that answered "free-models-
+                    # per-day" with no header was reported as "429 for 60s" -
+                    # a duration he can do nothing about instead of the cap
+                    # that is the reason. The window classification the
+                    # setaside uses is asked too, and so is what the provider
+                    # actually said.
+                    # THE REASON COMES FROM THE PRODUCER (gate 7, 12-17):
+                    # this arm used to read the exception's text for a
+                    # per-day slug, but _RateLimited carries only the
+                    # provider's name, so it could never fire. What the
+                    # provider said is classified where the body still
+                    # exists - both 429 raise sites parse it into
+                    # retry_after - and this only has to read the number.
+                    _win, _kind = self._window_of(p, ra)
+                    _daily = _kind == "daily" or ra >= 3600
                     self._down_reason[p.name] = (
-                        "daily cap, back at UTC midnight" if ra >= 3600
+                        "daily cap, back at UTC midnight" if _daily
                         else f"429 for {round(wait)}s")
                     last_err = rl
                     break
@@ -2439,7 +2455,16 @@ class LLM:
                      "Content-Type": "application/json"},
             json=body, timeout=p.timeout)
         if r.status_code == 429:
-            raise _RateLimited(p.name, retry_after=_retry_after_secs(r))
+            # THE BODY IS THE REASON, AND THIS PATH DROPPED IT (12-17): the
+            # OpenAI-compatible path parses the 429 body for a daily-cap slug
+            # and the native one read only the Retry-After header, so a
+            # provider that says "free-models-per-day" in the body and sends
+            # no header was reported as a short wait instead of the cap that
+            # is the reason. Same call as the other path, so the two cannot
+            # disagree.
+            raise _RateLimited(
+                p.name,
+                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)))
         if r.status_code != 200:
             raise _BadResponse(
                 f"{p.name} native {r.status_code}: {_err_body(p, r.text)}")
