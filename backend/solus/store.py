@@ -1847,6 +1847,35 @@ def wal_problem(res: dict) -> str:
     return "; ".join(bits) or "the checkpoint did not finish"
 
 
+def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
+    """Put a backup path in .previous-version, the file --rollback reads.
+
+    The installer writes the record when it replaces the code and fills the
+    backup in after 4c migrates. A migration that happens at boot has no
+    installer step to do that, so it does it here: an existing record keeps
+    its version, build, revision and schema and gains the backup; with no
+    record at all one is written with what this build knows.
+    """
+    import json as _json
+    path = os.path.join(data_dir, ".previous-version")
+    rec = {}
+    try:
+        with open(path) as f:
+            rec = _json.load(f) or {}
+    except (OSError, ValueError):
+        rec = {}
+    rec["backup"] = backup_path
+    rec.setdefault("version", "")
+    rec.setdefault("build", "")
+    rec.setdefault("revision", "")
+    rec.setdefault("schema", int(schema or 0))
+    try:
+        with open(path, "w") as f:
+            _json.dump(rec, f, indent=2)
+    except OSError:
+        pass
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -2294,6 +2323,36 @@ class Store:
         if self.upgrade_notice:
             self._log_line("migration", notice=self.upgrade_notice,
                            to=[m.version for m in todo])
+        # THE RECORD MUST NEVER BE EMPTY WHEN THE SCHEMA MOVED (main 8-26).
+        # Two paths can move the schema: install.sh's 4c/9, and this open.
+        # When 4c refuses because a live process holds the dir, the installer
+        # still starts the agent, and the migration then happens here - the
+        # box ends correct but the record has no backup, so rollback_plan
+        # refuses with "no pre-migration backup was recorded: restore one by
+        # hand" on the one day he needs to go back. So this takes the backup
+        # itself, before it migrates, and writes it where the installer writes
+        # it. Taken for every pending migration, not only the ones a
+        # classifier called data=True: a file copy costs nothing next to the
+        # moments that matter, and rollback must not depend on someone having
+        # classified a migration correctly.
+        # NOT FOR A BRAND-NEW STORE, WHICH IS THE SAME QUESTION THE NOTICE
+        # ABOVE ASKS (gate, 8-26): `found > 0` alone is not "has something of
+        # his in it" - a store with data and no recorded version is a real
+        # case, and with the narrower test it got backups and no record, so
+        # rollback_plan answered "no previous version recorded" while the
+        # copies sat on disk. A genuinely new store has no data, so has_data
+        # is False there and nothing is written.
+        if todo and (found > 0 or migrations.has_data(self.db)):
+            try:
+                _bk = migrations.backup(
+                    path, self.data_dir,
+                    "v%d" % int(migrations.CURRENT))
+                if _bk:
+                    _record_backup(self.data_dir, _bk, found)
+            except Exception:      # noqa: BLE001 - a backup that cannot be
+                pass               # made must not stop the open; apply() has
+                #                    its own rule for the migrations that
+                #                    change data
         try:
             self.migration = migrations.apply(self.db, path, self.data_dir,
                                               SCHEMA)
