@@ -249,6 +249,15 @@ def status(jid: str, *, data_dir: str) -> dict:
     out["tail"] = lines
     out["bytes"] = size
     out["capped"] = capped
+    # "GONE" AND "DIED" ARE NOT THE SAME THING (row 139, 12-18). When the
+    # child could not create its exit file, the registry has no exit status -
+    # exactly like a job that died without one - so the report used to say the
+    # box may have restarted when in fact our own record was lost. The child
+    # says so itself in its log, and that line is the difference.
+    if exit_code is None:
+        want = str(row.get("exit_file") or "")
+        out["record_lost"] = bool(want) and any(
+            "cannot create" in ln and want in ln for ln in lines)
     # ONE ORDERED DECISION, BECAUSE TWO RECORDS DISAGREED (main 12-17). The
     # registry says what happened to the job; the exit file says how the child
     # ended. A job the owner stopped writes an exit code on its way out, so the
@@ -507,8 +516,12 @@ def render(res: dict) -> str:
     state = res.get("status")
     head = {"running": f"Still running (started {_ago(res.get('started'))}).",
             "finished": "Finished.",
-            "gone": "It is not running any more, and it did not leave an "
-                    "exit status (the box may have restarted).",
+            "gone": ("It is not running any more, and it could not write its "
+                     "exit file - the shell said it could not create it - so "
+                     "how it ended was not recorded."
+                     if res.get("record_lost") else
+                     "It is not running any more, and it did not leave an "
+                     "exit status (the box may have restarted)."),
             "lost": "It is not running any more, and it did not leave an "
                     "exit status (the box may have restarted).",
             "stopped": "Stopped."}.get(state, "Finished.")
