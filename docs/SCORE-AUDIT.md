@@ -2,13 +2,13 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `8856927527e374d47a3b2c2601d7de1ba51ee559`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `b183fc3f51ead9890a3c49993dc27494d466f0e0`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
 
 **Every row below was proved or found wanting on this run.** The figures are an audit of the commit above: each row's claim was resolved against the tree and each named test was run, and the audited number is the one that counts only what the tree backs.
 
 ## What the number is
 
-At `8856927527e374d47a3b2c2601d7de1ba51ee559`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
+At `b183fc3f51ead9890a3c49993dc27494d466f0e0`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
 
 
 
@@ -39,20 +39,20 @@ No row moved on this run.
 
 54 rows carry a claim marker; 42 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 30 of the 42 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion, so on 12-16 the rows were re-run by hand with the module left parseable: 15 of the 18 fail as assertions; rows 45 and 124 red only at collection because a rename is the only literal they name, and row 63 does not red at all, because its test skips without the mcp SDK installed. The proofs cost 521.8 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 32 of the 42 go red. 1 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. 9 could not be broken without breaking the module's import, which is not proof either way, and the table below names each one and says what the break did. The proofs cost 546.9 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
 | 2 | tests/test_compact_midturn.py | proven - breaking 'async def compact_midturn(self, msgs: list, win: int) -> list:' in solus/agent.py turned tests/test_compact_midturn.py red |
 | 3 | tests/test_burst_redirect.py | proven - breaking 'self.trace("chain_hold", n=len(self._burst))' in solus/agent.py turned tests/test_burst_redirect.py red; breaking 'self._flush_burst(getattr(self.cfg, "chain_hold", 14.0)))' in solus/agent.py turned tests/test_burst_redirect.py red |
 | 5 | tests/test_approval_turn.py | uncollectable - 'cap_t = max(5.0, min(120.0, float(getattr(' made tests/test_approval_turn.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
-| 14 | tests/test_fact_dedupe.py | uncollectable - 'def _remember' made tests/test_fact_dedupe.py uncollectable; 'status = "tentative"' made tests/test_fact_dedupe.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
+| 14 | tests/test_fact_dedupe.py | uncollectable - 'def _remember' made tests/test_fact_dedupe.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 15 | tests/test_fact_dedupe.py | proven - breaking 'def _owner_merge(self, live_row, new_text: str):' in solus/store.py turned tests/test_fact_dedupe.py red |
 | 17 | tests/test_fact_dedupe.py | uncollectable - 'async def _auto_remember_call' made tests/test_fact_dedupe.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 18 | tests/test_recall_rank.py, tests/test_recall_by_chat.py, tests/test_recall_lane_share.py, tests/test_recall_pin.py | uncollectable - 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_rank.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_by_chat.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_lane_share.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 19 | tests/test_day_fact_correction.py | proven - breaking 'def _day_fact_refuse(cls, text: str) -> bool:' in solus/agent.py turned tests/test_day_fact_correction.py red |
 | 24 | tests/test_turns_are_redacted.py | proven - breaking 'def redact_text' in solus/store.py turned tests/test_turns_are_redacted.py red |
-| 34 | tests/test_resume_no_replay.py | unproven - the row names no code literal, so there is nothing to break |
+| 34 | tests/test_resume_no_replay.py, tests/test_resume_refuses_bad_checkpoint.py | proven - breaking 'def check' in solus/checkpoint.py turned tests/test_resume_no_replay.py red; breaking 'def check' in solus/checkpoint.py turned tests/test_resume_refuses_bad_checkpoint.py red |
 | 36 | tests/test_worker_verify.py | proven - breaking 'def _verify_kind(fname: str, args: str, files: list) -> str:' in solus/agent.py turned tests/test_worker_verify.py red |
 | 39 | tests/test_cron_gate.py | proven - breaking 'async def _run_precheck(self, cmd: str) -> tuple:' in solus/agent.py turned tests/test_cron_gate.py red |
 | 41 | tests/test_ops_runs.py | proven - breaking 'CREATE TABLE IF NOT EXISTS schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
@@ -65,7 +65,7 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 56 | tests/test_second_factor.py | proven - breaking 'def verify' in solus/secondfactor.py turned tests/test_second_factor.py red |
 | 59 | tests/test_tool_egress.py | proven - breaking 'def inspect(name: str, args, cfg=None)' in solus/egress.py turned tests/test_tool_egress.py red |
 | 62 | tests/test_count_tools.py | proven - breaking '_fn("weather"' in solus/tools.py turned tests/test_count_tools.py red |
-| 63 | tests/test_mcp_oauth.py | uncollectable - 'from mcp.client.auth import OAuthClientProvider' made tests/test_mcp_oauth.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
+| 63 | tests/test_mcp_oauth.py | vacuous - breaking every literal this row names left tests/test_mcp_oauth.py green |
 | 65 | tests/test_search_chain.py | proven - breaking 'async def chain_search(query: str, cfg: Config) -> tuple[list[str], str]:' in solus/search.py turned tests/test_search_chain.py red |
 | 66 | tests/test_search_chain.py | proven - breaking 'async def _web_fetch(args, ctx, app):' in solus/tools.py turned tests/test_search_chain.py red |
 | 68 | tests/test_skill_lint.py | proven - breaking 'def why_broken' in solus/skilllint.py turned tests/test_skill_lint.py red |
@@ -77,7 +77,7 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 83 | tests/test_learned_pace.py | proven - breaking 'def _learn_429(self, p: Provider) -> None:' in solus/llm.py turned tests/test_learned_pace.py red; breaking 'def _learn_ok(self, p: Provider) -> None:' in solus/llm.py turned tests/test_learned_pace.py red |
 | 84 | tests/test_llm_provider.py | uncollectable - 'async def _hedged(self, p1: Provider, p2: Provider, messages: list,' made tests/test_llm_provider.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 92 | tests/test_whatsapp.py | proven - breaking 'def signature_ok' in solus/whatsapp.py turned tests/test_whatsapp.py red |
-| 99 | tests/test_ops_doctor.py | uncollectable - 'repairs = repair(probe, cfg_path) if fix else []' made tests/test_ops_doctor.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
+| 99 | tests/test_ops_doctor.py | proven - breaking 'repairs = repair(probe, cfg_path) if fix else []' in solus/doctor.py turned tests/test_ops_doctor.py red |
 | 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
 | 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
 | 116 | tests/test_the_guard_judges_our_own_words.py | proven - breaking 'def _strip_injected(self, reply: str) -> str:' in solus/agent.py turned tests/test_the_guard_judges_our_own_words.py red |
