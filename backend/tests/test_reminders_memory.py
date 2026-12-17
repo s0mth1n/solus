@@ -1091,3 +1091,49 @@ def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
         else:
             assert out.startswith("error"), (ask, out)
             assert "no cadence" in out, (ask, out)
+
+
+def test_a_reminder_he_set_at_midnight_fires_at_midnight(tmp_path):
+    """QUIET HOURS PROTECT HIM FROM US, NOT FROM HIMSELF (owner ruling 12-17).
+
+    "remind me at midnight" became a one-off SCHEDULE because the time carried
+    no offset, and a schedule holds for quiet hours - so the ack said 00:00
+    and the fire was 07:00. A reminder-shaped ask is a reminder whatever the
+    time looks like: it takes the reminder lane, and the scheduler's existing
+    exemption for reminder rows means quiet hours do not move it.
+
+    Both halves are pinned here: the midnight reminder is a reminder row due
+    00:00 with the result naming 00:00, and a proactive line at 03:00 is still
+    held.
+    """
+    from solus import agent as ag
+    app, srv = make_app(tmp_path / "mid", [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me at midnight to check the box")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "check the box", "when": "at midnight"},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert not out.startswith("error"), out
+    assert "00:00" in out, out
+    rows = app.store.reminders_upcoming(5)
+    assert rows, out
+    assert time.strftime("%H:%M", time.localtime(rows[0]["due"])) == "00:00"
+    # it is a REMINDER, not a schedule: the schedule lane is what quiet hours
+    # hold, and this ask must not be in it
+    assert app.store.schedules_all() == []
+    # the reminder lane has no quiet-hours gate at all (the gate is in the
+    # SCHEDULES loop), so a reminder row due at 00:00 fires at 00:00
+    import inspect
+    assert "quiet" not in inspect.getsource(ag.Solus._fire_reminder).lower()
+    # BOTH HALVES: a proactive line in the same quiet window is still held
+    app2, srv2 = make_app(tmp_path / "pro", [{"content": "all quiet"}])
+    app2.cfg.heartbeat_minutes = 1
+    app2.cfg.quiet_start, app2.cfg.quiet_end = 0, 24   # always quiet
+    assert app2._in_quiet_hours()
+    run(app2._heartbeat_once())
+    assert srv2.requests == [] and app2.tg.sent == []
+    srv2.stop()
