@@ -344,6 +344,66 @@ class Telegram:
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
         return data["result"]
 
+    # ---- the bot's own status line (find 37, 12-17) ---------------------
+    # PORTED SHAPE, read at hermes-agent f19ebcf:
+    # apps/docs/content/en/user-guide/messaging/telegram.md, "Online/Offline
+    # status indicator". The Bot API exposes no presence dot for bots, so the
+    # closest surface is the bot's short description: set to Online when the
+    # gateway connects and Offline on a clean shutdown, off by default because
+    # it mutates the bot's global profile, and the owner's own text is read and
+    # saved BEFORE the first Online so it can be put back. If the text cannot
+    # be read, no status is written that run - the same rule as theirs.
+    STATUS_KEY = "tg_short_description"
+
+    def _status_on(self) -> bool:
+        return bool(getattr(self, "status_indicator", False))
+
+    async def status_connect(self) -> None:
+        """Online at connect, or the owner's text back when the flag is off."""
+        saved = None
+        try:
+            saved = self._store.kv_get(self.STATUS_KEY) if self._store else None
+        except Exception:
+            saved = None
+        if not self._status_on():
+            if saved:
+                # the flag was turned off since: put his own words back once
+                try:
+                    await self._post("setMyShortDescription",
+                                     json={"short_description": saved})
+                    self._store.kv_set(self.STATUS_KEY, "")
+                except Exception as e:      # noqa: BLE001 - never blocks boot
+                    print(f"[status] restore failed: {e}", flush=True)
+            return
+        if saved is None:
+            try:
+                cur = await self._post("getMyShortDescription")
+                text = ""
+                if isinstance(cur, dict):
+                    text = str(cur.get("short_description") or "")
+                if self._store:
+                    self._store.kv_set(self.STATUS_KEY, text)
+            except Exception as e:          # noqa: BLE001
+                print(f"[status] could not save his text, so no status: {e}",
+                      flush=True)
+                return
+        try:
+            await self._post("setMyShortDescription",
+                             json={"short_description": "Online"})
+        except Exception as e:              # noqa: BLE001
+            print(f"[status] online failed: {e}", flush=True)
+
+    async def status_offline(self) -> None:
+        """Offline on a clean stop. A hard crash leaves the last known text,
+        which is the inherent limit of a profile line (their note, kept)."""
+        if not self._status_on():
+            return
+        try:
+            await self._post("setMyShortDescription",
+                             json={"short_description": "Offline"})
+        except Exception as e:              # noqa: BLE001
+            print(f"[status] offline failed: {e}", flush=True)
+
     async def setup(self) -> None:
         """Bot identity + slash-command menu. Called once at startup."""
         # anything a failed send kept before the last restart goes out now
@@ -370,6 +430,10 @@ class Telegram:
                              json={"commands": bot_commands(Solus.COMMANDS)})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
+        try:
+            await self.status_connect()
+        except Exception as e:              # noqa: BLE001 - boot never fails
+            print(f"[setup] status: {e}", flush=True)
 
     @property
     def owner_id(self) -> int | None:

@@ -364,6 +364,13 @@
   "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
  },
  {
+  "name": "the stop path never asks the bot for offline",
+  "file": "backend/solus/agent.py",
+  "find": "        _off = getattr(self.tg, \"status_offline\", None)",
+  "replace": "        _off = None",
+  "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
+ },
+ {
   "name": "the tree after a step's tool results is never checkpointed",
   "file": "backend/solus/agent.py",
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
