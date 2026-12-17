@@ -8,6 +8,8 @@ five applied and nobody can say which order they ran in.
 So the guards are registered here, once, in a stated order, and applied in one
 loop at the exit:
 
+  0. untrusted_tags our own <untrusted> / <app-instruction> markers are for
+                   the model; he reads the words, never the tag
   1. ids           internal ids and host paths never reach him
   2. date_conflict a statement that disagrees with a dated row asks which day
   3. claim         a number he never stated is not put in his mouth
@@ -257,6 +259,34 @@ def _display(text: str, ctx) -> str:
     return escape_bidi(text)
 
 
+# THE WRAPPERS ARE OURS TO ADD AND OURS TO REMOVE (12-17). <untrusted> and
+# <app-instruction> are trust markers for the model, not text for him: a reply
+# that quotes a page, a file or a command's output came back carrying the tag
+# verbatim, and a worker's report did the same - measured on both paths, the
+# tag reached his chat. Stripping happens here, in the one funnel every
+# outgoing text passes, so no sender can be the one that forgets.
+#
+# Text only: a card carries a command that must reach him byte for byte, and
+# an approval of altered bytes is not an approval. The inner text stays: it is
+# what he asked to read.
+# BOTH SPELLINGS (12-17): wrap_untrusted neutralises a marker that appears
+# inside content as "<\\untrusted ...>", so a file that carries the literal
+# open marker reached him with a backslash in it. He should lose the marker
+# and keep the words around it, so the escaped form is stripped too.
+_UNTRUSTED_TAGS = re.compile(
+    r"<\s*\\?\s*/?\s*(?:untrusted|app-instruction)\b[^>]*>", re.I)
+
+
+def _untrusted_tags(text: str, ctx) -> str:
+    out = _UNTRUSTED_TAGS.sub("", text or "")
+    if out == text:
+        return text
+    # a wrapper on its own line leaves the blank line it stood on
+    return re.sub(r"\n{3,}", "\n\n", out).strip("\n")
+
+
+register("untrusted_tags", _untrusted_tags, kinds=("text", "caption"),
+         before="ids")
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))

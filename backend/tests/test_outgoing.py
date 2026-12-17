@@ -22,8 +22,8 @@ from test_core import make_app, run
 #: the model wrote. It is also the only guard that consumes state (the turn's
 #: recorded tool failures), which is why it belongs at the end where a later
 #: guard cannot rewrite the line it just added.
-EXPECTED = ["ids", "date_conflict", "claim", "score", "display",
-            "tool_failure"]
+EXPECTED = ["untrusted_tags", "ids", "date_conflict", "claim", "score",
+            "display", "tool_failure"]
 
 
 def _score() -> str:
