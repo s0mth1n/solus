@@ -78,6 +78,67 @@ async def c10_history_search_finds_an_earlier_message():
         assert any("shoot is on" in t.lower() for t in tool_msgs), tool_msgs[:3]
 
 
+async def a1_a_burst_of_messages_is_one_turn():
+    """A1: a burst of messages is one turn.
+
+    Driven the way the transport drives it, through _route: handle() is
+    where the fold lives, so a Door.say() pair can never overlap and
+    measures nothing. One turn, one model call carrying every fragment, one
+    reply."""
+    import asyncio
+    script = {"front": [{"content": "One answer."}] * 4, "worker": []}
+    async with Door(script) as d:
+        d.app.cfg.burst_debounce = 0.3
+        d.app.cfg.chain_hold = 0.3
+        d.app.cfg.chain_max_hold = 3.0
+        turns = d.count_turns()
+        await d.burst(["research laptops under 60k",
+                       "and compare battery life",
+                       "pick one for me"])
+        for _ in range(200):
+            if d.texts():
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)      # nothing else may follow
+        assert turns["n"] == 1, f"{turns['n']} turns for one burst"
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) == 1, texts
+        said = " ".join(str(m.get("content", ""))
+                        for r in d.srv.requests
+                        for m in r.get("messages", [])
+                        if m.get("role") == "user")
+        for frag in ("laptops under 60k", "battery life", "pick one for me"):
+            assert frag in said, f"{frag!r} never reached the model"
+
+
+async def c1_a_split_thought_is_one_turn():
+    """C1: a sentence finished in a second message is one turn.
+
+    Same path: the first message ends mid-thought, the app holds it for the
+    rest of the sentence, and the model is asked once with the whole
+    thought."""
+    import asyncio
+    script = {"front": [{"content": "On it."}, {"content": "second turn"}],
+              "worker": []}
+    async with Door(script) as d:
+        d.app.cfg.burst_debounce = 0.2
+        d.app.cfg.chain_hold = 0.5
+        d.app.cfg.chain_max_hold = 3.0
+        turns = d.count_turns()
+        await d.burst(["i want to", "research laptops under 60k"], gap=0.1)
+        for _ in range(200):
+            if d.texts():
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)
+        assert turns["n"] == 1, f"{turns['n']} turns for one split thought"
+        said = " ".join(str(m.get("content", ""))
+                        for r in d.srv.requests
+                        for m in r.get("messages", [])
+                        if m.get("role") == "user")
+        assert "research laptops under 60k" in said, said[-300:]
+
+
 async def a5_a_long_job_reports_progress_and_a_result():
     """A5: a long job says it started, then gives the result.
 
@@ -114,7 +175,9 @@ async def a5_a_long_job_reports_progress_and_a_result():
 
 
 CHECKS = {
+    "A1": a1_a_burst_of_messages_is_one_turn,
     "A5": a5_a_long_job_reports_progress_and_a_result,
+    "C1": c1_a_split_thought_is_one_turn,
     "C5": c5_a_maybe_is_tentative,
     "C6": c6_a_secret_is_never_stored,
     "C9": c9_a_weekday_is_computed_not_guessed,
