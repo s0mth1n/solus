@@ -2039,25 +2039,32 @@ def test_a_time_is_never_the_place_he_meant():
     assert "bank street cafe" in line.lower() and "7pm" not in line
 
 
-def test_an_invented_contact_detail_is_cut_from_a_delivered_file(tmp_path):
+def test_an_invented_contact_detail_is_reported_not_cut(tmp_path):
+    """His rule (12-09, main 12-17): his delivered file is not edited behind
+    his back. An invented phone and address are named in the delivery and the
+    file goes out exactly as the worker wrote it - he decides."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
     app._ledger_keep = {1: [{"text": "the page listed no phone", "place": ""}]}
     bad = tmp_path / "out" / "roundup.md"
     bad.parent.mkdir(parents=True, exist_ok=True)
-    bad.write_text("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
-                   "\n\nIt opens at 8am.\n", encoding="utf-8")
-    app._ground_deliverable(str(bad), 1)
+    BODY = ("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
+            "\n\nIt opens at 8am.\n")
+    bad.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(bad), 1) is True
     srv.stop()
-    out = bad.read_text(encoding="utf-8")
-    assert "01896" not in out and "11 Bank St" not in out
-    assert "8am" in out
-    # a value the ledger carries is kept
+    assert bad.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(1, "")
+    assert "roundup.md" in note, note
+    assert "01896" in note, note
+    assert "nowhere in your own data" in note, note
+    assert "say strip it" in note, note
     good = tmp_path / "out" / "kept.md"
     app._ledger_keep = {2: [{"text": "Phone: 01896 208735",
                              "place": "the cafe page"}]}
     good.write_text("Call 01896 208735.\n", encoding="utf-8")
-    app._ground_deliverable(str(good), 2)
+    assert app._ground_deliverable(str(good), 2) is True
     assert "01896 208735" in good.read_text(encoding="utf-8")
+    assert not (app.__dict__.get("_ground_notes") or {}).get(2)
 
 
 def _live_day_rows(app, word):

@@ -1361,6 +1361,12 @@ def _offered_names(offered: list, keep: int = 20) -> list:
     return names[:keep] + names[-keep:]
 
 
+def _words_in(text: str) -> set:
+    """The words in a text, for naming what a strip would have removed."""
+    return {w.strip(".,;:!?()[]\"'").lower()
+            for w in str(text or "").split() if w.strip()}
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -9919,6 +9925,14 @@ class Solus:
                 pass
             await self._say(_note, reply_to=origin)
         files = _fit
+        _gnotes = self.__dict__.get("_ground_notes") or {}
+        _gnote = _gnotes.pop(tid, "")
+        if _gnote:
+            try:
+                self.store.add_message(CHAT_SESSION, "assistant", _gnote)
+            except Exception:              # noqa: BLE001
+                pass
+            await self._say(_gnote, reply_to=origin)
         sent_files = await self._deliver_files(
             files, origin, title=(row["title"] if row else ""))
         self.trace("deliver_step", id=tid, step="files_done",
@@ -10616,39 +10630,24 @@ class Solus:
                              + (e.get("place") or "") for e in led),
             getattr(self, "_live_turn_text", "") or "")
         if _ncut:
-            # a file is the same defect with a worse blast radius: an
-            # invented phone, email or address inside a delivered file
-            # goes before the file is sent.
-            #
-            # NOT SILENTLY, AND NOT IN PLACE (main 12-17). This used to
-            # rewrite his delivered file with `open(path, "w")` and swallow
-            # the error: a write that died part way truncated a file he
-            # already had, and nothing was said. Now the write is atomic, and
-            # if the strip cannot run the file is NOT sent - the function's
-            # whole job is to keep invented details out of what he receives,
-            # so sending the uncleaned file would be the defect it exists to
-            # prevent.
-            from .atomicwrite import atomic_write_text
-            try:
-                atomic_write_text(path, _cut_text)
-            except OSError as e:            # noqa: BLE001 - reported, not lost
-                self.trace("deliverable_contact_cut_failed", id=task_id,
-                           err=str(getattr(e, "strerror", "") or e)[:120],
-                           path=str(path)[-40:])
-                # recorded here, where the decision is made, so the offer to
-                # send it anyway can name a file that is really on disk
-                try:
-                    _held = json.loads(
-                        self.store.kv_get("withheld_files", "[]"))
-                    if str(path) not in _held:
-                        _held.append(str(path))
-                    self.store.kv_set("withheld_files", json.dumps(_held))
-                except Exception:          # noqa: BLE001
-                    pass
-                return False
-            text = _cut_text
-            self.trace("deliverable_contact_cut", id=task_id, n=_ncut,
-                       path=str(path)[-40:])
+            # HIS FILE IS NOT EDITED BEHIND HIS BACK (main 12-17). His own
+            # rule from 12-09: trimming a delivered file without asking is
+            # "very bad". So the file goes out exactly as the worker wrote it,
+            # and the delivery says what was found and where. He decides; if
+            # he wants it stripped, he says so and it is stripped then.
+            _gone = _words_in(text) - _words_in(_cut_text)
+            _bit = ", ".join(sorted(w for w in _gone if len(w) > 2)[:3]) or \
+                "a contact detail"
+            _note = ("Heads up: " + (os.path.basename(str(path)) or "the file")
+                     + " contains " + _bit + ", which appears nowhere in your "
+                     "own data. I sent it as it was written - say strip it and "
+                     "I'll take it out.")
+            self.__dict__.setdefault("_ground_notes", {})[task_id] = _note
+            self.trace("deliverable_fabricated_contact", id=task_id,
+                       n=_ncut, path=str(path)[-40:])
+            # and nothing is appended to his file either: the warning is said
+            # in the delivery, not written into what he already has
+            return True
         if not text.strip():
             self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
             return True
