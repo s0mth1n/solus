@@ -78,7 +78,43 @@ async def c10_history_search_finds_an_earlier_message():
         assert any("shoot is on" in t.lower() for t in tool_msgs), tool_msgs[:3]
 
 
+async def a5_a_long_job_reports_progress_and_a_result():
+    """A5: a long job says it started, then gives the result.
+
+    Held past the ack's hold so the start line is not dropped as a fast
+    task's second message (5cb4a761): what this claims is the two-sided
+    promise, so the drive has to be slow enough to have two sides."""
+    import asyncio
+    script = {"front": [{"tool_calls": [("delegate_task", {
+                  "title": "compare plans",
+                  "brief": "compare three plans for him"})]},
+                        {"content": "On it."}],
+              "worker": [{"content": "Plan A is cheapest.\nSTATUS: DONE"}]}
+    async with Door(script) as d:
+        d.app.cfg.ack_delay_s = 0.05
+        real = type(d.app)._worker_run
+
+        async def slow(*a, **k):
+            await asyncio.sleep(1.0)      # past the hold, not past the test
+            return await real(d.app, *a, **k)
+
+        d.app._worker_run = slow
+        await d.say("compare three plans for me")
+        for _ in range(200):
+            rows = d.app.store.tasks()
+            if rows and rows[0]["status"] in ("done", "failed"):
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.4)
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) >= 2, f"one line only, so nothing said it started: {texts}"
+        assert "cheapest" not in texts[0].lower(), (
+            f"the first line was the answer, so no start line went out: {texts}")
+        assert "cheapest" in texts[-1].lower(), texts
+
+
 CHECKS = {
+    "A5": a5_a_long_job_reports_progress_and_a_result,
     "C5": c5_a_maybe_is_tentative,
     "C6": c6_a_secret_is_never_stored,
     "C9": c9_a_weekday_is_computed_not_guessed,
