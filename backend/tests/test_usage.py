@@ -119,9 +119,15 @@ def test_bad_prices_fail_config(tmp_path):
 def test_unpriced_warning_and_estimates(tmp_path):
     st = Store(str(tmp_path))
     usage.record(st, P(), 100, 50)                       # unpriced
+    # HALF A PRICE IS NOT A PRICE (row 86, 12-17): a provider that prices
+    # input and not output leaves the completion spend invisible, so this
+    # call counts unpriced too - the flag is per dimension now, ported from
+    # zeroclaw's unpriced_tokens/dimensions, where "any price set" used to
+    # be enough to call a call priced.
     usage.record(st, P(price_in=1.0), 100, 50, estimated=True)
+    usage.record(st, P(price_in=1.0, price_out=2.0), 100, 50)   # priced
     s = usage.summary(st)
-    assert s["unpriced_calls"] == 1 and s["estimated_calls"] == 1
+    assert s["unpriced_calls"] == 2 and s["estimated_calls"] == 1
     assert s["warnings"] == []
     usage.set_budget(st, usd=1.0)
     s = usage.summary(st)

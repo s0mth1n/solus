@@ -2367,6 +2367,16 @@ class Solus:
         self._spawn(self._probe_model_caps())
         self._spawn(self._say_boot_disk())
         self._spawn(self._say_boot_backup())
+        # WHAT A TOKEN COSTS (row 86, 12-17): the on-disk catalog loads first
+        # so the cap counts spend from the first turn, and the refresh runs
+        # in the background - a free-tier box must never wait on a catalog
+        # fetch before it can answer a message.
+        try:
+            from . import pricing as _pricing
+            _pricing.load(getattr(self.cfg, "data_dir", ""))
+            self._spawn(_pricing.refresh(self.cfg))
+        except Exception as e:      # noqa: BLE001 - a catalog never stops boot
+            self.trace("pricing_boot_failed", err=type(e).__name__)
         # A FRESH PROCESS OWNS ITS PULSE FROM BOOT (main 12-17): alive_ts is
         # the alive loop's write, and until that loop turns, the value in the
         # store belongs to the process before this one. Health read it as this
