@@ -1,5 +1,9 @@
 # Which user a shell command runs as
 
+The lines quoted here are executed by
+`backend/tests/test_shell_identity_claims.py`; the bwrap sentence is
+`backend/tests/test_shell_isolation.py`'s, and it skips on a box with no bwrap.
+
 The service runs as one user, and that user holds everything: the env file
 with his provider keys, `config.yaml`, the store in the data dir, the vault
 pages. A shell command that runs as the same user can read every one of them,
@@ -42,7 +46,9 @@ sandbox: `setpriv --reuid --regid --clear-groups` before the shell starts, so
 the command never holds the app's identity at all. The note on the result says
 `(runs as solus-shell)`. When the box cannot drop to it (not root, no
 `setpriv`, the user missing), the command still runs and the note says what
-did not happen: `(NOT the shell user solus-shell is not on this box)`.
+did not happen, as the identity's own line: `the shell user solus-shell is
+not on this box` (or `no separate shell user is set, so a command runs as the
+user that holds the keys` when none is configured at all).
 
 ## What a command may not read, whatever user it runs as
 
