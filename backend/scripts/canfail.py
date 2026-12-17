@@ -138,11 +138,34 @@ def run_entry(entry: dict, root: str = "") -> dict:
             "why": "red with the mutation, green without it"}
 
 
+def _require_pytest() -> None:
+    """Refuse to report a verdict when this interpreter has no pytest.
+
+    Every entry has to prove its test passes BEFORE the mechanism is broken.
+    Without pytest no test passes on a clean tree, so every entry comes back
+    red_without_the_mutation and the summary reads "N could not be failed" -
+    a verdict about the interpreter wearing the registry's clothes (12-17).
+    """
+    if os.environ.get("CANFAIL_ALLOW_NO_PYTEST"):
+        return
+    proc = subprocess.run([sys.executable, "-c", "import pytest"],
+                          capture_output=True)
+    if proc.returncode == 0:
+        return
+    print("canfail: refusing to report a verdict - this interpreter cannot "
+          "import pytest: " + sys.executable, file=sys.stderr)
+    print("  that is not a stale registry. Run scripts/canfail-check.sh, or "
+          "point CANFAIL_PYTHON at an interpreter that has pytest.",
+          file=sys.stderr)
+    raise SystemExit(2)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--only", default="", help="one entry, by part of its name")
     ap.add_argument("--registry", default="")
     args = ap.parse_args(argv)
+    _require_pytest()
     entries = load(args.registry)
     if args.only:
         entries = [e for e in entries if args.only in (e.get("name") or "")]
