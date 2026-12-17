@@ -37,8 +37,9 @@ COVERED = (b"<!doctype html><html><head><title>Covered</title></head><body>"
            b"<h1>Covered</h1>"
            b"<button id='under' onclick=\"document.title='clicked-the-"
            b"covered-one'\">Under</button>"
-           b"<div style='position:absolute;left:0;top:0;width:100%;height:100%;"
-           b"background:rgba(0,0,0,0.2)'></div></body></html>")
+           b"<div id='consent' class='banner' style='position:absolute;left:0;"
+           b"top:0;width:100%;height:100%;background:rgba(0,0,0,0.2)'></div>"
+           b"</body></html>")
 
 INNER = (b"<!doctype html><html><head><title>Inner</title></head><body>"
          b"<button id='in' onclick=\"document.getElementById('said').textContent="
@@ -395,7 +396,14 @@ def test_a_covered_control_is_not_clicked(tmp_path):
         out = await B.run("browser_click", {"id": int(m.group(1))}, b,
                           str(tmp_path))
         assert "clicked-the-covered-one" not in out, out
-        assert "[ok] click" not in out or "another element" in out, out
+        assert "[ok] click" not in out, out
+        # and the sentence names what is in the way. A consent banner is a div
+        # with no role and no text, so the tree gives it nothing to read out:
+        # `covered by [9] generic ""` tells him nothing, and its id is the one
+        # thing the page already says about it.
+        assert "covered by" in out, out
+        assert "id=consent" in out, out
+        assert 'generic ""' not in out, out
     run_site(tmp_path, go)
 
 
