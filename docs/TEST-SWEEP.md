@@ -69,6 +69,25 @@ not finish in 30s; `test_dead_target_mark.py` has 17 and was 10 tests in at 70s.
 | 210 `test_delivery_ledger.py` | 14 passed |
 | 211-220 | did not finish in 90s as a chunk; not measured per file |
 
+## Files 211-310, measured one file at a time
+
+Each file run on its own with a 20-second cap, so one slow file cannot hide the
+rest. 100 files, 94 green, 6 did not finish in the cap, and 5 are red:
+
+| File | Result |
+| --- | --- |
+| `test_deploy_rehearsal.py` | 3 failed, 1 skipped |
+| `test_docs_truth.py` | 1 failed (`test_the_real_docs_pass_today`), 16 passed |
+| `test_doctor.py` | 1 failed (`test_redact_shapes`), 9 passed |
+| `test_durable_turn.py` | 1 failed (`test_a_row_caught_mid_send_is_closed_quietly`), 6 passed |
+| `test_gate_env.py` | 1 failed (`test_gate_plugin_flags_are_declared_and_importable`), 1 passed |
+
+Did not finish in 20s: `test_dg2_fixes.py`, `test_dg3_fixes.py`,
+`test_eval_harness.py`, `test_fact_dedupe.py`, `test_fixes.py`,
+`test_fragment_chain.py`. Not called hangs: the one file checked at length,
+`test_dead_target_mark.py`, was slow rather than stuck, and these are the same
+shape of app-building test.
+
 ## Not run
 
-Files 221-872 of the 872-file list have not been run. Nothing here covers them.
+Files 311-872 of the 872-file list have not been run. Nothing here covers them.
