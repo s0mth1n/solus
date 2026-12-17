@@ -164,3 +164,22 @@ def test_a_falsy_file_send_beside_a_refused_line_keeps_the_task_open(tmp_path):
             "nothing was on the wire and the task was closed")
     finally:
         srv.stop()
+
+
+def test_an_app_only_host_delivers_its_document(tmp_path):
+    """THE APP TOOK THE FILE (12-17). NullTG is app-only: no chat at all, and
+    the app mirror is the front door. Its send_document answered None, so once
+    only a truthy send counts, a document the app did take was not counted, the
+    task stayed open, and the silence sweep spoke for a delivery that happened.
+    The honest answer from that transport is True: the app has the file."""
+    from solus.telegram import NullTG
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid, p = _task_with_a_file(app, tmp_path)
+    app.tg = NullTG()
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(
+            {"task_id": tid, "ok": False, "text": "", "files": [p]}), 30))
+        assert app.store.task_get(tid)["delivered"], (
+            "the app took the file and the task was left open")
+    finally:
+        srv.stop()
