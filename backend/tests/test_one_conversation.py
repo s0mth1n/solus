@@ -58,7 +58,14 @@ def front_prompts(srv):
 
 def test_a_thread_started_on_telegram_continues_on_whatsapp(tmp_path,
                                                             monkeypatch):
-    script = {"front": [{"content": "Noted."}, {"content": "Six pm."}]}
+    # A BARE "Noted." IS A CLAIM, NOT A REPLY (main 12-17): the light-turn
+    # backstop reads it as "I saved that" (_LIGHT_SAVED matches it exactly)
+    # and re-runs the turn with the tools in front of it, which ate this
+    # script's second answer and left the WhatsApp turn with the wrong
+    # reply. This test is about one conversation across two doors, so its
+    # replies are answers rather than claims.
+    script = {"front": [{"content": "Your flight is at 6pm tomorrow."},
+                        {"content": "Six pm."}]}
     app, srv = make_app(tmp_path, script)
     graph = None
 
@@ -86,7 +93,8 @@ def test_a_thread_started_on_telegram_continues_on_whatsapp(tmp_path,
     assert any("what time is my flight" in str(r["content"]) for r in rows)
     # and the answer went back out the door it was asked on
     assert wa_texts(graph) == ["Six pm."]
-    assert [t for k, t in tg.sent if k == "text"] == ["Noted."]
+    assert [t for k, t in tg.sent if k == "text"] == \
+        ["Your flight is at 6pm tomorrow."]
     srv.stop()
 
 
