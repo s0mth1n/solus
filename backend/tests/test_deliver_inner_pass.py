@@ -12,8 +12,14 @@ document built from it, so a test that refuses send alone stays green on a path
 it never blocked. This harness refuses send, send_document, send_photo,
 send_voice and send_album.
 
-Each test is paired with the one that must stay green: a fix that stops the
-record on a refused send must not stop it on a delivered one.
+Two entry points, on purpose. The tests named for the ordinary path drive
+_deliver, because that is what a real turn does. The tests for one branch of the
+function call _deliver_inner, because the pipeline above it rewrites the payload
+(_deliver flattens a report's newlines long before the branch that reads them)
+and a branch test should not depend on which other guards ran first.
+
+Each fix is paired with the test that must stay green: a fix that keeps the
+record off a refused send must not keep it off a delivered one.
 """
 import asyncio
 import os
@@ -57,28 +63,48 @@ def _assistant_rows(app):
         "SELECT content FROM messages WHERE role='assistant'").fetchall()]
 
 
+def _delivered(app, tid):
+    return bool(app.store.task_get(tid)["delivered"])
+
+
+def _said_any(app, needle):
+    return [r for r in _assistant_rows(app) if needle in r]
+
+
 ANSWER = "The cheapest fare was 8,400 rupees."
 
 
 def _run(app, tid, text=ANSWER, ok=True, files=None):
+    """Through the real entry point, the way a finished worker's result
+    arrives."""
     asyncio.run(asyncio.wait_for(app._deliver(
         {"task_id": tid, "ok": ok, "text": text, "files": files or []}), 30))
 
 
+def _run_branch(app, tid, **payload):
+    """Straight into the function under pass, for one branch of it."""
+    res = {"task_id": tid, "ok": True, "text": "", "files": []}
+    res.update(payload)
+    asyncio.run(asyncio.wait_for(app._deliver_inner(res), 30))
+
+
+# --------------------------------------------------------------- the ordinary
+# path: an answer with no files, which is what most turns produce
+
 def test_a_refused_answer_is_not_marked_delivered(tmp_path):
-    """The ordinary path: an answer with no files. Refuse every send and the
-    task used to close anyway, so the sweep had nothing left to retry and the
-    one thing he never heard was that nothing arrived."""
+    """The seventh site, and the worst of them: the path every ordinary answer
+    takes. Refuse every send and the task used to close anyway, so the sweep
+    had nothing left to retry and the one thing he never heard was that
+    nothing arrived."""
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("fare check", "cheapest fare to Delhi",
                                 origin_msg=3)
     _refuse(app)
     try:
         _run(app, tid)
-        assert not app.store.task_get(tid)["delivered"], (
+        assert not _delivered(app, tid), (
             "the task was closed with nothing on the wire")
-        rows = _assistant_rows(app)
-        assert not any("8,400" in r for r in rows), rows
+        assert _said_any(app, "8,400") == []
     finally:
         srv.stop()
 
@@ -120,9 +146,30 @@ def test_an_answer_that_landed_is_recorded_once_and_closes_the_task(tmp_path):
                                 origin_msg=3)
     try:
         _run(app, tid)
-        assert app.store.task_get(tid)["delivered"]
-        rows = _assistant_rows(app)
-        assert sum("8,400" in r for r in rows) == 1, rows
+        assert _delivered(app, tid)
+        assert len(_said_any(app, "8,400")) == 1, _assistant_rows(app)
         assert (3, "\U0001f4af") in app.tg.reacts, app.tg.reacts
     finally:
         srv.stop()
+
+
+SHRUG = ('I do not know what "deploy check 8b996b40" refers to. '
+         "Say the word and I'll try again.")
+REPORT = ("I was unable to complete this task. Here's what I found and what "
+          "is still open.\n\n"
+          + "The deploy log shows three runs; the second failed at the "
+            "migration step and the third was cancelled. " * 8
+          + "\n" + SHRUG)
+
+
+def test_a_report_kept_beside_its_shrug_survives_being_flattened():
+    """The kept-report branch is only reachable if the helper can find the
+    report in the text the delivery path actually has: _back_out_claim rejoins
+    it as one line, so a line-based rule threw the report away with the shrug
+    and the question replaced it - the live bug the helper was written for."""
+    from solus import agent as _agent
+    flat = " ".join(REPORT.split())
+    kept = _agent._report_without_the_shrug(flat)
+    assert kept and "migration step" in kept, kept[:120]
+    assert "deploy check 8b996b40" not in kept
+    assert "Say the word" not in kept

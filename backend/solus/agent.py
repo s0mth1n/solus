@@ -39256,6 +39256,11 @@ _REFERENT_SHRUG = re.compile(
     r"do(?:es)? not know what|don't know what|cannot tell what|"
     r"reference to what|(?:do not|don't) know which|no idea which")
 
+# THE TAIL OF A SHRUG IS NOT THE REPORT (12-17). "Say the word and I'll try
+# again" is the offer to repeat the failure, so it belongs to the question and
+# goes with it rather than being left behind in the report beside it.
+_SHRUG_TAIL = re.compile(r"(?i)^say the word\b")
+
 
 def _report_without_the_shrug(text: str) -> str:
     """The report a shrug sentence is buried in, or "" when the shrug is all
@@ -39273,6 +39278,20 @@ def _report_without_the_shrug(text: str) -> str:
         return ""
     kept = [ln for ln in t.splitlines() if not _REFERENT_SHRUG.search(ln)]
     body = "\n".join(kept).strip()
+    if len(body) >= 200:
+        return body
+    # A REPORT ARRIVES FLATTENED (12-17). _back_out_claim rejoins the
+    # delivery's text as one line, so the line rule above throws away a
+    # report that shares its line with the shrug - and on the delivery path
+    # that is every report. The live 946-character report was still replaced
+    # by the question after the fix that was meant to keep it, because the
+    # fix was only ever tested on text that still had its newlines.
+    # The same rule, sentence by sentence, does not need the lines.
+    sents = [x.strip() for x in _SENT_SPLIT.split(t) if x.strip()]
+    kept = [x for x in sents
+            if not _REFERENT_SHRUG.search(x)
+            and not _SHRUG_TAIL.search(x)]
+    body = " ".join(kept).strip()
     return body if len(body) >= 200 else ""
 
 
