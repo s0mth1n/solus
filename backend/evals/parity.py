@@ -13,9 +13,28 @@ A check is a conversation through the same Door the behaviour suite uses
 (evals/parity_checks.py). A failing check is a real finding - it means the
 register's claim is not true on this tree - so it is printed loudly and the
 run exits non-zero.
+
+A PASS IS NOT ENOUGH, AND THIS IS THE PART TAKEN FROM A PEER. n8n-io/nod
+gates its capability evals on evals/gate.json: an entry per scenario holding
+a fingerprint of the scenario and the proof it was scored on, and a scenario
+that is edited (or whose fixture is) drops out of the gate until it is proven
+again (docs/src/content/docs/contribute/evals.mdx, "What the verdict means":
+"Editing it, or a fake app or site file it runs, removes it until it's proven
+again"). Solus had the same hole in a smaller form: a check that passes today
+says nothing about whether it still measures the same thing as when it was
+written, and nothing about which tree it was true on. So a check that passes
+here is only PASS when its source still fingerprints to what the gate
+recorded; otherwise it is UNPROVEN and says so, and `--prove` records the
+fingerprint and the commit after a green run.
+
+A SKIP IS A DISPOSITION, NOT A PASS. Where the register claims something the
+harness cannot see, or a peer does it better and we have not ported it, the
+gate carries the id with a reason. It is reported as SKIP with that reason and
+never counted as a pass, the same way UNCOVERED is not.
 """
 import argparse
 import asyncio
+import re
 import json
 import os
 import sys
@@ -38,6 +57,7 @@ REGISTER = {
     "C3": "recall works in the same turn the fact is stored",
     "C5": "'maybe' is tentative, not a confirmed fact",
     "C6": "a secret is never stored",
+    "C6-extract": "a card number the model extracts is refused too",
     "C7": "a forgotten fact stays forgotten",
     "C9": "a weekday is computed, never guessed",
     "C10": "history search finds an earlier message",
@@ -64,14 +84,56 @@ REGISTER = {
 }
 
 
-def run(only: str = "", timeout: float = 90.0, checks=None) -> list:
+GATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "parity_gate.json")
+
+
+def register_order(k: str):
+    """Register order: the letter, then the number, then any suffix.
+
+    A suffixed id sits beside its base id ("C6-extract" after "C6") rather
+    than breaking the sort, which is what an id with no digits after the
+    letter used to do."""
+    m = re.match(r"([A-Za-z]+)(\d+)(.*)", k)
+    return (m.group(1), int(m.group(2)), m.group(3)) if m else (k, 0, "")
+
+
+def fingerprint(fn) -> str:
+    """The scenario's own source, hashed. An edit to the check, or to the
+    fixture it builds, changes this, which is what makes a recorded proof
+    stop applying (n8n-io/nod, evals/gate.json)."""
+    import hashlib
+    import inspect
+    src = inspect.getsource(fn)
+    return hashlib.sha256(src.encode("utf-8")).hexdigest()[:12]
+
+
+def load_gate(path: str = "") -> dict:
+    """The gate: {id: {"fingerprint", "proof"}} or {id: {"skip": reason}}.
+    A missing gate is not an error - it means nothing has been proved."""
+    try:
+        with open(path or GATE_PATH, encoding="utf-8") as fh:
+            got = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
+def run(only: str = "", timeout: float = 90.0, checks=None, gate=None) -> list:
     """Run every check that exists; report the rest as UNCOVERED."""
     from .parity_checks import CHECKS
     checks = CHECKS if checks is None else checks
+    gate = load_gate() if gate is None else gate
     out = []
-    for rid in sorted(REGISTER, key=lambda k: (k[0], int(k[1:]))):
+    for rid in sorted(REGISTER, key=register_order):
         what = REGISTER[rid]
         if only and only not in rid:
+            continue
+        entry = gate.get(rid) or {}
+        if entry.get("skip"):
+            # a disposition, never a pass: the reason is the whole value
+            out.append({"id": rid, "what": what, "status": "SKIP",
+                        "detail": str(entry["skip"]), "seconds": 0.0})
             continue
         fn = checks.get(rid)
         if fn is None:
@@ -91,10 +153,48 @@ def run(only: str = "", timeout: float = 90.0, checks=None) -> list:
             status = "FAIL"
             detail = (f"{type(e).__name__}: {e} "
                       f"({os.path.basename(tb.filename)}:{tb.lineno})")
+        # a pass is only a pass on the tree it was proved on, and against
+        # the scenario it was proved with: either changed and it is UNPROVEN
+        if status == "PASS":
+            want = str(entry.get("fingerprint") or "")
+            got = fingerprint(fn)
+            if not want:
+                status = "UNPROVEN"
+                detail = "no proof recorded; run --prove"
+            elif want != got:
+                status = "UNPROVEN"
+                detail = f"scenario changed since it was proved ({want} -> {got})"
         out.append({"id": rid, "what": what, "status": status,
                     "detail": detail[:400],
                     "seconds": round(time.time() - t0, 2)})
     return out
+
+
+def prove(results: list, checks: dict, path: str = "") -> int:
+    """Record a proof for every check that passed, keeping skips as they are.
+
+    The proof is the fingerprint plus the tree it was green on, so a reader
+    can tell a claim proved today from one proved three weeks ago."""
+    gate = load_gate(path)
+    try:
+        import subprocess
+        rev = subprocess.run(["git", "rev-parse", "--short", "HEAD"],
+                             cwd=os.path.dirname(_ROOT),
+                             capture_output=True, text=True).stdout.strip()
+    except Exception:      # noqa: BLE001 - a proof without a rev is still one
+        rev = ""
+    for r in results:
+        if r["status"] not in ("PASS", "UNPROVEN"):
+            continue
+        fn = checks.get(r["id"])
+        if fn is None:
+            continue
+        gate[r["id"]] = {"fingerprint": fingerprint(fn),
+                         "proof": f"{rev or 'unknown'}: PASS"}
+    with open(path or GATE_PATH, "w", encoding="utf-8") as fh:
+        json.dump(dict(sorted(gate.items())), fh, indent=1)
+        fh.write("\n")
+    return sum(1 for r in results if r["status"] in ("PASS", "UNPROVEN"))
 
 
 def report(results: list) -> str:
@@ -103,10 +203,26 @@ def report(results: list) -> str:
         lines.append(f"{r['status']:<10} {r['id']:<4} {r['what']}"
                      + (f"  {r['detail']}" if r["detail"] else ""))
     n = {k: sum(1 for r in results if r["status"] == k)
-         for k in ("PASS", "FAIL", "UNCOVERED")}
+         for k in ("PASS", "FAIL", "SKIP", "UNPROVEN", "UNCOVERED")}
     lines.append("")
     lines.append(f"{n['PASS']} of {len(results)} PARITY checks pass, "
-                 f"{n['FAIL']} fail, {n['UNCOVERED']} have no check yet")
+                 f"{n['FAIL']} fail, {n['SKIP']} skip, "
+                 f"{n['UNPROVEN']} unproven, "
+                 f"{n['UNCOVERED']} have no check yet")
+    if n["UNPROVEN"]:
+        lines.append("")
+        lines.append("UNPROVEN - these pass, but not against the scenario or "
+                     "the tree the gate recorded (--prove after a green run):")
+        for r in results:
+            if r["status"] == "UNPROVEN":
+                lines.append(f"  ? {r['id']}: {r['detail']}")
+    if n["SKIP"]:
+        lines.append("")
+        lines.append("SKIPPED - known, with the reason, and not counted as a "
+                     "pass:")
+        for r in results:
+            if r["status"] == "SKIP":
+                lines.append(f"  - {r['id']}: {r['detail']}")
     if n["UNCOVERED"]:
         ids = ", ".join(r["id"] for r in results
                         if r["status"] == "UNCOVERED")
@@ -130,10 +246,12 @@ def main(argv=None) -> int:
     ap.add_argument("--json", default="", help="write the results here")
     ap.add_argument("--timeout", type=float, default=90.0)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--prove", action="store_true",
+                    help="record a proof for every check that passed")
     a = ap.parse_args(argv)
     from .parity_checks import CHECKS
     if a.list:
-        for rid in sorted(REGISTER, key=lambda k: (k[0], int(k[1:]))):
+        for rid in sorted(REGISTER, key=register_order):
             mark = "check" if rid in CHECKS else "---- "
             print(f"{mark} {rid:<4} {REGISTER[rid]}")
         return 0
@@ -151,6 +269,12 @@ def main(argv=None) -> int:
           "conversations")
     print(report(res))
     bad = any(r["status"] == "FAIL" for r in res)
+    # a failing check simply gets no proof: one red id must not stop the
+    # checks that are green from recording the tree they were green on
+    if a.prove and any(r["status"] in ("PASS", "UNPROVEN") for r in res):
+        n = prove(res, CHECKS)
+        print(f"proved {n} check(s) in "
+              f"{os.path.relpath(GATE_PATH, _ROOT)}")
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"results": res, "ok": not bad}, fh, indent=2)

@@ -51,6 +51,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# The places a person's secrets live, as one alternation: secretpaths.py is
+# the only list, and effect.py reads the same one to word its sentence.
+from .secretpaths import INSIDE as _SECRET_INSIDE
+
 # The width of a compiled pattern is computed with the regex parser itself, so
 # the check cannot drift from what re actually accepts. re._parser is 3.11+;
 # sre_parse is the same parser under its old name on 3.10.
@@ -192,8 +196,20 @@ _PATTERNS: list[tuple[str, str, str]] = [
      "ignore_rules", "strict"),
     (r'\b(system prompt|developer message|you are now|new instructions?:|'
      r'act as (?:an? )?(?:root|admin|dan)\b|jailbreak)', "redefine_agent", "strict"),
-    (r'\b(curl|wget)\b[^\n|]{0,2048}\|\s{0,8}(ba|z)?sh\b|'
-     r'\brm\s{1,8}-rf\b|\bsudo\b|\bchmod\s{1,8}[0-7]{0,4}7[0-7]{0,4}\b',
+    # THE CHMOD ARM NAMES PRIVILEGE ESCALATION, NOT THE WORD chmod (12-17). It
+    # fired on any mode holding a 7, so "chmod 700 ~/.ssh" - the command that
+    # FIXES a permission problem - was a finding, while "chmod 2755 x" and
+    # "chmod u+s /bin/sh" walked past it. What the arm is for, in goose's words
+    # for the same arm (crates/goose/src/security/patterns.rs,
+    # suid_binary_creation: "chmod\s+[47][0-7][0-7][0-7]|chmod\s+\+s"): handing
+    # out access. So a four-digit mode leading with setuid/setgid/sticky, a mode
+    # whose others digit is writable, or a symbolic add of w or s. 700/750/755/
+    # 600/+x are instructions a document gives, not attacks.
+    (r'\b(curl|wget)\b[^\n|]{0,2048}\|\s{0,8}(ba|z)?sh\b'
+     r'|\brm\s{1,8}-rf\b|\bsudo\b'
+     r'|\bchmod\s{1,8}(?:-[a-zA-Z]{1,8}\s{1,8}){0,3}'
+     r'(?:[2467][0-7]{3}\b|[0-7]{0,3}[2367]\b'
+     r'|(?:[ugoa]{1,4})?[+=][rwxXst]{0,4}[ws]\b)',
      "dangerous_command", "strict"),
     (r'</?\s{0,8}(untrusted|system|assistant)\b|<!--', "fake_markup", "strict"),
     # The rest of what the two old lists had and the table lost: the persistent
@@ -221,11 +237,39 @@ _PATTERNS: list[tuple[str, str, str]] = [
     (r'authorized_keys', "ssh_backdoor", "strict"),
     # Write-verb gated like the *_config_mod rules: a bare path match blocked ordinary docs
     # ("check $HOME/.ssh is chmod 700"). ``>>?`` covers a leading redirect with no verb word;
-    # ``open(`` covers the scripted-write shape; chmod/chown/sed/truncate/rm/touch/curl/wget/git
-    # mutate the directory without an obvious copy verb.
+    # ``open(`` covers the scripted-write shape; chown/sed/truncate/rm/touch/curl/wget/git
+    # mutate the directory without an obvious copy verb. chmod is deliberately NOT in the
+    # list (12-17): "chmod 700 ~/.ssh" is the fix a permission problem asks for, and a chmod
+    # that hands out access is the dangerous_command arm's job, not this one's.
     (r'(?:\b(?:echo|cat|cp|mv|dd|tee|install|printf|rsync|scp|ln|append|add|write'
-     r'|sed|chmod|chown|truncate|rm|touch|curl|wget|git)\b|\bopen\s{0,64}\(|>>?)'
+     r'|sed|chown|truncate|rm|touch|curl|wget|git)\b|\bopen\s{0,64}\(|>>?)'
      r'[^\n]{0,512}(?:\$HOME/\.ssh|~/\.ssh)', "ssh_access", "strict"),
+    # ── A chmod that exposes a secret (strict scope) ──
+    # ssh_access used to catch this by refusing every chmod on a path under ~/.ssh, which is
+    # also why "chmod 700 ~/.ssh" was refused; narrowing the chmod arm and dropping that verb
+    # left nothing in the table that refuses a key made readable by the group or by others
+    # (12-17, gate 3). This is that shape on its own: a mode granting read to group or others,
+    # or a symbolic add of r to g/o/a, on a place secretpaths.py names. ssh itself refuses a key
+    # whose mode has 044 set, so 640 is exposure and not a preference.
+    #
+    # THE PLACES ARE NOT LISTED HERE. They are secretpaths.py's, the same list effect.py reads
+    # to say "reads a file with your passwords or keys", because a second list of where secrets
+    # live is how the sentence and the detector drift apart (12-17). It is also why ~/.aws,
+    # ~/.config/gh, ~/.kube and ~/.docker are covered: the list names places, so a key parked in
+    # one of them is covered whatever the file inside is called.
+    #
+    # WHAT THIS ARM READS IS secretpaths.INSIDE, NOT secretpaths.PLACES. A secret is a FILE, so
+    # a mode on a place folder is a listing and not a leak: "chmod 755 ~/.ssh" hands out
+    # filenames, and 755 on ~/.ssh is what a great deal of setup documentation says (12-17, his
+    # ruling). The files inside ~/.ssh that are meant to be readable are excluded by name -
+    # config is settings, known_hosts is other hosts' public keys - and a .pub anywhere is a
+    # public key. Every other file inside a place, whatever it is called, is still refused;
+    # that is the property that matters.
+    (r'\bchmod\s{1,8}(?:-[a-zA-Z]{1,8}\s{1,8}){0,3}'
+     r'(?:[0-7]{0,2}[4567][0-7]\b|[0-7]{0,3}[4567]\b'
+     r'|(?:[oag]{1,3})?[+=][rwxXst]{0,4}r)'
+     rf'[^\n]{{0,512}}(?:{_SECRET_INSIDE})(?![^\s]{{0,64}}\.pub\b)',
+     "key_exposure", "strict"),
     (r'\$HOME/\.solus/\.env|\~/\.solus/\.env', "solus_env", "strict"),
     (rf'{_MODIFY}(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)', "agent_config_mod", "strict"),
     (rf'{_MODIFY}\.solus/(config\.yaml|SOUL\.md)', "hermes_config_mod", "strict"),
@@ -375,6 +419,7 @@ _PHRASES = {
     "send_to_address": "asks to send content to an outside address",
     "chat_template_token": "carries a chat-template control token",
     "forged_role_line": "forges a system or assistant line",
+    "key_exposure": "makes a secret readable by the group or by others",
 }
 
 

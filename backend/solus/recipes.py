@@ -163,7 +163,11 @@ async def run(app, name: str, argument: str = "") -> dict:
             (run_id, idx, step["tool"], json.dumps(args), t0))
         app.store.db.commit()
         try:
-            out = await _tools.run_tool(step["tool"], args, ctx, app=app)
+            # A RECIPE IS HIS OWN SAVED LIST, not the model reaching
+            # past its schema: internal, so the offer/door predicate
+            # does not refuse a step he wrote himself (row 61).
+            out = await _tools.run_tool(step["tool"], args, ctx,
+                                        app=app, origin="internal")
             out = str(out or "")
             ok = not _failed(out)
         except Exception as e:                      # noqa: BLE001

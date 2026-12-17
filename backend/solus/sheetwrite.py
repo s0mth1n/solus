@@ -10,6 +10,14 @@ One sheet, a header row, and cells that are text, a number or a bool - nothing
 more. No styling: a styled workbook needs a styles part, and nothing in this
 tree reads one back to check that it landed.
 
+WHY THIS ONE IS NOT A PORT (checked main 12-17): Agent Zero's xlsx read and
+edit go through openpyxl, imported lazily by _require_openpyxl
+(plugins/_office/helpers/artifact_editor.py 413, 625, 787), and their ODS path
+is built for their own document store rather than for a file we hand over. A
+port would add openpyxl to a box whose requirements do not carry it, so this
+stays standard library. That is the answer that shows the check happened, not a
+port, and it is written here so the next reader does not redo it.
+
 The reader that checks this writer is docread._xlsx_text, which predates it and
 was not written to agree with it. That is the point of the round-trip test: a
 reader written beside a writer only proves the two agree with each other.

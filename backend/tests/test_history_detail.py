@@ -187,3 +187,23 @@ def test_the_front_is_offered_it_and_a_group_never_is():
     assert "history_search" in T._IMPLS     # one: the schema and the handler
     assert "history_search" in T.GROUP_PRIVATE_READERS
     assert "history_detail" not in T._IMPLS  # the second name is gone
+
+
+def test_the_prompt_names_the_tool_that_exists(tmp_path):
+    """The line under the summary has to name a tool the model can call.
+
+    Found by building a real turn's system message rather than reading the
+    code: after the fold renamed the tool, the prompt still said
+    history_detail, so the way back was named and did not exist. A name in
+    the prompt is a promise the tool table has to keep."""
+    import tempfile
+    from test_core import make_app as _make
+    app, srv = _make(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    app.store.add_message("chat", "user", "the deposit is 25000")
+    app.store.chat_summary_set("He asked about the deposit. It is 25000.",
+                               1)
+    system = app._front_messages("what did i say about the deposit")[0]["content"]
+    assert "history_search(ids=[...])" in system
+    assert "history_detail" not in system
+    srv.stop()

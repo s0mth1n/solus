@@ -734,8 +734,10 @@ class Browser(FormOps):
             await asyncio.sleep(0.3)
         return True
 
-    async def type(self, selector: str, value: str, submit: bool = False) -> bool:
-        res = await self.fill([{"selector": selector, "value": value}], submit)
+    async def type(self, selector: str, value: str, submit: bool = False,
+                   origin: str = "") -> bool:
+        res = await self.fill([{"selector": selector, "value": value}], submit,
+                              origin)
         return bool(res and res[0].get("ok"))
 
     # -- shared form ops run as page scripts --
@@ -1044,7 +1046,12 @@ class AppBrowser(FormOps):
         await self._after()
         return True
 
-    async def type(self, selector: str, value: str, submit: bool = False) -> bool:
+    async def type(self, selector: str, value: str, submit: bool = False,
+                   origin: str = "") -> bool:
+        # origin is not re-asserted here: the WebView bridge has no page
+        # script channel, so the exact-origin check happens in the resolver
+        # before this call and nowhere else. The credential never reaches
+        # this line without it.
         res = await self._call("type", {"selector": selector, "text": value})
         if not res.get("typed"):
             return False
@@ -1124,14 +1131,18 @@ class AutoBrowser:
     async def click(self, selector="", text=""):
         return await (await self._backend()).click(selector, text)
 
-    async def type(self, selector, value, submit=False):
-        return await (await self._backend()).type(selector, value, submit)
+    async def type(self, selector, value, submit=False, origin=""):
+        b = await self._backend()
+        if origin:
+            return await b.type(selector, value, submit, origin=origin)
+        return await b.type(selector, value, submit)
 
     async def screenshot(self, path, full=False):
         return await (await self._backend()).screenshot(path, full)
 
-    async def fill(self, fields, submit=False):
-        return await (await self._backend()).fill(fields, submit)
+    async def fill(self, fields, submit=False, origin=""):
+        b = await self._backend()
+        return await b.fill(fields, submit, origin)
 
     async def wait_for(self, selector="", text="", gone=False, timeout=10):
         return await (await self._backend()).wait_for(selector, text, gone, timeout)
@@ -1536,11 +1547,23 @@ async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
     if name == "browser_type":
         if args.get("submit"):
             return None      # the form filler submits; Enter would not always
+        _raw = str(args.get("value", ""))
         try:
-            value = secrets.resolve(str(args.get("value", "")),
-                                    (await ax._info()).get("url", ""))
+            _url = str((await ax._info()).get("url") or "")
+            value = _credential_for(_raw, _url)
         except secrets.SecretError as e:
             return Fail(f"error: {e}")
+        # THE PAGE CAN MOVE BETWEEN THE CHECK AND THE TYPING: ask again, so a
+        # credential checked for one origin is never typed into another.
+        if secrets.has_placeholder(_raw):
+            try:
+                _again = str((await ax._info()).get("url") or "")
+            except AxError:
+                _again = ""
+            if _origin_of(_again) != _origin_of(_url):
+                return Fail("error: the page moved to another origin while "
+                            "the value was being filled, so nothing was "
+                            "typed")
         _remember_typed(b, value)
         line = await ax.type(node, value, False)
         return _wrap(line + "\n\n" + await _page(b))
@@ -1559,6 +1582,20 @@ def _origin_of(url: str) -> str:
         return ""
     port = f":{parts.port}" if parts.port else ""
     return f"{parts.scheme}://{parts.hostname}{port}".lower()
+
+
+def _credential_for(text, url: str):
+    """THE ONE BROWSER CREDENTIAL-FILL RESOLVER (12-17).
+
+    Every path that types a saved value into a page - browser_type on the
+    accessibility path, browser_type on the selector path and the whole-form
+    browser_fill - asks this, and it asks secrets for the exact origin the
+    page is on. browser_vault's fill is the reference behaviour: it already
+    refused any page that was not the origin the item was bound to, and the
+    other three were still on the host-only lookup. A non-placeholder value
+    passes through unchanged.
+    """
+    return secrets.resolve_for_origin(text, _origin_of(url))
 
 _FILL_JS = """(() => {
   const want = %s, sel = %s, val = %s;
@@ -1668,13 +1705,21 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             await _settle(b)
             return await _page(b)
         if name == "browser_type":
+            _raw = str(args["value"])
             try:
-                _val = secrets.resolve(str(args["value"]),
-                                       (await b.info()).get("url", ""))
+                _url = str((await b.info()).get("url", "") or "")
+                _val = _credential_for(_raw, _url)
             except secrets.SecretError as e:
                 return Fail(f"error: {e}")
-            ok = await b.type(str(args["selector"]), _val,
-                              bool(args.get("submit")))
+            # the origin is handed to the filler only when a credential was
+            # resolved, so the page re-asserts exactly the check that passed
+            _org = _origin_of(_url) if secrets.has_placeholder(_raw) else ""
+            if _org:
+                ok = await b.type(str(args["selector"]), _val,
+                                  bool(args.get("submit")), origin=_org)
+            else:
+                ok = await b.type(str(args["selector"]), _val,
+                                  bool(args.get("submit")))
             if not ok:
                 return "error: No such field on the page."
             if args.get("submit"):
@@ -1689,15 +1734,22 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
                       "label": str(f.get("label") or ""),
                       "value": f.get("value", "")}
                      for f in fields if isinstance(f, dict)]
+            _org = ""
             try:
                 _url = (await b.info()).get("url", "")
                 for f in clean:
-                    f["value"] = secrets.resolve(f["value"], _url)
+                    _had = secrets.has_placeholder(f["value"])
+                    f["value"] = _credential_for(f["value"], _url)
+                    if _had and not _org:
+                        _org = _origin_of(_url)
                     if isinstance(f["value"], str) and f["value"]:
                         _remember_typed(b, f["value"])
             except secrets.SecretError as e:
                 return Fail(f"error: {e}")
-            res = await b.fill(clean, bool(args.get("submit")))
+            if _org:
+                res = await b.fill(clean, bool(args.get("submit")), origin=_org)
+            else:
+                res = await b.fill(clean, bool(args.get("submit")))
             if not res:
                 return Fail("FAILED: nothing was filled. Call browser_state to see the fields.")
             lines = [("ok " if r.get("ok") else "FAILED ") + str(r.get("k"))

@@ -238,3 +238,28 @@ the branch, and not from the base. The guards parse the sentences and recompute
 from the rows, so they catch a headline that describes a table nobody would see;
 what they cannot catch is a branch whose own arithmetic is self-consistent and
 whose merge is not. That gap is closed by running them on the merge commit.
+
+The same rule, in a prompt budget (12-17). Two lanes each measured the front
+prompt at 17775 - one on a tree without rule 14, the other on a tree without
+the untrusted-block sentence - and each was right about the tree it held. The
+merge stacked them: 17775, then 17995, then 18121, then 18127 against a 17850
+ceiling, and the budget test went red on main with nobody's branch at fault. A
+number measured on a branch is a claim about a tree nobody ships, so a budget
+is only true of the merge commit and has to be re-measured there. The rule for
+the next lane: measure the merge, and say which commit you measured.
+
+**And a test that builds a string the product does not send is measuring a
+product that does not exist.** `tests/test_prompt_registry.py` bounded
+`prompts.front_system`, which is the typed prompt only; a turn also sends the
+weekdays ahead, the phone line, the ruled-out list, today's notes, the owner
+profile, kept facts, running tasks and the summary block, which measured 1558
+characters more. So the prompt could rot in the part no test built: it did, and
+for as long as it took someone to build the real message, the prompt told the
+model to call `history_detail`, a tool a later change had renamed. Every tool
+test passed, because the tool was fine and the sentence pointing at it was not.
+Three bounds now, all built from `agent._front_messages`, the call the turn
+makes: the typed prompt at 17850, the assembled message with an empty store at
+19483, and the assembled message with his profile and the summary at their caps
+at 24293. The last is the one that matters most: it is the only part of the
+prompt that grows with him rather than with code someone wrote, and a prompt
+that quietly doubles over a year is not noticed until the model gets worse.

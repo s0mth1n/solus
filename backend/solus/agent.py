@@ -3687,6 +3687,11 @@ class Solus:
             self.store.db.execute(
                 "DELETE FROM messages WHERE session = ?", (CHAT_SESSION,))
             self.store.db.commit()
+            # THE PHOTOS GO WITH THE CHAT (12-17): after a clear the model
+            # cannot be asked about them, so keeping them is the only wrong
+            # answer. The same hook the two store paths use, called here
+            # because this path deletes the rows itself.
+            self.store._forget_photos(CHAT_SESSION)
             # the wipe takes the summary's saved versions with it: a cleared
             # chat has none left to list or restore
             self.store.chat_summary_reset(drop_versions=True)
@@ -4285,13 +4290,30 @@ class Solus:
                 ready = bool(_sf.enrolled())
             except Exception:              # noqa: BLE001 - cannot tell: refuse
                 ready = False
-            if ready:
+            # READY ALSO MEANS THERE IS A PAGE TO ENTER THE CODE ON (12-17).
+            # A gated card with no gate cannot be cleared by any path, so
+            # offering one tells him to open a link that was never issued.
+            # Fail closed before the card, with the setting named.
+            _no_page = False
+            try:
+                from . import consent as _cns_ready
+                _no_page = bool(ready) and not _cns_ready.base_url()
+            except Exception:              # noqa: BLE001 - cannot tell: card it
+                _no_page = False
+            if ready and not _no_page:
                 return True, ""
             link = ""
             try:
                 link = _sf.enrol_link(self)
             except Exception:              # noqa: BLE001 - the line still says it
                 link = ""
+            if _no_page:
+                return True, (
+                    "denied: this deletes something that cannot be brought "
+                    "back, and the code has to be entered on its page. This "
+                    "box has no public_base_url set, so it cannot issue that "
+                    "page - that is the thing to fix first. Nothing was "
+                    "deleted.")
             line = ("denied: this deletes something that cannot be brought "
                     "back, and I ask for a code from your authenticator "
                     "before that. No authenticator is set up yet.")
@@ -4334,10 +4356,14 @@ class Solus:
         """
         if not (pend or {}).get("needs_factor"):
             return ""
-        # the page is the surface the code was typed on, and a waiter that
-        # later reads the row it wrote is granting the same answer, not a
-        # second one
-        if via == "page" or (pend or {}).get("page_ok"):
+        # THE PAGE'S ANSWER IS A FACT IN THE GATE, NOT AN ARGUMENT (12-17).
+        # This used to trust `via == "page"` and an in-memory `page_ok`, so a
+        # caller could claim the page, and a page answered in another process
+        # (the app serves the page, a worker child holds the card) was
+        # refused by the waiter that never saw the flag. consent records who
+        # cleared the gate; only a link principal can, and only after the
+        # code was checked there.
+        if self._page_cleared(pend):
             return ""
         link = ""
         try:
@@ -4346,10 +4372,34 @@ class Solus:
             link = str(_g.get("link") or "")
         except Exception:                  # noqa: BLE001 - the line still says it
             link = ""
-        line = ("This one cannot be undone, so a tap here is not enough. "
+        if not link:
+            # A CARD WITH NO PAGE CANNOT BE ANSWERED, SO SAY THAT (12-17).
+            # "Open the card's link" when there is no link is an instruction
+            # nobody can follow; the setting is the thing to fix.
+            return ("This one cannot be undone, so a tap here is not "
+                    "enough, and this card has no page to enter the code from "
+                    "your authenticator on (this box has no public_base_url "
+                    "set, or the card was made before one was). Nothing ran "
+                    "- that setting is the thing to fix first.")
+        return ("This one cannot be undone, so a tap here is not enough. "
                 "Open the card's link and enter the 6-digit code from your "
-                "authenticator")
-        return line + (":\n" + link if link else ".")
+                "authenticator:\n" + link)
+
+    def _page_cleared(self, pend) -> bool:
+        """Whether the durable record says this card's page cleared it.
+
+        The one question `_may_grant` asks about the factor. It reads the
+        gate, not the caller: a `via` string is a claim, and an in-memory
+        flag does not survive a process boundary (12-17).
+        """
+        gate = str((pend or {}).get("gate") or "")
+        if not gate:
+            return False
+        try:
+            from . import consent as _cns_pg
+            return bool(_cns_pg.cleared_by_link(gate))
+        except Exception:              # noqa: BLE001 - cannot tell: refuse
+            return False
 
     def _app_approval(self, aid: str, yes: bool, choice: str | None = None,
                       reason: str | None = None, via: str = "app"):
@@ -4440,10 +4490,6 @@ class Solus:
             yes, choice = False, "deny"
         elif choice is None:
             choice = "once"
-        if via == "page":
-            # the code was typed on the page; the waiter that reads the row
-            # is granting that same answer, not a second one
-            pend["page_ok"] = True
         key = pend.get("action_key") or ""
         _asked_rule = yes and choice in ("session", "always")
         if yes and choice in ("session", "always") and not key:
@@ -4884,6 +4930,20 @@ class Solus:
                 self.cfg.data_dir, "out"))
             self.store.kv_set("last_prune", today)
             self.trace("nightly_prune", **res)
+            # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
+            # already holds every other retention: age, count and bytes per
+            # conversation, and a file whose conversation is gone. It records
+            # a line the way last_prune does, because a cleaner with no line
+            # is a cleaner nobody can tell has run.
+            try:
+                from . import photocache as _photos
+                _pc = _photos.sweep(self.store, self.cfg.data_dir)
+                self.store.kv_set("last_photo_sweep", today)
+                self.trace("photo_cache_sweep", **{k: v for k, v in _pc.items()
+                                                   if k != "why"})
+            except Exception as e:        # noqa: BLE001 - never the job's end
+                self.trace("photo_cache_sweep_failed",
+                           err=type(e).__name__)
             try:
                 # weekly: report (never print) secrets that reached storage
                 if time.time() - float(self.store.kv_get(
@@ -9495,7 +9555,8 @@ class Solus:
                 self.trace("handback_refused_loop", id=tid, tool=name)
                 continue
             piece = asyncio.ensure_future(
-                _tools.run_tool(name, dict(it.get("args") or {}), ctx, self))
+                _tools.run_tool(name, dict(it.get("args") or {}), ctx,
+                                self, origin="internal"))
             # THE DELIVERY LOOP IS SERIAL, SO IT DOES NOT WAIT FOR A TAP
             # (12-17). send_person shows a card and waits up to ten minutes
             # for his answer; awaiting that here would stall every other
@@ -11752,6 +11813,7 @@ class Solus:
         the pending recovery note and any per-turn context scratch."""
         self._recovery_pending = False
         self._front_ctx = types.SimpleNamespace()
+        self._schema_names = None       # the door's catalogue, per turn
 
     async def _queued_retry(self, text, photo_id, reply_to,
                             attempt: int = 1) -> None:
@@ -13200,8 +13262,13 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         # behaviour rules + the capability block built from the registry
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (see solus/sysprompt.py): the same fit the
+        # front turn gets, because a lane that sends 30k at an 8k model is the
+        # same defect wherever it is built.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(text),
@@ -13228,6 +13295,14 @@ class Solus:
             rows = rows[-(self.cfg.history_messages + self.cfg.roll_every):]
         else:
             rows = st.history(sess, self.cfg.history_messages)
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         msgs += [{"role": r["role"], "content": r["content"]} for r in rows]
         msgs.append({"role": "user", "content": text})
@@ -15096,8 +15171,13 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (see solus/sysprompt.py): the same fit the
+        # front turn gets, because a lane that sends 30k at an 8k model is the
+        # same defect wherever it is built.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(t),
@@ -15119,6 +15199,14 @@ class Solus:
             "exactly DEFER.\n"
             "\nMemory you hold right now:\n"
             + ("\n".join(mem[:20]) or "(empty)") + "\n")
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         msgs += [{"role": r["role"], "content": r["content"]}
                  for r in st.history(CHAT_SESSION, 6)]
@@ -16320,7 +16408,18 @@ class Solus:
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         # the hedge is his uncertainty, never part of the subject
         subject = _HEDGE.sub("", subject).strip(" .,'")
-        day = m.group(2).lower()
+        # the clock is not part of the subject either: "the shoot is at 5pm on
+        # friday" composed "the shoot at 5pm is on Friday", a subject no later
+        # correction of "the shoot" could ever match (12-17)
+        subject = _CLOCK_TAIL.sub("", subject).strip(" .,'")
+        # THE CLOCK IS READ FROM THE CLAUSE THE DAY SITS IN (12-17): "the
+        # shoot is on friday, sam arrives at 6pm" attached 6pm to the shoot -
+        # a stolen hour looks complete and is wrong, which is worse than a
+        # dropped one. A comma (or "and"/"but"/"then") is a stronger signal
+        # than a word count, and a boundary followed only by a preposition is
+        # not a boundary: "the shoot is on friday, at 5pm" is one clause.
+        _clk = _clock_in(_clause_around(q, m.start(2)))
+        _at = f" at {_clk}" if _clk else ""
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
         if re.search(r"(?i)\bremind", subject):
@@ -16337,13 +16436,17 @@ class Solus:
         if _fp is None and _ft in ("he", "she", "they", "you", "it",
                                    "there"):
             return None     # "he flies to delhi on monday" is not a subject
-        when = _next_weekday_on(day, self._local_now().date())
+        day, when = _day_of_phrase(m.group(2), self._local_now().date())
+        if not when:
+            self.trace("day_fact_not_stored", why="day",
+                       text=(m.group(2) or "")[:40])
+            return None
         if _fp:
             # FIRST PERSON IS UNAMBIGUOUS: it is him, so his own sentence is
             # the fact with the day resolved. No invented article and no
             # second verb - "I'm flying to Delhi on Friday 18 Dec 2026",
             # never "the I'm flying to Delhi is on Friday" (12-16).
-            line = f"{_fp} on {day.title()} {when}"
+            line = f"{_fp} on {day.title()} {when}{_at}"
         else:
             # the number belongs to the HEAD of the phrase, not its last word:
             # "the keys to the flat are on friday" is plural, "the rent for the
@@ -16385,14 +16488,16 @@ class Solus:
                 # the composer cannot build a proper sentence from this subject
                 self.trace("day_fact_not_stored", why="subject", text=subject[:60])
                 return None
-            _has_verb = bool(re.search(
-                r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
-                r"leaves?|flies|flying|lands?)\b", subject))
+            _has_verb = bool(_FINITE_VERB.search(subject))
+            if _has_verb and not _has_det:
+                # "sam arrives" is not "the sam arrives": a name he used gets
+                # no article of ours (12-17)
+                _art = ""
             if _has_verb:
-                line = f"{_art}{subject} on {day.title()} {when}"
+                line = f"{_art}{subject} on {day.title()} {when}{_at}"
             else:
                 line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
-                        f"{day.title()} {when}")
+                        f"{day.title()} {when}{_at}")
         _hedged = bool(_HEDGE.search(q))
         new_id = self.store.remember(
             "fact", line, source="chat", log_action=True,
@@ -16577,7 +16682,12 @@ class Solus:
         _head = (_toks[0] if (_prep and _toks) else
                  (subject.split() or [""])[-1]).lower()
         _plural = _head.endswith("s") and not _head.endswith("ss")
-        line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
+        if _FINITE_VERB.search(subject):
+            # his own clause, plus the time: "sam arrives at 6pm", never "the
+            # sam arrives are at 6pm" (12-17)
+            line = f"{subject} at {_ct}"
+        else:
+            line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
         self.store.remember("fact", line, source="chat", log_action=True,
                             source_message_id=msg_id)
         self.trace("time_fact", text=line[:60])
@@ -20570,6 +20680,14 @@ class Solus:
         # a parked front turn must not ride someone else's card: it has to
         # say it is waiting and free the lock, and only the path below does
         twin = None if park_front else self._open_card_for(command, kind)
+        if twin is not None and bool(twin.get("needs_factor")) \
+                != bool(needs_factor):
+            # THE SAME COMMAND IS NOT THE SAME QUESTION (12-17). A gated ask
+            # riding a card that never asked for the code would inherit a
+            # grant nobody proved, and a plain ask riding a gated card would
+            # get an answer to a question it did not ask. Each gets its own
+            # card.
+            twin = None
         if twin is not None:
             self.trace("approval_reused",
                        card=(twin.get("card") or {}).get("id", ""),
@@ -20580,6 +20698,20 @@ class Solus:
             except asyncio.TimeoutError:
                 status = "timeout"
             granted = bool(twin.get("granted"))
+            if granted:
+                # THE SEVENTH DOOR ASKS THE SAME PREDICATE. It decides
+                # nothing itself: it reads the card it rode, and the grant it
+                # reads has to pass the rule again or it is not a grant.
+                _twin_id = str((twin.get("card") or {}).get("id") or "ap-0")
+                try:
+                    _twin_tid = int(_twin_id[3:] or 0)
+                except ValueError:
+                    _twin_tid = 0
+                _why = self._may_grant(_twin_tid, twin, "twin")
+                if _why:
+                    self.trace("grant_refused_needs_factor", card=_twin_tid,
+                               via="twin")
+                    granted = False
             if not granted:
                 if twin.get("expired"):
                     status = "expired"
@@ -20700,6 +20832,14 @@ class Solus:
                     gate_id = _g["id"]
         except Exception:              # noqa: BLE001 - the card still works
             gate_id = ""
+        if needs_factor and not gate_id:
+            # NO PAGE, NO ANSWER (12-17). _factor_for refuses before a card
+            # on this box; if a caller still asks, the card says why it
+            # cannot be cleared instead of telling him to open a link that
+            # does not exist.
+            text += ("\n\nThis one cannot be undone, and no page can be "
+                     "issued for the code on this box (public_base_url is "
+                     "not set), so no answer here can clear it.")
         pend = self.pending_approvals[task_id] = {
             "event": ev, "granted": False, "action_key": action_key,
             "kind": kind, "command": str(command or ""),
@@ -21806,6 +21946,22 @@ class Solus:
                 "reader won't take one that size. Send a smaller copy, or a "
                 "screenshot of the part that matters, and I'll read that.")
 
+    def _vision_thought_line(self) -> str:
+        """What he is told when the reader spent its whole budget thinking.
+
+        The generic line tells him to send it again, which is the wrong
+        instruction: the model reasoned to its token limit and never
+        answered, so the same photo will do the same thing (main 12-17,
+        measured with a real body - content null, finish_reason "length",
+        700 of 700 completion tokens in reasoning). Saying what happened is
+        the only thing he can act on.
+        """
+        return ("I couldn't get an answer out of the image reader - it spent "
+                "its whole token budget thinking about the picture and never "
+                "answered. Sending the same photo again will do the same "
+                "thing: try a smaller crop of the part that matters, or tell "
+                "me what it says and I'll work from that.")
+
     def _vision_failed_line(self) -> str:
         """What he is told when the reader failed on a photo that was fine.
 
@@ -21856,29 +22012,57 @@ class Solus:
                 text, reply_to)
             return
         kept, _left = vision.fit(images)
-        try:
-            out = await self.llm.chat(
-                [{"role": "system",
-                  "content": "You look at photographs of paper and say which "
-                             "are pages, and what they say."},
-                 {"role": "user",
-                  "content": vision.parts(kept, photo_pdf.PROMPT)}],
-                max_tokens=2000, needs_vision=True)
-        except NoVisionProvider:
-            await self._answer_without_front_turn(
-                "I can't read images on this setup, so I can't scan that "
-                "page. Describe it or paste the text and I'll make the PDF.",
-                text, reply_to)
-            return
-        except VisionUnavailable:
-            # the shared honest line: the provider failed, not the model, and
-            # no interval is promised (this copy arrived with a branch that
-            # landed after the same sentence was fixed elsewhere)
-            await self._answer_without_front_turn(
-                self._vision_failed_line(), text, reply_to)
-            return
-        parsed = photo_pdf.parse((out or {}).get("content") or "")
-        if not parsed:
+        # ONE CALL PER PAGE (12-17, measured). The album used to go up in a
+        # single call, and two dense pages exhausted 8192 tokens: the whole cap
+        # spent in reasoning, content null, finish_reason "length", HTTP 200,
+        # nothing raised. One page per call has room - a dense page used 3837
+        # completion with 2128 of them reasoning at 8192 - and it means one
+        # page failing cannot take the others with it.
+        #
+        # Order is the album's, not the provider's: the loop walks the photos
+        # in the order they arrived and stamps each reply with the page it came
+        # from, so a five-page scan comes back as a five-page document rather
+        # than as five answers. A page that returns nothing usable is recorded
+        # and named in the reply; the rest still become the file.
+        _per_page, _lost, _doc_title = [], [], ""
+        for _i, _img in enumerate(kept, 1):
+            try:
+                out = await self.llm.chat(
+                    [{"role": "system",
+                      "content": "You look at photographs of paper and say "
+                                 "which are pages, and what they say."},
+                     {"role": "user",
+                      "content": vision.parts([_img], photo_pdf.PROMPT)}],
+                    # 8192, not 2000: a photographed page of small text spent
+                    # the whole 2000 budget in reasoning and answered nothing
+                    # (12-17: content null, finish_reason "length", HTTP 200).
+                    max_tokens=8192, needs_vision=True)
+            except NoVisionProvider:
+                await self._answer_without_front_turn(
+                    "I can't read images on this setup, so I can't scan that "
+                    "page. Describe it or paste the text and I'll make the "
+                    "PDF.", text, reply_to)
+                return
+            except VisionUnavailable:
+                # the shared honest line: the provider failed, not the model,
+                # and no interval is promised (this copy arrived with a branch
+                # that landed after the same sentence was fixed elsewhere)
+                await self._answer_without_front_turn(
+                    self._vision_failed_line(), text, reply_to)
+                return
+            _got = photo_pdf.parse((out or {}).get("content") or "")
+            if not _got:
+                # A PAGE THAT DID NOT COME BACK IS NAMED, NOT SWALLOWED, and
+                # the pages that did still become the file.
+                _lost.append(_i)
+                self.trace("photo_pdf_page_lost", page=_i)
+                continue
+            for _p in _got["pages"]:
+                _per_page.append(dict(_p, photo=_i))
+            if not _doc_title:
+                _doc_title = _got.get("document") or ""
+        parsed = {"pages": _per_page, "document": _doc_title}
+        if not parsed["pages"]:
             await self._answer_without_front_turn(
                 "I couldn't read those photos well enough to scan them. Send "
                 "sharper ones (flat, straight on, whole page in frame) and "
@@ -21929,13 +22113,18 @@ class Solus:
         for n, why in unread:
             line += (f"\nPage {n}: I couldn't read its text ({why}), so it is "
                      f"the image alone.")
+        for n in _lost:
+            # the page was sent and the reader returned nothing usable: he is
+            # told which one, and the file he got still has the rest
+            line += (f"\nPage {n}: the read came back empty, so the PDF has "
+                     f"the other pages but not that one.")
         for n, what in left_out:
             line += (f"\nPhoto {n} looks like {what}, not a page, so I left it "
                      f"out.")
         self._mark(item, "photo_pdf")
         self.trace("photo_pdf_built", pages=len(pages), size=size,
                    left_out=[n for n, _ in left_out],
-                   unread=[n for n, _ in unread])
+                   unread=[n for n, _ in unread], lost=_lost)
         await self._answer_without_front_turn(line, text, reply_to)
 
     def _arm_wait_note(self, line: str) -> None:
@@ -22067,7 +22256,14 @@ class Solus:
                                  "photograph and return JSON only."},
                      {"role": "user",
                       "content": vision.parts([_img], photo_doc.PROMPT)}],
-                    max_tokens=2000, needs_vision=True)
+                    # one page per call, and one dense page needs 3837
+                    # completion tokens with 2128 of them reasoning - so the
+                    # 2000 this used to pass truncated the exact picture this
+                    # lane is for, silently (12-17, measured: content null,
+                    # finish_reason "length", HTTP 200). 8192 here; the front
+                    # photo turn stays at the provider default 4096, which is
+                    # 94% of one dense page and marginal.
+                    max_tokens=8192, needs_vision=True)
             except NoVisionProvider:
                 # nothing on this setup can see: say that, and ask for the
                 # text - the sibling lane's phrasing, not a wait
@@ -22694,6 +22890,11 @@ class Solus:
                         int(getattr(_final, "sent", 0) or 0))
                 elif type(_final).__name__ == "VisionRefused":
                     _vf = self._vision_refused_line()
+                elif _vision_failure(_final).get("kind") == "_EmptyCompletion":
+                    # THE READER THOUGHT AND NEVER ANSWERED (main 12-17): the
+                    # generic "send it again" is the wrong instruction, and
+                    # the reason was in the failure all along
+                    _vf = self._vision_thought_line()
                 else:
                     _vf = self._vision_failed_line()
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
@@ -24289,8 +24490,14 @@ class Solus:
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
         # behaviour rules + the capability block built from the registry
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (row: his box meets a small window). Every
+        # `system += ...` below is unchanged; keeping the segments is what
+        # lets the message be fitted to the serving model's window at the end
+        # without guessing where one block stopped and the next began.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(user_content),
@@ -24391,9 +24598,8 @@ class Solus:
                 _upto = 0
             if _upto > 0:
                 system += (f"The messages it replaced are #1-#{_upto} and are "
-                           "still stored word for word: history_detail "
-                           "(op=search query=..., then op=expand ids=[...]) "
-                           "returns them.\n")
+                           "still stored word for word: "
+                           f"history_search(ids=[...]) returns them.\n")
             # keyed on the literal marker, so any path that writes a summary
             # must normalise its spelling first (summ.normalise_unverified,
             # applied by _roll_summary): a summary stored with "Unverified:"
@@ -24424,6 +24630,14 @@ class Solus:
         system += ("\nMemory you hold right now:\n"
                    + (tools.neutralize_untrusted(
                        "\n".join(mem_lines[:20])) or "(empty)") + "\n")
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         if summ.get("text"):
             # everything after the summary, so nothing falls in a gap
@@ -24562,6 +24776,13 @@ class Solus:
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
+        # THE DOOR'S CATALOGUE BELONGS TO ONE TURN (row 61, 12-17). It is
+        # assigned where a turn builds its schema, and cleared here, so a
+        # model-origin call that arrives before that assignment judges
+        # nothing rather than the previous turn's names. A stale set is worse
+        # than none: it would let last turn's names through and refuse this
+        # turn's.
+        self._schema_names = None
         user_content = await self._prefetch_url(user_content)
         # a rate-limit retry the turn sits out says so (main 12-16): only
         # the front turn speaks, so the hook is set for its duration
@@ -26237,7 +26458,7 @@ class Solus:
                 _obj = re.sub(r"(?i)^(?:to|again|that)\s+", "", _obj).strip()
                 if not _obj:
                     _obj = user_content
-                _det_out = await self._front_tool({
+                _det_out = await self._front_tool(origin="internal", call={
                     "id": "det_reminder", "type": "function",
                     "function": {"name": "set_reminder",
                                  "arguments": json.dumps(
@@ -26288,6 +26509,13 @@ class Solus:
                 # replaced by the re-run below, and streaming it first would
                 # put two answers on his screen for one ask
                 _offered = tools.filter_tools(base_front_tools, fc)
+                # WHAT THE MODEL WAS GIVEN, kept for the door: a call
+                # the model makes for a name that is not in here is
+                # refused (row 61). None means no schema was built
+                # this turn, and then the door does not judge.
+                self._schema_names = {t["function"]["name"]
+                                       for t in _offered}
+                self._front_ctx = fc
                 msg = await self._chat(msgs, tools=_offered,
                                           needs_vision=needs_vision,
                                           light=light,
@@ -26662,7 +26890,10 @@ class Solus:
             pass
         return cid
 
-    async def _front_tool(self, call: dict) -> str:
+    async def _front_tool(self, call: dict, origin: str = "model") -> str:
+        """Run one front tool call. `origin` says who is asking: the
+        model, or our own code (the deterministic reminder path). See
+        tools.run_tool for why it is an explicit argument."""
         fn = call.get("function", {})
         t_tool = time.monotonic()
         cid = self._tool_started(fn)
@@ -26688,7 +26919,7 @@ class Solus:
                 cap_t = None
             try:
                 out = await asyncio.wait_for(
-                    self._front_tool_inner(call), timeout=cap_t)
+                    self._front_tool_inner(call, origin), timeout=cap_t)
             except asyncio.TimeoutError:
                 self.trace("front_tool_timeout", tool=fn.get("name", "?"),
                            after=round(cap_t))
@@ -26860,8 +27091,22 @@ class Solus:
         return (f"{_said} He has been told that already - do not say it to him "
                 "again. Retrying is fine; promising him it will work is not.")
 
-    async def _front_tool_inner(self, call: dict) -> str:
+    async def _front_tool_inner(self, call: dict,
+                               origin: str = "model") -> str:
         name = call["function"]["name"]
+        # THE DOOR COMES FIRST (row 61, 12-17). It used to sit below the
+        # phone_, mcp__ and browser_ dispatches, and those branches return
+        # before it is reached: so a model's call for a name the turn never
+        # offered ran anyway on the three paths most able to act on the
+        # world, and nothing judged it at all. One call decides, here, for
+        # every name this path can answer (tools.front_call_allowed says
+        # which record decides each kind). Only a MODEL's call is judged:
+        # our own code says so with origin.
+        if origin == "model" and not tools.front_call_allowed(
+                name, getattr(self, "_schema_names", None),
+                getattr(self, "_front_ctx", None)):
+            self.trace("tool_not_offered", tool=name)
+            return tools._not_offered(name, getattr(self, "_front_ctx", None))
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
         if name in ("write_file", "pdf"):
@@ -29186,6 +29431,10 @@ class Solus:
             step_n = 0
             verify_nudged = False
             status_nudged = False
+            # the worker never said whether it finished (vs said PARTIAL):
+            # the two produce different sentences, and only one of them is a
+            # claim about the work
+            undeclared = False
             first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
@@ -29531,6 +29780,17 @@ class Solus:
                         if declared0:
                             declared, text = _split_status(text)
                         else:
+                            # THE WORKER DID NOT SAY, WHICH IS NOT THE SAME AS
+                            # SAYING PART OF IT IS UNFINISHED (main 12-17). A
+                            # report with no STATUS line fell back to
+                            # "partial", and a partial that does not itself
+                            # say partial got "(Part of this is unfinished.)"
+                            # appended - an assertion about the work that
+                            # nothing in the run established. The default
+                            # stays conservative (never claim done on no
+                            # evidence); the SENTENCE now names what is
+                            # actually missing.
+                            undeclared = True
                             declared = "partial"
                             if first_report is not None and \
                                     len((text or "").strip()) <= \
@@ -29546,6 +29806,7 @@ class Solus:
                                 _d, _t = _split_status(first_report)
                                 if _d:
                                     declared, text = _d, _t
+                                    undeclared = False
                         if declared in ("done", "partial") \
                                 and _BLOCKED_WORD.search(text or "") \
                                 and _access_label_from(text or ""):
@@ -29563,8 +29824,10 @@ class Solus:
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
                                              text or ""):
-                                text = (text.rstrip()
-                                        + "\n(Part of this is unfinished.)")
+                                text = (text.rstrip() + (
+                                    "\n(The worker did not report whether "
+                                    "it finished.)" if undeclared else
+                                    "\n(Part of this is unfinished.)"))
                         break
                     msgs.append({"role": "assistant", "content": msg["content"],
                                  "tool_calls": msg["tool_calls"]})
@@ -41362,23 +41625,64 @@ _WORK_ASK = re.compile(
     r"arrange|organi[sz]e|renew|apply)\b")
 
 
-_DAY_WORDS = (r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)")
+_DAY_RE = "|".join(_DAY_NAMES)
+_DAY_WORDS = "(" + _DAY_RE + ")"
+# THE MODIFIER HE SAID IT WITH IS PART OF THE DAY (PARITY C9, 12-17):
+# "the shoot is next monday" names a day and a thing and composed nothing,
+# because the readers below took only the bare weekday after the copula -
+# so no row was written and the date resolver in solus/dates.py, which had
+# the phrase right all along, was never reached. "next" and "coming" are
+# the one after today; "this" is today when today is that day, the same
+# convention dates.resolve gives the prompt hint.
+#
+# THE SAME READER TAKES THE DAYS THAT ARE NOT WEEKDAYS (12-17): a reader that
+# learns "next monday" and still drops "tomorrow" is a reader he would trust
+# and be wrong about, and dates.resolve has both phrases already. "day after
+# tomorrow" comes before "tomorrow" in the alternation so the longer phrase
+# wins. "today", "tonight" and "yesterday" are deliberately not read here:
+# they are about now or the past, and this path writes a date that comes back
+# later as a fact.
+_REL_DAY = r"day after tomorrow|tomorrow|next week"
+_DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
+               + _DAY_RE + r"))")
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
-    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_WORDS)
+    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
-    + _DAY_WORDS)
+    + _DAY_PHRASE)
 
 # A DAY IN FRONT: "friday I'm at the dentist" is the same statement as
 # "I'm at the dentist on friday" and used to be dropped without a word
-# (12-16). group 1 is the day, group 2 is the rest of the sentence.
+# (12-16). group 1 is the day with its modifier, group 2 is the rest.
 _FRONTED_DAY = re.compile(
-    r"(?i)^\s*(?:on\s+)?" + _DAY_WORDS + r"\b[\s,]+(.+)$")
+    r"(?i)^\s*(?:on\s+)?" + _DAY_PHRASE + r"\b[\s,]+(.+)$")
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+# A CLOCK IN THE SAME SENTENCE IS PART OF THE FACT (12-17): "the shoot is on
+# friday at 5pm" stored the day and dropped the hour, so weeks later he asks
+# when the shoot is, gets Friday, and nothing in the answer says the time was
+# dropped - a half-fact he cannot act on, which is worse than a refusal. The
+# clock is read here and written in the shape _time_fact already uses; the
+# reminder phrasing stays an instruction and is refused before this is
+# reached (an instruction is not a fact about the world).
+_CLOCK_IN = re.compile(
+    r"(?i)\b(?:at|by|around|about)\s+"
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))\b")
+_CLOCK_TAIL = re.compile(
+    r"(?i)\s+(?:is|was|are|were)?\s*(?:at|by|around|about)\s+"
+    r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)\s*$")
+# A SUBJECT THAT ALREADY CARRIES ITS OWN VERB (12-17): "sam arrives at 6pm"
+# was stored as "the sam arrives are at 6pm" and "the plumber is coming at
+# 4pm" as "the plumber is coming is at 4pm" - an invented article and a second
+# copula, in a row that reads like a stored fact about a person. Both
+# composers keep his own clause and append only the day or the time.
+_FINITE_VERB = re.compile(
+    r"(?i)\b(?:is|are|was|were|am)\s+\w+ing\b|"
+    r"\b(?:comes?|arrives?|leaves?|flies|flying|lands?|starts?|begins?|"
+    r"opens?|closes?|ends?)\b")
 _TIME_ONLY = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+"
@@ -41998,13 +42302,82 @@ def _first_token(text: str) -> str:
     return tok
 
 
-def _next_weekday_on(word: str, today) -> str:
-    """The next date for a weekday, computed from the calendar, never
-    recalled (_WEEKDAYS is a cron map where sunday is 0, so it must not
-    be used for date arithmetic: dogfood 12-09 said Sunday 14 Dec, which
-    is a Monday)."""
+_CLAUSE_END = re.compile(r"(?i)\s*(?:[,;]|\s+(?:and|but|then)\s+)\s*")
+_CLAUSE_CONT = re.compile(r"(?i)^(?:at|by|around|about|from|till|until|on|in)\b")
+
+
+def _clause_around(text: str, pos: int) -> str:
+    """The clause the day phrase at `pos` sits in.
+
+    A comma, a semicolon or "and"/"but"/"then" ends it, unless what follows
+    is only a preposition - "the shoot is on friday, at 5pm" is one clause and
+    keeps its hour, while "the shoot is on friday, sam arrives at 6pm" is two
+    and the second one's clock is not the shoot's."""
+    t = text or ""
+    cuts = []
+    for m in _CLAUSE_END.finditer(t):
+        if _CLAUSE_CONT.match(t[m.end():]):
+            continue
+        cuts.append((m.start(), m.end()))
+    start, end = 0, len(t)
+    for a, b in cuts:
+        if b <= pos:
+            start = b
+            continue
+        end = a
+        break
+    return t[start:end]
+
+
+def _clock_in(text: str) -> str:
+    """"the shoot is on friday at 5pm" -> "5pm": the clock he named, in the
+    shape _time_fact already writes. Empty when the sentence carries none, so
+    a day with no clock stores a day with no clock."""
+    m = _CLOCK_IN.search(text or "")
+    if not m:
+        return ""
+    got = re.sub(r"(?i)\s*(a|p)\.m\.", r"\1m", m.group(1))
+    return re.sub(r"\s+", "", got).lower()
+
+
+def _day_of_phrase(phrase: str, today) -> tuple:
+    """(weekday label, "d Mon YYYY") for the day phrase he used.
+
+    "next monday" -> ("monday", "21 Dec 2026"): the modifier decides the
+    date and never becomes part of the subject. "tomorrow" and "next week"
+    are handed to solus/dates.py, the one resolver the prompt hint and the
+    store's own annotate already use, so this reader does not grow a second
+    date arithmetic beside it. A phrase neither can place returns "" and the
+    caller stores nothing rather than guessing."""
+    words = (phrase or "").lower().split()
+    if not words:
+        return ("", "")
+    mod, last = (words[0], words[-1]) if len(words) > 1 else ("", words[0])
+    if last in _WD_NUM:
+        return (last, _next_weekday_on(last, today, mod))
+    from . import dates as _dates
+    try:
+        got = _dates.resolve(phrase, today)
+    except Exception:
+        got = []
+    if not got:
+        return ("", "")
+    d = got[0][1]
+    return (d.strftime("%A").lower(), d.strftime("%-d %b %Y"))
+
+
+def _next_weekday_on(word: str, today, modifier: str = "") -> str:
+    """The date for a weekday, computed from the calendar, never recalled
+    (_WEEKDAYS is a cron map where sunday is 0, so it must not be used for
+    date arithmetic: dogfood 12-09 said Sunday 14 Dec, which is a Monday).
+
+    "next" and "coming" are the one after today, and a bare weekday keeps
+    that same behaviour; "this" counts today when today is that day, which
+    is how dates.resolve reads the phrase for the prompt hint."""
     from datetime import timedelta
-    delta = (_WD_NUM[word] - today.weekday()) % 7 or 7
+    delta = (_WD_NUM[word] - today.weekday()) % 7
+    if delta == 0 and modifier != "this":
+        delta = 7
     return (today + timedelta(days=delta)).strftime("%-d %b %Y")
 
 

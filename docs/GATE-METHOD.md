@@ -133,3 +133,25 @@ plainly, rather than letting a wrong number stand.
 
 A short SHA is not a head. Resolve it against the remote, and say when the head
 moved under you.
+
+## 8. A merge that is text-clean and broken
+
+Twice on 12-17 a merge came back with no conflict and a tree that called a
+function existing in neither parent: `tools.front_door_names` after the door
+was replaced by `front_call_allowed`, and the same class in the tool-offered
+work before it. Conflict markers are git's problem. A call to a name nothing
+defines is ours, and `compileall` does not see it, because the call sits in a
+branch no test reaches.
+
+`python3 scripts/dangling_names.py backend/solus` is the check. It resolves
+`mod.attr` for this package's own modules, per file, and exits non-zero when
+the attribute is a module-level name of neither that module nor the tree. On
+the head that carried tonight's break it names the line and the missing
+function; on five clean heads it names nothing.
+
+WHAT IT DOES NOT CATCH, so nobody trusts it further than it goes: a name
+reached through `getattr` or built at runtime, a keyword argument no signature
+accepts, a call with the wrong arity, and the `self.attr` arm - which is
+printed as an advisory and never fails the build, because the seven findings
+it makes on every tree are attributes set on a base class in another module,
+and resolving those is inheritance resolution, not a merge gate.

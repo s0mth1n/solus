@@ -165,18 +165,80 @@ def test_the_page_clears_it_only_with_a_good_code(tmp_path, monkeypatch):
     one without spending the gate."""
     store, seed = _enrolled(tmp_path, monkeypatch)
     consent.configure(str(tmp_path / "data"))
+    consent.set_factor_verifier(lambda code: sf.verify(store, code))
     gate = consent.open_gate("approve", "rm -rf notes", card="c3",
                              needs_factor=True)
     assert gate["needs_factor"] == 1
-    # a wrong code: the gate is still open
-    assert sf.verify(store, "000000")[0] is False
+    # a wrong code: refused where the gate is cleared, and still open
+    r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                        code="000000")
+    assert r["outcome"] == "code_refused", r
     assert consent.get(gate["id"])["state"] == "open"
-    # the right one, then the answer the page records
+    # the right one clears it
     now = time.time()
     code = sf.code_at(seed, int(now // sf.STEP))
-    assert sf.verify(store, code, now=now)[0] is True
-    r = consent.resolve(gate["token"], True, consent.Principal.link())
-    assert r["outcome"] == "approved"
+    r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                        code=code)
+    assert r["outcome"] == "approved", r
+
+
+# ---------- a box with no page to enter the code on ----------
+
+def test_a_box_with_no_public_link_refuses_before_the_card(tmp_path,
+                                                          monkeypatch):
+    """A gated card with no gate cannot be cleared by any path, so the box
+    must not offer one. It refuses, names the setting, and says nothing was
+    deleted - the same shape as the no-authenticator refusal."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        monkeypatch.setattr(sf, "_PATH",
+                            [str(app.cfg.data_dir) + "/second_factor.seed"])
+        sf.enrol()
+        consent.configure(str(app.cfg.data_dir), "", 900)
+        needs, line = app._factor_for("rm -rf /home/sandbox/data/notes")
+        assert needs is True
+        assert "public_base_url" in line and "Nothing was deleted" in line
+        call = {"function": {"name": "shell", "arguments": json.dumps(
+            {"command": "rm -rf /home/sandbox/data/notes"})}}
+        out = run(app._front_tool_inner(call))
+        assert out.startswith("denied"), out
+        assert "public_base_url" in out, out
+        assert not app.pending_approvals, "an unanswerable card was offered"
+    finally:
+        srv.stop()
+
+
+def test_a_box_with_a_public_link_offers_the_page(tmp_path, monkeypatch):
+    """The other side of the same branch: with a base url the delete is not
+    refused, it is carded with the link that asks for the code."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        monkeypatch.setattr(sf, "_PATH",
+                            [str(app.cfg.data_dir) + "/second_factor.seed"])
+        sf.enrol()
+        consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+        needs, line = app._factor_for("rm -rf /home/sandbox/data/notes")
+        assert needs is True and line == "", line
+    finally:
+        srv.stop()
+
+
+def test_the_refusal_without_a_page_never_says_open_a_link(tmp_path,
+                                                           monkeypatch):
+    """The sentence a tap gets on such a box names the setting, not a link
+    that was never issued."""
+    app, srv = make_app(tmp_path, [])
+    try:
+        monkeypatch.setattr(sf, "_PATH",
+                            [str(app.cfg.data_dir) + "/second_factor.seed"])
+        sf.enrol()
+        consent.configure(str(app.cfg.data_dir), "", 900)
+        pend = {"needs_factor": True, "gate": "", "card": {"id": "ap-1"}}
+        why = app._may_grant(1, pend, "tap")
+        assert why and "public_base_url" in why, why
+        assert "card's link" not in why and "Open" not in why, why
+    finally:
+        srv.stop()
 
 
 # ---------- nothing enrolled ----------
@@ -247,6 +309,8 @@ def test_a_gated_delete_that_also_wants_the_network_is_ONE_card(
     monkeypatch.setattr(sf, "_PATH",
                         [str(app.cfg.data_dir) + "/second_factor.seed"])
     sf.enrol()
+    # a gated card needs the page that asks for the code
+    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
     app.cfg.shell_sandbox = False
     cards, real_run = [], shellrun.run
 

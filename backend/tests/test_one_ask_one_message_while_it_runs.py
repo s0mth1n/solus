@@ -40,7 +40,7 @@ def _script(sleep_s: float):
     }
 
 
-def _drive(tmp_path, sleep_s):
+def _drive(tmp_path, sleep_s, wait_for=("orker done",)):
     app, srv = make_app(tmp_path, _script(sleep_s))
     sent = []
     orig = app.tg.send
@@ -55,7 +55,7 @@ def _drive(tmp_path, sleep_s):
         try:
             await app.handle({"text": "do the slow thing", "message_id": 1})
             for _ in range(400):
-                if any("orker done" in m for m in sent):
+                if all(any(w in m for m in sent) for w in wait_for):
                     await asyncio.sleep(0.2)
                     return
                 await asyncio.sleep(0.05)
@@ -67,17 +67,44 @@ def _drive(tmp_path, sleep_s):
     return app, sent
 
 
-def test_a_task_that_finishes_inside_ten_minutes_says_two_things(tmp_path):
-    """The case that matters: the start line and the result. No progress line,
-    because four minutes in there is nothing to add."""
+def test_a_task_that_finishes_inside_the_tick_says_one_thing(tmp_path):
+    """ONE MESSAGE, AND IT IS THE RESULT (main 12-17, owner instruction).
+
+    This used to assert two: a "Working on" start line and then the result.
+    That shape was removed on purpose - routine progress on delegated work
+    does not come to him; only decisions, blockers, API changes and test
+    results do - so an ack two seconds before the result is exactly the noise
+    he said he does not want, and the ack is what makes a fast turn look like
+    the triple again.
+
+    The product is right and the old expectation was wrong; this is the
+    assertion it should have been. The other half of the same line is
+    test_a_task_that_outlasts_the_tick_gets_exactly_one_ack below, because a
+    set that pins only the silence would let a task that outlasts the tick go
+    unannounced.
+    """
     _app, sent = _drive(tmp_path, 0.4)
-    assert len(sent) == 2, sent
-    assert sent[0].startswith("Working on"), sent
-    assert "orker done" in sent[1], sent
+    assert len(sent) == 1, sent
+    assert "orker done" in sent[0], sent
+    assert not any("Working on" in m for m in sent), sent
     assert not any("Still on it" in m for m in sent), sent
     # TEN MINUTES, NOT FOUR: the default is the thing this pins - four minutes
     # after the ask is noise, and 240 was the number that produced the triple.
     assert _app.progress_after >= 600, _app.progress_after
+
+
+def test_a_task_that_outlasts_the_tick_gets_exactly_one_ack(tmp_path):
+    """The other side of the same line: silence is for a FAST finish only.
+
+    A task that is still running when the delivery tick comes round is
+    announced once - one line, not one per tick - and then the result. Pinning
+    only the fast case would let the ack disappear altogether and every test
+    here would still pass.
+    """
+    _app, sent = _drive(tmp_path, 3.0, wait_for=("Working on", "orker done"))
+    acks = [m for m in sent if m.startswith("Working on")]
+    assert len(acks) == 1, sent
+    assert sum("orker done" in m for m in sent) == 1, sent
 
 
 def test_a_long_task_says_the_elapsed_time_then_goes_quiet(tmp_path):

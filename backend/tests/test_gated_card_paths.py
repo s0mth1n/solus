@@ -34,6 +34,9 @@ def _gated_app(tmp_path, monkeypatch):
     monkeypatch.setattr(sf, "_PATH",
                         [str(app.cfg.data_dir) + "/second_factor.seed"])
     sf.enrol()
+    # a gated card needs the page that asks for the code, or _factor_for
+    # refuses before the card (a box with no public_base_url)
+    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
     return app, srv
 
 
@@ -152,16 +155,152 @@ def test_the_waiter_does_not_grant_a_gated_row_that_skipped_the_page(
         srv.stop()
 
 
+# ---------- door 7: a second ask riding a card already on screen ----------
+
+def test_a_gated_ask_does_not_ride_a_card_that_never_asked_for_a_code(
+        tmp_path, monkeypatch):
+    """The same command is not the same question. A gated ask that rode a
+    plain card would inherit a grant nobody proved."""
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    cmd = "rm -rf /home/sandbox/data/notes"
+    try:
+        plain = {"event": asyncio.Event(), "granted": True,
+                 "needs_factor": False, "action_key": "", "gate": "",
+                 "kind": "command", "command": cmd,
+                 "card": {"id": "ap-7"}, "answered": False,
+                 "expires": time.time() + 600}
+        app.pending_approvals[7] = plain
+        plain["event"].set()
+
+        async def go():
+            task = asyncio.ensure_future(app._ask_approval(
+                1, cmd, "", kind="command", needs_factor=True))
+            await asyncio.sleep(0.4)
+            fresh = [k for k, v in app.pending_approvals.items()
+                     if k != 7 and v.get("needs_factor")]
+            assert fresh, "the gated ask rode a plain card"
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        run(go())
+    finally:
+        srv.stop()
+
+
+def test_a_second_ask_that_rides_a_gated_card_asks_the_rule_again(
+        tmp_path, monkeypatch):
+    """The seventh door decides nothing itself: it reads the card it rode,
+    and that grant has to pass the same predicate."""
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    cmd = "rm -rf /home/sandbox/data/notes"
+    try:
+        twin = {"event": asyncio.Event(), "granted": False,
+                "needs_factor": True, "action_key": "", "gate": "cg-gone",
+                "kind": "command", "command": cmd,
+                "card": {"id": "ap-7"}, "answered": False,
+                "expires": time.time() + 600}
+        app.pending_approvals[7] = twin
+
+        async def go():
+            task = asyncio.ensure_future(app._ask_approval(
+                1, cmd, "", kind="command", needs_factor=True))
+            await asyncio.sleep(0.2)
+            # the card it rode says granted, but no page cleared its gate
+            twin["granted"] = True
+            twin["event"].set()
+            return await asyncio.wait_for(task, timeout=3)
+        assert run(go()) is False
+    finally:
+        srv.stop()
+
+
 # ---------- the page is the door that works ----------
+
+def _page_gate(app, card="ap-1", needs_factor=True):
+    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
+    # what AppAPI.__init__ installs in the process that serves the page
+    consent.set_factor_verifier(lambda code: sf.verify(app.store, code))
+    return consent.open_gate("approve", "rm -rf notes", card=card,
+                             needs_factor=needs_factor)
+
+
+def _code_now():
+    return sf.code_at(sf._seed(), int(time.time() // sf.STEP))
+
 
 def test_the_page_clears_it_and_the_waiter_honours_that(tmp_path, monkeypatch):
     app, srv = _gated_app(tmp_path, monkeypatch)
     try:
-        pend = _pend(app, 1)
+        gate = _page_gate(app)
+        pend = _pend(app, 1, gate=gate["id"])
+        r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                            code=_code_now())
+        assert r["outcome"] == "approved", r
         out = app._app_approval("ap-1", True, via="page")
         assert out and not (isinstance(out, dict) and out.get("needs_factor"))
         assert pend["granted"] is True
-        assert pend.get("page_ok") is True
+    finally:
+        srv.stop()
+
+
+def test_a_claimed_page_answer_without_a_cleared_gate_is_refused(
+        tmp_path, monkeypatch):
+    """`via="page"` is a claim, not evidence. The gate is still open, so the
+    answer is refused however it is labelled."""
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    try:
+        gate = _page_gate(app)
+        pend = _pend(app, 1, gate=gate["id"])
+        out = app._app_approval("ap-1", True, via="page")
+        assert isinstance(out, dict) and out.get("needs_factor") is True
+        assert pend["granted"] is False
+        assert consent.get(gate["id"])["state"] == "open"
+    finally:
+        srv.stop()
+
+
+def test_a_page_answer_reaches_the_waiter_in_another_process(
+        tmp_path, monkeypatch):
+    """The app serves the page and a worker child holds the card. The child's
+    waiter never saw the page, so it used to refuse the one answer that is
+    allowed. The gate is the durable record, and it is what the waiter asks."""
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    try:
+        gate = _page_gate(app)
+        pend = _pend(app, 1, gate=gate["id"])
+        app.store.approval_open("ap-1", 1, {
+            "id": "ap-1", "text": "rm -rf notes", "action_key": "",
+            "needs_factor": True, "gate": gate["id"]})
+        r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                            code=_code_now())
+        assert r["outcome"] == "approved", r
+        # the other process wrote the row; this process never saw a flag
+        assert app.store.approval_answer("ap-1", True, "once")
+        ev = asyncio.Event()
+        run(asyncio.wait_for(app._await_approval("ap-1", ev), timeout=2.0))
+        assert pend["granted"] is True
+    finally:
+        srv.stop()
+
+
+def test_a_wrong_code_through_the_gate_does_not_clear_it(tmp_path,
+                                                         monkeypatch):
+    """The code check lives where the gate is cleared, so a caller that
+    forgets to ask first cannot approve without it."""
+    app, srv = _gated_app(tmp_path, monkeypatch)
+    try:
+        gate = _page_gate(app)
+        r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                            code="000000")
+        assert r["outcome"] == "code_refused", r
+        assert consent.get(gate["id"])["state"] == "open"
+        # and a channel that is not the page cannot clear it at all
+        r = consent.resolve(gate["token"], True,
+                            consent.Principal.telegram_button("owner"))
+        assert r["outcome"] == "needs_factor", r
+        assert consent.get(gate["id"])["state"] == "open"
     finally:
         srv.stop()
 

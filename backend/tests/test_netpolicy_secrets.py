@@ -61,7 +61,7 @@ def test_browser_fill_swaps_secret_in_code(tmp_path):
         async def info(self):
             return {"url": "https://shop.example/login", "title": "t"}
 
-        async def fill(self, fields, submit=False):
+        async def fill(self, fields, submit=False, origin=""):
             FakeB.filled = fields
             return [{"ok": True, "k": "password"}]
     out = asyncio.run(B.run("browser_fill", {"fields": [

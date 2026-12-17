@@ -10021,19 +10021,36 @@ async def _run_worker_turn(app):
 
 def test_worker_missing_status_line_retries_once_then_partial(tmp_path):
     """prompt change 5+16: a report with no STATUS line gets one nudge;
-    still missing, the owner hears partial, never a bare done."""
+    still missing, the owner hears that the worker did not say - never a bare
+    done, and never "part of this is unfinished", which is a claim about work
+    the run has no evidence for (main 12-17)."""
     app, srv = make_app(tmp_path, _status_script(
         ["Here is the answer: 42.", "Here is the answer: 42."]))
     rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
     srv.stop()
     assert rows[0]["status"] == "done"
-    assert "unfinished" in rows[0]["result"]
+    assert "did not report whether it finished" in rows[0]["result"], \
+        rows[0]["result"]
+    assert "unfinished" not in rows[0]["result"], rows[0]["result"]
     # the nudge went out once, and only once
     worker_calls = [r for r in srv.requests
                     if any("STATUS line" in (m.get("content") or "")
                            for m in r["messages"]
                            if m.get("role") == "user")]
     assert len(worker_calls) == 1
+
+
+def test_a_worker_that_declares_partial_still_says_part_is_unfinished(
+        tmp_path):
+    """The other half: when the worker DID declare PARTIAL, the note about
+    unfinished work is a fact about what it said, and it stays."""
+    app, srv = make_app(tmp_path, _status_script(
+        ["Half of the folders are indexed. STATUS: PARTIAL"]))
+    rows = run(asyncio.wait_for(_run_worker_turn(app), timeout=60))
+    srv.stop()
+    assert "Part of this is unfinished." in rows[0]["result"], \
+        rows[0]["result"]
+    assert "did not report whether it finished" not in rows[0]["result"]
 
 
 def test_worker_weak_nudge_reply_never_replaces_the_report(tmp_path):
@@ -10046,7 +10063,9 @@ def test_worker_weak_nudge_reply_never_replaces_the_report(tmp_path):
     srv.stop()
     assert rows[0]["status"] == "done"
     assert "12 items" in rows[0]["result"]
-    assert "unfinished" in rows[0]["result"]
+    # the restored report carries no STATUS line either, so what he is told
+    # is the missing declaration, not an invented unfinished state
+    assert "did not report whether it finished" in rows[0]["result"]
     assert not rows[0]["result"].startswith("?")
 
 

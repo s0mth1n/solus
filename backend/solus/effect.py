@@ -15,6 +15,7 @@ import os
 import re
 import shlex
 
+from . import secretpaths
 # --- what the sentence is built from -------------------------------------
 
 _VERBS = {
@@ -54,11 +55,12 @@ _VERBS = {
 _WRAPPERS = {"sudo", "doas", "su", "env", "nohup", "time", "nice", "ionice",
              "timeout", "stdbuf", "command", "exec", "xargs", "watch"}
 
-_SECRET = re.compile(
-    r"\.ssh\b|id_(rsa|ed25519|ecdsa|dsa)|\.aws\b|\.gnupg|\.netrc|\.npmrc|"
-    r"\.pypirc|\.docker/config|\.kube|/etc/shadow|/etc/sudoers|"
-    r"(^|/)\.env(\.|$)|credentials(\.json)?$|\.pem$|\.p12$|"
-    r"\.git-credentials|/proc/[^/ ]+/environ|\.vault")
+# WHERE A PERSON'S SECRETS LIVE IS NAMED ONCE, in secretpaths.py, and read here
+# and by threatscan's key_exposure (12-17). This module asks it whether a command
+# reads a file with passwords or keys; the scanner asks it whether a chmod hands
+# one of those files to the group or to others. Two lists would drift, and the
+# drift is silent in both directions.
+_SECRET = secretpaths.SECRET_PATH_RE
 
 _URL_HOST = re.compile(r"https?://([^/\s'\";|&]+)")
 _AT_HOST = re.compile(r"(?:[\w.-]+@)([A-Za-z0-9.-]+\.[A-Za-z]{2,})")
