@@ -27272,14 +27272,23 @@ class Solus:
         # the first thing he saw was a tool step or the result itself, and
         # it was the one delegate path that never said the work had started
         if mid:
-            await self._ack_task(ids[0], mid, goal)
-            for tid in ids[1:]:
-                # that one line covers every sibling: the rest are marked
-                # told so no sibling sends a second line of its own
-                try:
-                    self.store.task_mark_acked(tid)
-                except Exception:      # noqa: BLE001 - an ack is best-effort
-                    pass
+            _told = await self._ack_task(ids[0], mid, goal)
+            if _told:
+                for tid in ids[1:]:
+                    # that one line covers every sibling: the rest are marked
+                    # told so no sibling sends a second line of its own
+                    try:
+                        self.store.task_mark_acked(tid)
+                    except Exception:  # noqa: BLE001 - an ack is best-effort
+                        pass
+            else:
+                # THE LINE THAT COVERS THEM DID NOT GO OUT (main 12-17): the
+                # siblings used to be marked told anyway, so a refused group
+                # ack left every sibling silent for good - the same defect as
+                # the one line away, on the group path. Unmarked, the sweep
+                # speaks for each of them, which is what should happen when
+                # nothing was said.
+                self.trace("group_ack_not_sent", gid=gid, tasks=len(ids))
         for tid, (title, _, _), gbrief in zip(ids, members, briefs):
             self._start_worker(tid, title, gbrief)
         if mid:

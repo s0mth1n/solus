@@ -103,3 +103,56 @@ def test_only_the_newest_of_two_identical_rows_is_dropped(tmp_path):
         assert left == [older], f"the wrong row was dropped: {left}"
     run(asyncio.wait_for(go(), timeout=20))
     srv.stop()
+
+
+def test_a_group_ack_that_never_went_out_leaves_no_sibling_marked(tmp_path):
+    """One line covers every sibling. When that line is refused, the siblings
+    used to be marked told anyway, so a refused group ack left every sibling
+    silent for good. _ack_task is stubbed to report the refusal here, which
+    is what the guarded version reports; the group path is what is tested."""
+    import json
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+
+    async def go():
+        started = []
+        app._start_worker = lambda *a, **k: started.append(a[0])
+        app._react_pick = lambda *a, **k: None
+        app._current_msg_id = 4242
+
+        async def _refused_ack(task_id, origin, ask=""):
+            return False
+
+        app._ack_task = _refused_ack
+        out = await app._delegate_group({
+            "goal": "compare three vendors",
+            "tasks": [{"title": "one", "brief": "part one"},
+                      {"title": "two", "brief": "part two"},
+                      {"title": "three", "brief": "part three"}]})
+        gid = json.loads(out)["group"]
+        ids = json.loads(app.store.kv_get(f"group:{gid}"))
+        acked = [t for t in ids if app.store.task_acked(t)]
+        assert not acked, (
+            "siblings were marked told although the one line covering them "
+            f"never went out: {acked}")
+
+        # the control: when the line went out, the siblings are marked. A
+        # second group in the same turn is refused by design, so this one
+        # arrives as a new message.
+        app._current_msg_id = 4343
+
+        async def _told_ack(task_id, origin, ask=""):
+            return True
+
+        app._ack_task = _told_ack
+        out3 = await app._delegate_group({
+            "goal": "compare three last vendors",
+            "tasks": [{"title": "six", "brief": "part six"},
+                      {"title": "seven", "brief": "part seven"}]})
+        gid3 = json.loads(out3)["group"]
+        ids3 = json.loads(app.store.kv_get(f"group:{gid3}"))
+        # ids3[0] is the task _ack_task itself marks, and that is stubbed
+        # here: what this checks is the siblings the group loop marks
+        assert all(app.store.task_acked(t) for t in ids3[1:]), (
+            "siblings were not marked told although the line went out")
+    run(asyncio.wait_for(go(), timeout=30))
+    srv.stop()
