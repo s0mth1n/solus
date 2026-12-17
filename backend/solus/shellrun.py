@@ -21,6 +21,7 @@ import signal
 import subprocess
 import sys
 
+from . import mcpshape
 from . import sandbox as _sandbox
 # the one exception a bind can be refused with, so the refusal is a type and
 # not a substring: landlock imports nothing from this package, so this is not
@@ -39,6 +40,17 @@ _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
 _NET_GIT = {"push", "pull", "fetch", "clone", "ls-remote", "submodule"}
 _ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# $IFS is a word break the shell applies after tokenising, so `curl$IFS -s x` is
+# two words and one command (12-17). Expanded before the split, not after.
+_IFS_RE = re.compile(r"\$\{IFS\}|\$IFS")
+# A redirection before the verb (`2>/dev/null curl`): the operator, and the
+# target word when it is attached rather than separate.
+_REDIRECT_TOKEN = re.compile(r"(?:\d+|&)?(?:>>|>&|>\||<>|<&|<<<|>|<)(\S*)")
+# Words that sit in command position without being the command: the shell runs
+# the word after them (`then curl ...`, `do wget ...`).
+_SHELL_KEYWORDS = frozenset({
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!",
+})
 # A COMMAND THAT CANNOT REACH THE NETWORK IS NOT A NETWORK COMMAND (12-17).
 # The list above refuses a VERB, and `pip --version` needs nothing at all:
 # gate 7 found it refused as a network command, which is the kind of false
@@ -122,8 +134,13 @@ def wants_network(cmd: str) -> bool:
     tested against the binary rather than trusted - a hand-written list of
     another program's flags is a list of the flags that existed when it was
     written.
+
+    AND IT READ THE FIRST WORD UNTIL 12-17, which is a different way to be
+    wrong: `nohup curl https://x` is a curl to the shell and was a nohup to
+    this rule. The peel below is mcpshape's, and the spellings it was measured
+    against are in test_the_wrapped_command_is_still_that_command.py.
     """
-    for seg in re.split(r"[;&|\n]+|&&|\|\|", cmd or ""):
+    for seg in re.split(r"[;&|\n]+|&&|\|\|", _IFS_RE.sub(" ", cmd or "")):
         try:
             toks = shlex.split(seg)
         except ValueError:
@@ -144,8 +161,52 @@ def wants_network(cmd: str) -> bool:
             toks = toks[1:]
         if not toks:
             continue
-        verb = os.path.basename(toks[0])
-        rest = toks[1:]
+        # A REDIRECTION BEFORE THE VERB RUNS THE VERB (12-17): `2>/dev/null curl`
+        # is a curl. The operator's target is the next word when it is not
+        # attached to the operator itself.
+        while toks:
+            m = _REDIRECT_TOKEN.fullmatch(toks[0])
+            if not m:
+                break
+            toks = toks[2:] if not m.group(1) else toks[1:]
+        if not toks:
+            continue
+        # A SHELL KEYWORD OR AN OPENING BRACKET SITS IN COMMAND POSITION (12-17):
+        # `if true; then curl ...` splits into a segment starting "then", and
+        # `(curl ...)` into a word starting "(". The shell runs the word after
+        # the keyword, so the peel starts there.
+        while toks:
+            head = toks[0]
+            if head in _SHELL_KEYWORDS:
+                toks = toks[1:]
+                continue
+            if head.startswith("$("):
+                head = head[2:]
+            elif head[:1] in ("(", "{", "`"):
+                head = head.lstrip("({`")
+            if head != toks[0]:
+                toks = ([head] if head else []) + toks[1:]
+                continue
+            break
+        if not toks:
+            continue
+        # THE WORD IS NOT THE FIRST TOKEN (12-17). The verb was read as toks[0],
+        # so a wrapper in front of it made it invisible: `nohup curl https://x`,
+        # `timeout 5 curl`, `env curl`, `command curl`, `sudo curl`,
+        # `"nohup" curl`, `no\hup curl` and `curl$IFS -s ...` all read as a verb
+        # named nohup / timeout / env / command / sudo and cleared. Measured
+        # through unconfined.refusal with the setting on and no wall - the
+        # branch where this floor is the only layer and landlock withholds no
+        # network, which is the branch it exists for.
+        #
+        # The peel is mcpshape's, not a second copy of it: that module already
+        # walks each wrapper's own option grammar (itself ported from Hermes,
+        # hermes_cli/mcp_security.py) for the MCP spawn check.
+        idx = mcpshape.command_after_wrappers(toks)
+        if idx >= len(toks):
+            continue
+        verb = os.path.basename(toks[idx]).lower()
+        rest = toks[idx + 1:]
         if verb == "git":
             sub = _git_subcommand(rest)
             if not sub or sub in _PRINT_ONLY:
