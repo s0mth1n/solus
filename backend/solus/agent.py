@@ -16385,9 +16385,11 @@ class Solus:
                 # the composer cannot build a proper sentence from this subject
                 self.trace("day_fact_not_stored", why="subject", text=subject[:60])
                 return None
-            _has_verb = bool(re.search(
-                r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
-                r"leaves?|flies|flying|lands?)\b", subject))
+            _has_verb = bool(_FINITE_VERB.search(subject))
+            if _has_verb and not _has_det:
+                # "sam arrives" is not "the sam arrives": a name he used gets
+                # no article of ours (12-17)
+                _art = ""
             if _has_verb:
                 line = f"{_art}{subject} on {day.title()} {when}"
             else:
@@ -16577,7 +16579,12 @@ class Solus:
         _head = (_toks[0] if (_prep and _toks) else
                  (subject.split() or [""])[-1]).lower()
         _plural = _head.endswith("s") and not _head.endswith("ss")
-        line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
+        if _FINITE_VERB.search(subject):
+            # his own clause, plus the time: "sam arrives at 6pm", never "the
+            # sam arrives are at 6pm" (12-17)
+            line = f"{subject} at {_ct}"
+        else:
+            line = (f"{_art}{subject} {'are' if _plural else 'is'} at {_ct}")
         self.store.remember("fact", line, source="chat", log_action=True,
                             source_message_id=msg_id)
         self.trace("time_fact", text=line[:60])
@@ -41330,6 +41337,15 @@ _FRONTED_DAY = re.compile(
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+# A SUBJECT THAT ALREADY CARRIES ITS OWN VERB (12-17): "sam arrives at 6pm"
+# was stored as "the sam arrives are at 6pm" and "the plumber is coming at
+# 4pm" as "the plumber is coming is at 4pm" - an invented article and a second
+# copula, in a row that reads like a stored fact about a person. Both
+# composers keep his own clause and append only the day or the time.
+_FINITE_VERB = re.compile(
+    r"(?i)\b(?:is|are|was|were|am)\s+\w+ing\b|"
+    r"\b(?:comes?|arrives?|leaves?|flies|flying|lands?|starts?|begins?|"
+    r"opens?|closes?|ends?)\b")
 _TIME_ONLY = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+"
