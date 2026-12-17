@@ -594,30 +594,45 @@ def test_the_goals_window_cannot_hold_a_line_on_its_own(tmp_path):
     hold - tick says quiet and nothing is sent or queued. Measured, not
     assumed: gate 2, 12-17 asked which window decides, and the answer is that
     they own different decisions. The other direction - the app window holding
-    a line while the goals window is open - is the held/flush test above."""
-    import asyncio as aio
-    from test_core import make_app
-    from solus import quiet as quiet_mod
+    a line while the goals window is open - is the held/flush test above.
 
-    app, srv = make_app(tmp_path, [{"content": "Progress: chapter 1 mapped"}])
-    app.goals.quiet_start, app.goals.quiet_end = 23, 7    # goals: his night
-    app.cfg.quiet_start = app.cfg.quiet_end = 0           # app: window open
-    app.goals.add("write a short book")
-    real = quiet_mod.local_hour
-    quiet_mod.local_hour = lambda _a: 3
-    try:
-        async def go():
-            delivery = aio.create_task(app._delivery_loop())
-            try:
-                assert await app.goals.tick() == "quiet"
-                await aio.sleep(0.2)
-            finally:
-                delivery.cancel()
-        run(aio.wait_for(go(), timeout=30))
-    finally:
-        quiet_mod.local_hour = real
-        srv.stop()
-    assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
+    BOTH DIRECTIONS, ON A CLOCK THE TEST SETS (main 12-17). The first version
+    of this patched quiet.local_hour, which this path never reads: goals asked
+    quiet.hour_in(tz, time.time()), so the test only red when the real clock
+    was outside 23-7 and passed all evening when it was inside. It was green
+    for the wrong reason and red for the wrong reason. The clock now comes
+    from the app, the same seam every other quiet path uses, and both hours
+    are driven: 03:00 inside his night is quiet, 12:00 outside it starts.
+    """
+    import asyncio as aio
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    from test_core import make_app
+
+    for hour, want in ((3, "quiet"), (12, "started")):
+        app, srv = make_app(tmp_path / f"h{hour}",
+                            [{"content": "Progress: chapter 1 mapped"}])
+        app.goals.quiet_start, app.goals.quiet_end = 23, 7   # his night
+        app.cfg.quiet_start = app.cfg.quiet_end = 0          # app: window open
+        app.goals.add("write a short book")
+        zone = _ZI(app.cfg.timezone)
+        app._local_now = lambda ts=None, _h=hour, _z=zone: _dt(
+            2026, 12, 17, _h, 0, tzinfo=_z)
+        try:
+            async def go():
+                delivery = aio.create_task(app._delivery_loop())
+                try:
+                    got = await app.goals.tick()
+                    await aio.sleep(0.2)
+                    return got
+                finally:
+                    delivery.cancel()
+            got = run(aio.wait_for(go(), timeout=30))
+        finally:
+            srv.stop()
+        assert got == want, (hour, want, got)
+        if want == "quiet":
+            assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
     assert app.store.held_all() == [], app.store.held_all()
 
 

@@ -369,11 +369,28 @@ def register(app) -> Goals:
         if api is not None:
             api.emit("proactive", text=text)
 
+    # THE GOALS WINDOW READS THE APP'S CLOCK (main 12-17). Every other quiet
+    # path asks the app - agent.py uses quiet.local_hour(self) - and this one
+    # asked time.time(), so the goals window was the last quiet path reading
+    # the wall clock. That is why its test only red outside 23-7: the window
+    # was only ever exercised when the real clock happened to be inside his
+    # night, and a caller holding its own clock could not drive it at all.
+    def _app_now(app):
+        """The app's clock, with the same fallback quiet.local_hour has: a
+        double that has no clock is not a reason to crash the boot."""
+        def now():
+            try:
+                return app._local_now().timestamp()
+            except Exception:
+                return time.time()
+        return now
+
     goals = Goals(app.store, start_run, cancel_run, send,
                   cfg.quiet_start, cfg.quiet_end,
                   getattr(cfg, "goal_max_steps", DEFAULT_STEPS),
                   getattr(cfg, "goal_max_minutes", DEFAULT_MINUTES),
                   heartbeat_on=getattr(cfg, "heartbeat_minutes", 0) > 0,
+                  now=_app_now(app),
                   tz=getattr(cfg, "timezone", "") or "")
     app.goals = goals
     return goals
