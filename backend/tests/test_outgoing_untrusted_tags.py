@@ -50,6 +50,12 @@ def test_a_worker_report_carrying_a_wrapper_reaches_him_without_it(tmp_path):
     """The delivery hop, driven directly: a worker's report is text like any
     other, and it goes through the same funnel."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    # THE HOLD IS DELIBERATE; THIS TEST'S DEPENDENCE ON THE HOUR IS NOT.
+    # Quiet hours hold a task report until morning, which is right, but it made
+    # this test pass in the day and red at night (found 12-18 at 00:34: the
+    # trace said quiet_held kind=task hour=0 and nothing was sent). A zero-width
+    # window means no hour is quiet, so the funnel is what is under test here.
+    app.cfg.quiet_start = app.cfg.quiet_end = 0
 
     async def deliver():
         await app._deliver({"task_id": 1, "ok": True,
