@@ -21807,6 +21807,22 @@ class Solus:
                 "reader won't take one that size. Send a smaller copy, or a "
                 "screenshot of the part that matters, and I'll read that.")
 
+    def _vision_thought_line(self) -> str:
+        """What he is told when the reader spent its whole budget thinking.
+
+        The generic line tells him to send it again, which is the wrong
+        instruction: the model reasoned to its token limit and never
+        answered, so the same photo will do the same thing (main 12-17,
+        measured with a real body - content null, finish_reason "length",
+        700 of 700 completion tokens in reasoning). Saying what happened is
+        the only thing he can act on.
+        """
+        return ("I couldn't get an answer out of the image reader - it spent "
+                "its whole token budget thinking about the picture and never "
+                "answered. Sending the same photo again will do the same "
+                "thing: try a smaller crop of the part that matters, or tell "
+                "me what it says and I'll work from that.")
+
     def _vision_failed_line(self) -> str:
         """What he is told when the reader failed on a photo that was fine.
 
@@ -22695,6 +22711,11 @@ class Solus:
                         int(getattr(_final, "sent", 0) or 0))
                 elif type(_final).__name__ == "VisionRefused":
                     _vf = self._vision_refused_line()
+                elif _vision_failure(_final).get("kind") == "_EmptyCompletion":
+                    # THE READER THOUGHT AND NEVER ANSWERED (main 12-17): the
+                    # generic "send it again" is the wrong instruction, and
+                    # the reason was in the failure all along
+                    _vf = self._vision_thought_line()
                 else:
                     _vf = self._vision_failed_line()
                 self.store.add_message(CHAT_SESSION, "assistant", _vf)
