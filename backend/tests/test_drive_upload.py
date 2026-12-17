@@ -37,8 +37,15 @@ class Ctx:
     cfg = SimpleNamespace(timezone="Asia/Calcutta", data_dir="/tmp")
 
 
-def _token(scope):
-    gauth._token = {"value": "t", "expires": 9e9, "scope": scope}
+def _token(monkeypatch, scope):
+    """A token for this test only.
+
+    Through monkeypatch, not a bare assignment: gauth._token is the module's
+    cache, and writing it directly left this test's scope behind for every file
+    that ran afterwards (guard, 12-17).
+    """
+    monkeypatch.setattr(gauth, "_token",
+                        {"value": "t", "expires": 9e9, "scope": scope})
 
 
 def _fake(monkeypatch, *, existing=(), size=None):
@@ -67,7 +74,7 @@ def _fake(monkeypatch, *, existing=(), size=None):
 
 
 def test_a_read_only_token_gets_the_link_and_never_calls_google(monkeypatch, tmp_path):
-    _token(READ_SCOPE)
+    _token(monkeypatch, READ_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
 
@@ -80,7 +87,7 @@ def test_a_read_only_token_gets_the_link_and_never_calls_google(monkeypatch, tmp
 
 
 def test_it_uploads_and_reads_the_new_file_back(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
     calls = _fake(monkeypatch, size="5")
@@ -91,7 +98,7 @@ def test_it_uploads_and_reads_the_new_file_back(monkeypatch, tmp_path):
 
 
 def test_it_never_sends_an_id_or_a_move(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
     calls = _fake(monkeypatch, size="5")
@@ -105,7 +112,7 @@ def test_it_never_sends_an_id_or_a_move(monkeypatch, tmp_path):
 
 
 def test_a_taken_name_becomes_a_second_copy_and_says_so(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
     calls = _fake(monkeypatch, existing=("notes.txt",), size="5")
@@ -115,7 +122,7 @@ def test_a_taken_name_becomes_a_second_copy_and_says_so(monkeypatch, tmp_path):
 
 
 def test_a_size_that_does_not_read_back_is_not_called_done(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
     _fake(monkeypatch, size="999")
@@ -126,7 +133,7 @@ def test_a_size_that_does_not_read_back_is_not_called_done(monkeypatch, tmp_path
 
 
 def test_a_missing_file_says_so_without_calling_google(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def boom(*a, **k):
         raise AssertionError("Google was called for a file that is not there")
@@ -136,15 +143,15 @@ def test_a_missing_file_says_so_without_calling_google(monkeypatch, tmp_path):
     assert "there is no file at" in out
 
 
-def test_an_empty_file_is_refused(tmp_path):
-    _token(WRITE_SCOPE)
+def test_an_empty_file_is_refused(tmp_path, monkeypatch):
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "empty.txt"
     f.write_text("")
     assert "is empty" in run(gdrive.upload({"path": str(f)}, Ctx()))
 
 
 def test_a_folder_that_is_not_there_is_named_not_invented(monkeypatch, tmp_path):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     f = tmp_path / "notes.txt"
     f.write_text("hello")
     _fake(monkeypatch)

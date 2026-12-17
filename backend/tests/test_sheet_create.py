@@ -37,8 +37,15 @@ class Ctx:
     cfg = SimpleNamespace(timezone="Asia/Calcutta", data_dir="/tmp")
 
 
-def _token(scope):
-    gauth._token = {"value": "t", "expires": 9e9, "scope": scope}
+def _token(monkeypatch, scope):
+    """A token for this test only.
+
+    Through monkeypatch, not a bare assignment: gauth._token is the module's
+    cache, and writing it directly left this test's scope behind for every file
+    that ran afterwards (guard, 12-17).
+    """
+    monkeypatch.setattr(gauth, "_token",
+                        {"value": "t", "expires": 9e9, "scope": scope})
 
 
 def _fake(monkeypatch, values):
@@ -58,7 +65,7 @@ def _fake(monkeypatch, values):
 
 
 def test_a_read_only_token_gets_the_link_and_never_calls_google(monkeypatch):
-    _token(READ_SCOPE)
+    _token(monkeypatch, READ_SCOPE)
 
     async def boom(*a, **k):
         raise AssertionError("Google was called on a read-only token")
@@ -70,7 +77,7 @@ def test_a_read_only_token_gets_the_link_and_never_calls_google(monkeypatch):
 
 
 def test_the_rows_are_written_and_read_back_before_it_says_created(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     calls = _fake(monkeypatch, [["name", "qty"], ["bolt", 3]])
     out = run(gsheets.sheet_create(
         {"title": "Stock", "rows": [["name", "qty"], ["bolt", 3]]}, Ctx()))
@@ -84,7 +91,7 @@ def test_the_rows_are_written_and_read_back_before_it_says_created(monkeypatch):
 
 
 def test_cells_that_do_not_read_back_are_not_called_created(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     _fake(monkeypatch, [["name", "qty"]])          # the second row is missing
     out = run(gsheets.sheet_create(
         {"title": "Stock", "rows": [["name", "qty"], ["bolt", 3]]}, Ctx()))
@@ -94,7 +101,7 @@ def test_cells_that_do_not_read_back_are_not_called_created(monkeypatch):
 
 
 def test_a_number_read_back_as_a_float_still_agrees(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     _fake(monkeypatch, [[1, 2], ["x"]])
     out = run(gsheets.sheet_create(
         {"title": "N", "rows": [[1, 2.0], ["x"]]}, Ctx()))
@@ -102,7 +109,7 @@ def test_a_number_read_back_as_a_float_still_agrees(monkeypatch):
 
 
 def test_a_title_with_no_rows_still_makes_a_sheet(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     calls = _fake(monkeypatch, [])
     out = run(gsheets.sheet_create({"title": "Empty"}, Ctx()))
     assert out.startswith('created "Empty" with no rows yet')
@@ -110,7 +117,7 @@ def test_a_title_with_no_rows_still_makes_a_sheet(monkeypatch):
 
 
 def test_a_nested_cell_is_refused_before_anything_is_created(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def boom(*a, **k):
         raise AssertionError("Google was called with a bad row")
@@ -130,7 +137,7 @@ def test_rows_that_are_not_rows_are_refused():
 # ---- reading one back, and updating a cell ---------------------------
 
 def test_a_sheet_is_read_as_rows_with_their_numbers(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def call(method, url, **kw):
         assert method == "GET" and "/values/" in url
@@ -151,7 +158,7 @@ def test_a_link_works_where_an_id_does():
 
 
 def test_an_empty_range_says_so_and_gives_the_link(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def call(method, url, **kw):
         return {"values": []}
@@ -163,7 +170,7 @@ def test_an_empty_range_says_so_and_gives_the_link(monkeypatch):
 
 
 def test_an_update_reads_the_range_back_before_saying_updated(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     calls = []
 
     async def call(method, url, **kw):
@@ -181,7 +188,7 @@ def test_an_update_reads_the_range_back_before_saying_updated(monkeypatch):
 
 
 def test_an_update_that_does_not_read_back_is_not_called_done(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def call(method, url, **kw):
         if method == "GET" and "/values/" in url:
@@ -196,7 +203,7 @@ def test_an_update_that_does_not_read_back_is_not_called_done(monkeypatch):
 
 
 def test_a_sheet_this_app_cannot_reach_is_refused_with_the_reason(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def call(method, url, **kw):
         raise gauth.GoogleError("Google has no such item (404). File not found")
@@ -209,7 +216,7 @@ def test_a_sheet_this_app_cannot_reach_is_refused_with_the_reason(monkeypatch):
 
 
 def test_an_update_on_a_read_only_token_never_calls_google(monkeypatch):
-    _token(READ_SCOPE)
+    _token(monkeypatch, READ_SCOPE)
 
     async def boom(*a, **k):
         raise AssertionError("Google was called on a read-only token")
@@ -220,7 +227,7 @@ def test_an_update_on_a_read_only_token_never_calls_google(monkeypatch):
     assert "needs one more permission" in out
 
 
-def test_an_update_with_no_rows_asks_for_them():
-    _token(WRITE_SCOPE)
+def test_an_update_with_no_rows_asks_for_them(monkeypatch):
+    _token(monkeypatch, WRITE_SCOPE)
     assert "no rows to write" in run(
         gsheets.sheet_update({"sheet_id": "s-1", "rows": []}, Ctx()))
