@@ -118,3 +118,37 @@ def test_a_mistyped_tools_section_denies_nothing_and_does_not_stop_boot():
     assert _deny_globs({"policy": "deny: shell"}) == []
     assert _deny_globs(None) == []
     assert _deny_globs({"policy": {"deny": "shell"}}) == ["shell"]
+
+
+def _names(tool_list):
+    return {t["function"]["name"] for t in tool_list}
+
+
+def test_a_denied_tool_is_not_offered_on_the_front_block():
+    """A tool that will be refused must not take a slot in the offer: the
+    schema and the decision cannot disagree (row 61, in the other direction)."""
+    tools.set_deny_policy([])
+    before = _names(tools.filter_tools(tools.FRONT_TOOLS, ctx()))
+    assert "web_search" in before                 # it is offered normally
+    tools.set_deny_policy(["web_search"])
+    after = _names(tools.filter_tools(tools.FRONT_TOOLS, ctx()))
+    assert after == before - {"web_search"}       # that name and nothing else
+
+
+def test_a_denied_tool_is_not_in_a_workers_catalog():
+    tools.set_deny_policy([])
+    before = _names(tools.filter_tools(tools.worker_catalog(ctx(), []), ctx()))
+    assert "shell" in before
+    tools.set_deny_policy(["shell"])
+    after = _names(tools.filter_tools(tools.worker_catalog(ctx(), []), ctx()))
+    assert after == before - {"shell"}
+
+
+def test_the_call_is_refused_even_when_something_constructs_it_anyway():
+    """The offer filter must not become the only guard. An internal call
+    never passes the front's door, and a recipe step or a replay is exactly
+    that shape, so run_tool's own deny is what has to hold."""
+    tools.set_deny_policy(["shell"])
+    out = asyncio.run(run_tool("shell", {"command": "true"}, ctx(),
+                               origin="internal"))
+    assert "tools.policy" in out and "Nothing ran" in out, out

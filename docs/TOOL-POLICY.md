@@ -37,6 +37,15 @@ One predicate, read by every decider in `solus/tools.py`:
   read for it;
 - `run_tool`'s refusal, which names the pattern.
 
+The offer is filtered by the same predicate: the schema a turn is given is
+built with `filter_tools`, which keeps a tool only when `tool_offered` says so,
+and `tool_offered` reads `tool_allowed`. So a denied tool is not listed to the
+model, and it is not in `_schema_names` either, which is the set the front's
+door judges a call against. Measured 12-18: adding a second deny check inside
+`filter_tools` changed no test, so there is one check rather than two that can
+disagree. The refusal at call time is still separate, because an internal call
+- a recipe step, a replay - never passes the front's door.
+
 The deny is installed once at startup from the config (`Solus.__init__`), the
 same way the network policy is.
 
