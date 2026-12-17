@@ -8037,7 +8037,13 @@ class Solus:
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
             owner_text = _TURN_TEXT.get() or ""
-            if owner_text and not _CLOCK_IN_TEXT.search(owner_text):
+            # THE QUESTION IS "DID HE GIVE A TIME", AND THE RESOLVER ANSWERS IT
+            # (main 12-17): this read _CLOCK_IN_TEXT, digits with am/pm, so a
+            # 24-hour clock, a word clock, "midnight" and an offset were all
+            # "no time" and the steer below told the model he had given none.
+            if owner_text and not _time_he_gave(
+                    owner_text, self.cfg.timezone,
+                    self._local_now().timestamp()):
                 # parent dogfood on 4df74ef: G1 set "4pm today" out of
                 # thin air and never said so - an unnamed assumption is
                 # a silent one. A part of day ("friday morning") is the
@@ -31569,6 +31575,37 @@ _DAY_PART_IN_TEXT = re.compile(
     r"(?i)\b(?:noon|midday|midnight|morning|afternoon|evening|tonight)\b")
 
 
+def _time_he_gave(turn: str, tz: str = "", now: float | None = None) -> bool:
+    """Did HE give a time - an offset or a clock, not a bare day.
+
+    A GUARD THAT ASKS ITS OWN PATTERN IS THE DEFECT THIS ROW REMOVES (main
+    12-17). The gated-schedule result told the model "he never gave a time
+    himself: if you picked one, your reply must name it" whenever a
+    digits-with-am/pm pattern found no clock in his turn - so "remind me
+    tomorrow at 18:00", "at nine", "at half past nine", "at midnight" and
+    "tomorrow at 9" all came back as though the hour were ours, and the reply
+    named a time he had named and invited him to correct it.
+
+    The resolver answers it: an offset by _relative_minutes, a clock by
+    _clock_candidates. The offset half is not decoration - "remind me in
+    forty five minutes" is a time he gave, and the sentence the guard appends
+    is false for it in exactly the same way.
+
+    NARROWER THAN _turn_has_a_time ON PURPOSE, and this is the difference: a
+    bare day or a part of day is NOT a time he gave, because the hour behind
+    "friday morning" is ours and the reply has to name it (owner ruling
+    12-11). _turn_has_a_time is this plus those two, so a caller that wants
+    "any time at all" asks that.
+    """
+    t = turn or ""
+    if not t:
+        return False
+    if _relative_minutes(t) is not None:
+        return True
+    return bool(_clock_candidates(t, tz or "UTC",
+                                  time.time() if now is None else now))
+
+
 def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
     """Does HIS sentence carry a time? Asked of the resolver, not a list.
 
@@ -31584,10 +31621,7 @@ def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
     t = turn or ""
     if not t:
         return False
-    if _relative_minutes(t) is not None:
-        return True
-    if _clock_candidates(t, tz or "UTC",
-                         time.time() if now is None else now):
+    if _time_he_gave(t, tz, now):
         return True
     return bool(_DAY_PART_IN_TEXT.search(t) or re.search(_DAY_WORDS, t, re.I))
 
