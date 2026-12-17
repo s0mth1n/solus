@@ -285,5 +285,12 @@
   "find": "                            msgs, did = await _compact.compact(\n                                msgs, win, self._summarize_light)",
   "replace": "                            msgs, did = await _compact.compact(\n                                msgs, win, lambda _p: _empty_summary())",
   "test": "tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises"
+ },
+ {
+  "name": "the inline picker is served to everyone",
+  "file": "backend/solus/telegram.py",
+  "find": "                if _frm.get(\"id\") in self.allowed:\n                    try:\n                        await self.answer_inline",
+  "replace": "                if True:  # CANFAIL\n                    try:\n                        await self.answer_inline",
+  "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
  }
 ]
