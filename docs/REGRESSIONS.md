@@ -1,6 +1,15 @@
 # Regression list (bug -> pinned test)
 Every fixed bug stays pinned. The gate (backend/scripts/regress_gate.py) runs the full suite against docs/regress_baseline.json.
 
+**This file is history, not specification.** Each dated row records a bug that
+was fixed on that day and the test that pins it. A row describes what the code
+did then, not what it does now: where a row and the code disagree, the test it
+names is the authority, and a row whose test no longer exists is a row to delete
+rather than to believe. Nothing here is a promise about the current build - the
+promises live in the specification docs (APP_INTERFACE, LOOKUP-ROUTE-CONTRACT,
+SHELL-IDENTITY, FILE-DELIVERY), and each of those sentences either has a test
+that executes it or is marked as prose.
+
 | bug | pinned test |
 |---|---|
 | K3 same-message chat+tool dual write, bolero insurance dedupe | backend/tests/test_worker_w3.py (k3 repro) |
