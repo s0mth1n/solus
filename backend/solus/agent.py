@@ -26782,6 +26782,15 @@ class Solus:
             # on a task this call creates; a deduped task keeps its own
             self._task_model_set(task_id, model)
         if origin:
+            # THE ACK IS PROMISED BEFORE THE WORKER CAN RUN (main 12-17). The
+            # worker's first tool call can beat the ack's send, and _milestone
+            # reads this marker so it stays quiet: the ack IS the progress
+            # line, and a milestone sent in that window is two messages for
+            # one task, the second a fragment of our own title (REG-700).
+            try:
+                self.store.kv_set(f"ack_pending:{task_id}", "1")
+            except Exception:      # noqa: BLE001 - the ack still goes out
+                pass
             self._origin_task[origin] = task_id
             # the identity keeps the verb the label drops: "find flights"
             # and "send flights" are different asks, and a silent merge is
@@ -29570,6 +29579,21 @@ class Solus:
         except TypeError:
             return False
 
+    def _ack_pending_clear(self, task_id) -> None:
+        """The ack this task was promised will never be sent.
+
+        THE FLAG MUST NOT OUTLIVE THE ACK IT GUARDS (main 12-17). _milestone
+        stays quiet while an ack is on its way, so a flag left set after a skip
+        silences that task's progress line for the rest of its life and leaks
+        the kv row. Every path that decides the ack will not be sent clears it
+        here, so there is one place to look."""
+        if task_id is None:
+            return
+        try:
+            self.store.kv_set(f"ack_pending:{task_id}", "")
+        except Exception:               # noqa: BLE001
+            pass
+
     def _drop_ack(self, task_id) -> None:
         """A result is in hand: the start line for it is never sent.
 
@@ -29583,6 +29607,7 @@ class Solus:
             skip.add(task_id)
         except Exception:               # noqa: BLE001
             pass
+        self._ack_pending_clear(task_id)
         try:
             t = (self.__dict__.get("_ack_timers") or {}).pop(task_id, None)
             if t is not None and not t.done():
@@ -29602,10 +29627,12 @@ class Solus:
         instead of sending a second one (main 12-16).
         """
         if not task_id or origin is None:
+            self._ack_pending_clear(task_id)
             return False
         if self._ack_dropped(task_id):
             # the answer is in hand: an ack now would be the second message
             self.trace("task_ack_skipped_answer_first", id=task_id)
+            self._ack_pending_clear(task_id)
             return False
         if int(origin or 0) in (self.__dict__.get("_approval_acked_mids")
                                 or set()):
@@ -29616,11 +29643,14 @@ class Solus:
             # Gate 6 measured it: dropping the model's line left the resume
             # with no reply and the no-reply path spoke "Building that now".
             self.trace("task_ack_skipped_approval_ack", id=task_id)
+            self._ack_pending_clear(task_id)
             return False
         try:
             if self.store.task_acked(task_id):
+                self._ack_pending_clear(task_id)
                 return False
         except Exception:  # noqa: BLE001 - an ack is best-effort
+            self._ack_pending_clear(task_id)
             return False
         try:
             _row = self.store.task_get(task_id)
@@ -29629,11 +29659,25 @@ class Solus:
         _name = (_row["title"] if _row is not None else "") or ""
         line = _ack_line(ask or self._owner_ask_text(task_id, "", ""),
                          _name)
+        # THE ACK IS ANNOUNCED BEFORE IT IS SENT (main 12-17). The record goes
+        # in AFTER the send, so a worker whose first tool call landed in that
+        # window saw no progress line and sent one of its own - two messages
+        # for one task, the second a fragment of our own title. A marker in
+        # the store closes the window: the worker reads it and stays quiet,
+        # because the ack it is waiting for is on its way.
+        try:
+            self.store.kv_set(f"ack_pending:{task_id}", "1")
+        except Exception:      # noqa: BLE001 - the ack still goes out
+            pass
         try:
             mid = await self._say(line, reply_to=origin)
         except Exception as e:  # noqa: BLE001 - the work still runs
             self.trace("task_ack_failed", id=task_id,
                        err=type(e).__name__)
+            try:
+                self.store.kv_set(f"ack_pending:{task_id}", "")
+            except Exception:  # noqa: BLE001
+                pass
             return False
         try:
             self.store.task_mark_acked(task_id)
@@ -29651,6 +29695,10 @@ class Solus:
         # the id without the line it belongs to
         self._milestone_set(task_id, line=name, name=name,
                             mid=str(mid) if mid else None)
+        try:
+            self.store.kv_set(f"ack_pending:{task_id}", "")
+        except Exception:      # noqa: BLE001
+            pass
         try:
             self.store.kv_set(f"ack_line:{task_id}", line)
         except Exception:  # noqa: BLE001
@@ -29879,6 +29927,19 @@ class Solus:
                 self.trace("milestone_quiet_after_ack", id=task_id)
                 return progress_id
             if progress_id is None:
+                # AN ACK IS ON ITS WAY FOR THIS TASK (main 12-17): it IS the
+                # progress line, so sending one of our own now would be two
+                # messages for one task - and the second a fragment of our
+                # own title, which is the REG-700 shape this whole path was
+                # fixed to remove.
+                try:
+                    _ap = str(self.store.kv_get(
+                        f"ack_pending:{task_id}") or "")
+                except Exception:      # noqa: BLE001
+                    _ap = ""
+                if _ap == "1":
+                    self.trace("milestone_quiet_ack_pending", id=task_id)
+                    return progress_id
                 _say(line)          # claimed before it is sent, as above
                 try:
                     mid = await self._say(line)
