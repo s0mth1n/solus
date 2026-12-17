@@ -86,6 +86,39 @@ def test_a_kill_mid_turn_is_reported_after_a_restart(tmp_path):
     assert [r["stage"] for r in _turns(app2)] == ["interrupted"], _turns(app2)
 
 
+def test_the_interrupted_line_claims_nothing_was_done(tmp_path):
+    """The notice names the ask and offers a retry - and claims no action.
+
+    Measured on the box 2026-12-17: a reminder ask was cut by a restart and the
+    product said "I restarted while I was working on ... It did not finish. Say
+    retry and I'll run it again." while the reminders table stayed empty. The
+    line is right; what this pins is that it never also says the thing was set,
+    booked or sent. No timing is involved: the kill is a raising stage and the
+    boot is a second app over the same data, so turns getting faster or slower
+    cannot change the result.
+    """
+    app, srv = _app(tmp_path)
+
+    async def die(*a, **k):
+        raise KeyboardInterrupt("the box went down")
+
+    app._front_turn = die
+    _send(app, "remind me to check the box in 3 minutes", mid=11, chat_id=555)
+    srv.stop()
+    app2, srv2 = _app(tmp_path)
+    run(app2._boot_recovery())
+    srv2.stop()
+    sent = " ".join(_texts(app2))
+    assert "remind me to check the box in 3 minutes" in sent, sent
+    assert "did not finish" in sent, sent
+    assert "retry" in sent, sent
+    low = sent.lower()
+    for claim in ("reminder set", "i've set", "i have set", "scheduled",
+                  "booked", "sent it", "done."):
+        assert claim not in low, (claim, sent)
+    assert [r["stage"] for r in _turns(app2)] == ["interrupted"], _turns(app2)
+
+
 def test_an_answered_turn_is_never_answered_twice_after_a_restart(tmp_path):
     app, srv = _app(tmp_path, {"front": [{"content": "Booked."}] * 6,
                                "memory": [{"content": "NOTHING"}] * 6,
