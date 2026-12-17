@@ -542,6 +542,64 @@ def _stub(source: str, literal: str) -> str | None:
     return head + body + tail
 
 
+def _neuter(source: str, literal: str) -> str | None:
+    """Break what a literal DOES without breaking the module's import.
+
+    A stub of a function body is the only mutation that tests behaviour, but
+    stub= markers name whatever line the row's claim rests on, and half of them
+    are not function bodies: an import, a while loop, a module-level constant.
+    Replacing the body after one of those deletes the rest of the module or
+    removes a name the module needs, so the test file stops importing and the
+    proof comes back uncollectable - which proves nothing, and eleven rows sat
+    in that state on 12-17.
+
+    So the mutation is chosen by the shape of the line:
+      a def or async def      -> body stub, the behaviour change that matters
+      from X import Y         -> Y = None, so the name exists and is wrong
+      import X [as Y]         -> Y = None
+      name = <value>          -> name = None, a frozen initialiser
+      while/if/elif <cond>:   -> the same statement with False, a dead branch
+      anything else           -> body stub, which may still be too coarse
+
+    None means the literal is not in the source, and the caller reports that.
+    """
+    i = source.find(literal)
+    if i < 0:
+        return None
+    line_start = source.rfind("\n", 0, i) + 1
+    line_end = source.find("\n", i)
+    if line_end < 0:
+        line_end = len(source)
+    line = source[line_start:line_end]
+    indent = line[:len(line) - len(line.lstrip())]
+    body = line.strip()
+    new = None
+    m = re.match(r"(async\s+def|def)\s+(\w+)", body)
+    if m:
+        return _stub(source, literal)
+    m = re.match(r"from\s+\S+\s+import\s+(.+)$", body)
+    if m:
+        names = [n.strip().split(" as ")[-1].strip()
+                 for n in m.group(1).strip("()").split(",") if n.strip()]
+        if names and all(re.fullmatch(r"\w+", n) for n in names):
+            new = indent + "\n".join(f"{n} = None" for n in names)
+    if new is None:
+        m = re.match(r"import\s+(\w+)(?:\s+as\s+(\w+))?$", body)
+        if m:
+            new = indent + f"{m.group(2) or m.group(1)} = None"
+    if new is None:
+        m = re.match(r"([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=", body)
+        if m:
+            new = indent + f"{m.group(1)} = None"
+    if new is None:
+        m = re.match(r"(while|if|elif)\s+", body)
+        if m:
+            new = indent + f"{m.group(1)} False:"
+    if new is None:
+        return _stub(source, literal)
+    return source[:line_start] + new + source[line_end:]
+
+
 def prove_row(marks: list, test_cache: dict) -> dict | None:
     """Can the tests a row names fail on the code that row names?
 
@@ -624,9 +682,9 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             raise RuntimeError(f"refusing to mutate {full}: outside the "
                                f"proof copy {root}")
         if mode == "stub":
-            swapped = _stub(orig, literal)
+            swapped = _neuter(orig, literal)
             if swapped is None:
-                ambiguous.append(f"{literal!r} is not a function this can stub")
+                ambiguous.append(f"{literal!r} is not a line this can break")
                 continue
             broken = swapped
         elif mode == "freeze":
@@ -1720,6 +1778,7 @@ def _numbers(out: dict, behind: list) -> dict:
             "claimed": out.get("claimed", 0), "named": out.get("named", 0),
             "proven": by["proven"], "vacuous": by["vacuous"],
             "unproven": by["unproven"], "red_base": by["red-baseline"],
+            "uncollectable": by.get("uncollectable", 0),
             "proof_seconds": round(sum(v.get("seconds", 0)
                                        for v in proofs.values()), 1)}
 
@@ -1871,13 +1930,10 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
               f"{n['vacuous']} stay green with their own code broken and are "
               f"not evidence for their row. {n['unproven']} name no code "
               f"literal to break, and {n['red_base']} name a test that "
-              "already fails here. A mutation that breaks the import rather "
-              "than the behaviour counts as red here and proves less than a "
-              "failing assertion, so on 12-16 the rows were re-run by hand "
-              "with the module left parseable: 15 of the 18 fail as "
-              "assertions; rows 45 and 124 red only at collection because a "
-              "rename is the only literal they name, and row 63 does not red "
-              "at all, because its test skips without the mcp SDK installed. "
+              "already fails here. "
+              f"{n['uncollectable']} could not be broken without breaking "
+              "the module's import, which is not proof either way, and the "
+              "table below names each one and says what the break did. "
               "The proofs cost "
               f"{n['proof_seconds']} seconds of test time in total, which is "
               "why this command is slow and why the proof is not skipped.", ""]
