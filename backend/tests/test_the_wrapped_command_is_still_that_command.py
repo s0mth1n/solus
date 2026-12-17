@@ -18,6 +18,10 @@ so `sh -c 'curl -s x'`, `bash -lc 'wget x'`, `eval curl -s x` and
 said "a shell and a string". Those cleared before the carrier projection, and
 they are refused now.
 
+A separator inside quotes is data too (12-17): `echo 'use; curl later'` prints
+a sentence, and the splitter read the half after the semicolon as a command
+named curl. Only an unquoted ; & | or newline ends a segment now.
+
 The CLEAR list is the other half of the claim: a word that merely MENTIONS a
 network tool is not one, and a wrapper that names a program without running it
 (`command -v curl`) is not one either.
@@ -240,6 +244,56 @@ STILL_REFUSED = [
 
 @pytest.mark.parametrize("cmd", STILL_REFUSED)
 def test_what_was_refused_is_still_refused(cmd, tmp_path):
+    cfg = SimpleNamespace(unconfined_refuse=True, data_dir=str(tmp_path),
+                          deny_paths=[])
+    assert unconfined.refusal(cmd, cfg, confined=False)
+
+
+# A separator inside quotes is data, not a separator (12-17). The splitter cut
+# on ; & | and newline wherever it found them, so `echo 'use; curl later'` read
+# as a command named curl. Every line here was refused before the quote-aware
+# split, and none of them runs a network command.
+QUOTED_DATA_CLEAR = [
+    "echo 'use; curl later'",
+    'echo "use; curl later"',
+    "echo 'a & wget b'",
+    'echo "a | curl b"',
+    "printf '%s\\n' 'x; wget y'",
+    """sh -c "echo 'a; curl is a tool'" """,
+    "git commit -m 'fix; curl later'",
+    "echo $'a; curl b'",
+    """python3 -c "print('a; curl')" """,
+    'grep -rn "curl; wget" .',
+]
+
+# The other direction, which is the one that matters more: a REAL separator is
+# still a separator, including on a line that also carries a quoted one.
+SEPARATOR_REFUSED = [
+    "echo ok; curl -s https://x.example",
+    "echo ok && curl -s https://x.example",
+    "echo ok || wget https://x.example",
+    "echo ok | curl -s https://x.example",
+    "true & curl -s https://x.example",
+    "echo 'quoted; semicolon' ; curl -s https://x.example",
+    'echo "a; b" && wget https://x.example',
+    "printf 'x; y' > f; curl -s https://x.example",
+    "echo $'a; b'; curl -s https://x.example",
+    "echo a\ncurl -s https://x.example",
+]
+
+
+@pytest.mark.parametrize("cmd", QUOTED_DATA_CLEAR)
+def test_a_separator_inside_quotes_is_data(cmd):
+    assert shellrun.wants_network(cmd) is False
+
+
+@pytest.mark.parametrize("cmd", SEPARATOR_REFUSED)
+def test_a_real_separator_still_separates(cmd):
+    assert shellrun.wants_network(cmd) is True
+
+
+@pytest.mark.parametrize("cmd", SEPARATOR_REFUSED)
+def test_the_floor_refuses_every_real_separator_form(cmd, tmp_path):
     cfg = SimpleNamespace(unconfined_refuse=True, data_dir=str(tmp_path),
                           deny_paths=[])
     assert unconfined.refusal(cmd, cfg, confined=False)

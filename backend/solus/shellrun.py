@@ -46,6 +46,70 @@ _IFS_RE = re.compile(r"\$\{IFS\}|\$IFS")
 # A redirection before the verb (`2>/dev/null curl`): the operator, and the
 # target word when it is attached rather than separate.
 _REDIRECT_TOKEN = re.compile(r"(?:\d+|&)?(?:>>|>&|>\||<>|<&|<<<|>|<)(\S*)")
+def _segments(cmd: str) -> list[str]:
+    """Split a command line at the separators the shell would act on.
+
+    A QUOTED SEPARATOR IS DATA (12-17): `echo 'use; curl later'` is one command
+    that prints a sentence, and splitting it at the semicolon made the second
+    half read as a command named curl - a refusal of honest work, which is the
+    direction that makes people route around a floor. Only an unquoted ; & | or
+    newline ends a segment. Single quotes take no escapes; double quotes and
+    $'...' take a backslash; a backslash outside quotes escapes the next
+    character. An unclosed quote is left as one segment, since the parse table
+    refuses that command before this matters.
+
+    The split stays deliberately naive about substitutions: a `;` inside $( )
+    or backticks does split, which can only add segments, and an added segment
+    can only add a verb to classify. That is the fail-closed direction; a
+    splitter that missed a real separator would be the other one.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = ""
+            i += 1
+            continue
+        if quote in ('"', "ansi"):
+            if ch == "\\" and i + 1 < len(cmd):
+                buf.append(cmd[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == ('"' if quote == '"' else "'"):
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(cmd):
+            buf.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if ch == "$" and i + 1 < len(cmd) and cmd[i + 1] == "'":
+            quote = "ansi"
+            buf.append("$'")
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ";&|\n":
+            out.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    return [seg for seg in out if seg.strip()]
+
+
 # Words that sit in command position without being the command: the shell runs
 # the word after them (`then curl ...`, `do wget ...`).
 _SHELL_KEYWORDS = frozenset({
@@ -155,7 +219,7 @@ def _wants_network(cmd: str, depth: int) -> bool:
     this rule. The peel below is mcpshape's, and the spellings it was measured
     against are in test_the_wrapped_command_is_still_that_command.py.
     """
-    for seg in re.split(r"[;&|\n]+|&&|\|\|", _IFS_RE.sub(" ", cmd or "")):
+    for seg in _segments(_IFS_RE.sub(" ", cmd or "")):
         try:
             toks = shlex.split(seg)
         except ValueError:
