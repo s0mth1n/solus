@@ -930,15 +930,32 @@ class Telegram:
                 # already sent rather than sending a fragment alone
                 merged = (f"{getattr(self, '_last_text', '')}\n\n"
                           f"{outgoing_text(text)}").strip()[:4000]
+                landed = False
                 try:
-                    await self.edit_message(self._last_mid, merged)
+                    landed = await self.edit_message(self._last_mid, merged)
+                except Exception as e:      # noqa: BLE001 - never block a send
+                    self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
+                    landed = False
+                if landed:
                     self._last_text = merged
                     self.merged_this_turn += 1
                     print("[telegram] merged backwards-pointing message",
                           flush=True)
                     return self._last_mid
-                except Exception:
-                    pass
+                # THE MERGE THAT NEVER LANDED IS NOT A MERGE (main 12-17).
+                # edit_message used to swallow its own failure, so send()
+                # could not tell a merge from a lost line: it returned the old
+                # id, counted a merge, and no message was sent at all.
+                if self._last_ambiguous:
+                    # it may be on screen already: sending the fragment again
+                    # is the same words to a real person twice, so the doubt
+                    # is recorded instead and spoken on the next send that
+                    # works (the same rule every other send follows)
+                    self._note_unconfirmed(
+                        text, f"merge edit: {self._last_error}")
+                    return self._last_mid
+                print("[telegram] merge did not land, sending it alone: "
+                      f"{self._last_error}", flush=True)
             text = outgoing_text(text)
         # S8: a registered secret (provider key, planted credential) never
         # reaches the chat, even on the raw command path
@@ -1876,7 +1893,7 @@ class Telegram:
             pass
 
     async def edit_message(self, message_id: int, text: str,
-                           verbatim: bool = False) -> None:
+                           verbatim: bool = False) -> bool:
         """Replace a message he is already reading. An edit is a message
         like any other, so it passes the same rules a send does, in the
         same place: the rules that lived only in send() were missing from
@@ -1884,12 +1901,22 @@ class Telegram:
         (live 12-10: the edit path ran only the markdown strip, so a
         narration sentence survived any message we edited in place).
 
+        THE ONE EDIT THAT WAS NOT A SEND AT ALL (main 12-17): this used to
+        post through _post with a bare try/except, so an edit that failed
+        left no row, no classification and no trace, and the merge in send()
+        read that silence as success - it kept the old id, counted a merge,
+        and the line never reached him. It goes through _post_quiet now, like
+        every other line that leaves: retried, classified, traced, and
+        recorded against the same obligation row. Returns True only when
+        Telegram took the edit; a caller that needs the words read has to
+        send them when this returns False.
+
         verbatim: the text is quoted material - an approval card's exact
         command - which send() also leaves raw, for the same reason: a
         command must reach him as it will run, not as our prose rules
         would rewrite it."""
         if self.chat_id is None or not message_id:
-            return
+            return False
         text = str(text or "").replace("\x00", "")
         if not verbatim:
             text = _plain(outgoing_text(strip_placeholders(text)))
@@ -1898,13 +1925,11 @@ class Telegram:
         if not text:
             # nothing left to say: what is on screen stays, rather than a
             # message he may still be reading being blanked
-            return
-        try:
-            await self._post("editMessageText", json={
-                "chat_id": self.chat_id, "message_id": message_id,
-                "text": text[:4000]})
-        except (httpx.HTTPError, RuntimeError):
-            pass
+            return False
+        res = await self._post_quiet("editMessageText", json={
+            "chat_id": self.chat_id, "message_id": message_id,
+            "text": text[:4000]})
+        return res is not None
 
     async def typing(self) -> None:
         if self.chat_id is None:
