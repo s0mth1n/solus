@@ -101,6 +101,11 @@ _SOAK_LINES = (
     r"it answered at boot and not \d+s later[^\n]*",
     r"still answering \d+s after it started[^\n]*",
 )
+# SOLUS_SOAK_SECONDS=0 makes install.sh print "soak skipped (...)" and return 0
+# without waiting: there was no soak, so there is nothing to judge and no line
+# of the three above. That is None, not a failure - and every caller has to
+# agree about it, or two paths judge the same install differently.
+_SOAK_SKIPPED = re.compile(r"soak skipped[^\n]*")
 
 
 def _soak_verdict(out: str) -> tuple:
@@ -110,6 +115,9 @@ def _soak_verdict(out: str) -> tuple:
         if m:
             line = m.group(0).strip()
             return (line.startswith("still answering"), line)
+    m = _SOAK_SKIPPED.search(out or "")
+    if m:
+        return (None, m.group(0).strip())
     return (None, "the install printed no post-soak line")
 
 
@@ -901,8 +909,9 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             _install_tail(rep, out)
         rep.check("the upgrade finished", rc == 0,
                   f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
-        rep.check("the agent was still answering after the soak",
-                  _soak_ok is True, _soak_line)
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         rep.check("it fetched the new revision rather than recloning",
                   "updating the existing checkout" in out)
         rep.check("it ran the migration preflight on a copy",
@@ -1070,8 +1079,9 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             _install_tail(rep, out)
         rep.check("the upgrade went through", rc == 0,
                   f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
-        rep.check("the agent was still answering after the soak",
-                  _soak_ok is True, _soak_line)
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         rep.check("the newer build is what is installed now",
                   "1.1.0" in _version_of(py, prefix, env),
                   _version_of(py, prefix, env))

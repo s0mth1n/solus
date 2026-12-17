@@ -65,3 +65,26 @@ def test_a_store_at_the_same_schema_rolls_back_the_code_only(tmp_path):
     assert plan["action"] == "code", plan
     assert plan["backup"] == "", plan
     assert "the schema did not move" in plan["reason"], plan
+
+
+def test_a_store_at_the_targets_schema_rolls_back_the_code_only(tmp_path):
+    """The state his data is in after a rollback has actually landed.
+
+    The other same-schema case builds the store at this code's schema, which
+    pins "equal to what this code writes" and not "equal to what the record
+    says". Here the store is at 3 and the record says 3: nothing to restore,
+    the code goes back alone. It is the only case that tells the two readings
+    of the same-schema arm apart (gate 7, 12-17).
+    """
+    import sqlite3
+    d = _dir_with_store(tmp_path)
+    con = sqlite3.connect(os.path.join(d, "solus.db"))
+    con.execute("PRAGMA user_version=3")
+    con.commit()
+    con.close()
+    _record(d, schema=3)
+    plan = upgrade.rollback_plan(d)
+    assert plan["action"] == "code", plan
+    assert plan["backup"] == "", plan
+    assert plan["from"]["schema"] == 3, plan
+    assert "the schema did not move" in plan["reason"], plan

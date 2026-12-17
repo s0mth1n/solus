@@ -147,3 +147,36 @@ def test_every_install_site_keeps_the_installs_output():
                     installs += 1
     assert installs == 6, installs
     assert tails == installs, f"{tails} tails for {installs} installs"
+
+
+def test_a_skipped_soak_is_not_judged_and_every_caller_agrees():
+    """SOLUS_SOAK_SECONDS=0 skips the soak, so there is nothing to judge.
+
+    install.sh prints "soak skipped (SOLUS_SOAK_SECONDS=0)" and returns 0
+    without waiting, and none of the three liveness lines appears. Two of the
+    callers skipped the check on None and two asserted `_soak_ok is True`, so
+    the same install would have been judged differently on different paths
+    (gate 7, 12-17). None means "not judged" everywhere now, and this pins
+    both halves: the verdict for a skipped soak, and that no caller turns None
+    into a failure.
+    """
+    import ast
+    import inspect
+    from solus import rehearsal
+
+    ok, line = rehearsal._soak_verdict(
+        "  soak skipped (SOLUS_SOAK_SECONDS=0)\ninstall: done")
+    assert ok is None, (ok, line)
+    assert "soak skipped" in line, line
+
+    src = inspect.getsource(rehearsal)
+    tree = ast.parse(src)
+    guarded = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            left = node.test.left
+            if (isinstance(left, ast.Name) and left.id == "_soak_ok"
+                    and any(isinstance(o, ast.IsNot) for o in node.test.ops)):
+                guarded += 1
+    assert guarded == 5, guarded        # every consumer, no exceptions
+    assert "_soak_ok is True" not in src
