@@ -581,15 +581,36 @@ def test_the_headline_agrees_with_the_table():
 # document is now the claim, and test_comparison_numbers.py compares it to the
 # rows that carry a marker. This keeps the shape check: one marker per row, no
 # marker on a row that does not exist.
-def test_every_marker_sits_on_a_matrix_row_and_one_per_row():
+def test_every_marker_sits_on_a_matrix_row_and_names_that_row():
+    """A row may carry more than one marker, and the counts are reported
+    rather than forced equal.
+
+    Two markers on one row are two claims - row 34 carries "the resume never
+    replays a call" and "a checkpoint validated this row" - and the second is
+    strictly stronger, so folding them together to keep markers == marker_rows
+    would let the bookkeeping decide what the board may say. What has to hold
+    is that every marker sits on a matrix row and names that same row: a marker
+    on a line that is not a row is a claim attached to nothing, and one that
+    names row 9 while sitting on row 12 is evidence filed against the wrong
+    feature.
+    """
     path = os.path.join(os.path.dirname(__file__), "..", "..",
                         "docs", "COMPARISON.md")
     doc = open(path, encoding="utf-8").read()
     n = A.document_numbers(doc)
-    assert n["markers"] == n["marker_rows"], (
-        f"{n['markers']} markers on {n['marker_rows']} rows: a row carries two, "
-        "or a marker sits on a line that is not a row")
     assert n["markers"] > 0
+    assert n["markers"] >= n["marker_rows"], (
+        f"{n['markers']} markers on {n['marker_rows']} rows: a marker was "
+        "counted on a row it is not on")
+    assert n["markers"] == doc.count("<!--claim:"), (
+        f"{doc.count('<!--claim:')} marker comments in the document but "
+        f"{n['markers']} on matrix rows: {doc.count('<!--claim:') - n['markers']}"
+        " sit on a line that is not a row")
+    assert n["orphan_markers"] == [], (
+        f"markers naming a row the table does not have: {n['orphan_markers']}")
+    assert n["markers_off_their_row"] == [], (
+        f"markers sitting on a row they do not name: "
+        f"{n['markers_off_their_row']}")
 
 
 def test_no_row_number_appears_twice_in_the_matrix():
