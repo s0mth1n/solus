@@ -30529,7 +30529,8 @@ class Solus:
                 status, _stop_reason, _partial = _sealed_outcome(
                     status, text, stop_reason=locals().get("force_reason"),
                     produced=bool(locals().get("real") or _has_rows),
-                    declared=_declared)
+                    declared=_declared,
+                    text_is_stop_line=bool(locals().get("force_reason")))
                 self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial}))
@@ -37634,7 +37635,8 @@ _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
 def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
                     produced: bool = False,
-                    declared: str | None = None) -> tuple:
+                    declared: str | None = None,
+                    text_is_stop_line: bool = False) -> tuple:
     """The runner's verdict for one worker run: (status, stop_reason, partial).
 
     THE RUNNER KNOWS THINGS THE CHILD DOES NOT (12-17): whether the loop ended
@@ -37650,10 +37652,16 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
     if stop_reason in _HARD_STOPS:
         return "failed", stop_reason, False
     if stop_reason in _SOFT_STOPS:
-        # stopped early: partial when there is something to hand over, failed
-        # when there is nothing
-        return ("partial" if produced or text.strip() else "failed",
-                stop_reason, bool(produced or text.strip()))
+        # THE RUNNER'S STOP LINE IS NOT OUTPUT (main 12-17). For a cap or a
+        # stall the sentence that reaches him is written by _forced_final, so
+        # counting `text` here made every soft stop partial: the runner's own
+        # explanation was the something-to-hand-over, and a stalled run that
+        # produced nothing could never seal "failed". `text_is_stop_line` says
+        # whose sentence it is; when it is the runner's, only what the model
+        # produced counts.
+        hand_over = bool(produced) or (bool(text.strip())
+                                       and not text_is_stop_line)
+        return ("partial" if hand_over else "failed", stop_reason, hand_over)
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
     return status, stop_reason, status != "done"
