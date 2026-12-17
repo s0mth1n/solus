@@ -688,3 +688,46 @@ def test_a_relative_offset_is_read_from_his_words_not_the_model(tmp_path):
         assert rows, (ask, out)
         assert abs(rows[0]["due"] - now - want * 60) < 120, (
             ask, want, rows[0]["due"] - now)
+
+
+def test_an_offset_and_a_clock_time_that_disagree_ask_instead_of_picking(tmp_path):
+    """A WRONG REMINDER IS WORSE THAN A QUESTION (main 12-17). "remind me in
+    1 day at 9am" carries both: the offset reads 1440 minutes from now, the
+    clock names 9am tomorrow. Picking the offset is how he asks for 9am and
+    gets the hour he happened to send the message."""
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me in 1 day at 9am to call the bank")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "call the bank", "minutes": 1440},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("error"), out
+    assert "9am" in out and "1440" in out, out
+    assert app.store.reminders_upcoming(5) == [], "a row was written anyway"
+
+
+def test_the_sentence_says_the_offset_the_row_keeps(tmp_path):
+    """THE SENTENCE AND THE ROW FROM ONE DECISION (main 12-17). The row is
+    built from his words now; nothing asserted that the line he reads says the
+    same number, so a change that made the reply say "an hour" over a
+    ninety-minute row would have gone unnoticed."""
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me in an hour and a half to call the bank")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "call the bank", "minutes": 60},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    rows = app.store.reminders_upcoming(5)
+    assert rows, out
+    said = " ".join(str(b) for _k, b in app.tg.sent if _k == "text")
+    assert "90" in said or "ninety" in said.lower(), (out, said)

@@ -9548,6 +9548,34 @@ async def _set_reminder(args, ctx, app):
         # confirmation names the time. A relative offset in his words is
         # arithmetic, so it is read here rather than trusted.
         _rel = _ag._relative_minutes(_turn)
+        # AN OFFSET AND A CLOCK TIME THAT DISAGREE IS A QUESTION, NOT A PICK
+        # (main 12-17). "remind me in 1 day at 9am" carries both: the offset
+        # reads 1440 minutes from now and the clock names 9am tomorrow, and
+        # they agree only by accident. Picking one is how he asks for 9am and
+        # gets the hour he sent the message. So when both are present and do
+        # not land on the same minute, ask - naming both readings, in his own
+        # words, in one line.
+        # the CLOCK, even when an offset is also there: _when_from_turn
+        # deliberately returns None for a relative phrase, which is exactly
+        # the sentence this has to catch.
+        _cm = _ag._CLOCK_IN_TEXT.search(_turn)
+        _clock_when = ("at " + _cm.group(0).replace(" ", "")
+                       if _cm else "")
+        if _rel and _clock_when:
+            try:
+                _clock_ts = _ag._parse_when(
+                    _clock_when, app.cfg.timezone,
+                    now=app._local_now().timestamp())[1]
+            except Exception:      # noqa: BLE001 - an unreadable clock
+                _clock_ts = None
+            _rel_ts = app._local_now().timestamp() + _rel * 60
+            if _clock_ts and abs(_clock_ts - _rel_ts) > 60:
+                return (
+                    "error: his message carries two different times - the "
+                    "offset (" + str(_rel) + " minutes from now) and the "
+                    "clock time he named (" + str(_clock_when) + "). Ask "
+                    "which one he means, in one short line, naming both, "
+                    "and do not set anything until he answers.")
         if _rel:
             if minutes is not None and int(minutes) != _rel:
                 when_model, minutes = minutes, _rel
