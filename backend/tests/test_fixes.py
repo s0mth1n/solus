@@ -4920,6 +4920,22 @@ def test_memory_update_over_cap_rejected_with_length(tmp_path):
 
 
 def test_progress_message_edited_at_milestones(tmp_path):
+    """A fast task says ONE thing, and it is the answer (main 12-17).
+
+    THIS DRIVE USED TO PIN A PROGRESS LINE and there is no longer one to pin:
+    the armed ack is dropped when the answer wins (5cb4a761), so a task that
+    answers inside the ack's hold costs one message and the pdf milestone has
+    no line to edit. The old assertions counted a "send you the result" text
+    and an edit to "writing the pdf"; both described the shape that was
+    replaced - an ack and then the answer, two messages for one ask - and the
+    test was red on 0aa67fb9 for pinning it.
+
+    What it pins now is what he should get: no ack, no progress line of any
+    kind, the answer once, the document once and after the answer, and no
+    progress record left standing for a sweep to close later. The name stays
+    as it is so the sweep's id keeps pointing at this drive; the milestone
+    edit itself is no longer reachable from a fast ask.
+    """
     script = {"front": [{"tool_calls": [("delegate_task", {
                   "title": "phones",
                   "brief": "compare phone prices and save it as a pdf"})]},
@@ -4934,17 +4950,22 @@ def test_progress_message_edited_at_milestones(tmp_path):
     app, srv = make_app(tmp_path, script)
     _drive(app)
     kinds = [k for k, b in app.tg.sent]
-    texts = [b for k, b in app.tg.sent]
-    # one progress message, in the app's own words (never-silent, 12-16),
-    # edited in place to the PDF line rather than a second message
-    assert sum(1 for b in texts if "send you the result" in str(b)) == 1, texts
-    # the milestone line is an EDIT of the progress message, in the app's
-    # own words now ("Writing the PDF now", never-silent 12-16)
-    assert any(k == "edit" and "writing the pdf" in str(b).lower()
-               for k, b in app.tg.sent), app.tg.sent
-    # delivery is a fresh message, not an edit of the progress message
-    assert kinds[-1] == "doc" or ("doc" in kinds and
-                                  kinds.index("doc") > kinds.index("edit"))
+    texts = [str(b) for k, b in app.tg.sent]
+    edits = [str(b) for k, b in app.tg.sent if k == "edit"]
+    # no ack, and no progress line of any kind: he is not shown the work
+    assert not any("send you the result" in t for t in texts), texts
+    assert not any("researching" in t.lower() for t in texts), texts
+    assert not any("writing the pdf" in t.lower() for t in texts), texts
+    # one answer, and the document as a fresh message after it
+    assert sum(1 for t in texts if "Plain answer" in t) == 1, texts
+    assert edits == [], edits
+    assert kinds.count("doc") == 1, kinds
+    assert kinds.index("doc") > max(i for i, k in enumerate(kinds)
+                                    if k == "text"), kinds
+    # and nothing is left standing for a sweep to close later
+    tid = app.store.tasks()[0]["id"]
+    assert not app.store.kv_get(f"milestone_rec:{tid}"), (
+        "a progress record was left open for a run that had nothing to say")
     srv.stop()
 
 
