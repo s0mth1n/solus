@@ -727,8 +727,45 @@ class AxPage:
 
         if not n or val(n.get("role")) == "RootWebArea":
             n = top
-        who = (f'[{n.get("backendDOMNodeId")}] {val(n.get("role"))} "{clip(text(n), 60)}"'
-               if n else f'[{hit["backendNodeId"]}]' if hit else "another element")
+
+        def from_dom(attrs: list, tag: str) -> str:
+            """What to call an element the tree gives no name for.
+
+            A consent banner is a div: no role, no text, nothing to read out.
+            The old sentence said `covered by [9] generic ""`, which tells him
+            nothing about what is in the way. Its id, class or tag name is
+            already in the DOM, so the sentence names one of those instead.
+            """
+            d = dict(zip(attrs[0::2], attrs[1::2])) if attrs else {}
+            for k in ("aria-label", "title", "alt", "placeholder", "name",
+                      "id"):
+                if d.get(k):
+                    return f"{k}={clip(d[k], 40)}"
+            if d.get("class"):
+                return f"class={clip(str(d['class']).split()[0], 40)}"
+            return (tag or "element").lower()
+
+        named = clip(text(n), 60) if n else ""
+        role = val(n.get("role")) if n else ""
+        if n and not named:
+            try:
+                info = await self._call("DOM.describeNode",
+                                        {"backendNodeId": int(n["backendDOMNodeId"])})
+                node = (info or {}).get("node") or {}
+                named = from_dom(node.get("attributes") or [],
+                                 str(node.get("nodeName") or ""))
+            except (AxError, KeyError, TypeError, ValueError):
+                named = ""
+        if n and named and named.startswith(("id=", "class=", "aria-label=",
+                                            "title=", "alt=", "placeholder=",
+                                            "name=")):
+            who = f'[{n.get("backendDOMNodeId")}] {role} ({named})'
+        elif n and named:
+            who = f'[{n.get("backendDOMNodeId")}] {role} "{named}"'
+        elif n:
+            who = f'[{n.get("backendDOMNodeId")}] {role}'
+        else:
+            who = f'[{hit["backendNodeId"]}]' if hit else "another element"
         raise AxError(f"covered by {who}; nothing was clicked")
 
     async def _click_at(self, x: float, y: float) -> None:
