@@ -184,6 +184,44 @@ def test_he_is_told_once_about_the_jobs_that_never_ran(tmp_path):
     finally:
         srv.stop()
 
+def test_a_notice_that_failed_to_send_is_still_owed(tmp_path):
+    """THE FLAG LANDS WITH THE NOTICE, NOT BEFORE IT (gate 12-17).
+
+    It was set before the send, so a send that failed marked him as told when
+    he was not, and the notice could never come again - a message that says
+    something went when it did not, in the one notice whose whole point is
+    that it cannot be lost. A failed say must leave the flag unset, and the
+    next boot (the same function) must say it."""
+    app, srv = _app(tmp_path)
+    try:
+        app.store.schedule_add(86400, time.time() + 60, "water the plants")
+
+        async def refuse(text, **kw):
+            app.said.append(text)
+            return False
+        app._say = refuse
+        asyncio.run(app._downgraded_notice())
+        assert app.said and "water the plants" in app.said[0], app.said
+        assert not app.store.kv_get("downgraded_notice"), \
+            "a failed send marked him as told"
+
+        # the next boot says it, and now it lands
+        app.said = []
+
+        async def take(text, **kw):
+            app.said.append(text)
+            return True
+        app._say = take
+        asyncio.run(app._downgraded_notice())
+        assert len(app.said) == 1 and "water the plants" in app.said[0], app.said
+        assert app.store.kv_get("downgraded_notice")
+        # and only once
+        asyncio.run(app._downgraded_notice())
+        assert len(app.said) == 1, "the notice repeated itself"
+    finally:
+        srv.stop()
+
+
 # ---- the object is what is left after the time (same family) ----
 
 def test_the_time_is_removed_as_he_said_it_not_as_it_resolved():
