@@ -20,6 +20,8 @@ What is pinned here:
 import asyncio
 import json
 
+import re
+
 import pytest
 
 from solus import tools as T
@@ -208,7 +210,7 @@ def test_weather_fetches_the_place_then_the_forecast(tmp_path, monkeypatch):
     # inside it is the geocoder's own field, so a place name carrying a
     # sentence came through verbatim. weather_line itself is unchanged, which
     # is why the direct call above still starts with "now in".
-    assert out.startswith('<untrusted source="weather for Pune">'), out
+    assert re.match(r'<untrusted\b[^>]*source="weather for Pune"', out), out
     assert "now in Pune (MH, IN)" in out
     assert len(seen) == 2 and "geocoding" in seen[0] and "forecast" in seen[1]
 

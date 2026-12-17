@@ -645,11 +645,15 @@ DESCRIBE_MAX = 1500
 
 
 def _wrap(text: str, source: str) -> str:
-    """Server-written text as untrusted data. The wrapper helper leaves text
-    that already starts with its tag alone, so a server could send a fake
-    wrapper; opening tags inside the text are neutralised first."""
-    text = redact(text)[:MAX_RESULT].replace("<untrusted", "&lt;untrusted")
-    return wrap_untrusted(text, source=source)
+    """Server-written text as untrusted data, through the ONE wrapper.
+
+    The `&lt;untrusted` pre-escape that stood here worked around the wrapper's
+    leading-tag pass-through, and it was case-sensitive, so a server sending
+    `<UNTRUSTED` still had its text returned unwrapped. The wrapper escapes the
+    marker whatever its case now, and passes through only a block carrying this
+    turn's id, so the workaround is gone (12-17).
+    """
+    return wrap_untrusted(redact(text)[:MAX_RESULT], source=source)
 
 
 def _slug(s: str, n: int) -> str:

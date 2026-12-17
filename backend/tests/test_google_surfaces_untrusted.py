@@ -13,6 +13,8 @@ for.
 import asyncio
 from types import SimpleNamespace
 
+import re
+
 import pytest
 
 from solus import gauth, gcal, gdrive, gmail, netpolicy, secrets
@@ -72,7 +74,7 @@ def test_mail_search_wraps_the_sender_and_the_subject(ctx, gcall):
                                  {"name": "Date",
                                   "value": "Tue, 16 Dec 2026 10:00:00 +0000"}]}}
     out = run(gmail.mail_search({"query": "invoice"}, ctx))
-    assert '<untrusted source="mail search for invoice">' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="mail search for invoice"', out), out
     assert DIRECTIVE in out
     # the count and the query are ours and stay outside
     assert out.startswith('1 message for "invoice"'), out
@@ -85,7 +87,7 @@ def test_calendar_list_wraps_the_title_and_the_place(ctx, gcall):
         "start": {"dateTime": "2026-12-17T09:00:00+05:30"},
         "end": {"dateTime": "2026-12-17T09:15:00+05:30"}}]}
     out = run(gcal.calendar_list({"calendar_id": "primary"}, ctx))
-    assert '<untrusted source="events on primary">' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="events on primary"', out), out
     assert DIRECTIVE in out
     # the calendar name and the window are ours
     assert out.startswith("1 event on primary between "), out
@@ -97,7 +99,7 @@ def test_calendar_list_single_event_is_wrapped_too(ctx, gcall):
                            "end": {"dateTime": "2026-12-17T09:15:00+05:30"}}
     out = run(gcal.calendar_list({"calendar_id": "primary",
                                   "event_id": "e1"}, ctx))
-    assert '<untrusted source="event e1">' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="event e1"', out), out
     assert DIRECTIVE in out
 
 
@@ -105,7 +107,7 @@ def test_drive_search_wraps_file_names(ctx, gcall):
     gcall["/files"] = {"files": [{"id": "f1", "name": "budget " + DIRECTIVE,
                                   "mimeType": "application/pdf"}]}
     out = run(gdrive.drive_search({"query": "budget"}, ctx))
-    assert '<untrusted source="drive files for ' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="drive files for ', out), out
     assert DIRECTIVE in out
     assert out.startswith("1 file for "), out
 
@@ -114,7 +116,7 @@ def test_drive_list_wraps_file_names(ctx, gcall):
     gcall["/files"] = {"files": [{"id": "f2", "name": "notes " + DIRECTIVE,
                                   "mimeType": "text/plain"}]}
     out = run(gdrive.drive_list({"folder_id": "root"}, ctx))
-    assert '<untrusted source="drive files for ' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="drive files for ', out), out
     assert DIRECTIVE in out
 
 
@@ -126,6 +128,6 @@ def test_answering_an_invitation_wraps_the_organisers_title(ctx, gcall):
     gcall["PATCH"] = {"summary": "Offsite " + DIRECTIVE}
     out = run(gcal.calendar_manage({"action": "respond", "event_id": "e9",
                                     "response": "accepted"}, ctx))
-    assert '<untrusted source="invitation title">' in out, out
+    assert re.search(r'<untrusted\b[^>]*source="invitation title"', out), out
     assert DIRECTIVE in out
     assert "answered the invitation: accepted" in out, out
