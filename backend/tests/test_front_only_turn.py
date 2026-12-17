@@ -57,6 +57,12 @@ FRONT_ONLY_TODAY = {
     # nothing to delegate. It answers in the turn he asked it, which is the
     # whole reason it is a tool and not a worker's errand.
     "maps",
+    # tool_search (12-18): the turn is looking for a capability it was not
+    # offered, and a worker has no catalogue to search - delegating it ends in
+    # the worker's refusal and the model's own claim that nothing matched. It
+    # is front-only for the same reason use_toolsets is: the turn that widens
+    # what it can do cannot be the turn that is handed away.
+    "tool_search",
 }
 
 

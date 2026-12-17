@@ -128,3 +128,41 @@ def test_the_stemmer_is_not_imported_until_a_search_runs():
     out = subprocess.run([sys.executable, "-c", code], capture_output=True,
                          text=True, timeout=120).stdout.split()
     assert out == ["False", "True"], out
+
+
+def test_the_front_is_actually_offered_tool_search():
+    """THE OFFERING, NOT THE LIST (main 12-18). tool_search sat in FRONT_TOOLS
+    and was in no group, so tool_allowed let it through only while nothing was
+    enabled - and the front loop pins enabled_toolsets to front_default_toolsets
+    on every turn, so the pin was always on and the tool was always out. The
+    deployed box measured 34 tools with no tool_search in them while every test
+    over the module was green.
+
+    So this builds the schema the way the loop builds it - the front's default
+    groups pinned, the admin gate on - and asks the two questions that matter:
+    is it in the schema, and does the door agree. A test over FRONT_TOOLS alone
+    is not evidence for this row."""
+    from test_prompt_registry import _cfg
+
+    class Front:
+        cfg = _cfg()
+        is_worker = False
+        # what agent.py:27089 pins on every front turn
+        enabled_toolsets = tools.front_default_toolsets()
+        disabled_toolsets = None
+        front_admin_gate = True
+        offered = None
+        toolset_ceiling = None
+        read_only_task = False
+        no_screen = False
+        scheduled_reduced = False
+
+    ctx = Front()
+    names = [t["function"]["name"] for t in tools.filter_tools(tools.FRONT_TOOLS,
+                                                              ctx)]
+    assert "tool_search" in names, sorted(names)
+    assert tools.tool_offered("tool_search", ctx) is True
+    # and it is offered for the reason it should be: it is ungrouped and
+    # always allowed, like the other switch tools, not smuggled in by a group
+    assert tools._toolset_of("tool_search") is None
+    assert "tool_search" in tools.UNGROUPED_OK
