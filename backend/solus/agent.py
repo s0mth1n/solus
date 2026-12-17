@@ -30612,6 +30612,42 @@ _GENERIC_ACKS = re.compile(
     r"yep|leave it to me|consider it done)[.!\s]*$", re.I)
 
 
+_REL_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
+              "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+              "ten": 10, "a few": 3, "a couple of": 2, "half an": 0.5,
+              "half a": 0.5}
+
+
+def _relative_minutes(turn: str):
+    """Minutes from "in an hour and a half", "in 20 minutes", "in two days".
+
+    THE PRODUCT READS THE OFFSET, NOT THE MODEL (main 12-17). The guard only
+    decided whether to refuse, so "in an hour and a half" could pass the guard
+    and still be written as sixty minutes - he asks for ninety and gets sixty,
+    silently, with a confirmation naming the time. Whatever the model offers,
+    a relative offset in his own words is arithmetic, and the row is built from
+    it. None when his message carries no relative offset.
+    """
+    m = re.search(r"(?i)\bin\s+(?:(\d+)|([a-z]+(?:\s+(?:a|of|an)\b)?|"
+                  r"half\s+an?|a\s+couple\s+of|a\s+few))\s*"
+                  r"(minute|min|hour|hr|day|week)s?\b"
+                  r"(\s+and\s+a\s+half)?", turn or "")
+    if not m:
+        return None
+    if m.group(1):
+        n = float(m.group(1))
+    else:
+        n = _REL_WORDS.get(" ".join(m.group(2).lower().split()), None)
+        if n is None:
+            return None
+    unit = m.group(3).lower()
+    mult = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
+            "day": 1440, "week": 10080}[unit]
+    if m.group(4):
+        n += 0.5
+    return int(round(n * mult))
+
+
 _TIME_IN_TEXT = re.compile(
     r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
     r"|\b\d{1,2}:\d{2}\b"
