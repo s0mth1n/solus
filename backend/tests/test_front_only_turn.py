@@ -52,6 +52,12 @@ FRONT_ONLY_TODAY = {
     # hold about him, answered in the same breath - not work handed to a
     # worker. Review is /memory, a command, so it costs no schema bytes.
     "memory_pin",
+    # history_detail (12-17, row 1): it reads the ROLLING CHAT SUMMARY's own
+    # id range, and that summary belongs to the chat. A worker's compaction is
+    # an in-turn rewrite of its own message list with nothing stored behind
+    # it, so a worker offered this tool would be handed a front turn's history
+    # and could reach the owner's chat from inside a task.
+    "history_detail",
 }
 
 

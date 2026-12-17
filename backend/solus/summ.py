@@ -4,6 +4,18 @@
   forbids plans: promises live only in the commitments ledger.
 - enforce_verbatim puts back any code or number the model dropped.
 - strip_plans removes next-step / to-do lines a summarizer invented.
+
+THE RANGE IS THE MECHANISM. A summary line records the id of the last
+message it folded (store.chat_summary -> "upto"), and that range is what
+makes the detail behind a summary reachable again (REOPEN_*, render_hits,
+render_expanded). It is also the bound: the tool can only reach what
+compaction actually replaced, because past that id the model already holds
+the message verbatim. That property - not a prompt asking it to be careful -
+is what stops paging detail back from becoming a way around compaction, and
+every other limit here (6 messages, 1200 characters each, 4800 in all, 8
+search hits with 120-character snippets) only makes it expensive enough to be
+a decision. A summary that keeps no id range has lost its way back: nothing
+below can find the originals, however well they are stored.
 """
 
 from __future__ import annotations
