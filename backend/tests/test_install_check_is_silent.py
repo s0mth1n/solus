@@ -46,7 +46,7 @@ def _api(tmp_path, answer=True):
     return api, state
 
 
-def _run(tmp_path, answer=True, timeout=10):
+def _run(tmp_path, answer=True, timeout=10, earlier=None):
     """The app on its own loop in its own thread, the check on the main one.
 
     IN PRODUCTION THEY ARE TWO PROCESSES (12-17): the check is a separate
@@ -54,9 +54,14 @@ def _run(tmp_path, answer=True, timeout=10):
     loopback. Run on one loop in one thread, the check's blocking HTTP waits
     for a server that cannot accept until it returns - a deadlock that says
     nothing about the product. So the test keeps the same two-party shape.
+
+    `earlier` puts an agent row in the record before the check posts, the way
+    a real box already holds every turn he has had.
     """
     cfgp = _cfg(tmp_path)
     api, state = _api(tmp_path, answer=answer)
+    if earlier:
+        api.emit("reply", text=earlier)
     ready = threading.Event()
     box = {}
 
@@ -89,6 +94,18 @@ def test_it_proves_an_answer_through_the_apps_own_handler(tmp_path):
 
 def test_an_app_that_does_not_answer_is_a_failure_not_a_pass(tmp_path):
     (code, said), state = _run(tmp_path, answer=False, timeout=3)
+    assert code == 1, said
+    assert "did not finish" in said, said
+    assert len(state["sent"]) == 1, state
+
+
+def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
+        tmp_path):
+    """The record holds every turn he has had. Only a row newer than ours
+    counts: an old answer sitting in history is not this box proving itself."""
+    (code, said), state = _run(
+        tmp_path, answer=False, timeout=3,
+        earlier="an answer to something he sent earlier")
     assert code == 1, said
     assert "did not finish" in said, said
     assert len(state["sent"]) == 1, state
