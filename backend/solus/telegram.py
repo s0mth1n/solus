@@ -2152,7 +2152,7 @@ class NullTG:
     chat_id = 0
     # THERE IS NO MESSAGE ID TO GIVE (12-17). send answers 0 because this
     # transport has no ids, not because nothing went: the app mirror has the
-    # line. Said once, here, so callers can tell the two apart.
+    # line. Said once, here, so the funnel can tell the two apart.
     has_message_ids = False
 
     def __init__(self, *a, **k):
@@ -2175,7 +2175,11 @@ class NullTG:
         return 0
 
     async def send_document(self, path, caption="", name=None):
-        pass
+        # THE APP TOOK THE FILE (12-17). App-only mode has no chat, but the app
+        # mirror is the front door and it has the file, so a document here did
+        # go out: None said "nothing happened", which made a delivery the app
+        # shows uncounted and left the task open for the silence sweep.
+        return True
 
     async def send_photo(self, path, caption="", *a, **k):
         pass

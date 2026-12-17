@@ -133,36 +133,141 @@ def ordered_at_first_step(app):
     return log, snap
 
 
-def test_an_ordinary_start_gets_one_line_and_no_retry_line(tmp_path):
-    """The retry line belongs to a retry only: a fresh task still gets the
-    single start line it had.
+def test_a_fast_task_says_one_thing_and_it_is_the_answer(tmp_path):
+    """A task that answers before the start line's wait is over costs ONE
+    message: the answer (main 12-17).
 
-    TWENTY RUNS, AND THE LINE IS COUNTED AT THE STEP (12-17). The single run
-    this used to do could not hold a line that only sometimes appears twice,
-    and it read the log after the worker's first step instead of at it, so a
-    task that answered quickly was counted as a second start line: two
-    messages where one belongs is the shape this row exists to catch, and a
-    legitimate answer arriving in the window made the test call it one. What
-    it pins is the ordering it names - before the worker's first step, one
-    line, the start line, never the retry's - and that is settled at the
-    step, not after it."""
+    Twenty runs, because the two things here - the answer and the armed
+    start line - are both live and only one may speak. A run that says the
+    start line and then the answer 90ms later is two messages for one ask,
+    every time, which is the shape this row exists to remove; the ordering
+    was never wrong, being early was."""
     for n in range(20):
-        home = tmp_path / f"run{n}"
+        home = tmp_path / f"fast{n}"
         home.mkdir()
         app, srv = make_app(home, {"worker": [TOOL, DONE]})
-        log, snap = ordered_at_first_step(app)
+        app.cfg.ack_delay_s = 4.0          # the product's own wait
         try:
             async def go():
-                await app.delegate("note app price", "price it", origin=1)
-                for _ in range(2000):
-                    if snap["before"] is not None:
+                tid = await app.delegate("note app price", "price it",
+                                         origin=1)
+                for _ in range(400):
+                    row = app.store.task_get(tid)
+                    if row is not None and row["delivered"]:
+                        # a moment longer than the line's own wait would
+                        # need, so a line that was NOT dropped has time to
+                        # arrive and be counted
+                        await asyncio.sleep(0.2)
                         return
                     await asyncio.sleep(0.01)
-                raise AssertionError(f"run {n}: the worker never moved")
-            run(asyncio.wait_for(go(), timeout=60))
+                raise AssertionError(f"run {n}: the answer never landed")
+            run(asyncio.wait_for(go(), timeout=40))
         finally:
             srv.stop()
-        before = snap["before"] or []
-        assert len(before) == 1, (n, before, log)
-        assert before[0] == _ack_line("price it", "note app price"), (n, before)
-        assert not before[0].startswith("Picking"), (n, before)
+        texts = [t for k, t in app.tg.sent if k == "text"]
+        assert len(texts) == 1, (n, texts)
+        assert "40 a month" in texts[0], (n, texts)
+        assert not texts[0].startswith("Working on"), (n, texts)
+
+
+def test_a_wait_that_expires_sends_the_start_line_first(tmp_path):
+    """The other side of the wait, and the mutation that must red: with the
+    hold at zero the line goes out at once, before the worker's first step,
+    and it is the start line - never the retry's. Two messages here is
+    correct, and it is what the fast-task test would report if the line
+    were not dropped when the answer arrives."""
+    app, srv = make_app(tmp_path, {"worker": [TOOL, DONE]})
+    app.cfg.ack_delay_s = 0.0
+    log, snap = ordered_at_first_step(app)
+    try:
+        async def go():
+            await app.delegate("note app price", "price it", origin=1)
+            for _ in range(2000):
+                if snap["before"] is not None:
+                    return
+                await asyncio.sleep(0.01)
+            raise AssertionError("the worker never moved")
+        run(asyncio.wait_for(go(), timeout=60))
+    finally:
+        srv.stop()
+    before = snap["before"] or []
+    assert before == [_ack_line("price it", "note app price")], before
+    assert not before[0].startswith("Picking"), before
+
+def test_the_shipped_wait_is_the_product_default():
+    """The number that ships is asserted, not just used.
+
+    The suite runs the start line with a short hold (make_cfg sets it), which
+    is right for tests about what the line says - but it means every other
+    test would pass with any value at all. This reads the product's own
+    default, so changing it has to be a deliberate edit to this line too."""
+    from solus.config import Config
+    cfg = Config(telegram_token_env="X", allowed_users=[1], providers=[])
+    assert cfg.ack_delay_s == 4.0, cfg.ack_delay_s
+
+
+def test_a_fast_task_says_one_thing_on_the_queue_route_too(tmp_path):
+    """Both delivery routes drop the line, not just the direct one.
+
+    With no delivery loop running a result is delivered by _handoff_result
+    itself; with the loop running it is queued and the loop delivers it. The
+    fast-task test above drives the first route (nothing starts the loop), so
+    this one starts the loop and pins the second: the armed start line is
+    dropped there too, and he still gets one message."""
+    app, srv = make_app(tmp_path, {"worker": [TOOL, DONE]})
+    app.cfg.ack_delay_s = 4.0
+    try:
+        async def go():
+            delivery = asyncio.create_task(app._delivery_loop())
+            try:
+                tid = await app.delegate("note app price", "price it",
+                                         origin=1)
+                for _ in range(400):
+                    row = app.store.task_get(tid)
+                    if row is not None and row["delivered"]:
+                        await asyncio.sleep(0.2)
+                        return
+                    await asyncio.sleep(0.01)
+                raise AssertionError("the answer never landed")
+            finally:
+                delivery.cancel()
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert len(texts) == 1, texts
+    assert "40 a month" in texts[0], texts
+
+def test_the_drop_marks_the_line_before_it_cancels_the_wait(tmp_path):
+    """The order inside _drop_ack, held without a race.
+
+    A cancelled asyncio task only sees its cancellation at its next await, so
+    today the skip flag happens to be set in time whichever order the two
+    lines are in - which is exactly why nothing noticed when they were
+    reversed. A property that matters and that no test can see is the thing
+    this whole row was about, so the order is asserted directly: the armed
+    wait, at the moment it is cancelled, must already be able to see that its
+    line is dropped. A timer that records what _ack_dropped says about itself
+    when cancel() is called makes the reversed order red."""
+    app, srv = make_app(tmp_path, {"worker": [TOOL, DONE]})
+    seen = {}
+
+    class _Timer:
+        """The one thing _drop_ack asks a timer: is it done, then cancel it."""
+
+        def done(self):
+            return False
+
+        def cancel(self):
+            seen["dropped_at_cancel"] = app._ack_dropped(7)
+
+    try:
+        app._ack_timers[7] = _Timer()
+        app._drop_ack(7)
+    finally:
+        srv.stop()
+    assert seen.get("dropped_at_cancel") is True, (
+        "the wait was cancelled before the line was marked dropped: a "
+        "cancellation that lands before its next await could then still send")
+    assert app._ack_dropped(7)
+    assert 7 not in app._ack_timers

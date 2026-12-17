@@ -14,6 +14,7 @@ from test_core import make_app, run
 
 from solus import photo_pdf
 from solus.telegram import Telegram
+import pytest
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures")
 
@@ -109,6 +110,7 @@ def test_two_pages_become_one_pdf_in_order(tmp_path):
     path = docs[0]
     assert path.endswith(".pdf")
     assert os.path.basename(path) == "rent-agreement.pdf"
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     reader = PdfReader(path)
     assert len(reader.pages) == 2                 # one page per photo
@@ -151,6 +153,7 @@ def test_a_photo_that_is_not_a_page_is_left_out_and_named(tmp_path):
                                             json.dumps(WITH_SHELF)}]})
     run(_send_album(app, "scan these into a pdf", ["page-1.jpg",
                                                    "not-a-page.jpg"]))
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     reader = PdfReader(_docs(app)[0])
     assert len(reader.pages) == 1

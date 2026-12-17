@@ -1361,13 +1361,22 @@ def _offered_names(offered: list, keep: int = 20) -> list:
     return names[:keep] + names[-keep:]
 
 
+# How long a turn waits, at its end, for a fast answer before it sends the
+# start line itself (12-17). Measured: the resume shape answers ~40ms after the
+# turn ends, so this only has to outlast a fast task - it is not the armed delay
+# and must not grow into it.
+_ACK_FLUSH_GRACE_S = 1.5
+
+
 def _reports_ids(tg) -> bool:
     """Whether this transport answers a send with a message id at all.
 
     ONE PLACE FOR A TRANSPORT FACT (12-17). NullTG is app-only: no chat, and
     the app mirror is the front door, so its send answers 0 - there is no id to
-    give - while the line really did reach him. A transport that has no ids
-    says so once, on itself; everything else asks this.
+    give - while the line really did reach him. Reading that 0 as "nothing
+    went" left every app-only reply with no row, no said row, and a turn stuck
+    at 'running' for the boot sweep to call abandoned. A transport that has no
+    ids says so once, on itself; everything else asks this.
     """
     return bool(getattr(tg, "has_message_ids", True))
 
@@ -1465,6 +1474,16 @@ class Solus:
         # iceland_population.txt has been created ..." twelve seconds before
         # "I've started a task to find Iceland's current population ...").
         self._ack_gate = {}
+        # a start line waits a moment before it is sent, so a task that
+        # answers quickly says ONE thing: the answer (main 12-17). _ack_skip
+        # is the set of tasks whose answer arrived first; their line is never
+        # sent, and _ack_timers holds the armed wait so it can be cancelled.
+        self._ack_timers = {}
+        self._ack_skip = set()
+        # the lines this turn armed, so a turn that ends without saying
+        # anything can send them instead of leaving him waiting on a timer
+        self._turn_acks = []
+        self._turn_said = 0
         self._turn_open = False
         # one browser, two users (the owner's turn and background workers):
         # the owner's page turn holds this for the whole turn, a worker
@@ -1590,7 +1609,19 @@ class Solus:
         # that changes is written, so a clean box pays a read and nothing else.
         try:
             from . import redact as _redlog
-            _n = _redlog.scrub_logs(cfg.data_dir)
+            try:
+                _n = _redlog.scrub_logs(cfg.data_dir)
+            except _redlog.ScrubFailed as e:
+                # THE LOG IS OURS; THE SECRET IN IT IS NOT (main 12-17). A
+                # failed scrub is written down for the boot notice - the one
+                # line he reads - rather than left in the trace, because a
+                # silent skip on this failure leaves a card number on disk.
+                self.trace("log_scrub_failed", err=str(e)[:160])
+                try:
+                    self.store.kv_set("log_scrub_failed", str(e)[:120])
+                except Exception:      # noqa: BLE001
+                    pass
+                _n = 0
             if _n:
                 self.trace("log_scrubbed", lines=_n)
         except Exception:            # noqa: BLE001 - never block a boot
@@ -5174,6 +5205,11 @@ class Solus:
                                  + _bo.phrase(_gap) + ".")
                 except Exception:  # noqa: BLE001
                     pass
+            # a scrub that could not run belongs in this line: it is the one
+            # he reads, and what it leaves behind is a secret on disk.
+            # _scrub_failed_line() is the ONLY composer of that sentence, so
+            # the tested function is the one the notice uses.
+            text += self._scrub_failed_line()
             sent = None
             # ONE BUTTON PER THING THE LINE NAMED, capped so the keyboard
             # fits; each carries the boot id and that task's own id, never
@@ -8184,6 +8220,9 @@ class Solus:
             # one of them (live 12-09: a done turn with no delivery event
             # and no way to tell which side was missing)
             self._trace_queue("results_get", res)
+            # the result is in hand, so this task's start line never goes
+            # out: one message for a task that answered, never two
+            self._drop_ack((res or {}).get("task_id"))
             _gate = self.__dict__.get("_ack_gate", {}).get(
                 (res or {}).get("task_id"))
             if _gate is not None and not _gate.is_set():
@@ -8237,6 +8276,7 @@ class Solus:
                        err=type(e).__name__)
         if getattr(self, "_delivery_live", False):
             return
+        self._drop_ack((res or {}).get("task_id"))
         try:
             await self._deliver(res)
         except Exception as e:  # noqa: BLE001 - the sweep retries it
@@ -9246,8 +9286,16 @@ class Solus:
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
+            # A DECISION, NOT A MOVE (12-17). This marks a task delivered with
+            # no line at all, which looks like the defect this pass is about
+            # and is not: he asked for the silence, the result is where he
+            # asked for it, and closing the row is what keeps the delivery
+            # sweep from speaking for a task whose silence was the point. The
+            # only thing wrong here was the name - "schedule_silent_delivery"
+            # says delivery for a branch that delivers nothing - so it says
+            # what it does, and said=False says what did not happen.
             self.store.task_mark_delivered(tid, [])
-            self.trace("schedule_silent_delivery", id=tid)
+            self.trace("schedule_silent_marked", id=tid, said=False)
             return
         if not res["ok"]:
             if res.get("say_as_is") and str(res.get("text") or "").strip():
@@ -9255,12 +9303,17 @@ class Solus:
                 # was already known: sent as written, never wrapped as a
                 # generic failure (REG-177)
                 _line = _clean_visible(str(res["text"]).strip(), self._search)
-                self.store.add_message(CHAT_SESSION, "assistant", _line)
-                await self._say(_line, reply_to=origin)
+                # SAID ONLY IF IT WAS SAID (12-17): the row is the funnel's to
+                # write (_say records a line when it goes out), so the
+                # add_message here was a second writer on success and a lie on
+                # failure; and the task was closed either way, which left the
+                # delivery sweep nothing to retry.
+                _went = await self._say(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
-                self.trace("say_as_is", id=tid, chars=len(_line))
+                self.trace("say_as_is" if _went else "say_as_is_not_said",
+                           id=tid, chars=len(_line))
                 return
             _shrug = _referent_shrug(str(res.get("text") or ""))
             if _shrug is not None:
@@ -9279,20 +9332,23 @@ class Solus:
                     # asked for, so it goes out and the question follows it.
                     _line = _clean_visible(
                         (_kept.rstrip() + "\n\n" + _q).strip(), self._search)
-                    self.trace("referent_shrug_kept_report", id=tid,
-                               ref=_shrug[:40], kept=len(_kept))
-                    self.store.add_message(CHAT_SESSION, "assistant", _line)
-                    await self._say(_line, reply_to=origin)
+                    _went = await self._say(_line, reply_to=origin)
                     self._react_pick(origin, reacts.UNCLEAR)
-                    if tid:
+                    if tid and _went:
                         self.store.task_mark_delivered(tid, [])
+                    # the trace moves after the send so it can say which
+                    # happened: it records that the report was kept, which is
+                    # decided above, and whether the words went, which is not
+                    self.trace("referent_shrug_kept_report", id=tid,
+                               ref=_shrug[:40], kept=len(_kept),
+                               said=bool(_went))
                     return
-                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
-                self.store.add_message(CHAT_SESSION, "assistant", _q)
-                await self._say(_q, reply_to=origin)
+                _went = await self._say(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
+                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40],
+                           said=bool(_went))
                 return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
@@ -9319,18 +9375,28 @@ class Solus:
                             line, "I have partial drafts. Ask for the partial file by name: "
                             + ", ".join(names))
                     self.trace("blocked_files_held", id=tid, n=len(drafts))
-                self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self._say(line, reply_to=origin)
+                # the drafts above are held, not sent: this branch sends the
+                # report and nothing else, so the mark follows that send
+                _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                self.store.task_mark_delivered(tid, [])
+                if _went:
+                    self.store.task_mark_delivered(tid, [])
+                self.trace("blocked_report" if _went
+                           else "blocked_report_not_said", id=tid)
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
                 # one ask, one message: this ask has already been answered,
                 # so a failure for it is not a second message. Live 12-09:
                 # "That one failed: I attempted to build a PDF..." arrived
                 # 49 seconds after the answer that had already shipped.
+                # A DECISION, NOT A MOVE (12-17). Nothing is said here and
+                # the task is closed, which is right: this ask has already
+                # been answered, so a failure for it is not a second message,
+                # and closing the row is what stops the silence sweep speaking
+                # for it later. The trace name was already honest; said=False
+                # makes the reason a reader needs explicit.
                 self.trace("late_failure_suppressed", id=tid,
-                           len=len(str(res.get("text") or "")))
+                           len=len(str(res.get("text") or "")), said=False)
                 self.store.task_mark_delivered(tid, [])
                 return
             _stop_said = ""
@@ -9414,6 +9480,12 @@ class Solus:
                         "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 sent_files = await self._deliver_files(partial, origin)
+                # A FILE THAT WENT IS A DELIVERY (12-17): the capture
+                # above records the line, and a refused line beside a
+                # file that did reach him left the task open for the
+                # silence sweep to speak for a run he had already been
+                # handed.
+                _went = _went or bool(sent_files)
             else:
                 # what the run's own text amounts to, before any of it is
                 # quoted: a claim sentence is never a finding
@@ -9706,6 +9778,7 @@ class Solus:
             if _composed:
                 _composed = _keep_required_lines(res["text"], _composed)
                 self.trace("document_body_not_chat", id=tid)
+        _said = False
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -9852,7 +9925,11 @@ class Solus:
                     self._files_for[origin] = [str(f) for f in files]
             except Exception:
                 pass
-            self.store.add_message(CHAT_SESSION, "assistant", line)
+            # THE ROW FOLLOWS THE SEND (12-17). This add_message ran before
+            # anything was said, so a refused send still left a row claiming he
+            # had been told; the funnel records a line when it goes out
+            # (_record_said), so the one row this path still has to write is
+            # the voice note's, which never passes through _say.
             # reply in the way he spoke: a result for a voice note is spoken
             # when it lands, once, with the text beside it only when the words
             # carry a link, a number or a file
@@ -9860,7 +9937,8 @@ class Solus:
                            or str(res.get("status") or "") in
                            ("failed", "error"))
             _line_held = False
-            if not await self._speak_reply(line, origin, files=files):
+            _spoke = await self._speak_reply(line, origin, files=files)
+            if not _spoke:
                 # the mid comes back from the send: the fold of a later
                 # worker's result edits THIS message, and losing the id here
                 # meant a second worker's figure could never be added to the
@@ -9880,6 +9958,14 @@ class Solus:
             else:
                 # a voice note carried it: there is no text row to fold into
                 _mid = None
+                # the note went and no text passed through the funnel, so this
+                # is the only writer of its row (add_message drops the
+                # duplicate when the words did go beside it)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+            # WHAT "SAID" MEANS ON THIS PATH (12-17): not _mid alone. A voice
+            # note returns no mid because it is not a text row, so a test (or a
+            # guard) written against _mid calls a spoken answer nothing.
+            _said = bool(_spoke or _mid)
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -9951,30 +10037,64 @@ class Solus:
                                  + ", ".join(_got[:2]) + " rather than "
                                  + _want + ", so it is not the name I said "
                                  "it would be saved under.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _mismatch)
-                    await self._say(_mismatch, reply_to=origin)
+                    # THE SENTENCE FOLLOWS ITS SEND (12-17). The files did
+                    # land - this branch is inside `if tid and sent_files` -
+                    # so only the sentence is at stake: the row is the
+                    # funnel's, and the trace says whether he was told the
+                    # name changed rather than assuming he was.
+                    _told = await self._say(_mismatch, reply_to=origin)
                     self.trace("delivered_name_mismatch", id=tid,
-                               want=_want, got=",".join(_got[:3]))
+                               want=_want, got=",".join(_got[:3]),
+                               said=bool(_told))
                 self.store.kv_set(f"expect_name:{tid}", "")
         # big finish (delivered files) gets 🎉, a plain finish 💯. A run
         # that answered nothing gets no done mark at all: a done mark means
         # the thing was delivered, and he reads reactions before the text
         # (main's ruling 12-12, REG-698)
-        if files:
+        # AND IT IS A CLAIM ABOUT THE WIRE, NOT ABOUT THE INTENT (12-17): the
+        # mark was chosen from the files this turn meant to send, so a refused
+        # attachment still got the big finish, and a refused text got 💯 for
+        # a line that never left. Both are now the record's answer, not the
+        # plan's.
+        if sent_files:
             self._react_pick(origin, reacts.DONE_BIG)
-        elif not _no_answer_line(line):
+        elif not _no_answer_line(line) and _said:
             self._react_pick(origin, reacts.DONE)
+        elif not _no_answer_line(line):
+            self.trace("done_reaction_skipped", id=tid, said=False)
         # a delivered answer can ask him something too, and a lane reading
         # the log must see that on this path as well: the emoji here is the
         # finish, not an answer to a question, and the record says so
         self._record_ask(line, origin, "delivery", asked=False,
                          reacted=False)
+        # A COMPOSED QUESTION NEEDS ITS OUTCOME HERE TOO (12-17): _record_ask
+        # records that the turn composed a question, and _note_ask_outcome is
+        # what says whether it reached him. The front turn and the chat reply
+        # both call it; this path composed asks and never said what happened to
+        # them, which is the same silence a row written before the send made.
+        self._note_ask_outcome(_said)
         if tid:
-            # durable delivery: a crash before this mark means the boot
-            # sweep re-delivers the result once
-            self.store.task_mark_delivered(tid, sent_files, index_files=True)
-            self.trace("deliver_step", id=tid, step="marked")
+            # A TASK IS CLOSED WHEN SOMETHING LANDED (12-17). This mark ran
+            # whatever the send did, so a refused text with no files closed the
+            # task with nothing on the wire and the delivery sweep then had no
+            # row left to retry: the one thing he never heard was that nothing
+            # arrived. A held line is the exception: the morning flush is its
+            # delivery, so the row is closed against the sweep and the trace
+            # says the line is waiting rather than that it landed.
+            if _said or sent_files:
+                # durable delivery: a crash before this mark means the boot
+                # sweep re-delivers the result once
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked")
+            elif _line_held:
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked_held",
+                           files=len(sent_files))
+            else:
+                self.trace("deliver_step", id=tid, step="not_marked",
+                           said=False, files=len(sent_files))
 
     def _back_running_names(self, reply: str) -> str:
         """A line that counts running tasks instead of naming them says
@@ -10608,6 +10728,27 @@ class Solus:
         await self._say(line, reply_to=mid)
         return True
 
+    def _scrub_failed_line(self) -> str:
+        """The boot-notice sentence for a log scrub that could not run.
+
+        "The log is ours" is the reasoning that leaves a secret on disk, so
+        this is said once, in the line he already reads at boot, and cleared
+        when it is carried.
+        """
+        try:
+            fail = self.store.kv_get("log_scrub_failed") or ""
+        except Exception:                  # noqa: BLE001
+            return ""
+        if not fail:
+            return ""
+        try:
+            self.store.kv_set("log_scrub_failed", "")
+        except Exception:                  # noqa: BLE001
+            pass
+        return ("\nOne thing I could not finish: my log file may still hold "
+                "something it should not (" + str(fail)[:120]
+                + "). I will try again on the next start.")
+
     def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -10887,14 +11028,24 @@ class Solus:
                 _went = 0
                 for part, part_name in parts:
                     try:
-                        await self._send_document(part, part_name)
-                        sent.append(part)
-                        _went += 1
+                        _ok = await self._send_document(part, part_name)
                     except Exception as e:  # noqa: BLE001
                         _all_sent = False
                         self.trace("attach_error", error=str(e)[:200])
                         await self._say(_attach_failed_line(part_name, e),
                                         reply_to=reply_to)
+                        continue
+                    if not _ok:
+                        # A REFUSED PART IS NOT A SENT PART (12-17). A falsy
+                        # answer is the transport saying it did not take this
+                        # one - False when it queued the part, None from a
+                        # channel that took nothing - so it is neither counted
+                        # below nor joined by the line that follows.
+                        _all_sent = False
+                        self.trace("attach_error", error="part refused")
+                        continue
+                    sent.append(part)
+                    _went += 1
                 if _all_sent:
                     await self._say(
                         f"Sent in {len(parts)} parts: join them with "
@@ -10904,7 +11055,9 @@ class Solus:
                     # ONLY WHAT WENT OUT IS COUNTED (main 12-17). The sentence
                     # said "Sent in 2 parts" after one part had failed: the
                     # number was parts made, not parts sent, and the join line
-                    # it handed him would have built a truncated file.
+                    # it handed him would have built a truncated file. A part
+                    # the transport refused and queued counts as not sent here
+                    # too, not only one that raised.
                     await self._say(
                         f"{_went} of {len(parts)} parts went out, so {name} "
                         "is not on your side yet. Ask me again and I'll send "
@@ -10932,22 +11085,33 @@ class Solus:
                 # reached the owner as the text "null" on every delivered
                 # file (live 12-09), and the name he reads is the readable
                 # one, not the worker's scratch name (12-16)
-                await self._send_document(path, name, guard_key=reply_to)
-                # A SCRIPT SAYS WHETHER IT WAS RUN (solus/codecheck.py): the
-                # line file_done stored travels with the file, so "here is
-                # your script" never reads as "and it works" when it was
-                # never run.
-                try:
-                    from . import codecheck as _cc
-                    if _cc.is_script(str(path)):
-                        _note = self.store.kv_get(
-                            "script_note:" + os.path.abspath(str(path)), "")
-                        if _note:
-                            await self._say(_note, reply_to=reply_to)
-                except Exception:            # noqa: BLE001 - never blocks a send
-                    pass
-                sent.append(path)
-                self.trace("deliver_step", step="attached", name=name[:40])
+                _ok = await self._send_document(path, name,
+                                                guard_key=reply_to)
+                if not _ok:
+                    # A REFUSED FILE IS NOT A SENT FILE (12-17). A falsy answer
+                    # is the transport saying it did not take this one, whether
+                    # it queued the file (False) or answered nothing (None), so
+                    # it is not in `sent` - and `sent` is what tells the task
+                    # its answer arrived.
+                    self.trace("deliver_step", step="attach_refused",
+                               name=name[:40])
+                else:
+                    # A SCRIPT SAYS WHETHER IT WAS RUN (solus/codecheck.py): the
+                    # line file_done stored travels with the file, so "here is
+                    # your script" never reads as "and it works" when it was
+                    # never run.
+                    try:
+                        from . import codecheck as _cc
+                        if _cc.is_script(str(path)):
+                            _note = self.store.kv_get(
+                                "script_note:" + os.path.abspath(str(path)), "")
+                            if _note:
+                                await self._say(_note, reply_to=reply_to)
+                    except Exception:        # noqa: BLE001 - never blocks a send
+                        pass
+                    sent.append(path)
+                    self.trace("deliver_step", step="attached",
+                               name=name[:40])
             except FileNotFoundError:
                 # deleted between the size check and the open: a real race
                 # on a worker's scratch, and silence here lost the file
@@ -15105,6 +15269,8 @@ class Solus:
         self._front_tasks.add(asyncio.current_task())
         try:
             self._turn_open = True
+            self.__dict__["_turn_acks"] = []
+            self.__dict__["_turn_said"] = 0
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
@@ -15114,6 +15280,15 @@ class Solus:
             for _ev in list(_gates.values()):
                 _ev.set()
             _gates.clear()
+            # A TURN CANNOT END SILENTLY WITH A LINE ARMED (12-17). The start
+            # line is held so a task that answers quickly costs one message;
+            # the cost of holding it was a window where the turn was over and
+            # he had been told nothing. If this turn said nothing and no
+            # answer is in hand, the line goes now.
+            try:
+                self._flush_armed_acks()
+            except Exception as e:      # noqa: BLE001 - a turn still ends
+                self.trace("ack_flush_failed", err=type(e).__name__)
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             if owner_turn:
@@ -24725,7 +24900,10 @@ class Solus:
             if sender is not None:
                 n = await sender(text, trace=self.trace, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
-                if n:
+                # the same fact as above: a transport with no ids answers 0 for
+                # a notice the app did take, and a notice with no row is a
+                # notice nothing can answer for later
+                if n or not _reports_ids(self.tg):
                     self._record_said(text)
                 return n
         # the claim guard is one of outgoing's registered guards now, applied
@@ -24769,13 +24947,21 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - never lose the reply
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
-        if _went and _record:
-            self._record_said(text, card=bool(kw.get("buttons")), mid=_went)
+        if _went:
+            self.__dict__["_turn_said"] = int(
+                self.__dict__.get("_turn_said") or 0) + 1
+        # AN APP-ONLY SEND IS A SEND (12-17). `_went` stays the transport's own
+        # answer and stays the only thing a mid is ever read from; `_ok` says
+        # this turn answered, and it is true when the transport reports it has
+        # no ids at all - a line the app took, with no id to give for it.
+        _ok = bool(_went) or not _reports_ids(self.tg)
+        if _ok and _record:
+            self._record_said(text, card=bool(kw.get("buttons")),
+                              mid=(_went if _went else None))
         try:
             if _row:
-                self.store.turn_close(
-                    _row, "answered" if _went else "running")
-                if _went:
+                self.store.turn_close(_row, "answered" if _ok else "running")
+                if _ok:
                     self._turn_row = None
         except Exception as e:          # noqa: BLE001 - never lose the reply
             self.trace("turn_close_failed", err=str(e)[:120])
@@ -26627,11 +26813,12 @@ class Solus:
             self.__dict__.setdefault("_ack_gate", {})[task_id] = \
                 asyncio.Event()
         if origin is not None:
-            # one short line, in our words, before the worker's first
-            # step (main 12-16: a delegated ask used to open with his own
-            # sentence handed back to him, or with nothing at all)
-            await self._ack_task(task_id, origin,
-                                 _turn or brief or title)
+            # one short line, in our words, if the work is still going
+            # (main 12-16: a delegated ask used to open with his own
+            # sentence handed back to him, or with nothing at all; main
+            # 12-17: and it is held for a moment first, so a task that
+            # answers in a second costs one message, not two)
+            self._arm_ack(task_id, origin, _turn or brief or title)
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
@@ -29256,6 +29443,137 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - the turn still ends
             self.trace("turn_text_resend_failed", err=type(e).__name__)
 
+    def _arm_ack(self, task_id: int, origin, ask: str = "") -> None:
+        """Hold the start line for a moment, then send it if the task is
+        still running.
+
+        A task that answers before the wait is over says ONE thing: the
+        answer. Two messages for one ask that took ninety milliseconds is the
+        shape main ruled out (12-17), and the ordering fix that preceded this
+        could not remove it: the ack was correct and early, and early was the
+        problem. Nothing about the line changes for work that lasts - it goes
+        out in the same words - it simply waits long enough for a quick
+        answer to make it unnecessary.
+
+        The wait is not a delay of the work: the worker starts immediately,
+        and a result for this task drops the armed line before it can fire
+        (_drop_ack), which is what guarantees he never reads an ack under an
+        answer he has already had."""
+        delay = 0.0
+        try:
+            delay = float(getattr(self.cfg, "ack_delay_s", 4.0) or 0.0)
+        except (TypeError, ValueError):
+            delay = 4.0
+
+        async def _later():
+            try:
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                raise
+            if self._ack_dropped(task_id):
+                return
+            try:
+                await self._ack_task(task_id, origin, ask)
+            except Exception as e:      # noqa: BLE001 - the work still runs
+                self.trace("task_ack_failed", id=task_id,
+                           err=type(e).__name__)
+
+        try:
+            timers = self.__dict__.setdefault("_ack_timers", {})
+            old = timers.get(task_id)
+            if old is not None and not old.done():
+                old.cancel()
+            timers[task_id] = asyncio.create_task(_later())
+            self.__dict__.setdefault("_turn_acks", []).append(
+                (task_id, origin, ask))
+        except Exception as e:          # noqa: BLE001
+            self.trace("task_ack_not_armed", id=task_id,
+                       err=type(e).__name__)
+
+    def _flush_armed_acks(self) -> None:
+        """A turn that ends with a line armed and nothing said re-arms it short.
+
+        The armed line exists so a task that answers in milliseconds costs one
+        message instead of two. That trade had a cost the design did not name:
+        between the turn ending and the line firing, he has been told nothing,
+        and only a timer was going to speak for it. So the turn end is where the
+        line is accounted for - either the answer is in hand and the line is
+        dropped, or the line goes out on the short grace below rather than on
+        the full armed delay.
+
+        It does not wait here: sleeping in the turn's own cleanup would hold the
+        turn open and let background work change state under a caller that has
+        already been told the turn is over.
+        """
+        armed = self.__dict__.pop("_turn_acks", None) or []
+        if not armed:
+            return
+        if self.__dict__.get("_turn_said"):
+            # the turn spoke for itself; an extra line would be the second
+            # message this whole mechanism exists to avoid
+            for task_id, _o, _a in armed:
+                self.trace("ack_flush_not_needed", id=task_id)
+            return
+        for task_id, origin, ask in armed:
+            if self._ack_dropped(task_id):
+                self.trace("ack_flush_skipped_answer_first", id=task_id)
+                continue
+            timers = self.__dict__.setdefault("_ack_timers", {})
+            old = timers.pop(task_id, None)
+            if old is not None and not old.done():
+                old.cancel()
+            try:
+                timers[task_id] = asyncio.create_task(
+                    self._flush_one_later(task_id, origin, ask))
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_not_armed", id=task_id,
+                           err=type(e).__name__)
+
+    async def _flush_one_later(self, task_id, origin, ask) -> None:
+        """The short grace: long enough for a fast answer to drop the line,
+        short enough that a turn never leaves him on a timer he cannot see."""
+        try:
+            await asyncio.sleep(_ACK_FLUSH_GRACE_S)
+        except asyncio.CancelledError:
+            raise
+        if self._ack_dropped(task_id):
+            self.trace("ack_flush_skipped_answer_first", id=task_id)
+            return
+        try:
+            if await self._ack_task(task_id, origin, ask):
+                self.trace("ack_flushed_at_turn_end", id=task_id)
+        except Exception as e:          # noqa: BLE001 - the turn still ends
+            self.trace("ack_flush_send_failed", id=task_id,
+                       err=type(e).__name__)
+
+    def _ack_dropped(self, task_id) -> bool:
+        try:
+            return task_id in (self.__dict__.get("_ack_skip") or set())
+        except TypeError:
+            return False
+
+    def _drop_ack(self, task_id) -> None:
+        """A result is in hand: the start line for it is never sent.
+
+        Called on both delivery routes, before anything is said, so the two
+        facts cannot cross: either the line went out while the work was still
+        running, or the answer did and the line never will."""
+        if task_id is None:
+            return
+        try:
+            skip = self.__dict__.setdefault("_ack_skip", set())
+            skip.add(task_id)
+        except Exception:               # noqa: BLE001
+            pass
+        try:
+            t = (self.__dict__.get("_ack_timers") or {}).pop(task_id, None)
+            if t is not None and not t.done():
+                t.cancel()
+                self.trace("task_ack_dropped", id=task_id)
+        except Exception:               # noqa: BLE001
+            pass
+
     async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
         """He is told the work started, in one short line of our own
         words, before the worker's first step.
@@ -29267,6 +29585,10 @@ class Solus:
         instead of sending a second one (main 12-16).
         """
         if not task_id or origin is None:
+            return False
+        if self._ack_dropped(task_id):
+            # the answer is in hand: an ack now would be the second message
+            self.trace("task_ack_skipped_answer_first", id=task_id)
             return False
         if int(origin or 0) in (self.__dict__.get("_approval_acked_mids")
                                 or set()):
@@ -34175,18 +34497,30 @@ _PDF_FLOOR = 200
 
 
 def _pdf_verdict(path: str) -> tuple:
-    """The stub check, and what it judged on: (ok, why, facts). A pdf that
-    opens with at least one page is real whatever its size; the size floor
-    only stands in when there is no reader to ask."""
+    """The stub check, and what it judged on: (ok, why, facts).
+
+    A READER BEATS A SIZE FLOOR, AND THE FLOOR IS ONLY FOR WHEN THERE IS NO
+    READER (main 12-17). The floor used to be asked first, which refused a file
+    a reader opens: a hand-built 174-byte pdf with no xref table opens with one
+    page in pypdf and came back too_small. The smallest thing pypdf's own writer
+    produces for a 1x1 page is 427 bytes, so such a file is degenerate rather
+    than produced - but degenerate is not the same as not a pdf, and this check
+    has no business refusing something that opens. So the reader is asked first:
+    at least one page is real whatever the size. With no reader available the
+    floor stands in (below it a page cannot be built at all) and the
+    header-and-EOF test decides above it. A file that will not open and is under
+    the floor is still called too_small, because that is the more useful of the
+    two true answers.
+    """
     try:
         size = os.path.getsize(path)
     except OSError:
         return False, "missing", {"size": 0}
-    if size < _PDF_FLOOR:
-        return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
     try:
         from pypdf import PdfReader
     except ImportError:
+        if size < _PDF_FLOOR:
+            return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
         try:
             with open(path, "rb") as fh:
                 head = fh.read(5)
@@ -34202,11 +34536,12 @@ def _pdf_verdict(path: str) -> tuple:
     try:
         pages = len(PdfReader(path).pages)
     except Exception as e:
+        if size < _PDF_FLOOR:
+            return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
         return False, "unreadable", {"size": size,
                                      "err": type(e).__name__}
     return pages > 0, ("" if pages else "no_pages"), {"size": size,
                                                       "pages": pages}
-
 
 def _pdf_ok(path: str) -> bool:
     """T: a delivered pdf exists, holds more than a stub, and opens."""
@@ -39611,6 +39946,11 @@ _REFERENT_SHRUG = re.compile(
     r"do(?:es)? not know what|don't know what|cannot tell what|"
     r"reference to what|(?:do not|don't) know which|no idea which")
 
+# THE TAIL OF A SHRUG IS NOT THE REPORT (12-17). "Say the word and I'll try
+# again" is the offer to repeat the failure, so it belongs to the question and
+# goes with it rather than being left behind in the report beside it.
+_SHRUG_TAIL = re.compile(r"(?i)^say the word\b")
+
 
 def _report_without_the_shrug(text: str) -> str:
     """The report a shrug sentence is buried in, or "" when the shrug is all
@@ -39628,6 +39968,20 @@ def _report_without_the_shrug(text: str) -> str:
         return ""
     kept = [ln for ln in t.splitlines() if not _REFERENT_SHRUG.search(ln)]
     body = "\n".join(kept).strip()
+    if len(body) >= 200:
+        return body
+    # A REPORT ARRIVES FLATTENED (12-17). _back_out_claim rejoins the
+    # delivery's text as one line, so the line rule above throws away a
+    # report that shares its line with the shrug - and on the delivery path
+    # that is every report. The live 946-character report was still replaced
+    # by the question after the fix that was meant to keep it, because the
+    # fix was only ever tested on text that still had its newlines.
+    # The same rule, sentence by sentence, does not need the lines.
+    sents = [x.strip() for x in _SENT_SPLIT.split(t) if x.strip()]
+    kept = [x for x in sents
+            if not _REFERENT_SHRUG.search(x)
+            and not _SHRUG_TAIL.search(x)]
+    body = " ".join(kept).strip()
     return body if len(body) >= 200 else ""
 
 

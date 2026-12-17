@@ -163,6 +163,19 @@ def test_register_hook(tmp_path):
         def _reduced_set(self, task_id, on):
             self.reduced = (task_id, on)
 
+        def _local_now(self, ts=None):
+            """A DECLARED CLOCK (main 12-17). The goals window reads the app's
+            clock now, and quiet.local_hour refuses to fall back to the wall
+            clock - so this double states its hour instead of inheriting the
+            suite's. 12:00 is outside the default 23-7 window, which is what
+            "tick starts a pass" needs to mean at any hour the suite runs."""
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZI
+            zone = _ZI(getattr(self.cfg, "timezone", "") or "Asia/Calcutta")
+            if ts is None:
+                return _dt(2026, 12, 17, 12, 0, tzinfo=zone)
+            return _dt.fromtimestamp(ts, zone)
+
         async def delegate(self, title, brief, max_steps=None,
                            timeout=None):
             self.delegated = (title, brief, max_steps, timeout)
@@ -594,30 +607,45 @@ def test_the_goals_window_cannot_hold_a_line_on_its_own(tmp_path):
     hold - tick says quiet and nothing is sent or queued. Measured, not
     assumed: gate 2, 12-17 asked which window decides, and the answer is that
     they own different decisions. The other direction - the app window holding
-    a line while the goals window is open - is the held/flush test above."""
-    import asyncio as aio
-    from test_core import make_app
-    from solus import quiet as quiet_mod
+    a line while the goals window is open - is the held/flush test above.
 
-    app, srv = make_app(tmp_path, [{"content": "Progress: chapter 1 mapped"}])
-    app.goals.quiet_start, app.goals.quiet_end = 23, 7    # goals: his night
-    app.cfg.quiet_start = app.cfg.quiet_end = 0           # app: window open
-    app.goals.add("write a short book")
-    real = quiet_mod.local_hour
-    quiet_mod.local_hour = lambda _a: 3
-    try:
-        async def go():
-            delivery = aio.create_task(app._delivery_loop())
-            try:
-                assert await app.goals.tick() == "quiet"
-                await aio.sleep(0.2)
-            finally:
-                delivery.cancel()
-        run(aio.wait_for(go(), timeout=30))
-    finally:
-        quiet_mod.local_hour = real
-        srv.stop()
-    assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
+    BOTH DIRECTIONS, ON A CLOCK THE TEST SETS (main 12-17). The first version
+    of this patched quiet.local_hour, which this path never reads: goals asked
+    quiet.hour_in(tz, time.time()), so the test only red when the real clock
+    was outside 23-7 and passed all evening when it was inside. It was green
+    for the wrong reason and red for the wrong reason. The clock now comes
+    from the app, the same seam every other quiet path uses, and both hours
+    are driven: 03:00 inside his night is quiet, 12:00 outside it starts.
+    """
+    import asyncio as aio
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    from test_core import make_app
+
+    for hour, want in ((3, "quiet"), (12, "started")):
+        app, srv = make_app(tmp_path / f"h{hour}",
+                            [{"content": "Progress: chapter 1 mapped"}])
+        app.goals.quiet_start, app.goals.quiet_end = 23, 7   # his night
+        app.cfg.quiet_start = app.cfg.quiet_end = 0          # app: window open
+        app.goals.add("write a short book")
+        zone = _ZI(app.cfg.timezone)
+        app._local_now = lambda ts=None, _h=hour, _z=zone: _dt(
+            2026, 12, 17, _h, 0, tzinfo=_z)
+        try:
+            async def go():
+                delivery = aio.create_task(app._delivery_loop())
+                try:
+                    got = await app.goals.tick()
+                    await aio.sleep(0.2)
+                    return got
+                finally:
+                    delivery.cancel()
+            got = run(aio.wait_for(go(), timeout=30))
+        finally:
+            srv.stop()
+        assert got == want, (hour, want, got)
+        if want == "quiet":
+            assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
     assert app.store.held_all() == [], app.store.held_all()
 
 
@@ -651,3 +679,56 @@ def test_a_goal_wrapping_up_in_his_night_is_held_not_sent(tmp_path):
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
     assert texts, app.tg.sent
     assert any("chapter 1" in t for t in texts), texts
+
+
+def test_a_goals_window_with_no_clock_does_not_read_the_boxs(tmp_path, monkeypatch):
+    """THE GOALS HALF OF THE NO-CLOCK RULE (main 12-17).
+
+    quiet.local_hour's fallback was pinned and goals' was not: restoring
+    goals._app_now's `except Exception: return time.time()` left the file at 24
+    passed, because nothing drove the goals window with an app that has no
+    clock. So the fallback could come back and the suite would not say a word.
+
+    This is that test. The double has no _local_now, the box clock is faked at
+    03:00 - inside his 23-7 night, so a wall-clock fallback would quietly hold
+    the pass - and the tick must raise instead, naming the attribute it needs.
+    """
+    import pytest
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    from solus import goals as goals_mod
+    from solus.store import Store
+
+    class Cfg:
+        quiet_start, quiet_end = 23, 7
+        timezone = "Asia/Calcutta"
+        goal_max_steps = 9
+        goal_max_minutes = 30
+        heartbeat_minutes = 0
+
+    class App:
+        cfg = Cfg()
+        store = Store(str(tmp_path))
+        workers = {}
+
+        def _reduced_set(self, task_id, on):
+            self.reduced = (task_id, on)
+
+        async def delegate(self, title, brief, max_steps=None, timeout=None):
+            return 5
+
+        async def _delegate_fresh(self, title, brief, **kw):
+            return await self.delegate(title, brief, **kw), True
+
+    three_am = _dt(2026, 12, 17, 3, 0,
+                   tzinfo=_ZI("Asia/Calcutta")).timestamp()
+    monkeypatch.setattr(goals_mod.time, "time", lambda: three_am)
+    app = App()
+    g = goals_mod.register(app)
+    # the window is read as soon as a goal exists (add decides whether a pass
+    # can start now), so that is where a missing clock surfaces - and it is the
+    # same closure tick reads, so a silent wall-clock fallback would have said
+    # "03:00, his night, hold" here instead of raising.
+    with pytest.raises(AttributeError) as e:
+        g.add("write a short book")
+    assert "_local_now" in str(e.value), str(e.value)

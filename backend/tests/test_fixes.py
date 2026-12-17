@@ -529,6 +529,7 @@ def test_overlapping_turns_keep_their_own_origin(tmp_path):
 
 def test_pdf_renders_markdown_markers(tmp_path):
     from solus import docgen
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     out = str(tmp_path / "t.pdf")
     body = ("# Big\n### Day 1\n- **Beach** walk\n* star bullet\n---\n"
@@ -825,6 +826,7 @@ def test_branch_lines_are_removed_not_bounced(tmp_path):
                                      "filename": "c", "pick": "A - quiet"},
                              ctx))
     assert out.startswith("built") and "removed" in out
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     text = " ".join(p.extract_text() for p in PdfReader(ctx.files[0]).pages)
     assert "Choose" not in text and "Cafe A is great" in text
@@ -4140,6 +4142,13 @@ def test_oversize_file_is_explained_not_dropped(tmp_path):
 
     async def doc(path, caption=""):
         docs.append(path)
+        # THE DOUBLE ANSWERS LIKE THE CHANNEL IT STANDS IN FOR (12-17). It
+        # returned None, and None is what a transport says when it took
+        # nothing - so the product kept the parts on disk, correctly, and the
+        # last assertion here forbids leftovers. Same unfaithfulness as the two
+        # file doubles on the counting branch: a stub that answers nothing on
+        # success measures the stub, not the product.
+        return True
 
     app.tg.send_document = doc
     run(app._deliver({"task_id": tid, "ok": True,
@@ -4382,13 +4391,54 @@ def test_bare_resume_resumes_the_only_parked_task(tmp_path):
     app.store.kv_set("parked_tasks", json.dumps(
         [{"title": "Deserts table", "brief": "make a deserts table",
           "origin": 1, "ts": 1.0}]))
+    app.cfg.ack_delay_s = 0.05
+    # the work keeps running: this is the case where the start line is the only
+    # thing he gets until the task finishes
+    app._start_worker = lambda *a, **k: None
     sent = _capture(app)
-    run(app.handle({"text": "resume", "message_id": 5}))
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 5})
+        # THE START LINE IS ARMED NOW, NOT SENT INSIDE THE TURN (12-17). It
+        # waits a moment so a task that answers in milliseconds costs one
+        # message instead of two, so the wait belongs inside the loop:
+        # asyncio.run() closes the loop when handle() returns, and an armed
+        # line that never got to fire looks exactly like silence.
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
     srv.stop()
     assert json.loads(app.store.kv_get("parked_tasks", "[]")) == []
     assert [t["status"] for t in app.store.tasks()] == ["running"], \
         app.store.tasks()
     assert any("deserts table" in t.lower() for t, _ in sent), sent
+
+
+def test_a_resumed_task_that_answers_first_never_sends_the_start_line(tmp_path):
+    """The other half of the deferred line: the answer arrived, so the start
+    line is dropped rather than queued behind it - one message, not two."""
+    app, srv = make_app(tmp_path, [])
+    app.store.kv_set("parked_tasks", json.dumps(
+        [{"title": "Deserts table", "brief": "make a deserts table",
+          "origin": 1, "ts": 1.0}]))
+    sent = _capture(app)
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 6})
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    _tid = app.store.tasks()[0]["id"]
+    assert _tid in (app.__dict__.get("_ack_skip") or set()), (
+        "the answer came first and the start line was not dropped", _tid)
+    assert len(sent) == 1, sent
 
 
 def test_file_ask_brief_without_a_file_fails_honestly(tmp_path):
@@ -6071,6 +6121,7 @@ def test_a_photo_while_the_vision_model_cools_still_waits(tmp_path):
 def test_a_pdf_attachment_still_reads_as_text(tmp_path):
     """THE PAIR, half two: docread still owns real documents. A PDF's text
     arrives as text, and nothing about it becomes an image part."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from fpdf import FPDF
     app, srv = _wired(tmp_path, [{"content": "Total 42, due 12 Jan."}],
                       app_api=True, app_port=0)
@@ -10800,6 +10851,7 @@ def test_file_done_reports_a_path_the_worker_can_open(tmp_path):
     just accepted. The report is now the path in the namespace the worker's
     own tools use, and the pin is that the path it hands back opens.
     """
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import asyncio as _aio
     from solus import tools
 
@@ -16911,6 +16963,7 @@ def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
 
 
 def test_letter_handoff_describes_creation_and_edit_not_the_pasted_head(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from solus import docgen
 
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
@@ -18840,6 +18893,7 @@ def _tiny_pdf(text: str) -> bytes:
 
 
 def test_worker_edit_reads_a_real_pdf_for_the_asked_value(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     ask = 'change the heading in the market report to "Pune Q3"'
     orig = _tiny_pdf("Old heading and the rest of the notice text")
     (tmp_path / "a").mkdir()
@@ -18897,6 +18951,7 @@ def test_a_pdf_that_already_holds_the_field_starts_no_edit(tmp_path):
     """Live 12-10: the letter already had a [Date] placeholder, the worker
     could not change anything, ran five minutes and handed back a copy with
     the source's hash. The premise is read first."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import hashlib
     app, srv, src, started, kws, fake = _pdf_app(
         tmp_path, "[Date] Dear neighbour about the gate letter text here")

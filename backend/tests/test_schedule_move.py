@@ -16,6 +16,9 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import pytest  # noqa: E402
+
+from clockpin import next_daily, pin_both, sides, when_str  # noqa: E402
 from solus import tools  # noqa: E402
 from solus.store import Store  # noqa: E402
 from tests.test_cron_manage import bare_agent  # noqa: E402
@@ -24,11 +27,11 @@ IST = ZoneInfo("Asia/Kolkata")
 WED_6PM = datetime(2026, 12, 16, 18, 0, tzinfo=IST)
 
 
-def _setup(tmp_path, text="check the water filter"):
+def _setup(tmp_path, text="check the water filter", now=WED_6PM):
     st = Store(str(tmp_path / "s"))
     a = bare_agent(st)
     a.cfg.timezone = "Asia/Kolkata"
-    a._local_now = lambda ts=None: WED_6PM
+    a._local_now = lambda ts=None: now
     sid = st.schedule_add(3600, WED_6PM.timestamp() + 3600, text,
                           creator="owner")
     return a, st, sid
@@ -39,13 +42,19 @@ def _move(a, st, **args):
                                       tools.ToolContext(a.cfg, st), app=a))
 
 
-def test_moving_a_job_names_it_and_its_new_fire(tmp_path):
-    a, st, sid = _setup(tmp_path)
+@pytest.mark.parametrize("now", sides(datetime(2026, 12, 16, tzinfo=IST), 7),
+                         ids=["7am-ahead", "7am-past"])
+def test_moving_a_job_names_it_and_its_new_fire(tmp_path, now):
+    # BOTH SIDES OF THE HOUR (12-17): the expectation is derived from the
+    # pinned moment, so 7am means the next 7am whether the test runs before
+    # or after it. A literal date here was true only on the day it was
+    # written, and went red at 07:00 on every day after.
+    a, st, sid = _setup(tmp_path, now=now)
+    want = next_daily(now, 7)
     out = _move(a, st, action="move", query="water filter", when="7am")
-    assert out == ('moved "check the water filter" to Thu 17 Dec 07:00; '
+    assert out == (f'moved "check the water filter" to {when_str(want)}; '
                    "that is its next fire."), out
-    assert datetime.fromtimestamp(st.schedule_get(sid)["next_due"], IST) == \
-        datetime(2026, 12, 17, 7, 0, tzinfo=IST)
+    assert datetime.fromtimestamp(st.schedule_get(sid)["next_due"], IST) == want
 
 
 def test_a_passed_time_is_refused_and_nothing_moves(tmp_path):
@@ -90,17 +99,19 @@ def test_no_time_given_asks_rather_than_picking_one(tmp_path):
     assert st.schedule_get(sid)["next_due"] == before
 
 
-def test_moving_a_paused_job_says_it_is_still_paused(tmp_path):
-    a, st, sid = _setup(tmp_path)
+@pytest.mark.parametrize("now", sides(datetime(2026, 12, 16, tzinfo=IST), 7),
+                         ids=["7am-ahead", "7am-past"])
+def test_moving_a_paused_job_says_it_is_still_paused(tmp_path, now):
+    a, st, sid = _setup(tmp_path, now=now)
+    want = next_daily(now, 7)
     st.schedule_set_active(sid, False)
     out = _move(a, st, action="move", query="water filter", when="7am")
-    assert out == ('moved "check the water filter" to Thu 17 Dec 07:00; it '
+    assert out == (f'moved "check the water filter" to {when_str(want)}; it '
                    "is paused, so that is the time it fires when you resume "
                    "it."), out
     row = st.schedule_get(sid)
     assert row["active"] == 0
-    assert datetime.fromtimestamp(row["next_due"], IST) == \
-        datetime(2026, 12, 17, 7, 0, tzinfo=IST)
+    assert datetime.fromtimestamp(row["next_due"], IST) == want
 
 
 def test_a_worker_cannot_move_a_job(tmp_path):
@@ -116,7 +127,9 @@ def test_a_worker_cannot_move_a_job(tmp_path):
     assert st.schedule_get(sid)["next_due"] == before
 
 
-def test_the_real_sentence_moves_the_job_end_to_end(tmp_path):
+@pytest.mark.parametrize("now", sides(datetime(2026, 12, 16, tzinfo=IST), 7),
+                         ids=["7am-ahead", "7am-past"])
+def test_the_real_sentence_moves_the_job_end_to_end(tmp_path, now, monkeypatch):
     """The sentence he will actually say, through the front door: the model
     asks for the move, the front runs the tool, and the job's fire is the
     new time."""
@@ -129,6 +142,11 @@ def test_the_real_sentence_moves_the_job_end_to_end(tmp_path):
     app, srv = make_app(tmp_path, {"front": list(step),
                                    "worker": list(step)})
     app.cfg.timezone = "Asia/Kolkata"
+    # THE FRONT DOOR READS ITS OWN CLOCK (12-17): this test drove the real
+    # one, so "7am" meant tomorrow whenever the suite ran after 07:00 and the
+    # assertion below expected today. Pinned on both sides now.
+    pin_both(monkeypatch, app, now)
+    want = next_daily(now, 7)
     sid = app.store.schedule_add(3600, WED_6PM.timestamp() + 3600,
                                  "check the water filter", creator="owner")
 
@@ -146,8 +164,7 @@ def test_the_real_sentence_moves_the_job_end_to_end(tmp_path):
     finally:
         srv.stop()
     row = app.store.schedule_get(sid)
-    assert datetime.fromtimestamp(row["next_due"], IST) == \
-        datetime(2026, 12, 17, 7, 0, tzinfo=IST), row
+    assert datetime.fromtimestamp(row["next_due"], IST) == want, row
 
 
 def test_the_move_reads_the_app_clock_not_the_wall_clock(tmp_path):

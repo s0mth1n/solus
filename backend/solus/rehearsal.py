@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -83,6 +84,57 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
                            stderr=subprocess.STDOUT, timeout=timeout)
         f.seek(0)
         return p.returncode, f.read()
+
+
+
+# THE INSTALL'S POST-SOAK CHECK, SAID AS ITSELF (main 12-17). install.sh's
+# soak_check returns 1 from exactly two places, both about liveness after the
+# soak - "it is gone Ns after it started" and "it answered at boot and not Ns
+# later, so it has wedged" - and everything else returns 0, including a health
+# read that exits non-zero while the agent is up with its store open. The
+# rehearsal used to read that exit code as "the upgrade finished", so a liveness
+# failure was reported as a failed upgrade while every later check read a tree
+# the upgrade had updated correctly. It is its own check now, and the install's
+# own words are carried into the report instead of being dropped.
+_SOAK_LINES = (
+    r"it is gone \d+s after it started[^\n]*",
+    r"it answered at boot and not \d+s later[^\n]*",
+    r"still answering \d+s after it started[^\n]*",
+)
+# SOLUS_SOAK_SECONDS=0 makes install.sh print "soak skipped (...)" and return 0
+# without waiting: there was no soak, so there is nothing to judge and no line
+# of the three above. That is None, not a failure - and every caller has to
+# agree about it, or two paths judge the same install differently.
+_SOAK_SKIPPED = re.compile(r"soak skipped[^\n]*")
+
+
+def _soak_verdict(out: str) -> tuple:
+    """(ok, the install's own line). ok is None when it printed none of them."""
+    for pat in _SOAK_LINES:
+        m = re.search(pat, out or "")
+        if m:
+            line = m.group(0).strip()
+            return (line.startswith("still answering"), line)
+    m = _SOAK_SKIPPED.search(out or "")
+    if m:
+        return (None, m.group(0).strip())
+    return (None, "the install printed no post-soak line")
+
+
+def _install_tail(rep, out: str, limit: int = 15) -> None:
+    """The install's own output, kept in the report.
+
+    A rehearsal that swallows it cannot be diagnosed from its log: the gate
+    grepped both captured logs for the post-soak line and found nothing,
+    because nothing was kept. The next failure of this kind costs a re-run
+    unless this stays."""
+    lines = [ln for ln in (out or "").splitlines() if ln.strip()]
+    if not lines:
+        rep.say("        install output: (empty)")
+        return
+    rep.say(f"        install output, last {min(limit, len(lines))} lines:")
+    for ln in lines[-limit:]:
+        rep.say("        | " + ln[:200])
 
 
 def _source() -> tuple:
@@ -201,6 +253,10 @@ def _messages(datadir: str) -> list:
         conn.close()
 
 
+class _NoConfig(Exception):
+    """The installed config is not there, so the rehearsal cannot go on."""
+
+
 def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
     """A copy of the installed config whose first provider is the model stub.
 
@@ -209,8 +265,15 @@ def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
     real provider URL.
     """
     import yaml
-    with open(cfg) as f:
-        doc = yaml.safe_load(f) or {}
+    try:
+        with open(cfg) as f:
+            doc = yaml.safe_load(f) or {}
+    except OSError as exc:
+        # THE INSTALL FAILED BEFORE IT WROTE A CONFIG (gate 3, 12-17): calling
+        # this unguarded turned a rehearsal of a broken install into a
+        # traceback, so the log said FileNotFoundError instead of why the
+        # install stopped. A missing config is a failed check with the path.
+        raise _NoConfig(f"{cfg} ({exc.strerror or exc})") from exc
     provs = doc.get("providers") or []
     if not provs:
         return False
@@ -279,6 +342,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env, timeout=timeout)
         rep.say(f"        install.sh exit {rc}")
+        if rc != 0:
+            _install_tail(rep, out)
         for line in out.splitlines():
             if line.startswith("  ") or line.startswith("["):
                 rep.say("        " + line.strip())
@@ -348,10 +413,13 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
 
         # -------------------------------------------------- 4. first answer
         rep.step(4, 7, "a message in, an answer out")
-        ok = _stub_config(cfg, cfg_stub, model.url)
-        rep.check("the first answer runs against the model stub", ok,
-                  "a copy of the installed config with provider 1 pointed at "
-                  "the stub; paths, telegram and limits unchanged")
+        try:
+            ok = _stub_config(cfg, cfg_stub, model.url)
+            _why = ("a copy of the installed config with provider 1 pointed "
+                    "at the stub; paths, telegram and limits unchanged")
+        except _NoConfig as exc:
+            ok, _why = False, f"no config to run against: {exc}"
+        rep.check("the first answer runs against the model stub", ok, _why)
         for proc in procs:
             _stop(proc)
         procs.clear()
@@ -764,14 +832,36 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         env1 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env1, timeout=timeout)
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
         rep.check("the old revision installed and came up", rc == 0
-                  and "solus up" in out, f"exit {rc}")
+                  and "solus up" in out,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        if _soak_ok is not None:
+            # judged only when the install got as far as its own post-soak
+            # check; before that there is nothing to say about liveness, and
+            # saying it would read as a soak failure when the install stopped
+            # earlier
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         h = _health(py, cfg, prefix, env)
         rep.check("health ok before the upgrade", h.get("ok") is True,
                   "; ".join(h.get("problems") or []) or "status ok")
         _stop_pid(datadir)
-        ok = _stub_config(cfg, cfg_stub, model.url)
-        rep.check("the old revision answers a message", ok, cfg_stub)
+        try:
+            ok = _stub_config(cfg, cfg_stub, model.url)
+            _why = cfg_stub
+        except _NoConfig as exc:
+            ok, _why = False, f"no config to run against: {exc}"
+        rep.check("the old revision answers a message", ok, _why)
+        if not ok:
+            # TERMINAL (main 12-17): with no config there is nothing to start,
+            # and going on spent _wait_for's 90 seconds confirming it. A
+            # missing config after a successful install and a missing config
+            # after a failed install are different failures with the same
+            # answer: stop here and say which.
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
@@ -814,7 +904,14 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         env2 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env2, timeout=timeout)
-        rep.check("the upgrade finished", rc == 0, f"exit {rc}")
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        rep.check("the upgrade finished", rc == 0,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         rep.check("it fetched the new revision rather than recloning",
                   "updating the existing checkout" in out)
         rep.check("it ran the migration preflight on a copy",
@@ -938,9 +1035,28 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b),
                        timeout=timeout)
-        rep.check("the old revision installed", rc == 0, f"exit {rc}")
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        rep.check("the old revision installed", rc == 0,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         _stop_pid(datadir)
-        ok = _stub_config(cfg, cfg_stub, model.url)
+        try:
+            ok = _stub_config(cfg, cfg_stub, model.url)
+            _why = cfg_stub
+        except _NoConfig as exc:
+            ok, _why = False, f"no config to run against: {exc}"
+        rep.check("the old revision answers a message", ok, _why)
+        if not ok:
+            # TERMINAL (main 12-17): with no config there is nothing to start,
+            # and going on spent _wait_for's 90 seconds confirming it. A
+            # missing config after a successful install and a missing config
+            # after a failed install are different failures with the same
+            # answer: stop here and say which.
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
@@ -958,7 +1074,14 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
                        timeout=timeout)
-        rep.check("the upgrade went through", rc == 0, f"exit {rc}")
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        rep.check("the upgrade went through", rc == 0,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         rep.check("the newer build is what is installed now",
                   "1.1.0" in _version_of(py, prefix, env),
                   _version_of(py, prefix, env))
@@ -970,6 +1093,12 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
                         "--rollback"],
                        dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
                        timeout=timeout)
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        if _soak_ok is not None:
+            rep.check("the agent was still answering after the soak",
+                      _soak_ok, _soak_line)
         rep.check("the rollback finished", rc == 0,
                   (out.strip().splitlines() or [""])[-1][:120])
         rep.check("it said what it went back to",

@@ -208,6 +208,7 @@ class FakeTG:
         # the owner as "null" on every delivered file (live 12-09)
         self.captions = getattr(self, "captions", [])
         self.captions.append(caption)
+        return True
 
     async def send_photo(self, path, caption="", reply_to=None):
         self.sent.append(("photo", path))
@@ -246,6 +247,11 @@ def make_cfg(tmp_path, providers, **kw):
     # immediate turn; the burst/chain tests set their own windows
     kw.setdefault("burst_debounce", 0.0)
     kw.setdefault("chain_hold", 0.0)
+    # the start line's hold is short in tests: the suite is about what the
+    # line says and when it is (or is not) sent, not about how long the wait
+    # really is, and a test that wants the other side of it sets its own
+    # (test_retry_ack: a fast task says one thing, the answer)
+    kw.setdefault("ack_delay_s", 0.05)
     # no live network search in tests: the provider chain stays off so
     # engine-mock tests hit their own fake, never the real ddgs/keenable
     kw.setdefault("web_search_ddgs_enabled", False)
