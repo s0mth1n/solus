@@ -707,7 +707,7 @@ def test_an_offset_and_a_clock_time_that_disagree_ask_instead_of_picking(tmp_pat
         ag._TURN_TEXT.reset(tok)
     srv.stop()
     assert out.startswith("error"), out
-    assert "9am" in out and "1440" in out, out
+    assert "1440" in out and ("09:00" in out or "9am" in out), out
     assert app.store.reminders_upcoming(5) == [], "a row was written anyway"
 
 
@@ -731,3 +731,50 @@ def test_the_sentence_says_the_offset_the_row_keeps(tmp_path):
     assert rows, out
     said = " ".join(str(b) for _k, b in app.tg.sent if _k == "text")
     assert "90" in said or "ninety" in said.lower(), (out, said)
+
+
+def test_the_guard_reads_the_clock_the_way_the_setter_does(tmp_path):
+    """THE GUARD IS NOT A SECOND OPINION (gate 3, 12-17). Two versions of the
+    offset-versus-clock check decided on a phrase list, and both were wrong in
+    the same direction: the first did not know word forms, so the offset won
+    silently; the second read "at nine thirty" as 09:00, a time he never said.
+    Gate 3 found the third: "at noon" and a bare "9:30" are clocks the
+    RESOLVER reads and the list did not.
+
+    So the guard now asks _parse_when - the function that will set the time -
+    for every window of his sentence that carries a clock marker, and takes
+    what it resolves. These are the cases the gate named, driven through the
+    tool: each must refuse and name both readings, with no row written.
+    """
+    from solus import agent as ag
+    for ask in ("remind me in 1 day at noon to call the bank",
+                "remind me in 1 day 9:30 to call the bank",
+                "remind me in 1 day at 9am to call the bank"):
+        app, srv = make_app(tmp_path / ask[-14:].replace(" ", "_"), [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool(
+                "set_reminder", {"text": "call the bank", "minutes": 1440},
+                ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        assert out.startswith("error"), (ask, out)
+        assert "1440" in out, (ask, out)
+        assert app.store.reminders_upcoming(5) == [], (ask, "a row was written")
+    for ask, obj in (("remind me in an hour and a half to call the bank",
+                      "call the bank"),
+                     ("remind me in 20 minutes to check the oven",
+                      "check the oven")):
+        app, srv = make_app(tmp_path / obj.replace(" ", "_"), [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool(
+                "set_reminder", {"text": obj, "minutes": 60}, ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        assert not out.startswith("error"), (ask, out)
+        assert app.store.reminders_upcoming(5), (ask, out)

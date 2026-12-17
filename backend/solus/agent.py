@@ -60,6 +60,8 @@ from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
 from .visible import strip_placeholders, scrub_ids
 from .telegram import Telegram
+from datetime import datetime as _dt_cls
+from zoneinfo import ZoneInfo
 
 # history id of the owner message whose work is running (app events carry it)
 _TURN_HIST: contextvars.ContextVar = contextvars.ContextVar(
@@ -30957,6 +30959,54 @@ _REL_WORDS = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4,
               "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
               "ten": 10, "a few": 3, "a couple of": 2, "half an": 0.5,
               "half a": 0.5}
+
+
+_CLOCK_MARK = re.compile(
+    r"(?i)(\bnoon\b|\bmidnight\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
+    r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|one|two|three|four|five|six|seven|"
+    r"eight|nine|ten|eleven|twelve))")
+
+
+def _clock_candidates(turn: str, tz: str, now: float):
+    """The clock times his sentence names, read by the RESOLVER.
+
+    THE GUARD MUST READ THE CLOCK THE WAY THE SETTER DOES (gate 3, 12-17). Two
+    versions of this decided on a phrase list and both were wrong in the same
+    direction: the first did not know word forms at all, so the offset won
+    silently; the second read "at nine thirty" as 09:00, a time he never said.
+    A list next to a resolver is a second opinion that can only lose.
+
+    So every window of his sentence that could be a clock is handed to
+    _parse_when - the same function that will set the time - and whatever it
+    resolves is the answer. Windows that begin with "in" are skipped: those
+    are relative offsets, which the offset reader owns, and counting them here
+    would make "in an hour and a half" disagree with itself.
+
+    Returns HH:MM strings in his zone. Empty means he named no clock, which is
+    the only negative the caller may treat as "no clock".
+    """
+    words = (turn or "").split()
+    out = set()
+    for i in range(len(words)):
+        if words[i].lower() == "in":
+            continue
+        for n in (1, 2, 3, 4, 5, 6):
+            if i + n > len(words):
+                break
+            phrase = " ".join(words[i:i + n])
+            # a WINDOW has to carry a clock marker, not merely a digit: a
+            # bare "1" parses to 13:00 and would put a time in his sentence
+            # that he never said.
+            if not _CLOCK_MARK.search(phrase):
+                continue
+            try:
+                parsed = _parse_when(phrase, tz, now=now)
+            except Exception:      # noqa: BLE001 - not a clock, try the next
+                continue
+            if parsed and parsed[1]:
+                out.add(_dt_cls.fromtimestamp(
+                    parsed[1], ZoneInfo(tz)).strftime("%H:%M"))
+    return out
 
 
 def _relative_minutes(turn: str):
