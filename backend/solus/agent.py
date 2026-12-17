@@ -21804,7 +21804,6 @@ class Solus:
                                    reply_to=self._current_msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text,
                                    msg_id=reply_to)
-                self.store.add_message(CHAT_SESSION, "assistant", "Got it.")
                 self._dup_silence = True
                 self._delegated_this_turn = True
                 self.trace("offer_declined")
@@ -26886,7 +26885,6 @@ class Solus:
         self.store.task_finish(tid, status, text[:500], [])
         origin = self._origin(tid)
         await self._say(text, reply_to=origin)
-        self.store.add_message(CHAT_SESSION, "assistant", text)
         # the row has answered: nothing may speak for it afterwards, and a
         # failed row is exactly what the silence sweep looks for (REG-266)
         self.store.task_mark_delivered(tid, [])
@@ -27585,7 +27583,6 @@ class Solus:
             try:
                 line = _retry_line(title, title)
                 await self._say(line, reply_to=_retry)
-                self.store.add_message(CHAT_SESSION, "assistant", line)
                 self.trace("retry_ack", id=task_id)
             except Exception as e:     # noqa: BLE001 - the work still runs
                 self.trace("retry_ack_failed", id=task_id,
@@ -27747,7 +27744,6 @@ class Solus:
         try:
             origin = self._origin(task_id)
             await self._say(line, reply_to=origin)
-            self.store.add_message(CHAT_SESSION, "assistant", line)
             self.store.task_mark_delivered(task_id, [])
             self.trace("denials_stopped_spoke", id=task_id)
         except Exception as e:  # noqa: BLE001
@@ -29635,15 +29631,19 @@ class Solus:
             self.trace("task_ack_failed", id=task_id,
                        err=type(e).__name__)
             return False
+        if not mid:
+            # NOTHING WENT OUT, SO NOTHING IS MARKED (main 12-17): a send that
+            # came back with no id was not delivered, and marking the task
+            # acked would record an ack he never got - the ack is never retried
+            # once it is marked, so the one line that says the work started
+            # would be lost for good.
+            self.trace("task_ack_not_sent", id=task_id)
+            return False
         try:
             self.store.task_mark_acked(task_id)
         except Exception as e:  # noqa: BLE001
             self.trace("task_ack_not_recorded", id=task_id,
                        err=type(e).__name__)
-        try:
-            self.store.add_message(CHAT_SESSION, "assistant", line)
-        except Exception:  # noqa: BLE001
-            pass
         # the ack is this task's progress line: its name is the line
         # without the promise that follows it
         name = re.sub(r"\.\s.*$", "", line).strip()

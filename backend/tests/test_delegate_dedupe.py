@@ -3631,3 +3631,25 @@ def test_a_reader_beats_the_size_floor(tmp_path):
     assert os.path.getsize(built) >= 400, os.path.getsize(built)
     ok3, why3, facts3 = _pdf_verdict(str(built))
     assert ok3 and facts3.get("pages") == 1, (why3, facts3)
+
+
+def test_an_ack_that_never_went_out_leaves_no_row_and_is_not_marked(tmp_path):
+    """A row that records a message must only exist if that message has an id.
+    The ack wrote its own row after the send and marked the task acked whatever
+    the send returned, so a send that came back with nothing left a row reading
+    as a delivered line and an ack that would never be retried."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+
+    async def nothing(*a, **k):
+        return 0
+
+    app.tg.send = nothing
+    ok = run(app._ack_task(tid, 3, "flights"))
+    srv.stop()
+    assert ok is False
+    rows = [r[0] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+    assert rows == [], rows
+    assert not app.store.task_acked(tid), "the ack was marked although nothing went out"
