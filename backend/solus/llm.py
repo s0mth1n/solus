@@ -2582,6 +2582,13 @@ class LLM:
         # body and it is read here instead of being counted as a fault. The
         # content type is the signal, and a body that starts with a data
         # frame is the same thing from a provider that mislabels it.
+        # A TEST'S RESPONSE DOUBLE MAY CARRY ONLY .json() (main 12-17): six
+        # prompt-cache tests reddened twice on this branch because their
+        # FakeResp has neither headers nor text, and this is the branch point
+        # where a new response shape is read. The getattr calls below are not
+        # defensive noise - a real httpx response always has both, a test
+        # double may have neither - so do not "tidy" them into attribute
+        # access: that is exactly what broke those tests.
         _headers = getattr(r, "headers", None)
         _ctype = ""
         if _headers is not None:
@@ -2596,8 +2603,38 @@ class LLM:
 
         try:
             data = r.json()
-        except ValueError as e:      # a 200 with an HTML or empty body
-            raise _BadResponse(f"{p.name} malformed: non-JSON body") from e
+        except ValueError as e:
+            # AN EMPTY 200 IS NOT A MALFORMED BODY (main 12-17): the provider
+            # answered with nothing, which is the same fact as a completion
+            # with no content - a short retry and an honest "empty answer",
+            # not a five minute 5xx bench. Measured before this: 2 POSTs,
+            # down_reason "malformed: non-JSON body", AllProvidersDown 300s.
+            if not _text.strip():
+                raise _EmptyCompletion(
+                    f"{p.name} returned an empty body") from e
+            # WHAT IT IS, NOT "MALFORMED" (main 12-17): a 200 that is not
+            # JSON is a page from something in front of the provider - a WAF,
+            # a proxy, a captive portal - and saying so is the difference
+            # between a fault a reader can act on and one they cannot. The
+            # sentence leads with it because a stored reason is cut short.
+            _head = _text.lstrip()[:1]
+            _what = ("an HTML page" if _head == "<" else "a non-JSON body")
+            raise _BadResponse(
+                f"{p.name} 200 {_what}, not a completion: something in "
+                f"front of the provider ({_ctype or 'no content type'})"
+            ) from e
+        if isinstance(data, dict) and data.get("error") \
+                and not data.get("choices"):
+            raise _provider_error_200(p, data)
+        _foreign = _foreign_envelope(data) if isinstance(data, dict) else None
+        if _foreign is not None:
+            cb = getattr(self, "trace_cb", None)
+            if cb:
+                try:
+                    cb("foreign_envelope_read", provider=p.name)
+                except Exception:
+                    pass
+            return _foreign
         try:
             msg = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError) as e:
@@ -3277,6 +3314,81 @@ def _err_body(p: Provider, text: str, limit: int = 200) -> str:
     if key:
         t = t.replace(key, "[key]")
     return _redact.redact(t)
+
+
+_RETRY_IN_TEXT = re.compile(
+    r"(?i)(?:retry|try again|wait)\D{0,20}(\d+(?:\.\d+)?)\s*(?:s|sec|second)?")
+
+
+def _provider_error_200(p: Provider, data: dict):
+    """The exception for a 200 whose body is the provider's own error.
+
+    Measured 12-17 (the shape sweep): a provider that answers 200 with
+    {"error": {"message": "upstream rate limit exceeded", "code": 429}} was
+    classified "malformed: {...}", the chain counted a 5xx, benched the key for
+    five minutes, and the turn said every model was rate-limited - by accident,
+    for a reason the code never read. The body is the provider talking, so its
+    words and its own code decide the class, and its message is what a reader
+    gets instead of "malformed".
+    """
+    err = data.get("error")
+    if isinstance(err, str):
+        err = {"message": err}
+    if not isinstance(err, dict):
+        err = {}
+    msg = str(err.get("message") or err.get("detail") or "")[:200]
+    code = err.get("code")
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        code = 0
+    low = msg.lower()
+    if code == 429 or "rate limit" in low or "rate-limit" in low \
+            or "too many requests" in low:
+        _wait = _retry_after_secs_text(msg)
+        return (_RateLimited(p.name, retry_after=_wait) if _wait
+                else _RateLimited(p.name))
+    if code in (401, 403) or "api key" in low or "unauthor" in low \
+            or "forbidden" in low:
+        if "quota" in low or "billing" in low or "insufficient" in low:
+            return _BillingError(f"{p.name} {code or 403}: {msg}")
+        return _AuthError(f"{p.name} {code or 401}: {msg}")
+    if "quota" in low or "billing" in low or "insufficient" in low:
+        return _BillingError(f"{p.name}: {msg}")
+    if code in (400, 404, 409, 413, 422) or "model" in low and "not" in low:
+        return _RequestError(f"{p.name} {code or 400}: {msg}", code or 400, msg)
+    return _ServerError(f"{p.name} 200 with an error body: {msg}",
+                        status=200)
+
+
+def _retry_after_secs_text(text: str) -> float | None:
+    """The wait a provider wrote in its own words, if it wrote one."""
+    m = _RETRY_IN_TEXT.search(text or "")
+    if not m:
+        return None
+    try:
+        return float(m.group(1))
+    except (TypeError, ValueError):
+        return None
+
+
+def _foreign_envelope(data: dict):
+    """A completion in another provider's shape, or None.
+
+    A provider on the compatible path that answers in the native shape (a
+    "content" list of text blocks and no "choices") is answering, and the
+    answer is unambiguous. Read it rather than calling it malformed.
+    """
+    blocks = data.get("content")
+    if not isinstance(blocks, list) or data.get("choices"):
+        return None
+    text = "".join(str(b.get("text") or "") for b in blocks
+                   if isinstance(b, dict) and b.get("type") in (None, "text"))
+    if not text.strip():
+        return None
+    return {"content": text, "tool_calls": [],
+            "truncated": str(data.get("stop_reason") or "") == "max_tokens",
+            "usage": data.get("usage") or {}}
 
 
 def _classify_400(pname: str, text: str) -> Exception:
