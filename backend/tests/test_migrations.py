@@ -299,6 +299,40 @@ def test_a_column_that_cannot_be_added_is_named_at_boot(tmp_path, monkeypatch):
     assert "tasks.depth" in str(caught.value), caught.value
 
 
+def _trace_lines(app) -> list:
+    try:
+        with open(app._log_path, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def _assert_the_fast_delegate_acked_him(app) -> None:
+    """The ack the product gives on a fast delegate, told apart from the rest.
+
+    `assert app.tg.reacts` is not enough on its own: gate 3 removed both
+    reaction sites the fast-delegate path can use and the tests still passed,
+    because a third _react_pick fills the list (8-26). So this asserts the path
+    first - the trace holds fast_delegate for this turn - and then that a
+    reaction marked work_started was traced AFTER it, which is the delegate's
+    own ack rather than an arrival reaction.
+    """
+    lines = _trace_lines(app)
+    delegate = [i for i, ln in enumerate(lines) if '"fast_delegate"' in ln]
+    assert delegate, "the turn did not take the fast-delegate path: " + \
+        str([ln[:80] for ln in lines[-6:]])
+    acked = [i for i, ln in enumerate(lines)
+             if '"reaction"' in ln and "work_started" in ln]
+    assert acked, "no work_started reaction was traced at all"
+    # the order is reaction then fast_delegate in the product's own trace
+    # (agent.py:21108 traces the delegate after _react_pick), so the pair is
+    # what identifies the ack, not their order
+    assert abs(acked[0] - delegate[0]) <= 2, (
+        "the work_started reaction and the delegate are not the same moment: "
+        f"reaction at {acked[0]}, delegate at {delegate[0]}")
+    assert app.tg.reacts, "the trace says acked and nothing was sent"
+
+
 def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
     """The live failure end to end: the store his box has, and a front turn
     that delegates - the path that died in task_create with "table tasks has
@@ -338,7 +372,7 @@ def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
     # -> task_origin id=1 -> reaction work_started -> fast_delegate ->
     # turn_end, tasks [1] with depth 1, tg.sent empty. He is not left
     # unanswered; the reaction is the answer. Do not put the "On it." back.
-    assert app.tg.reacts, "the turn gave no ack at all: no reaction, no text"
+    _assert_the_fast_delegate_acked_him(app)
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +439,7 @@ def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
     # the ack is the reaction, not a text line - see the longer note in
     # test_a_turn_completes_on_a_store_that_predates_the_column, and
     # agent.py:21103 for why (5bcaafa4, 12-09)
-    assert app.tg.reacts, "the turn gave no ack at all: no reaction, no text"
+    _assert_the_fast_delegate_acked_him(app)
 
 
 def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
