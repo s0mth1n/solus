@@ -317,21 +317,6 @@ def _whatsapp(cfg, data_dir: str) -> dict:
     return out
 
 
-def _kv_float(data_dir: str, key: str) -> float | None:
-    db = os.path.join(data_dir, "solus.db")
-    if not os.path.exists(db):
-        return None
-    try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
-        try:
-            row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
-        finally:
-            con.close()
-        return float(row[0]) if row else None
-    except (sqlite3.Error, TypeError, ValueError):
-        return None
-
-
 def _kv_str(data_dir: str, key: str) -> str:
     db = os.path.join(data_dir, "solus.db")
     if not os.path.exists(db):
