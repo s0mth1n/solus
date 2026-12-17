@@ -8,6 +8,15 @@ and an explicit pick for the turn beats the generation.
 These tests drive the module directly and then the real turn path, so the
 claim is not only that the model behaves but that a turn in flight cannot have
 its model or approval mode changed under it.
+
+WHY THE BITE IS A MUTATION AND NOT A REVERT. solus/generations.py is imported
+at module import, so deleting the file fails collection rather than a test -
+a reader who reverts it learns nothing about behaviour, only that an import
+broke. The guard that actually bites is
+test_two_turns_open_means_the_commit_waits_for_both: drop the `self._open`
+condition from Generations.close and it reds, while the single-turn case still
+passes, because one open turn closing is also the last one. That asymmetry is
+why the two-turn case is the pinned one.
 """
 import asyncio
 
@@ -66,6 +75,10 @@ def test_a_turn_keeps_the_generation_it_was_admitted_under(tmp_path):
 
 
 def test_two_turns_open_means_the_commit_waits_for_both(tmp_path):
+    """THE GUARD. Mutation that reds it: remove `self._open or` from
+    Generations.close, and the commit lands while a second turn is still
+    running - the config changes under work in progress, which is the defect
+    the generation model exists to prevent."""
     p = tmp_path / "config.yaml"
     p.write_text("approval_mode: smart\n")
     cfg = _cfg()
