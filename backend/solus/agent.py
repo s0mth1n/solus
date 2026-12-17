@@ -31258,6 +31258,23 @@ class Solus:
                 self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial, "failed_tools": _failed}))
+                # DONE AND ONE STEP DID NOT RUN IS NOT A WHOLE TRUTH
+                # (main 12-18): the answer wins the status word, but a run
+                # whose step failed and whose report never mentions it would
+                # leave the failure on the record where only a developer
+                # looks. One sentence, at the end, naming the step - nothing
+                # more, and only when the seal said done with something
+                # failed.
+                if status == "done" and _failed:
+                    _n = len(_failed)
+                    _what = ("One step did not run: " if _n == 1
+                             else f"{_n} steps did not run: ")
+                    # his words, not the tool's name: the reply scrubber
+                    # keeps internal names out of what he reads, and "a tool"
+                    # told him something went wrong while refusing to say what
+                    _phrases = [_step_in_his_words(_n2) for _n2 in _failed]
+                    text = (str(text or "").rstrip()
+                            + "\n\n" + _what + ", ".join(_phrases) + ".")
                 # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
                 # already has one for an empty run - "the work came back with
                 # no answer and no file" - and writing a second one into
@@ -38469,6 +38486,38 @@ _HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
 _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
 
+# HIS WORDS FOR A STEP, NOT THE TOOL'S NAME (main 12-18). The reply scrubber
+# keeps internal tool names out of everything he reads, which is right - but
+# "One step did not run: a tool." then tells him something went wrong and
+# refuses to say what. These are the plain phrases for the tools that can
+# realistically end up in that sentence. Deliberately small: a label has to be
+# a thing he could act on in three words, and a tool with no honest phrase
+# falls back to "a step", which at least reads like something that exists.
+_STEP_WORDS = {
+    "plan_update": "updating the plan",
+    "shell": "running a command",
+    "execute_code": "running the code",
+    "read_file": "reading the file",
+    "write_file": "writing the file",
+    "edit_file": "editing the file",
+    "apply_patch": "applying the change",
+    "pdf": "making the pdf",
+    "web_search": "searching the web",
+    "web_research": "researching it",
+    "web_fetch": "opening the page",
+    "web_extract": "opening the page",
+    "mail_send": "sending the mail",
+    "calendar_add": "putting it in the calendar",
+    "schedule_add": "setting the reminder",
+    "delegate_task": "starting the work",
+}
+
+
+def _step_in_his_words(name: str) -> str:
+    """The phrase for a failed step, in words he would use himself."""
+    return _STEP_WORDS.get(str(name or "").strip().lower(), "a step")
+
+
 def _unrecovered_tool_failures(last: dict) -> list:
     """The tools whose LAST call in this run failed, in name order.
 
@@ -38597,6 +38646,18 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # produced counts.
         hand_over = bool(produced) or (bool(text.strip())
                                        and not text_is_stop_line)
+        # THE ANSWER WINS (main 12-18). A run that ended on the error streak
+        # but already had its answer is DONE: the status word answers one
+        # question - did he get what he asked for - and the refusals belong
+        # in the record, not in the word that tells him whether his request
+        # finished. Measured before this: three identical plan_update
+        # refusals after the answer was in hand sealed the row "partial",
+        # and a partial reads to him as "it did not finish". A streak with
+        # nothing to hand over is still failed, and cap/stall keep their own
+        # readings - those say the run was cut short, which is a different
+        # fact from a guard arguing with itself.
+        if stop_reason == "errors" and hand_over:
+            return "done", stop_reason, False
         return ("partial" if hand_over else "failed", stop_reason, hand_over)
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
@@ -38606,6 +38667,20 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # closing STATUS line does not get to overrule the runner's record of
         # its own tool calls, which is the whole point of a framework-owned
         # terminal state.
+        #
+        # THE ANSWER WINS (main 12-18): a run that already had its answer and
+        # then hit a guard arguing with itself is DONE. The status word
+        # answers one question - did he get what he asked for - and the
+        # failed step belongs in the record, where task_events and the trace
+        # already keep it, not in the word that tells him whether his request
+        # finished. Measured before this: three identical plan_update
+        # refusals, the answer already in hand, sealed "partial", and a
+        # partial reads to him as "it did not finish". A run with no answer
+        # of its own is still partial: the runner's own stop line is not one.
+        if bool(text.strip()) and not text_is_stop_line:
+            # the third element is what the outcome row records as `partial`:
+            # a done is not partial, whatever failed on the way
+            return "done", "tool_failed", False
         return "partial", "tool_failed", True
     return status, stop_reason, status != "done"
 

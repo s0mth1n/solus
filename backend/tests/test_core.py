@@ -1035,7 +1035,21 @@ def test_identical_refusals_do_not_kill_a_run_that_has_its_answer(tmp_path):
     assert any("5,499" in t for t in texts), texts
     # the run ended on the model's own report, not on the error streak
     assert not any("Stopped by" in t for t in texts), texts
+    # THE ANSWER WINS (main 12-18): he got his answer, so the run is done.
+    # Before this the three refusals sealed "partial", which reads to him as
+    # "it did not finish".
     assert app.store.tasks()[0]["status"] == "done"
+    # and the refusals are still on the record, where he can ask for them:
+    # the status word answers "did I get it", not "did anything complain"
+    _ev = app.store.task_events(app.store.tasks()[0]["id"], 40)
+    assert any("not done yet" in (e.get("detail") or "") for e in _ev), _ev
+    # AND HE IS TOLD IN WORDS HE WOULD USE (main 12-18): a done that hides a
+    # step that never ran is a half-truth, and "a tool" told him something
+    # went wrong while refusing to say what. The sentence names the step in
+    # his words - plan_update reads as "updating the plan" - because the
+    # product keeps internal tool names out of everything he sees.
+    assert any("did not run" in t and "updating the plan" in t
+               for t in texts), texts
     srv.stop()
 
 
