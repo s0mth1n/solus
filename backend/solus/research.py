@@ -269,9 +269,15 @@ def render(brief: Brief) -> str:
         for src in brief.read:
             out.append("")
             out.append(src.line())
-            for e in brief.excerpts:
-                if e.sid == src.sid:
-                    out.append("  " + e.text.replace("\n", "\n  "))
+            # AN EXCERPT IS THE PAGE'S TEXT (12-17). The question, the
+            # searches and the source line are ours; the passage between them
+            # is the page's, and it is marked as data so a sentence in a page
+            # cannot read like an instruction from the app.
+            from .tools import wrap_untrusted as _wrap
+            _body = "\n".join("  " + e.text.replace("\n", "\n  ")
+                              for e in brief.excerpts if e.sid == src.sid)
+            if _body:
+                out.append(_wrap(_body, f"excerpt from {src.url}"[:120]))
     else:
         out.append("")
         out.append("NOTHING WAS READ: no page gave usable text, so there is "
