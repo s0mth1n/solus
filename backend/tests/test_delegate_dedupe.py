@@ -2848,6 +2848,7 @@ def test_a_produced_file_that_never_registered_is_still_delivered(tmp_path):
     nothing was sent, 0 of 5 runs, because delivery trusted the
     registration list instead of the disk."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
@@ -2875,6 +2876,7 @@ def test_a_failure_with_a_file_on_disk_never_claims_nothing_was_made(tmp_path):
     on disk. A claim about an artefact is only allowed when the list is
     empty."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
@@ -2904,6 +2906,7 @@ def test_a_missing_value_is_never_the_whole_message(tmp_path):
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
                                 origin_msg=3)
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     txt = os.path.join(app.cfg.data_dir, "out", f"w{tid}", "flight_list.pdf")
     os.makedirs(os.path.dirname(txt), exist_ok=True)
@@ -2951,6 +2954,7 @@ def test_a_file_ask_attaches_the_file_whether_or_not_there_is_prose(tmp_path):
     work and attached nothing. Prose describes the file, it never replaces
     it - registered or not."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     prose = ("I compiled flight options departing at IST into a PDF "
@@ -2988,6 +2992,7 @@ def test_the_scan_finds_a_file_written_to_an_absolute_path(tmp_path):
     reroute, deeper than the scan used to walk, so the file it was added
     to find was the one it could not see (live 12-09, runs 2/3/5)."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
@@ -3096,6 +3101,7 @@ def test_one_assembly_point_merges_what_was_named_and_what_is_there(tmp_path):
     and a name that resolves nowhere is a logged drop instead of a path
     that does not exist."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
 
@@ -3166,6 +3172,7 @@ def test_the_line_about_a_delivery_agrees_with_the_attach(tmp_path):
     "The drafted content remains unsent." - the same lie as "no pdf was
     produced", in a sentence instead of an attachment."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     from solus.agent import _cut_unsent_claim, _NON_DELIVERY_CLAIM
     assert _NON_DELIVERY_CLAIM.search("The drafted content remains unsent.")
@@ -3240,6 +3247,7 @@ def test_a_real_pdf_under_a_kilobyte_is_not_a_stub(tmp_path):
     1024-byte size floor, the task was marked failed and the owner was
     told the pdf did not come out right while it sat on disk."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     from solus.agent import _pdf_verdict
     small = tmp_path / "small.pdf"
@@ -3267,6 +3275,7 @@ def test_a_registered_absolute_sandbox_path_still_finds_its_file(tmp_path):
     and the reroute puts it under the task's rootfs; the early return for
     absolute paths made that branch unreachable (live 12-09)."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
@@ -3292,6 +3301,7 @@ def test_a_file_message_carries_its_own_text(tmp_path):
     """every delivered file reached the owner as a message whose text was
     the four-letter string null, because the caption was empty."""
     import os
+    pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("flight PDF", "flights, send me a PDF",
@@ -3571,3 +3581,52 @@ def test_a_weekday_statement_resolves_from_the_date_it_is_given(tmp_path):
         assert len(live) == 1, (when, [r["text"] for r in live])
         assert want in live[0]["text"], (when, want, live[0]["text"])
         assert want != _row_day(today), (when, "a bare weekday is not today")
+
+
+def test_the_size_floor_is_asked_before_any_reader(tmp_path):
+    """The docstring used to say the floor "only stands in when there is no
+    reader to ask", and the code asked it first on both paths. Measured before
+    choosing to keep the order: the smallest one-page pdf that opens is 299
+    bytes hand-built with a real xref (pypdf's writer makes 429), so nothing
+    that opens is under the floor, and a reader-first order would change no
+    verdict on a real file. What the order does decide is the word a
+    placeholder gets: too_small, not unreadable."""
+    import os
+    import sys
+    from solus.agent import _pdf_verdict
+
+    placeholder = tmp_path / "placeholder.pdf"
+    placeholder.write_bytes(b"%PDF-1.4\n%%EOF\n")      # claims, cannot open
+    ok, why, facts = _pdf_verdict(str(placeholder))
+    assert not ok and why == "too_small", (why, facts)
+    # and the same answer on a box with no pypdf at all: the floor runs before
+    # the import, so the fallback never sees a file this small
+    saved = sys.modules.get("pypdf", "absent")
+    sys.modules["pypdf"] = None
+    try:
+        ok2, why2, facts2 = _pdf_verdict(str(placeholder))
+    finally:
+        if saved == "absent":
+            sys.modules.pop("pypdf", None)
+        else:
+            sys.modules["pypdf"] = saved
+    assert not ok2 and why2 == "too_small", (why2, facts2)
+    # a page really is bigger than the floor: the smallest one that opens
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>",
+            b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]>>"]
+    out = bytearray(b"%PDF-1.4\n")
+    offs = []
+    for i, o in enumerate(objs, start=1):
+        offs.append(len(out))
+        out += b"%d 0 obj" % i + o + b"endobj\n"
+    x = len(out)
+    out += b"xref\n0 4\n0000000000 65535 f \n"
+    for off in offs:
+        out += b"%010d 00000 n \n" % off
+    out += b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % x
+    smallest = tmp_path / "smallest.pdf"
+    smallest.write_bytes(bytes(out))
+    assert os.path.getsize(smallest) >= 200, os.path.getsize(smallest)
+    ok3, why3, facts3 = _pdf_verdict(str(smallest))
+    assert ok3 and facts3.get("pages") == 1, (why3, facts3)

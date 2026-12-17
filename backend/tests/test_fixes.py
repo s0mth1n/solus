@@ -529,6 +529,7 @@ def test_overlapping_turns_keep_their_own_origin(tmp_path):
 
 def test_pdf_renders_markdown_markers(tmp_path):
     from solus import docgen
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     out = str(tmp_path / "t.pdf")
     body = ("# Big\n### Day 1\n- **Beach** walk\n* star bullet\n---\n"
@@ -825,6 +826,7 @@ def test_branch_lines_are_removed_not_bounced(tmp_path):
                                      "filename": "c", "pick": "A - quiet"},
                              ctx))
     assert out.startswith("built") and "removed" in out
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     text = " ".join(p.extract_text() for p in PdfReader(ctx.files[0]).pages)
     assert "Choose" not in text and "Cafe A is great" in text
