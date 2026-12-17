@@ -425,5 +425,12 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "the owner's tap is a callback the product never shows",
+  "file": "backend/tests/test_approval_resumes_the_task.py",
+  "find": "                          \"data\": f\"ap:{tapped}\", \"message_id\": 99})",
+  "replace": "                          \"data\": f\"ap:{tapped}:once\", \"message_id\": 99})",
+  "test": "tests/test_approval_resumes_the_task.py::test_the_task_finishes_after_the_owners_tap"
  }
 ]

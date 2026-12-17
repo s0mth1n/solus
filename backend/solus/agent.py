@@ -19269,6 +19269,14 @@ class Solus:
             return
         m = re.match(r"^(ap|deny):(\d+)(:always)?$", data)
         if not m:
+            # A TAP THIS PRODUCT NEVER SHOWED (12-18): a test sent
+            # "ap:<id>:once" - a form no button carries - and the silent
+            # return here made the tap a no-op that nothing reported, so a
+            # task sat running while the test believed it had answered. The
+            # answer still goes out (the client must stop spinning), and the
+            # data is traced so a caller sending a button that does not exist
+            # can be found.
+            self.trace("callback_unrecognised", data=str(data)[:40])
             await self.tg.answer_callback(item["callback_id"])
             return
         tid = int(m.group(2))
