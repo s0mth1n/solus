@@ -22,7 +22,8 @@ def _run(cmd, cwd, timeout=30):
     os.close(fd)
     f = open(path, "w+")
     try:
-        rc, note = shellrun.run(cmd, cwd, timeout, f, net=False, sandbox=True)
+        rc, note = shellrun.run(cmd, cwd, timeout, f, net=False,
+                                sandbox=True, data_dir=tempfile.mkdtemp())
         f.seek(0)
         return rc, note, f.read()
     finally:

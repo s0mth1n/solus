@@ -15,6 +15,7 @@ import json
 import os
 import shlex
 import shutil
+import tempfile
 
 MAX_MODULE_BYTES = 4 * 1024 * 1024
 
@@ -47,8 +48,21 @@ def runtime() -> str:
 
 
 def run_module(module_path: str, export: str = "", args=None,
-               timeout: int = 20) -> dict:
-    """Run one module and return {"value": ...} or {"error": ...}."""
+               timeout: int = 20, *, data_dir: str) -> dict:
+    """Run one module and return {"value": ...} or {"error": ...}.
+
+    THE MODULE RUNS FROM A COPY, NOT FROM WHERE IT LIVES (12-17). It used to
+    run with the module's own folder as the sandbox's working folder, and
+    bwrap binds the working folder read-write - so a module kept in the app's
+    own data folder (which is where this tool tells the model to put one) put
+    the store and the secrets store inside the namespace. A copy in a scratch
+    folder removes that: the folder the module happens to live in stops being
+    the folder the sandbox binds.
+
+    data_dir is the app's own data folder, passed down so the runner can
+    refuse any folder that would cover it. It is required, not defaulted: a
+    default would be a silent way to skip that refusal.
+    """
     from . import shellrun
     path = os.path.abspath(str(module_path))
     if not os.path.isfile(path):
@@ -59,20 +73,23 @@ def run_module(module_path: str, export: str = "", args=None,
     if not exe:
         return {"error": "this box has no WebAssembly runtime (node is not "
                          "installed), so a wasm tool cannot run here"}
-    here = os.path.dirname(path)
+    here = tempfile.mkdtemp(prefix="solus-wasm-")
+    module = os.path.join(here, os.path.basename(path))
     host = os.path.join(here, ".wasm-host.js")
-    with open(host, "w", encoding="utf-8") as f:
-        f.write(HOST_JS)
     try:
+        shutil.copyfile(path, module)
+        with open(host, "w", encoding="utf-8") as f:
+            f.write(HOST_JS)
         with open(os.path.join(here, ".wasm-out.json"), "w+",
                   encoding="utf-8") as out:
             # every piece quoted: the argument list is JSON and a bare
             # [2, 40] splits at the space, which reached the host as "[2,"
             # and parsed as nothing (found by running it, not by reading it)
             cmd = " ".join(shlex.quote(str(x)) for x in (
-                exe, host, path, export or "", json.dumps(list(args or []))))
+                exe, host, module, export or "",
+                json.dumps(list(args or []))))
             rc, note = shellrun.run(cmd, here, timeout, out, sandbox=True,
-                                    net=False)
+                                    net=False, data_dir=data_dir)
             out.seek(0)
             lines = (out.read() or "").strip().splitlines()
         if rc != 0:
@@ -86,7 +103,4 @@ def run_module(module_path: str, export: str = "", args=None,
                 return got
         return {"error": "the module printed nothing that parsed"}
     finally:
-        try:
-            os.unlink(host)
-        except OSError:
-            pass
+        shutil.rmtree(here, ignore_errors=True)

@@ -1117,8 +1117,8 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
     return bad
 
 
-def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
-               proc: bool = True, data_dir: str = "") -> list:
+def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
+               proc: bool = True, data_dir: str) -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
@@ -1132,6 +1132,13 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
     through the shell tool, `cat solus.db` returned it. The wall refuses the
     same shape with the same sentence; this is where the bind is decided, so
     it is where the bind is judged.
+
+    data_dir IS REQUIRED AND HAS NO DEFAULT ON PURPOSE (12-17). A default
+    would be a way to skip the check, and a caller that forgot it would be
+    silent - the protection exists and the path that misses it says nothing,
+    which is the shape this whole row is about. The app's data folder is
+    something every caller in this package can be given; a caller that cannot
+    say it must be changed rather than defaulted.
     """
     st = sandbox_state()
     launcher = st.get("launcher") or ""
@@ -1397,7 +1404,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         sandbox: bool = True, net: bool | None = None,
         require: bool | None = None, network_unsandboxed: bool | None = None,
         landlock_allow=None, landlock_deny_network: bool = False,
-        data_dir: str = ""):
+        data_dir: str):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 

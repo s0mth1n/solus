@@ -10,6 +10,10 @@ Both are refused now, by the one check every tool call passes through plus the
 snippet path, and the refusals say which file and why.
 """
 import os
+
+# a data folder that is not under /tmp: the working folder here IS /tmp, and a
+# folder inside the working folder is covered by it
+_APP_DATA = os.path.join(os.sep, "nonexistent-solus-data")
 import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -63,12 +67,14 @@ def test_the_data_dir_and_ssh_are_still_refused(key_files):
 def test_a_snippet_that_opens_a_key_file_is_refused(key_files):
     Cfg, env_file, _token, _cfg = key_files
     with pytest.raises(codeexec.CodeError) as e:
-        codeexec.run("python", f'print(open("{env_file}").read())', "/tmp")
+        codeexec.run("python", f'print(open("{env_file}").read())', "/tmp",
+                     data_dir=_APP_DATA)
     assert "holds the app's keys" in str(e.value)
 
 
 def test_a_normal_snippet_still_runs(key_files):
     Cfg = key_files[0]
-    result = codeexec.run("python", "print('hello')", "/tmp")
+    result = codeexec.run("python", "print('hello')", "/tmp",
+                          data_dir=_APP_DATA)
     assert result["exit_code"] == 0
     assert "hello" in result["stdout"]

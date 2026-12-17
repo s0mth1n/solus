@@ -17,6 +17,7 @@ Both are asserted here by mode, which is what decides the read. The uid drop
 itself needs root and is not part of this test.
 """
 import os
+import tempfile
 import stat
 
 from solus import codeexec, privatefs, shellrun
@@ -39,7 +40,8 @@ def test_the_snippet_handed_to_the_sandbox_is_readable_by_its_group(tmp_path,
         return 0, ""
 
     monkeypatch.setattr(codeexec.shellrun, "run", fake_run)
-    codeexec.run("python", "print('hi')", str(tmp_path / "cwd"))
+    codeexec.run("python", "print('hi')", str(tmp_path / "cwd"),
+                 data_dir=tempfile.mkdtemp())
     assert seen.get("mode") is not None, "the snippet was never written"
     # group read is the whole point: the interpreter is another uid
     assert seen["mode"] & 0o040, oct(seen["mode"])
@@ -53,6 +55,7 @@ def test_a_file_the_shell_writes_is_readable_by_the_daemon(tmp_path):
     import subprocess
     with open(tmp_path / "out.txt", "wb") as fo:
         rc, note = shellrun.run("printf hello > made.txt", str(out_dir),
+                                data_dir=tempfile.mkdtemp(),
                                 timeout=10, out_file=fo, sandbox=False)
     assert rc == 0, note
     made = out_dir / "made.txt"

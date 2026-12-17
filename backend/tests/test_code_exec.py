@@ -13,6 +13,7 @@ to be held by the sandbox itself (solus/sandbox.py through shellrun.run).
 """
 import json
 import os
+import tempfile
 import time
 
 import pytest
@@ -29,6 +30,9 @@ def _ws(tmp_path):
 
 def _run(language, code, cwd, **kw):
     kw.setdefault("timeout", 30)
+    # the app's data folder is not what this test is about: give it a
+    # folder of its own so it is neither the working folder nor inside it
+    kw.setdefault("data_dir", tempfile.mkdtemp())
     return codeexec.run(language, code, cwd, **kw)
 
 

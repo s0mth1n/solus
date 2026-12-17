@@ -11,6 +11,7 @@ still possible and a local bind still works.
 """
 import asyncio
 import os
+import tempfile
 import socket
 
 import pytest
@@ -95,6 +96,7 @@ def test_the_flag_is_what_decides_it(tmp_path, monkeypatch, wall):
     def run(**kw):
         with tempfile.TemporaryFile() as f:
             rc, note = shellrun.run(cmd, str(work), 20, f, sandbox=True,
+                                    data_dir=tempfile.mkdtemp(),
                                     landlock_allow=rules, **kw)
             f.seek(0)
             return rc, note, f.read().decode()

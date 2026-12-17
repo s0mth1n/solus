@@ -35,6 +35,7 @@ def test_risk_table(cmd, want):
 def _go(cmd, timeout=5, **kw):
     with tempfile.TemporaryFile() as f:
         d = tempfile.mkdtemp()
+        kw.setdefault("data_dir", tempfile.mkdtemp())
         rc, note = shellrun.run(cmd, d, timeout, f, **kw)
         f.seek(0)
         return rc, note, f.read().decode()
@@ -197,8 +198,9 @@ def test_rerouted_write_actually_lands(tmp_path):
     scr = tmp_path / "w2"
     scr.mkdir()
     with open(tmp_path / "cap.txt", "w") as tf:
-        rc, note = shellrun.run("echo hi > /data/todo.txt", str(scr), 10,
-                                tf, sandbox=False)
+        rc, note = shellrun.run("echo hi > /data/todo.txt", str(scr), 10, tf,
+                                sandbox=False,
+                                data_dir=tempfile.mkdtemp())
     assert rc == 0
     assert (scr / "rootfs" / "data" / "todo.txt").read_text().strip() == "hi"
     assert "rootfs" in note and "/data/todo.txt" in note
