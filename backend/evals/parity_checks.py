@@ -78,7 +78,113 @@ async def c10_history_search_finds_an_earlier_message():
         assert any("shoot is on" in t.lower() for t in tool_msgs), tool_msgs[:3]
 
 
+async def a1_a_burst_of_messages_is_one_turn():
+    """A1: a burst of messages is one turn.
+
+    Driven the way the transport drives it, through _route: handle() is
+    where the fold lives, so a Door.say() pair can never overlap and
+    measures nothing. One turn, one model call carrying every fragment, one
+    reply."""
+    import asyncio
+    script = {"front": [{"content": "One answer."}] * 4, "worker": []}
+    async with Door(script) as d:
+        d.app.cfg.burst_debounce = 0.3
+        d.app.cfg.chain_hold = 0.3
+        d.app.cfg.chain_max_hold = 3.0
+        turns = d.count_turns()
+        await d.burst(["research laptops under 60k",
+                       "and compare battery life",
+                       "pick one for me"])
+        for _ in range(200):
+            if d.texts():
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.5)      # nothing else may follow
+        assert turns["n"] == 1, f"{turns['n']} turns for one burst"
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) == 1, texts
+        said = " ".join(str(m.get("content", ""))
+                        for r in d.srv.requests
+                        for m in r.get("messages", [])
+                        if m.get("role") == "user")
+        for frag in ("laptops under 60k", "battery life", "pick one for me"):
+            assert frag in said, f"{frag!r} never reached the model"
+
+
+async def c1_a_split_thought_is_one_turn():
+    """C1: a sentence finished in a second message is one turn.
+
+    THE GAP IS THE POINT, AND IT IS LONGER THAN THE MERGE WINDOW. A burst
+    folded inside burst_debounce proves the merge, not the chain: with the
+    two set the same, disabling _chain_open changed nothing (measured, and
+    that measurement is in the commit that added this check). Here the merge
+    window is 0.2s and the second fragment arrives 0.5s later, so the first
+    has already come due; only the chain hold keeps the thought open. With
+    the hold, one turn and one reply. Without it, two turns and the app
+    answers the half-sentence with "? (Part of this is unfinished.)"."""
+    import asyncio
+    script = {"front": [{"content": "On it."}] * 4, "worker": []}
+    async with Door(script) as d:
+        d.app.cfg.burst_debounce = 0.2
+        d.app.cfg.chain_hold = 2.0
+        d.app.cfg.chain_max_hold = 4.0
+        turns = d.count_turns()
+        await d.burst(["i want to", "research laptops under 60k"], gap=0.5)
+        for _ in range(200):
+            if d.texts():
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(1.0)      # past the chain hold, so a late
+        #                               second turn would have shown
+        assert turns["n"] == 1, f"{turns['n']} turns for one split thought"
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) == 1, texts
+        said = " ".join(str(m.get("content", ""))
+                        for r in d.srv.requests
+                        for m in r.get("messages", [])
+                        if m.get("role") == "user")
+        assert "research laptops under 60k" in said, said[-300:]
+
+
+async def a5_a_long_job_reports_progress_and_a_result():
+    """A5: a long job says it started, then gives the result.
+
+    Held past the ack's hold so the start line is not dropped as a fast
+    task's second message (5cb4a761): what this claims is the two-sided
+    promise, so the drive has to be slow enough to have two sides."""
+    import asyncio
+    script = {"front": [{"tool_calls": [("delegate_task", {
+                  "title": "compare plans",
+                  "brief": "compare three plans for him"})]},
+                        {"content": "On it."}],
+              "worker": [{"content": "Plan A is cheapest.\nSTATUS: DONE"}]}
+    async with Door(script) as d:
+        d.app.cfg.ack_delay_s = 0.05
+        real = type(d.app)._worker_run
+
+        async def slow(*a, **k):
+            await asyncio.sleep(1.0)      # past the hold, not past the test
+            return await real(d.app, *a, **k)
+
+        d.app._worker_run = slow
+        await d.say("compare three plans for me")
+        for _ in range(200):
+            rows = d.app.store.tasks()
+            if rows and rows[0]["status"] in ("done", "failed"):
+                break
+            await asyncio.sleep(0.05)
+        await asyncio.sleep(0.4)
+        texts = [str(t) for t in d.texts()]
+        assert len(texts) >= 2, f"one line only, so nothing said it started: {texts}"
+        assert "cheapest" not in texts[0].lower(), (
+            f"the first line was the answer, so no start line went out: {texts}")
+        assert "cheapest" in texts[-1].lower(), texts
+
+
 CHECKS = {
+    "A1": a1_a_burst_of_messages_is_one_turn,
+    "A5": a5_a_long_job_reports_progress_and_a_result,
+    "C1": c1_a_split_thought_is_one_turn,
     "C5": c5_a_maybe_is_tentative,
     "C6": c6_a_secret_is_never_stored,
     "C9": c9_a_weekday_is_computed_not_guessed,

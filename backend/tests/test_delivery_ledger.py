@@ -20,7 +20,17 @@ def no_backoff(monkeypatch):
     monkeypatch.setattr(asyncio, "sleep", _sleep)
 
 
-def _tg(app, monkeypatch, script):
+# THE ERROR DECIDES THE PATH (main 12-17). Since a send that may have landed
+# is never queued for a second attempt, these two failures are two different
+# stories: a refused connection provably never left, so the words are kept and
+# retried; "network down" may have landed, so the words are recorded as a doubt
+# and never resent. The queue tests below drive the first, the doubt tests at
+# the end drive the second - one fixture, an error argument, no guessing.
+NEVER_LEFT = "ConnectError: connection refused"
+MAY_HAVE_LANDED = "ReadTimeout"
+
+
+def _tg(app, monkeypatch, script, err=NEVER_LEFT):
     tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
     state = {"calls": 0, "sent": [], "script": script}
 
@@ -28,7 +38,7 @@ def _tg(app, monkeypatch, script):
         state["calls"] += 1
         verdict = state["script"](state["calls"])
         if verdict == "fail":
-            raise RuntimeError("network down")
+            raise RuntimeError(err)
         body = kw.get("json") or kw.get("data") or {}
         state["sent"].append(body.get("text", ""))
         return {"message_id": state["calls"]}
@@ -77,7 +87,11 @@ def test_a_target_that_never_answers_is_marked_dead_with_one_line(
         assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
         # what is left is the one line, not the message
         # nothing per-message is queued: the recovery line counts it (12-16)
-        assert not [r for r in tg.deliveries("pending")], tg.deliveries()
+        # (the lead-in that says "here it is" is a line of its own with its own
+        # row, so the assertion is about the message's words, not the count)
+        assert not [r for r in tg.deliveries("pending")
+                    if str(r["summary"]).lower().startswith(
+                        "the answer he waited for")], tg.deliveries()
         calls_after = state["calls"]
         asyncio.run(tg._flush_outbox(force=True))
         assert not [t for t in state["sent"]
@@ -174,7 +188,11 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         assert len(dead) == 1, ch.deliveries()
         assert "too old" in str(dead[0]), dead
         assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
-        assert not [r for r in ch.deliveries("pending")], ch.deliveries()
+        # the lead-in line is a send of its own now, so it has a row of its
+        # own too; what must not be pending is the message itself (12-17)
+        assert not [r for r in ch.deliveries("pending")
+                    if "didn't get through" not in str(r.get("summary") or "")], \
+            ch.deliveries()
         asyncio.run(ch._flush_outbox(force=True))
         assert not [t for t in state["sent"]
                     if "the answer he waited for" in t.lower()], (
@@ -233,9 +251,14 @@ def test_a_dead_message_is_announced_once_and_never_again_after_a_restart(
             "the restart re-sent a stale message")
         dead = [r for r in second.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, dead              # not announced twice
+        # the dead message is stale and is not queued again. The gap line that
+        # names it is a line of its own, with its own row, which is the
+        # announcement doing its job - so this looks at what each pending row
+        # IS, not at whether it mentions the words.
         assert not [r for r in second.deliveries("pending")
-                    if "went stale" not in r["summary"]], (
-            "the restart re-queued the dead message")
+                    if str(r["summary"]).lower().startswith(
+                        "the answer he waited for")], (
+            "the restart re-queued the dead message", second.deliveries())
     finally:
         srv.stop()
 
@@ -282,5 +305,112 @@ def test_a_dead_whatsapp_message_is_not_retried_after_a_restart(
         assert len(_said_once(second_state)) == 1, second_state["sent"]
         dead = [r for r in second.deliveries() if r["state"] == "stale"]
         assert len(dead) == 1, dead
+    finally:
+        srv.stop()
+
+
+# ---- the other failure class: a send that may have landed --------------------
+# Everything above drives a refused connection, which provably never left, so
+# the words are kept and retried. These drive a failure that proves nothing
+# about whether the words arrived, and the policy for that is the opposite one:
+# never resent, recorded as a doubt, said once.
+
+def test_a_send_that_may_have_landed_is_not_queued_for_a_second_attempt(
+        tmp_path, monkeypatch):
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail",
+                        err=MAY_HAVE_LANDED)
+        assert asyncio.run(tg.send("the answer he waited for")) is None
+        assert tg.undelivered() == 0, "it queued words that may have landed"
+        rows = tg.deliveries()
+        assert [r["state"] for r in rows] == ["unconfirmed"], rows
+        assert rows[0]["summary"].lower().startswith("the answer he waited for")
+        # and the words are never sent again, even once the channel is back
+        state["script"] = lambda n: "ok"
+        asyncio.run(tg._flush_outbox(force=True))
+        assert not [t for t in state["sent"]
+                    if "the answer he waited for" in t.lower()], state["sent"]
+    finally:
+        srv.stop()
+
+
+def test_the_doubt_is_said_once_on_the_next_send_that_works(tmp_path,
+                                                            monkeypatch):
+    """One sentence, on the first send that works - not a retry, and not a
+    sentence again every time the channel comes back (12-17)."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail",
+                        err=MAY_HAVE_LANDED)
+        asyncio.run(tg.send("the answer he waited for"))
+        state["script"] = lambda n: "ok"
+        asyncio.run(tg.send("here is something else"))
+        said = [t for t in state["sent"] if T.Telegram.UNCONFIRMED_LINE in t]
+        assert len(said) == 1, state["sent"]
+        asyncio.run(tg.send("and another thing"))
+        said = [t for t in state["sent"] if T.Telegram.UNCONFIRMED_LINE in t]
+        assert len(said) == 1, ("the doubt was said more than once",
+                                state["sent"])
+    finally:
+        srv.stop()
+
+
+def test_the_doubt_is_about_the_words_and_not_about_itself(tmp_path,
+                                                           monkeypatch):
+    """The sentence says a message may not have gone through. It must not
+    become a message that may not have gone through: it is said on the working
+    channel, and it leaves no row of its own behind."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail",
+                        err=MAY_HAVE_LANDED)
+        asyncio.run(tg.send("the answer he waited for"))
+        state["script"] = lambda n: "ok"
+        asyncio.run(tg.send("here is something else"))
+        assert [t for t in state["sent"] if T.Telegram.UNCONFIRMED_LINE in t]
+        rows = tg.deliveries()
+        unconfirmed = [r for r in rows if r["state"] == "unconfirmed"]
+        assert len(unconfirmed) == 1, rows
+        assert unconfirmed[0]["summary"].lower().startswith(
+            "the answer he waited for"), unconfirmed
+    finally:
+        srv.stop()
+
+
+def test_a_queued_message_retries_on_its_own_row(tmp_path, monkeypatch):
+    """One message, one row, across every attempt (12-17).
+
+    A flush says a lead-in line before the words it is introducing, and that
+    line has a row of its own. A retry of the message must be charged to the
+    message's row: charging it to the lead-in's made one row describe two
+    messages, and opening a fresh one per attempt left a pending row nothing
+    would ever close.
+    """
+    app, srv = make_app(tmp_path, {})
+    try:
+        tg, state = _tg(app, monkeypatch, lambda n: "fail")
+        asyncio.run(tg.send("the answer he waited for"))
+        assert tg.undelivered() == 1
+
+        async def post(method, **kw):
+            text = (kw.get("json") or {}).get("text", "")
+            if text.startswith("One message"):
+                state["sent"].append(text)
+                return {"message_id": 99}
+            raise RuntimeError(NEVER_LEFT)
+
+        monkeypatch.setattr(tg, "_post", post)
+        tg._outbox[0]["next_at"] = 0
+        asyncio.run(tg._flush_outbox(force=True))
+
+        rows = tg.deliveries()
+        mine = [r for r in rows if str(r["summary"]).lower().startswith(
+            "the answer he waited for")]
+        assert len(mine) == 1, (
+            "a retry opened a second row for one message", rows)
+        assert mine[0]["state"] == "pending", mine
+        assert mine[0]["attempts"] >= 1, (
+            "the attempt was charged to another row", mine)
     finally:
         srv.stop()

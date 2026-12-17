@@ -3774,6 +3774,91 @@ def test_a_fresh_offer_yes_does_not_also_get_a_start_line(tmp_path):
     assert not any(t.startswith("Working on rebuild the report") for t in texts), texts
 
 
+def test_a_resume_line_is_the_one_the_close_edits(tmp_path):
+    """The resume line is the task's progress line, so it is the line the
+    close edits (main 12-17).
+
+    Marking the task told in _delegate_after_own_line stood _ack_task down,
+    and _ack_task was the only writer of a task's progress record. The record
+    stayed empty, _milestone then stayed quiet (right - a second message was
+    the defect) and _milestone_close returned at "not mid or not last", so
+    the line he was holding was the one line nothing could ever edit. Driven
+    before the fix: texts ["Resumed: read the drive folder (google drive
+    granted).", "I couldn't find a reliable answer ..."], edits []. REG-699's
+    rule - a line must end in the same state the answer does - on this route,
+    which nothing tested.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content":
+                                               "I couldn't find a reliable "
+                                               "answer for the folder, none "
+                                               "of the files matched so I "
+                                               "won't guess. STATUS: DONE"}]})
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(200):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        run(asyncio.wait_for(go(), timeout=60))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    edits = [t for k, t in app.tg.sent if k == "edit"]
+    assert texts and texts[0].startswith("Resumed: read the drive folder"), texts
+    assert edits == ["Resumed: read the drive folder (google drive granted)"
+                     " - no answer."], (texts, edits)
+    # one promise line, and it is the resume line - no second one
+    assert len([t for t in texts if t.startswith("Working on")]) == 0, texts
+
+
+def test_a_fresh_offer_line_is_the_one_the_close_edits(tmp_path):
+    """Same shape on the other route 78745a12 touched, and the same gap: the
+    offer's line stood for ever with a not-found answer under it. Its words
+    are kept, because for a gone-file rebuild the line names the file and the
+    name it is saved under."""
+    import json, time
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content":
+                                               "I couldn't find a reliable "
+                                               "answer for the report, none "
+                                               "of the results matched so I "
+                                               "won't guess. STATUS: DONE"}]})
+    app.store.kv_set("fresh_offer", json.dumps({
+        "title": "rebuild the report", "brief": "rebuild it as report-v2.pdf",
+        "say": "Rebuilding it as report-v2.pdf.", "origin": 1,
+        "expect": "report-v2.pdf", "ts": time.time()}))
+    try:
+        async def go():
+            await app.handle({"text": "yes", "message_id": 2})
+            for _ in range(200):
+                rows = app.store.tasks()
+                if rows and rows[0]["status"] in ("done", "failed"):
+                    break
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+        run(asyncio.wait_for(go(), timeout=60))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    edits = [t for k, t in app.tg.sent if k == "edit"]
+    assert texts and texts[0] == "Rebuilding it as report-v2.pdf.", texts
+    # the state word is the one this run ends in: the offer expects a pdf and
+    # the mock produced none, so the run is stopped rather than a not-found
+    # answer. What matters is that the edit lands on the route's own line.
+    assert edits == ["Rebuilding it as report-v2.pdf - stopped."], (texts,
+                                                                   edits)
+    assert len([t for t in texts if t.startswith("Working on")]) == 0, texts
+
+
 def test_an_idless_transport_does_not_get_a_second_promise(tmp_path):
     """A send that went out with no id is not a refused send (gate 2).
 

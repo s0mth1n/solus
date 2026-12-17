@@ -13,6 +13,7 @@ import base64
 import html
 import os
 import secrets
+import stat
 
 from .carddisplay import escape_unsafe as _display_path
 import re
@@ -436,13 +437,16 @@ FRONT_TOOLS = [
          "value": {"type": "string"}},
         ["action"]),
     _fn("manage_schedule", "A scheduled job: list, pause, resume, delete, "
-        "done, or move it to a new time. Name it in his words in 'query', "
-        "never an id; give the new time in 'when' for move ('7am', "
-        "'tomorrow 9am'). An ambiguous name comes back to ask about; "
-        "nothing changes then.",
+        "done, move it to a new time, or change how often it repeats. Name "
+        "it in his words in 'query', never an id; give the new time in "
+        "'when' for move ('7am', 'tomorrow 9am') and the new repeat in "
+        "'when' for change ('every 3 hours', 'every day at 8am'). Changing "
+        "the repeat keeps the job, its history and its paused state - it is "
+        "not a second schedule_task and not a resume. An ambiguous name "
+        "comes back to ask about; nothing changes then.",
         {"action": {"type": "string",
                     "enum": ["list", "pause", "resume", "delete", "done",
-                             "move"]},
+                             "move", "change"]},
          "query": {"type": "string"},
          "when": {"type": "string"}},
         ["action"]),
@@ -504,6 +508,15 @@ FRONT_TOOLS += [
          "days": {"type": "integer", "description": "1 to 7, default 1"},
          "lat": {"type": "number"},
          "lon": {"type": "number"}},
+        []),
+    _fn("maps",
+        "Where a place is, and how far two places are: 'where is Koregaon "
+        "Park', 'how far is Pune from Mumbai'. Keyless; the road figure is "
+        "driving distance and says so when it could not be read.",
+        {"op": {"type": "string", "enum": ["geocode", "distance"]},
+         "place": {"type": "string"},
+         "from": {"type": "string"},
+         "to": {"type": "string"}},
         []),
     _fn("convert",
         "Convert between units or currencies: '12 km to miles', '30 C in F', "
@@ -882,6 +895,38 @@ WORKER_TOOLS = [
          "queries": {"type": "array", "items": {"type": "string"}},
          "max_pages": {"type": "integer"}},
         ["question"]),
+    _fn("slides",
+        "Write a presentation FILE (.pptx) and hand it over: title, and content "
+        "with one slide per block separated by a line of three dashes, the "
+        "first line of a block is the slide title and the rest are its bullets. "
+        "Needs no account and no connection. Read the file back before you say "
+        "it is there.",
+        {"title": {"type": "string"}, "content": {"type": "string"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"}},
+        ["title", "content"]),
+    _fn("edit_document",
+        "Add a slide to a deck he already has. Give the path of the .pptx and "
+        "the new slide as content: the first line is its title, the rest are "
+        "bullets. A deck this box wrote keeps its layout; a deck from "
+        "PowerPoint or LibreOffice is rebuilt from its own slides in our "
+        "layout, and the answer says which of the two happened. The file is "
+        "changed only if the whole edit succeeds, and the version it replaced "
+        "is kept so it can be put back.",
+        {"path": {"type": "string"}, "content": {"type": "string"}},
+        ["path", "content"]),
+    _fn("spreadsheet",
+        "Write a spreadsheet FILE (.xlsx) and hand it over: rows is a list of "
+        "rows, each a list of cells (text, numbers or true/false), and the "
+        "first row is the header. Use this for a spreadsheet he asked for as a "
+        "file: it needs no account and no connection, unlike sheet_create, "
+        "which makes a Google Sheet and needs the write permission. One sheet, "
+        "no styling. Read the file back before you say it is there.",
+        {"title": {"type": "string"},
+         "rows": {"type": "array"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"}},
+        ["rows"]),
     _fn("pdf", "Build a polished PDF brief. Set kind='table' for a table of "
         "flights, fares or options and send it as 'rows' - never as a pipe "
         "table in the body, which is a table document without rows and is "
@@ -999,9 +1044,17 @@ WORKER_TOOLS = [
         "it. A copy of every file in out/ is kept before the first command "
         "of a turn runs, so this restores ONE named file from the newest "
         "copy and says which time that copy is from. If there is no copy it "
-        "says so plainly - never restore a different file and never guess.",
+        "says so plainly - never restore a different file and never guess. "
+        "It refuses when the file changed since this run last wrote it, "
+        "because putting the copy back would then overwrite what he did; "
+        "force puts it back anyway, and keeps what it replaces.",
         {"path": {"type": "string",
-                  "description": "The file inside out/, e.g. shopping.md."}},
+                  "description": "The file inside out/, e.g. shopping.md."},
+         "force": {"type": "boolean",
+                   "description": "Put it back even though the file changed "
+                                  "since this run last wrote it. What is "
+                                  "there now is kept first, so this can be "
+                                  "undone too."}},
         ["path"]),
 ]
 
@@ -1290,7 +1343,9 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files", "search_files", "documents", "project_map",
-              "pdf", "image_generate", "restore_file", "file_done",
+              "pdf", "spreadsheet", "slides", "edit_document",
+              "image_generate", "restore_file",
+              "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "list_commands", "verify",
@@ -1319,7 +1374,7 @@ TOOLSETS = {
     "recipes": {"recipe_save", "recipe_run", "recipe_list"},
     # Weather, conversion and date arithmetic: asked for in chat, answered by
     # code. Its own group so a pinned toolset can leave them out.
-    "world": {"weather", "convert", "date_math"},
+    "world": {"weather", "convert", "date_math", "maps"},
     # his people and his groups (solus/people.py, groups.py): the record, the
     # words to one person, and what a group said. A group of their own, so a
     # pinned toolset does not carry them on the front block by default.
@@ -1483,7 +1538,9 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done",
+READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "slides",
+                 "edit_document", "image_generate",
+                 "file_done",
                  "send_download"}
 # a worker names the access it lacks; the front never does (keeps the
 # front schema lean)
@@ -1709,6 +1766,16 @@ def wrap_untrusted(text: str, source: str = "") -> str:
     boundary = untrusted_boundary()
     if _already_wrapped(text, boundary):
         return text
+    # ADVISORY, AND ONLY ADVISORY (row 51, 12-17): the wrapper is where every
+    # page, mail body, document and tool result passes, so it is where a
+    # detection pass belongs. The finding is reported and the text is wrapped
+    # exactly as it arrived - a scan that changed these bytes, or that stopped
+    # a page he asked for, would be the wrapper doing the detector's job.
+    try:
+        from . import threatscan
+        threatscan.note(text, source)
+    except Exception:                 # noqa: BLE001 - never blocks a wrap
+        pass
     body = neutralize_untrusted(text)
     src = re.sub(r'[\s"<>]+', " ", source).strip()[:200]
     attr = f' source="{src}"' if src else ""
@@ -1832,6 +1899,21 @@ GROUP_PRIVATE_READERS = {
 # keeps the copy that restore_file puts back from
 _MUTATING = {"shell", "write_file", "edit_file", "append_file",
              "execute_code", "apply_patch"}
+
+# WHERE THE WRITE LEDGER LOOKS (row 76). Every file under the data dir and the
+# worker's scratch, minus the app's own state: the store and its WAL, the
+# checkpoint store itself, and the folders that feed the model's prompt (a
+# worker writing those is refused a door earlier, and walking them on every
+# tool call would make this the reason a turn is slow).
+_WATCH_SKIP_DIRS = {"checkpoints", "memory", "skills", "inbox", "logs",
+                    "__pycache__", ".git"}
+_WATCH_SKIP_SUFFIX = (".db", ".db-wal", ".db-shm", ".sqlite",
+                      ".sqlite-wal", ".sqlite-shm", ".log", ".tmp",
+                      ".lock")
+#: A changed file larger than this is not hashed for the ledger: it is over
+#: the checkpoint cap, so no copy of it exists and a put-back of it cannot
+#: succeed whatever the record says.
+_WATCH_MAX_BYTES = 32 * 1024 * 1024
 
 
 #: A tool whose failure must not stay between the model and him (main 12-16).
@@ -1959,6 +2041,13 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     # at the one point every tool call passes through, so a new file tool
     # inherits it.
     _cp_note = ""
+    _watch = None
+    if ctx is not None:
+        # EVERY TOOL CALL, NOT ONLY THE ONES WE THINK WRITE (row 76). The
+        # ledger is what makes a put-back safe, so the record is taken where
+        # every call passes through: a tool that writes without being on a
+        # list still lands in it, and the list cannot fall behind the tools.
+        _watch = _watch_state(ctx)
     if ctx is not None and name in _MUTATING:
         _cp_note = _checkpoint_before_mutation(ctx)
     try:
@@ -1966,6 +2055,9 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if asyncio.iscoroutine(out):
             out = await out
         out = redact_secrets(str(out))
+        _watch_note = _record_writes(ctx, _watch)
+        if _watch_note:
+            out += _watch_note
         if ctx is not None and not name.startswith("recipe_"):
             # THE TURN'S OWN STEPS, kept for "save that as <name>". Captured
             # here because this is the one point every tool call passes
@@ -3006,17 +3098,14 @@ async def _shell(args, ctx, app):
     # On a box with neither, the floor refuses what may not run.
     from . import landlock as _landlock
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            # a wall around a folder that covers the store is not a wall: the
-            # module refuses to build one, and the command is refused rather
-            # than run without it
-            ctx.refusal_verbatim = str(e)
-            ctx.refusal_superseded = False
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        # a wall around a folder that covers the store is not a wall: the
+        # module refuses to build one, and the command is refused rather
+        # than run without it
+        ctx.refusal_verbatim = _wall_no
+        ctx.refusal_superseded = False
+        return _wall_no
     _floor = _unconfined.refusal(
         cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
         filesystem=not bool(_wall))
@@ -3170,14 +3259,10 @@ async def _start_command(args, ctx, app):
         cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
     if floor:
         return floor.replace("Nothing was run.", "Nothing was started.")
-    from . import landlock as _landlock
     from . import unconfined as _unconf
-    _wall = None
-    if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no.replace("Nothing was run.", "Nothing was started.")
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
@@ -3835,12 +3920,9 @@ async def _execute_code(args, ctx, app):
     from . import landlock as _landlock
     from . import unconfined as _unconfined
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no
     _floor = _unconfined.refusal(
         str(args.get("code") or ""), ctx.cfg,
         confined=_confined,
@@ -4587,7 +4669,8 @@ _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
 _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so tests can zero it)
 
 
-async def _get_with_retry(url: str, timeout: float = 15, allowed=None):
+async def _get_with_retry(url: str, timeout: float = 15, allowed=None,
+                          headers=None):
     """GET with backoff on transient network errors; raises the last one.
 
     Through the egress guard: the URL and every redirect hop are checked
@@ -4608,7 +4691,8 @@ async def _get_with_retry(url: str, timeout: float = 15, allowed=None):
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             r = await egress.guarded_get(
-                url, allowed=allowed, timeout=timeout, headers=_UA)
+                url, allowed=allowed, timeout=timeout,
+                headers=headers or _UA)
             if r.status_code in (429, 500, 502, 503, 504) \
                     and attempt < len(_RETRY_DELAYS):
                 await asyncio.sleep(_RETRY_DELAYS[attempt])
@@ -4895,11 +4979,23 @@ async def _web_search_uncached(args, ctx, app, key):
             errors.append("time budget spent")
             break
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(10, connect=_SEARCH_CONNECT),
-                    follow_redirects=True,
-                    headers=_WIKI_UA if name == "wikipedia" else _UA) as c:
-                r = await c.get(tmpl.format(q=q))
+            # THROUGH THE GUARD (12-17). The host is fixed by the template,
+            # so this is the lowest-risk fetch in the tree - but
+            # follow_redirects here was the same shape as the watch baseline
+            # and the research read: an engine that answers 302 to a private
+            # address was a redirect nothing checked, and one unguarded
+            # follow_redirects left in the tree is how the next one gets
+            # written. guarded_get checks every hop and pins the address it
+            # judged.
+            from . import egress as _egress
+            try:
+                r = await _egress.guarded_get(
+                    tmpl.format(q=q), timeout=10,
+                    headers=_WIKI_UA if name == "wikipedia" else _UA)
+            except _egress.EgressRefused as e:
+                _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
+                errors.append(f"{name}:refused ({e.why})")
+                continue
         except _NET_ERRORS as e:
             _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
             # the engine's own sentence: this list is joined into the line
@@ -7901,14 +7997,179 @@ def _restore_file(args, ctx, app):
                 "to put back. Copies are only kept for files that existed "
                 "when a command started.")
     last = rows[-1]
+    path = os.path.join(out, rel[4:])
+    name = rel[4:]
+    # THE GUARD (row 76, 12-17). The copy is the OLD content by construction
+    # (it is taken before a write), so putting it back is right only while
+    # what is on disk is still what this run wrote. The ledger is the only
+    # thing that can answer that: the versions index cannot, because its
+    # newest row is always the content the write replaced.
+    force = bool(args.get("force"))
+    now_ref = _cp.file_ref(path)
+    written = _cp.last_write(data, rel, root=data)
+    if not force:
+        if written is None:
+            return (f"I have no record of writing {name}, so I cannot tell "
+                    "whether what is there is yours. Say force if you want "
+                    "it put back anyway.")
+        if str(written.get("ref") or "") != now_ref:
+            return (f"{name} changed since I last wrote it, so I left it "
+                    "alone. Say force if you want it put back anyway.")
+    if force and now_ref:
+        # THE ESCAPE HATCH CANNOT DESTROY A FILE: what it is about to replace
+        # is kept first, so "force" is itself undoable. Only on the forced
+        # path: keeping the bytes on every put-back would make the next
+        # put-back restore the file it just replaced.
+        try:
+            _cp.snapshot(data, path, root=data)
+        except Exception:                 # noqa: BLE001 - never block a put-back
+            pass
     got = _cp.undo(data, str(last.get("ref") or ""), rel, root=data)
     if not got.get("ok"):
         return (f"error: could not put {rel} back "
                 f"({got.get('error') or 'no reason given'}).")
-    path = os.path.join(out, rel[4:])
+    # what is on disk now is what WE wrote, so the next put-back is allowed
+    try:
+        _cp.record_write(data, path, root=data)
+    except Exception:                     # noqa: BLE001 - a put-back that worked
+        pass
     if ctx is not None and os.path.isfile(path) and path not in ctx.files:
         ctx.files.append(path)
     return f"put {rel} back from the copy taken at {_when(last.get('at'))}."
+
+
+def _wall_for(ctx, cwd: str):
+    """(rules, refusal) for a command about to run: at most one is non-empty.
+
+    A WALL STANDS IN FOR A SANDBOX, SO IT IS ONLY BUILT WHERE ONE WAS ASKED
+    FOR (12-17). The wall exists for the box that asked for confinement and
+    cannot prove it (row 131): there the shell would otherwise run as the
+    daemon that holds the keys. It was armed wherever bwrap could not prove
+    itself, which includes the DEVICE profile - the box that never asked for
+    a sandbox, where the product's own rule is that the host is the device, a
+    reachable path runs, and the approval card governs it. On that profile
+    the wall refused `ls /`, `cat /etc/os-release` and a delete in his own
+    folder, with no sentence that named the wall: three tests failed on a
+    file inside their own tmp folder, and the user on such a box cannot tell
+    what he did wrong. So the setting decides, and the probe only decides
+    whether the wall that was asked for can be built.
+    """
+    from . import landlock as _landlock, unconfined as _unconf
+    if _unconf.will_be_confined(ctx.cfg):
+        return None, ""                    # the sandbox itself is in force
+    if not bool(getattr(ctx.cfg, "shell_sandbox", True)):
+        return None, ""                    # nothing was asked for to replace
+    if not _landlock.probe()["available"]:
+        return None, ""                    # no wall on this kernel either
+    try:
+        return _landlock.allow_list(ctx.cfg, cwd), ""
+    except _landlock.UnsafeWorkspace as e:
+        return None, str(e)
+
+
+def _watch_roots(ctx) -> list:
+    """The folders a tool can write into: the data dir and the worker's own
+    scratch. Two roots, because a worker's writes are rerouted into its
+    scratch and a bare name would otherwise land in the data root."""
+    roots = []
+    try:
+        roots.append(ctx.data_path("."))
+    except Exception:                     # noqa: BLE001 - a ctx without one
+        pass
+    try:
+        scr = _scratch(ctx)
+    except Exception:                     # noqa: BLE001
+        scr = None
+    if scr:
+        roots.append(scr)
+    out = []
+    for p in roots:
+        try:
+            if p and os.path.isdir(p):
+                out.append(os.path.abspath(p))
+        except OSError:
+            pass
+    return out
+
+
+def _watch_state(ctx) -> dict:
+    """(size, mtime) for every file a tool can write, at this instant.
+
+    Size and mtime, not a hash: the question this answers is only "did these
+    bytes change while our call ran", and the hash of the ones that did is
+    taken once, by the ledger itself. The app's own store, its checkpoints
+    and the folders that feed the model are left out - they are not files a
+    put-back restores, and walking the store on every tool call is the cost
+    that would make this feature the reason a turn is slow.
+    """
+    got = {}
+    for root in _watch_roots(ctx):
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d not in _WATCH_SKIP_DIRS]
+            for fn in fns:
+                if fn.endswith(_WATCH_SKIP_SUFFIX):
+                    continue
+                p = os.path.join(dp, fn)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                got[p] = (st.st_size, st.st_mtime_ns)
+    return got
+
+
+def _watch_root_of(ctx, path: str) -> str:
+    """The root this file belongs to, so its ledger key is the same key the
+    versions index keeps it under."""
+    real = os.path.realpath(str(path))
+    for root in _watch_roots(ctx):
+        base = os.path.realpath(root)
+        if real == base or real.startswith(base + os.sep):
+            return base
+    return str(ctx.data_path("."))
+
+
+def _record_writes(ctx, before) -> str:
+    """Record what this call wrote, from the difference in the two states.
+
+    Only the files that changed are recorded, and that is the point: a file
+    he edited between two of our calls did not change during either one, so
+    it is never recorded as ours - recording it would be the ledger telling
+    the guard his edit was a write of ours, which is the refusal this guard
+    exists to make.
+
+    Returns a note for the result when the ledger could not be written: a
+    record that silently did not happen turns a legitimate put-back into a
+    refusal, and he would have no way to know why.
+    """
+    if ctx is None or before is None:
+        return ""
+    try:
+        after = _watch_state(ctx)
+        changed = [p for p, sig in after.items() if before.get(p) != sig]
+        gone = [p for p in before if p not in after]
+        # A FILE TOO BIG TO HAVE A COPY IS NOT HASHED (row 76). A file over
+        # the checkpoint cap has no kept version, so a put-back of it cannot
+        # succeed whatever the record says; reading a large download twice
+        # per call would be a wait for an answer nothing can use.
+        changed = [p for p in changed
+                   if (after.get(p) or (0, 0))[0] <= _WATCH_MAX_BYTES]
+        if not changed and not gone:
+            return ""
+        from . import checkpoints as _cp
+        data = ctx.data_path(".")
+        _cp.record_writes(data, [(p, _watch_root_of(ctx, p))
+                                 for p in changed + gone])
+    except Exception as e:                # noqa: BLE001 - never break a call
+        try:
+            ctx.trace("write_ledger_failed", err=type(e).__name__)
+        except Exception:                 # noqa: BLE001
+            pass
+        return (" note: I could not record this write, so a put-back of it "
+                "may refuse.")
+    return ""
 
 
 def _checkpoint_before_mutation(ctx) -> str:
@@ -7961,6 +8222,75 @@ def _checkpoint_before_mutation(ctx) -> str:
     except Exception:                     # noqa: BLE001 - never block a command
         return ""
     return ""
+
+
+def _slides(args, ctx, app):
+    """A local .pptx: the deck path with nothing connected."""
+    from . import docread, slidewrite
+    title = str(args.get("title") or "").strip()
+    content = str(args.get("content") or "")
+    name = str(args.get("filename") or "").strip()
+    if not name:
+        stem = re.sub(r"[^A-Za-z0-9 ._-]+", " ", title).strip()[:60]
+        stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or "slides"
+        name = stem if stem.lower().endswith(".pptx") else stem + ".pptx"
+    elif not name.lower().endswith(".pptx"):
+        name += ".pptx"
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    got = slidewrite.write_pptx(path, title, content)
+    if not got.get("ok"):
+        return got.get("error") or "the deck could not be written"
+    back = docread.extract_text(path)
+    head = "\n".join(back.splitlines()[:3])
+    return (f"Written: {os.path.basename(path)} ({got['slides']} slides). "
+            f"Read back:\n{head}")
+
+
+def _edit_document(args, ctx, app):
+    """Add a slide to a deck he already has, or say why not."""
+    from . import docedit
+    p = read_path(ctx, args["path"])
+    deny = _confine_tool(ctx, p, write=True)
+    if deny:
+        return deny
+    got = docedit.edit_document(p, "append_slide",
+                                str(args.get("content") or ""),
+                                data_dir=ctx.data_path("."))
+    if not got.get("ok"):
+        return got.get("error") or "the deck was not changed"
+    if got.get("rebuilt"):
+        return (f"Written: {os.path.basename(p)}. That deck was not written "
+                f"here, so it was rebuilt from its own slides with the new one "
+                f"added: {got.get('note') or 'the formatting is mine'}.")
+    return f"Written: {os.path.basename(p)}. The new slide is on the end."
+
+
+def _spreadsheet(args, ctx, app):
+    """A local .xlsx: the file path with nothing connected (row 67).
+
+    Deliberately small next to _pdf: no brief, no sources, no title figures.
+    The rows are what he asked for, and the file is the deliverable.
+    """
+    from . import docread, sheetwrite
+    rows = args.get("rows") or []
+    title = str(args.get("title") or "").strip()
+    name = str(args.get("filename") or "").strip()
+    if not name:
+        stem = re.sub(r"[^A-Za-z0-9 ._-]+", " ", title).strip()[:60]
+        stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or "sheet"
+        name = stem if stem.lower().endswith(".xlsx") else stem + ".xlsx"
+    elif not name.lower().endswith(".xlsx"):
+        name += ".xlsx"
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    got = sheetwrite.write_xlsx(path, rows, sheet=title[:31] or "Sheet1")
+    if not got.get("ok"):
+        return got.get("error") or "the spreadsheet could not be written"
+    # read it back through the reader that predates the writer, so "it is
+    # there" is a fact about the file and not about the call
+    back = docread.extract_text(path)
+    head = "\n".join(back.splitlines()[:3])
+    return (f"Written: {os.path.basename(path)} ({got['rows']} rows, "
+            f"{got['columns']} columns). Read back:\n{head}")
 
 
 def _pdf(args, ctx, app):
@@ -10485,6 +10815,101 @@ async def _weather(args, ctx, app):
                           f"weather for {place}"[:120])
 
 
+_MAPS_GEOCODE = "https://nominatim.openstreetmap.org/search"
+_MAPS_ROUTE = "https://router.project-osrm.org/route/v1/driving/"
+# Nominatim's usage policy asks for a User-Agent that names the application, so
+# this call carries one of its own rather than the browser string the page
+# fetches send.
+_MAPS_UA = {"User-Agent": "SolusAgent/1.0 (personal phone agent; "
+                          "github.com/s0mth1n)"}
+
+
+async def _maps(args, ctx, app):
+    """Where a place is, and how far one place is from another.
+
+    Two keyless services: Nominatim turns a name into one point, OSRM gives the
+    road route between two points. The straight-line distance is computed here
+    (world.haversine_km), so a place question still answers when the router
+    cannot be read, and every failure says which half was not read rather than
+    filling it in. Nothing here guesses a place: no name and no coordinates is
+    a question back, not an answer about wherever the box happens to be.
+    """
+    from . import world
+    args = args or {}
+    op = str(args.get("op") or "").strip().lower()
+    if op not in ("geocode", "distance"):
+        op = "distance" if (args.get("from") and args.get("to")) else "geocode"
+
+    async def _lookup(asked: str):
+        """(label, lat, lon, "") or (None, 0, 0, error line)."""
+        q = urllib.parse.urlencode({"q": asked, "format": "jsonv2",
+                                    "limit": 1, "addressdetails": 0})
+        try:
+            r = await _get_with_retry(_MAPS_GEOCODE + "?" + q, timeout=15,
+                                      headers=_MAPS_UA)
+        except Exception as e:      # noqa: BLE001 - a line, not a crash
+            return None, 0.0, 0.0, ("error: I could not reach the place lookup "
+                                    "(%s). Nothing was read." % _words(e))
+        if getattr(r, "status_code", 0) != 200:
+            return None, 0.0, 0.0, ("error: the place lookup refused the "
+                                    "request (HTTP %s). Nothing was read."
+                                    % getattr(r, "status_code", "?"))
+        try:
+            found = json.loads(getattr(r, "text", "") or "[]")
+        except ValueError:
+            return None, 0.0, 0.0, ("error: the place lookup answered with "
+                                    "something I could not read. Nothing was "
+                                    "read.")
+        if not isinstance(found, list) or not found:
+            return None, 0.0, 0.0, ("error: I could not find a place called "
+                                    "%r. Nothing was read." % asked)
+        top = found[0] or {}
+        try:
+            lat, lon = float(top.get("lat")), float(top.get("lon"))
+        except (TypeError, ValueError):
+            return None, 0.0, 0.0, ("error: the place lookup returned a place "
+                                    "with no coordinates. Nothing was read.")
+        return world.place_label(top, asked), lat, lon, ""
+
+    if op == "geocode":
+        place = str(args.get("place") or "").strip()
+        if not place:
+            return ("error: which place? Say 'where is Koregaon Park'. I do "
+                    "not guess where you are.")
+        label, _lat, _lon, why = await _lookup(place)
+        if why:
+            return why
+        return wrap_untrusted(label, f"place lookup for {place}"[:120])
+
+    a = str(args.get("from") or "").strip()
+    b = str(args.get("to") or "").strip()
+    if not a or not b:
+        return ("error: which two places? Say 'how far is Pune from Mumbai', "
+                "or give both names.")
+    label_a, lat_a, lon_a, why_a = await _lookup(a)
+    if why_a:
+        return why_a
+    label_b, lat_b, lon_b, why_b = await _lookup(b)
+    if why_b:
+        return why_b
+    straight = world.haversine_km(lat_a, lon_a, lat_b, lon_b)
+    route = None
+    url = (_MAPS_ROUTE + "%.6f,%.6f;%.6f,%.6f" % (lon_a, lat_a, lon_b, lat_b)
+           + "?overview=false&alternatives=false&steps=false")
+    try:
+        r = await _get_with_retry(url, timeout=20)
+        if getattr(r, "status_code", 0) == 200:
+            payload = json.loads(getattr(r, "text", "") or "{}")
+            routes = payload.get("routes") or []
+            if routes:
+                route = routes[0]
+    except Exception:               # noqa: BLE001 - the straight line stands
+        route = None
+    return wrap_untrusted(
+        world.distance_line(label_a, label_b, straight, route),
+        f"distance {a} to {b}"[:120])
+
+
 async def _convert(args, ctx, app):
     """A conversion, with the rate fetched rather than remembered."""
     from . import world
@@ -10899,6 +11324,65 @@ def job_of(row) -> str:
     return f'"{str(row["text"])[:80]}"'
 
 
+def _schedule_change(args, ctx, name: str, row, app=None) -> str:
+    """CHANGE A JOB'S REPEAT IN PLACE (main 12-17).
+
+    It used to be refused - "a job's repeat is set when it is created:
+    delete it and create the new one" - and the delete half is a card the
+    model may never ask for, so "actually make it every three hours" left
+    the old cadence running and added a second job. Two jobs for one thing
+    is the quiet kind of wrong: double the work, and he believes he changed
+    it.
+
+    So: same id, same run history, same pause state (a cadence change is
+    not a resume), and the next fire is computed from HIS clock - "every day
+    at 8" is eight in the morning, not eight hours after the edit. The reply
+    names the old cadence and the new one, which is what replaces an
+    approval card here: he can see it changed rather than trust that it did.
+    """
+    from .agent import _parse_when, _WhenError, _owner_str
+    from .cron import cadence_words
+    when = str(args.get("when") or "").strip()
+    if not when:
+        return (f"error: no new repeat given - ask him how often {name} "
+                "should run (\"every 3 hours\", \"every day at 8am\"), "
+                "don't pick one. Nothing changed.")
+    tz = getattr(ctx.cfg, "timezone", None)
+    now = None
+    try:
+        if app is not None:
+            now = app._local_now().timestamp()
+    except Exception:       # noqa: BLE001 - a clock that cannot be read is
+        now = None          # the wall clock, which is what we had
+    try:
+        parsed = _parse_when(when, tz, now=now)
+    except _WhenError as e:
+        return f"error: {e}. Nothing changed."
+    if parsed is None:
+        return ("error: could not read that repeat. Use 'every 3 hours', "
+                "'every day at 8am', 'every weekday 7am' or a cron "
+                "expression. Nothing changed.")
+    every, due, cron = parsed
+    if not every and not cron:
+        return (f"error: that is a single time, not a repeat - use move to "
+                f"put {name} at one new time, or give the repeat "
+                "(\"every 3 hours\"). Nothing changed.")
+    if every is not None:
+        from .agent import Solus as _Solus
+        if every < _Solus.MIN_INTERVAL:
+            return "error: recurring jobs need at least 5 minutes between fires. Nothing changed."
+    old = cadence_words(row["every_seconds"], row["cron"])
+    ctx.store.schedule_set_cadence(row["id"], every, cron, due)
+    after = ctx.store.schedule_get(row["id"])
+    new = cadence_words(after["every_seconds"], after["cron"])
+    clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    if not after["active"]:
+        return (f"changed {name} from {old} to {new}. It stays paused, so "
+                f"{clock} is when it fires once you resume it.")
+    return f"changed {name} from {old} to {new}; next fire {clock}."
+
+
 def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     """Move a job to a new time, with the SAME refusals a create gives.
 
@@ -10959,9 +11443,10 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     job = f'"{str(row["text"])[:80]}"'
     every, due, cron = parsed
     if every or cron:
-        return (f"error: that is a cadence, not a new time for {job}. "
-                "A job's repeat is set when it is created: delete it and "
-                "create the new one, or move this one to a single time.")
+        # A CADENCE IS A CHANGE, NOT A REFUSAL (main 12-17). This used to
+        # send the model off to delete and re-create, which is two steps it
+        # could half-do; the repeat is edited where it lives instead.
+        return _schedule_change(args, ctx, job, row, app=app)
     ctx.store.schedule_defer(row["id"], due)
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
@@ -10986,9 +11471,10 @@ async def _manage_schedule(args, ctx, app):
                 "nothing ran. Do this piece with the tools you have and "
                 "report it.")
     action = str(args.get("action", "")).lower()
-    if action not in ("list", "pause", "resume", "delete", "done", "move"):
-        return ("error: action must be list, pause, resume, delete, done "
-                "or move")
+    if action not in ("list", "pause", "resume", "delete", "done", "move",
+                      "change"):
+        return ("error: action must be list, pause, resume, delete, done, "
+                "move or change")
     if action == "list":
         return _list_schedules(args, ctx, app)
     sid = _strict_id(args.get("schedule_id"))
@@ -11022,6 +11508,11 @@ async def _manage_schedule(args, ctx, app):
                     "before resuming this one")
     if action == "move":
         return _schedule_move(args, ctx, name, row, app=app)
+    if action == "change":
+        # NO APPROVAL CARD (owner call 12-17): a cadence he asked for is an
+        # ordinary owner ask, and the sentence that names the old and the
+        # new cadence is what he checks instead of a card.
+        return _schedule_change(args, ctx, name, row, app=app)
     if action == "pause" and not row["active"]:
         return f"{name} is already paused; nothing changed."
     if action == "resume" and row["active"]:
@@ -11344,11 +11835,22 @@ async def _watch_add(args, ctx, app):
     try:
         import hashlib
 
-        import httpx
-        async with httpx.AsyncClient(
-                timeout=20, follow_redirects=True,
-                headers={"User-Agent": "solus-watch/1.0"}) as c:
-            body = (await c.get(url)).text
+        from . import egress
+        # THE BASELINE FETCH WAS A BARE HTTPX CLIENT (12-17): no scheme check,
+        # no netpolicy, no address rule, no pin, and follow_redirects on top.
+        # A watch armed on http://127.0.0.1:8000/ or on the metadata address
+        # read that page and stored the body as the baseline, which the model
+        # then reads back - so asking to watch a URL was a way to fetch
+        # anything this box can reach. Measured: the local test server was hit
+        # once by a watch armed on it while every other path refused it.
+        try:
+            resp = await egress.guarded_get(
+                url, timeout=20, headers={"User-Agent": "solus-watch/1.0"})
+        except egress.EgressRefused as refused:
+            ctx.store.watch_cancel(wid)
+            return (f"error: I will not fetch {url}: {refused.why}. "
+                    "The watch was not set")
+        body = resp.text
         if mode == "contains" and pattern:
             if pattern.lower() in body.lower():
                 note = (f'; note: the page already contains "{pattern}"'
@@ -11645,6 +12147,9 @@ _IMPLS = {
     "web_research": _web_research,
     "image_generate": _image_generate,
     "pdf": _pdf,
+    "spreadsheet": _spreadsheet,
+    "slides": _slides,
+    "edit_document": _edit_document,
     "restore_file": _restore_file,
     "file_done": _file_done,
     "wasm_tool": _wasm_tool,
@@ -11659,6 +12164,7 @@ _IMPLS = {
     "list_schedules": _list_schedules,
     "device_status": _device_status,
     "weather": _weather,
+    "maps": _maps,
     "convert": _convert,
     "date_math": _date_math,
     "project_score": _project_score,

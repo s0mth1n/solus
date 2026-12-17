@@ -275,9 +275,30 @@ def test_a_turn_with_no_network_work_pays_nothing(tmp_path):
     srv.stop()
 
 
-# ---- and the watch, whose page must stay its own page -------------------
+# ---- and the watch, which may follow a public redirect but not a private one
 
-def test_a_watch_whose_page_redirects_off_host_does_not_fire(tmp_path):
+@pytest.fixture
+def _local_page_reachable():
+    """A watch refuses a private address now, and the only server a test can
+    run is on 127.0.0.1. The address rule is this file's subject; what is left
+    for the watch test is the hop after the page, so the verdict is lifted for
+    the length of that test and the socket still goes to the answer it
+    resolved to. The metadata address stays refused either way."""
+    real = egress.resolve_addresses
+
+    def permissive(host, declared=False):
+        answers, _why = real(host, declared)
+        return answers, ""
+
+    egress.resolve_addresses = permissive
+    try:
+        yield real
+    finally:
+        egress.resolve_addresses = real
+
+
+def test_a_watch_whose_page_redirects_off_host_does_not_fire(
+        tmp_path, _local_page_reachable):
     from test_watches import PageServer
     page = PageServer("price 100")
     app, srv = make_app(tmp_path, [
@@ -358,10 +379,12 @@ class _Page:
 
     def __init__(self, body=b"INTERNAL-ADMIN-PAGE"):
         self.body = body
+        self.hits = 0
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):                      # noqa: N802
+                outer.hits += 1
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(outer.body)))
                 self.end_headers()
@@ -428,3 +451,150 @@ def test_the_web_fetch_tool_says_denied_for_a_loopback_url(tmp_path):
         assert "INTERNAL-ADMIN-PAGE" not in out, out
     finally:
         page.stop()
+
+
+# ---- escape 6: the name changing between the check and the connect ------
+
+def _flip_dns(monkeypatch, host, first, later):
+    """Answer `first` on the first resolution and `later` after that."""
+    import socket
+    real = socket.getaddrinfo
+    calls = {"n": 0}
+
+    def fake(h, port=None, *a, **kw):
+        if (h or "").lower().rstrip(".") == host:
+            calls["n"] += 1
+            ip = first if calls["n"] == 1 else later
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port or 0))]
+        return real(h, port, *a, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake)
+    return calls
+
+
+def test_a_rebind_between_the_check_and_the_connect_reaches_nothing(monkeypatch):
+    """THE PIN, AND THE BELT, IN ONE MEASUREMENT.
+
+    The name answers the loopback address the caller declared, and answers a
+    different address from the second resolution on. Without the pin the
+    connect would follow the second answer; with it the socket goes to the
+    address the check judged - and the belt then refuses the page because the
+    name changed while it was being read. Both halves have to hold: the server
+    must have been reached (the pin worked) and the body must not come back
+    (the belt caught the change).
+    """
+    page = _Page()
+    try:
+        _flip_dns(monkeypatch, "rebind.test", "127.0.0.1", "10.9.9.9")
+        with pytest.raises(egress.EgressRefused) as e:
+            run(egress.guarded_get(f"http://rebind.test:{page.port}/x",
+                                   allowed=["rebind.test"], timeout=5))
+        assert "changed address" in e.value.text, e.value.text
+        assert "10.9.9.9" in e.value.text, e.value.text
+        assert page.hits == 1, ("the pinned address was not the one used: "
+                                f"{page.hits} requests reached it")
+    finally:
+        page.stop()
+
+
+def test_a_stable_answer_is_read_normally(monkeypatch):
+    """The pin must not break the ordinary case: one answer, before and after,
+    and the page comes back."""
+    page = _Page()
+    try:
+        _flip_dns(monkeypatch, "steady.test", "127.0.0.1", "127.0.0.1")
+        r = run(egress.guarded_get(f"http://steady.test:{page.port}/x",
+                                   allowed=["steady.test"], timeout=5))
+        assert r.status_code == 200 and r.content == page.body
+    finally:
+        page.stop()
+
+
+def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
+    """The engine fetch is a fetch, so it asks the address rule (12-17).
+
+    An engine's host is fixed by the template, which is why this was the last
+    unguarded fetch left: but the code that makes it is the same shape as the
+    watch baseline and the research read, and an engine name that answers from
+    a private address - a hijacked name, a hosts entry, a 302 - was fetched,
+    followed and parsed into the results he reads. Without the guard this
+    server is hit and its lines come back as search results.
+    """
+    lines = ["- Solus | Home: https://solus.co.in/",
+             "- Solus: https://getsol.us/"]
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):                              # noqa: N802
+            hits.append(self.path)
+            body = "\n".join(lines).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(tools, "_ENGINES", [(
+        "fake", f"http://127.0.0.1:{srv.server_address[1]}/?q={{q}}",
+        lambda t: t.splitlines())])
+    monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
+    monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
+    try:
+        out = run(tools._web_search({"query": "solus agent android"},
+                                    None, None))
+    finally:
+        srv.shutdown()
+    assert hits == [], f"the engine server was fetched: {hits}"
+    assert "Solus | Home" not in out
+
+
+def test_a_multi_answer_host_tries_the_second_address(monkeypatch):
+    """A judged set, tried in turn: one dead answer is not a dead page.
+
+    The first cut of the pin kept ONE address (`_pin_of`: first IPv4), so a
+    host with several public answers lost the fallback the plain connect had -
+    a fetch that used to succeed on the second address failed on the first
+    (12-17). Every answer here was judged by the same resolution, so trying
+    them in order is still a pin: nothing outside that list can be reached.
+    """
+    import socket as _socket
+    body = b"<html><body><p>second answer</p></body></html>"
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):                              # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    # bound to 127.0.0.2, so the FIRST answer (127.0.0.1, same port) refuses
+    srv = HTTPServer(("127.0.0.2", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real = _socket.getaddrinfo
+
+    def answers(host, p, *a, **k):
+        if str(host) == "multi.test":
+            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", (ip, p or 0))
+                    for ip in ("127.0.0.1", "127.0.0.2")]
+        return real(host, p, *a, **k)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", answers)
+    try:
+        r = run(egress.guarded_get(f"http://multi.test:{port}/page",
+                                   allowed=["multi.test"], timeout=5))
+    finally:
+        srv.shutdown()
+    assert r.status_code == 200
+    assert "second answer" in r.text
+    assert hits == ["/page"]

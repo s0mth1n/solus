@@ -47,8 +47,32 @@ having: the two keys never share a window.</p>
 </body></html>"""
 
 
+def _public_dns(monkeypatch):
+    """Every invented .test name answers one public address. The fetch path
+    resolves once, judges that answer and pins it, so a name that does not
+    resolve is refused before a mocked client is ever reached."""
+    import socket
+    real = socket.getaddrinfo
+
+    def fake_dns(host, port=None, *a, **kw):
+        if (host or "").endswith(".test"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", port or 0))]
+        return real(host, port, *a, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
+
+
 def _mock_get(monkeypatch, table):
-    """table: url-substring -> (status, body) | Exception"""
+    """table: url-substring -> (status, body) | Exception
+
+    The names in the table are invented, so the resolver is stubbed too: the
+    fetch path resolves once and pins the answer it judged (solus/egress.py),
+    and a name that does not resolve is refused before the mocked client is
+    ever reached. A public address for every invented name keeps the test on
+    the thing it is about - what the page is turned into.
+    """
+    _public_dns(monkeypatch)
     seen = []
 
     async def get(self, url, **kw):
@@ -323,6 +347,7 @@ def test_readability_port_drops_a_navigation_menu_page(monkeypatch):
                  "caller sees when it runs past it. " * 4 + "</p></div>"
                  "<div class='sidebar-promo'>Buy the premium plan now.</div>"
                  "</body></html>")
+    _public_dns(monkeypatch)
     monkeypatch.setattr("httpx.AsyncClient.get", _async_get(200, nav_heavy))
     page = run(webread.read_page("https://docs.test/guide"))
     assert page.ok
@@ -350,3 +375,13 @@ def test_off_topic_results_are_dropped_before_they_are_read(monkeypatch):
     assert brief.sources == [] and brief.excerpts == []
     assert seen == []                       # nothing was fetched
     assert "nothing on topic" in brief.render()
+
+
+def test_a_page_at_a_private_address_is_refused_not_read():
+    """The research path reads URLs that came from search results, so a
+    hostile result is the threat: the address rule has to hold here too, and
+    it has to hold at the fetch, not only at the domain policy, which says
+    nothing about a private address."""
+    page = run(webread.read_page("http://127.0.0.1:9/admin"))
+    assert not page.ok
+    assert "127.0.0.1" in page.reason and "private address" in page.reason

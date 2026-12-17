@@ -18,10 +18,21 @@ import asyncio
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(__file__))
 
+from solus import telegram as tgmod  # noqa: E402
 from solus.agent import Solus  # noqa: E402
 from solus.telegram import Telegram  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_backoff(monkeypatch):
+    """_post_quiet sleeps between attempts; the tests are about the outcome."""
+    async def _sleep(_s):
+        return None
+    monkeypatch.setattr(tgmod.asyncio, "sleep", _sleep)
 
 # the box's line, verbatim in shape: it points back and it is an answer
 HIS_LINE = ("I did not change your reminders: nothing was written, so "
@@ -33,6 +44,7 @@ def _tg():
     tg = Telegram("tok", [1])
     tg.chat_id = 1
     tg.sent, tg.edited = [], []
+    tg.edit_fails = None        # set to an error string to make the edit fail
     n = [100]
 
     async def post(method, json=None, **kw):
@@ -40,11 +52,23 @@ def _tg():
             n[0] += 1
             tg.sent.append((json or {}).get("text", ""))
             return {"message_id": n[0]}
+        if method == "editMessageText":
+            if tg.edit_fails:
+                raise RuntimeError(tg.edit_fails)
+            tg.edited.append((json.get("message_id"), json.get("text", "")))
+            return {"ok": True}
         return {}
 
-    async def edit(mid, text):
-        tg.edited.append((mid, text))
-        return True
+    async def edit(mid, text, verbatim=False):
+        # THE FAKE ANSWERS WITH WHAT THE PRODUCT COMPUTES, NOT WHAT WE WISH IT
+        # DID (main 12-17). It returned True unconditionally, so it went on
+        # saying a merge had landed while the real edit_message swallowed its
+        # failure and said nothing: the whole suite was green over a lost line.
+        # It drives the stubbed transport now, so it can fail the way the real
+        # one does.
+        res = await post("editMessageText",
+                         json={"message_id": mid, "text": text})
+        return res is not None
 
     tg._post_quiet = post
     tg._threaded = lambda payload: payload
@@ -185,3 +209,17 @@ def test_two_chats_still_do_not_merge_after_a_real_merge():
     assert len(tg.sent) == 1 and tg.merged_this_turn == 1
     asyncio.run(tg.send("That is the whole list.", reply_to=7, chat_id=222))
     assert len(tg.sent) == 2, tg.sent
+
+
+def test_a_merge_whose_edit_fails_sends_the_fragment_instead():
+    """The fake can fail now, and this is what the product does when it does:
+    the follow-up reaches him as its own message rather than sitting in a
+    message that was never changed."""
+    tg = _tg()
+    tg.edit_fails = "connection refused"
+    tg.begin_turn()
+    asyncio.run(tg.send("Here is the log you asked for.", reply_to=1))
+    asyncio.run(tg.send("That is the one I meant.", reply_to=1))
+    assert tg.edited == [], tg.edited
+    assert tg.sent[-1] == "That is the one I meant.", tg.sent
+    assert tg.merged_this_turn == 0, tg.merged_this_turn

@@ -52,6 +52,11 @@ FRONT_ONLY_TODAY = {
     # hold about him, answered in the same breath - not work handed to a
     # worker. Review is /memory, a command, so it costs no schema bytes.
     "memory_pin",
+    # maps (12-17): "how far is Pune from Mumbai" is the same shape as the
+    # weather and the conversion already on this list - one lookup, one line,
+    # nothing to delegate. It answers in the turn he asked it, which is the
+    # whole reason it is a tool and not a worker's errand.
+    "maps",
 }
 
 

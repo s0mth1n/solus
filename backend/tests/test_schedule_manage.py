@@ -245,14 +245,17 @@ def test_a_verb_he_did_not_ask_for_is_refused(tmp_path, clock):
             "manage_schedule", {"action": bad, "query": "water"},
             _ctx(tmp_path)))
         assert out == ("error: action must be list, pause, resume, delete, "
-                       "done or move")
+                       "done, move or change")
 
 
-def test_the_schema_offers_exactly_the_six_verbs():
+def test_the_schema_offers_exactly_the_seven_verbs():
+    """change joined the list on 12-17: a cadence he asked for is edited in
+    place rather than refused with delete-and-recreate, which is the
+    half-step that left two jobs running."""
     fn = [t for t in tools.FRONT_TOOLS
           if t["function"]["name"] == "manage_schedule"][0]["function"]
     assert fn["parameters"]["properties"]["action"]["enum"] == [
-        "list", "pause", "resume", "delete", "done", "move"]
+        "list", "pause", "resume", "delete", "done", "move", "change"]
     assert "query" in fn["parameters"]["properties"]
     assert "when" in fn["parameters"]["properties"]      # the move's time
     assert fn["parameters"]["required"] == ["action"]

@@ -515,6 +515,59 @@ def test_a_slow_task_acks_then_answers_and_never_acks_after(tmp_path):
         srv.stop()
 
 
+def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path):
+    """A PDF ASK IS NOT A REASON TO GO SILENT, and its line is the one edited.
+
+    A pdf ask produces nothing until the document exists, so it is slower than
+    most and needs the start line most. Driven through the real front door
+    with the worker held past the ack's hold: the ack goes out first, that
+    same message is then EDITED to "Writing the PDF now", and the answer and
+    the document follow. That edit is the pdf milestone landing on the line he
+    already has - the path the line-closing fix depends on, and the one the
+    fast pdf drive in test_fixes cannot reach because there is no line there.
+
+    The worker is held well past the hold on purpose: at 1.0s the pdf retry
+    path can finish the task before the ack fires, and the drive then measures
+    nothing (the ack is dropped, correctly, for a task that answered).
+    """
+    script = {"front": _quiet_front(),
+              "worker": [
+                  {"tool_calls": [("web_search", {"query": "phone prices"})]},
+                  {"tool_calls": [("pdf", {"kind": "prose", "title": "Prices",
+                                           "body": "x" * 200,
+                                           "filename": "prices.pdf"})]},
+                  {"tool_calls": [("file_done", {"path": "out/prices.pdf"})]},
+                  {"content": "Plain answer: made the pdf."}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = 0.2
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(2.0)      # past the hold, and past the retry
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+    try:
+        _drive(app, "compare phone prices and save it as a pdf")
+        texts = [str(t) for t in _texts(app)]
+        edits = [str(e) for e in _edits(app)]
+        # the ack went out first, in our words, and it is the promise
+        assert texts[0] == ("Comparing that now. I'll send you the result "
+                            "when it's done."), texts
+        # the pdf milestone is an EDIT of that message, never a second text
+        assert edits == ["Writing the PDF now"], (texts, edits)
+        assert not any("writing the pdf" in t.lower() for t in texts), texts
+        # and the answer and the document follow
+        assert texts[-1] == "Plain answer: made the pdf.", texts
+        assert "doc" in [k for k, b in app.tg.sent], app.tg.sent
+        # the record points at the ack's own message, which is why the edit
+        # and the close land on the line he is holding
+        rec = app.store.kv_get("milestone_rec:1") or ""
+        assert '"mid": "1"' in rec, rec
+    finally:
+        srv.stop()
+
+
 def test_a_task_that_outlasts_the_grace_still_gets_its_ack(tmp_path):
     """THE GRACE, NOT THE HOLD (gate 7, main 12-17).
 

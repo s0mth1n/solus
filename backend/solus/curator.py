@@ -372,11 +372,14 @@ _INJECT = [
 def injection_reason(text: str) -> str:
     """'' when the text looks fine, else a short reason. Imported and
     approved skills are model context, so instructions aimed at the agent
-    itself are refused, not just secrets."""
-    for pat, why in _INJECT:
-        if pat.search(text or ""):
-            return why
-    return ""
+    itself are refused, not just secrets.
+
+    THE ONE TABLE, STRICTEST SCOPE (row 51, 12-17): an approved skill is a
+    block, so it gets the strict patterns. The reason is threatscan's own
+    sentence with the pattern's id, which is what makes a refusal checkable.
+    """
+    from . import threatscan
+    return threatscan.first_threat_message(text or "", scope="strict") or ""
 
 
 def _clean_desc(desc: str) -> str:
