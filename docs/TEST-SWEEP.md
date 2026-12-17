@@ -5,7 +5,7 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 (not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 761 of the 884 files in the list at `b4ea1bf` have been attempted, and the
+tree: 791 of the 884 files in the list at `b4ea1bf` have been attempted, and the
 first 566 of those were measured at older heads (see below).
 Anything not listed here has not been run and says nothing about its state.
 
@@ -18,7 +18,7 @@ that block may already be fixed and a green there proves less than it looks.
 Treat 1-320 as history: a true reading of a tree that no longer exists, and any
 red in it needs re-checking against main before it is believed.
 
-Files 321-565 were measured at `c2acee39` and 567-761 at `b4ea1bf`. The file list
+Files 321-565 were measured at `c2acee39` and 567-791 at `b4ea1bf`. The file list
 grew from 872 to 883 and then to 884 in between; the same file
 (`test_recall_correction_first.py`) sits at position 566 in both later lists, so
 the blocks join with no gap and no overlap.
@@ -142,9 +142,9 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 `test_no_lost_messages.py`, `test_orphan_sentence.py`, `test_phone_regress.py`,
 `test_photo_retry.py`.
 
-## Files 567-761 at b4ea1bf, one file at a time
+## Files 567-791 at b4ea1bf, one file at a time
 
-195 files measured with a 20-second cap each: 180 green, 8 red, 7 unmeasured.
+225 files measured with a 20-second cap each: 208 green, 10 red, 7 unmeasured.
 
 | File | First reading |
 | --- | --- |
@@ -157,6 +157,9 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 | `test_sysprompt.py` | `assert 4 == 3` - a fourth lane that builds a system message is not in the test's list |
 | `test_test_env_hygiene.py` | `test_chain_window.py` names `api_key_env=K_` and never sets it, so that file passes only if the environment carries it |
 
+| `test_the_deploy_still_answers_after_the_soak.py` | 1 failed; it is the deploy soak, which needs a real deploy - box, by the shape, not checked |
+| `test_tool_results_say_why_not_what.py` | `line 12139, line 12151` - the same two returns the sentences test named, under a second rule; fixed on `solus/skill-errors-say-why` (2 passed there) |
+
 Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
 about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
 `test_reminders_memory.py`, `test_rollback_rehearsal.py`, `test_run10.py`,
@@ -164,5 +167,5 @@ about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
 
 ## Not run
 
-Files 762-883 of the 883-file list at `b4ea1bf` have not been run. Nothing here
+Files 792-884 of the 884-file list at `b4ea1bf` have not been run. Nothing here
 covers them.
