@@ -1004,17 +1004,23 @@ class Telegram:
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         pairs, overflow = _rendered_split(text)
+        # ONE ROW FOR THE MESSAGE, OPENED BEFORE THE FIRST PIECE (main 12-17).
+        # A long reply is several transport calls, and the record of a send
+        # has to exist before the send: for the whole message, not only for
+        # the pieces after the first. The row is settled when the message is
+        # out, and it is the row the tail and the doubt are recorded against.
+        _mrow = self._obligation_open("sendMessage", {"json": {"text": text}})
         for _ci, (chunk, plain_text) in enumerate(pairs):
             payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
             res = await self._post_quiet("sendMessage", exactly_once=True,
-                                        obligation=(len(pairs) == 1),
-                                        json=payload)
+                                        obligation=False, json=payload)
             if res is None and self._last_ambiguous:
                 # IT MAY HAVE LANDED (12-17): neither the plain fallback nor
                 # the rest of the message is attempted, and nothing is queued
+                self._obligation_failed(_mrow, self._last_error)
                 self._note_unconfirmed(text, self._last_error)
                 _unconfirmed = True
                 break
@@ -1026,9 +1032,9 @@ class Telegram:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage",
                                             exactly_once=True,
-                                            obligation=(len(pairs) == 1),
-                                            json=plain)
+                                            obligation=False, json=plain)
                 if res is None and self._last_ambiguous:
+                    self._obligation_failed(_mrow, self._last_error)
                     self._note_unconfirmed(text, self._last_error)
                     _unconfirmed = True
                     break
@@ -1054,6 +1060,9 @@ class Telegram:
             self.sent_this_turn += 1
             self._last_reply_to = _answered
             self._last_chat = target
+        if last_id is not None:
+            # the whole message is out
+            self._obligation_settled(_mrow)
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)
@@ -1068,6 +1077,7 @@ class Telegram:
                 # caller that only asks "did anything go" does not deliver the
                 # whole message again.
                 if not _unconfirmed:
+                    self._obligation_failed(_mrow, self._last_error)
                     self._note_unconfirmed(text, self._last_error)
                 return _landed
             if _landed:
@@ -1078,13 +1088,9 @@ class Telegram:
                 # row for the rest - so nothing later decides the first piece
                 # was never said.
                 _tail = "\n\n".join(p[1] for p in pairs[_failed_at or 0:])
-                try:
-                    _did = self._store.delivery_add(
-                        "telegram", "text",
-                        str(pairs[0][1] or "").strip().split("\n")[0][:120])
-                    self._store.delivery_sent(_did)
-                except Exception:      # noqa: BLE001 - the ledger never blocks
-                    pass
+                # what landed is this message's own row, settled: a second
+                # row for the same piece was the duplicate this replaces
+                self._obligation_settled(_mrow)
                 if _tail.strip():
                     self._queue(_tail)
                 self._outbox_note = True
@@ -1095,6 +1101,11 @@ class Telegram:
             # they go out with a line saying so as soon as a send works
             _kept = None
             if text.strip():
+                # the message's own row is the row this failure is recorded
+                # against, not a second one, and it carries the reason: the
+                # classifier runs here for a one-piece message whose only
+                # transport call never opened a row of its own
+                self._obligation_failed(_mrow, self._last_error)
                 _kept = self._queue(text)
             # a permanent failure marks the target here, at the send he
             # asked for, so the next attempt is one call and not a budget
@@ -1218,7 +1229,9 @@ class Telegram:
         if not self._store:
             return
         for item in self._outbox:
-            if item.get("next_at") or not item.get("id"):
+            # a zero next_at is a real deadline - due now - and only a
+            # missing one is what a lost queue leaves behind
+            if "next_at" in item or not item.get("id"):
                 continue
             try:
                 row = self._store.db.execute(
