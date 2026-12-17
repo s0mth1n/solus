@@ -3156,7 +3156,13 @@ async def _stop_command(args, ctx, app):
     jid = str(args.get("id") or "").strip()
     if not bgjob.is_id(jid):
         return "error: give the id of a background command"
-    res = bgjob.stop(jid, data_dir=_bg_data_dir(ctx))
+    # OFF THE LOOP (ported from NousResearch/hermes-agent
+    # gateway/stop_processes.py, stop_chat_processes): bgjob.stop sends
+    # SIGTERM and then waits out a stop grace period, up to three seconds,
+    # inside an async function - so a stop by id froze the whole app for as
+    # long as the job took to die, which is the one moment he is watching it.
+    res = await asyncio.to_thread(bgjob.stop, jid,
+                                  data_dir=_bg_data_dir(ctx))
     if hasattr(app, "trace"):
         app.trace("bg_stopped", id=jid, status=res.get("status"))
     return bgjob.render(res)

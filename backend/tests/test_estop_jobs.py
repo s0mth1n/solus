@@ -16,9 +16,19 @@ from test_core import make_app, run
 
 def test_stop_all_halts_a_running_background_job(tmp_path):
     app, srv = make_app(tmp_path, [])
+    # THE JOB'S FOLDER IS NOT THE APP'S DATA FOLDER (12-17). A command whose
+    # cwd covers the store is refused by the start guard - it could read the
+    # store and the secrets file - and this fixture used to hand the same
+    # folder for both, so bgjob.start refused and rec had no "id". The guard
+    # is right; the fixture is the stale half. Do not move them back together.
+    # the app's data dir stays where make_app put it, so stop_all's own
+    # listing finds the job; only the command's folder moves, out of the
+    # store's way
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
     try:
         rec = bgjob.start("sleep 30", data_dir=str(tmp_path),
-                          cwd=str(tmp_path))
+                          cwd=str(work))
         jid = rec["id"]
         deadline = time.time() + 5
         while time.time() < deadline:
