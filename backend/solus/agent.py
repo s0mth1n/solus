@@ -1590,7 +1590,16 @@ class Solus:
         """Which door he came through last (12-16). One conversation with one
         memory, two transports: a worker result, a reminder or an approval
         card goes to the door he is on now, not to the one the ask used."""
-        ch = channel if channel in ("telegram", "whatsapp") else "telegram"
+        # THE APP IS A DOOR TOO (main 12-17): this whitelist was written
+        # when the two transports were Telegram and WhatsApp, so an app turn
+        # arrived with source="app" and was recorded as telegram - the trace
+        # line said telegram for a message he wrote in the app, and anything
+        # reading that record by source was looking at the wrong conversation.
+        # The source is what the interface says it is; anything this code does
+        # not know is still named telegram, because that is the transport
+        # every unknown caller reaches through.
+        ch = channel if channel in ("telegram", "whatsapp", "app") \
+            else "telegram"
         self._channel = ch
         try:
             self.store.kv_set("last_channel", ch)
@@ -1599,13 +1608,13 @@ class Solus:
 
     def _channel_now(self) -> str:
         ch = getattr(self, "_channel", "")
-        if ch in ("telegram", "whatsapp"):
+        if ch in ("telegram", "whatsapp", "app"):
             return ch
         try:
             ch = str(self.store.kv_get("last_channel", "") or "")
         except Exception:          # noqa: BLE001
             ch = ""
-        return ch if ch in ("telegram", "whatsapp") else "telegram"
+        return ch if ch in ("telegram", "whatsapp", "app") else "telegram"
 
     def _turn_key(self) -> int:
         """The front turn this code is running inside, from the store.
