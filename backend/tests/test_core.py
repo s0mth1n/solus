@@ -1358,8 +1358,13 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     run(asyncio.wait_for(go(), timeout=60))
     kinds = [k for k, _ in app.tg.sent]
     assert "doc" in kinds
-    # the repeat/error cap is not completion (W1): honest status, file kept
-    assert app.store.tasks()[0]["status"] == "failed"
+    # the repeat/error cap is not completion (W1): honest status, file kept.
+    # "partial", not "failed", since e63433a2: a soft stop with a file to hand
+    # over is partial, and only a run that produced nothing is failed. The
+    # "not completion" half is the status never being "done", and the delivery
+    # for this shape still carries "Couldn't finish" (pinned by
+    # test_step_exhaustion_still_delivers).
+    assert app.store.tasks()[0]["status"] == "partial"
     # the per-tool cap fired: the model was told to stop and report
     calls = [json.dumps(r) for r in srv.requests]
     assert any("enough material" in c for c in calls)
