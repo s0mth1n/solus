@@ -2,13 +2,13 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `8856927527e374d47a3b2c2601d7de1ba51ee559`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+Computed at `884eec6b7be39f1b92776289e15acfd288878ff1`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
 
 **Every row below was proved or found wanting on this run.** The figures are an audit of the commit above: each row's claim was resolved against the tree and each named test was run, and the audited number is the one that counts only what the tree backs.
 
 ## What the number is
 
-At `8856927527e374d47a3b2c2601d7de1ba51ee559`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
+At `884eec6b7be39f1b92776289e15acfd288878ff1`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
 
 
 
@@ -39,7 +39,7 @@ No row moved on this run.
 
 54 rows carry a claim marker; 42 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 30 of the 42 go red. 0 stay green with their own code broken and are not evidence for their row. 1 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion, so on 12-16 the rows were re-run by hand with the module left parseable: 15 of the 18 fail as assertions; rows 45 and 124 red only at collection because a rename is the only literal they name, and row 63 does not red at all, because its test skips without the mcp SDK installed. The proofs cost 521.8 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 31 of the 42 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion, so on 12-16 the rows were re-run by hand with the module left parseable: 15 of the 18 fail as assertions; rows 45 and 124 red only at collection because a rename is the only literal they name, and row 63 does not red at all, because its test skips without the mcp SDK installed. The proofs cost 548.7 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
@@ -52,7 +52,7 @@ A named test is evidence only if it fails when the code it covers is broken. Eac
 | 18 | tests/test_recall_rank.py, tests/test_recall_by_chat.py, tests/test_recall_lane_share.py, tests/test_recall_pin.py | uncollectable - 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_rank.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_by_chat.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_lane_share.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 19 | tests/test_day_fact_correction.py | proven - breaking 'def _day_fact_refuse(cls, text: str) -> bool:' in solus/agent.py turned tests/test_day_fact_correction.py red |
 | 24 | tests/test_turns_are_redacted.py | proven - breaking 'def redact_text' in solus/store.py turned tests/test_turns_are_redacted.py red |
-| 34 | tests/test_resume_no_replay.py | unproven - the row names no code literal, so there is nothing to break |
+| 34 | tests/test_resume_no_replay.py, tests/test_resume_refuses_bad_checkpoint.py | proven - breaking 'def check' in solus/checkpoint.py turned tests/test_resume_no_replay.py red; breaking 'def check' in solus/checkpoint.py turned tests/test_resume_refuses_bad_checkpoint.py red |
 | 36 | tests/test_worker_verify.py | proven - breaking 'def _verify_kind(fname: str, args: str, files: list) -> str:' in solus/agent.py turned tests/test_worker_verify.py red |
 | 39 | tests/test_cron_gate.py | proven - breaking 'async def _run_precheck(self, cmd: str) -> tuple:' in solus/agent.py turned tests/test_cron_gate.py red |
 | 41 | tests/test_ops_runs.py | proven - breaking 'CREATE TABLE IF NOT EXISTS schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
