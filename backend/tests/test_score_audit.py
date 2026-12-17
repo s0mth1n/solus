@@ -758,7 +758,9 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     rows = A.rows_of(doc)
     out = A.compute(rows, {r[0]: {"state": "backed"} for r in rows},
                     downgrade=False)
-    assert len(rows) == 131, (
+    # 131 -> 132 on 12-17: row 51 split into detection (51) and wrapping (132),
+    # weight 3 divided 2 and 1, so the row count moves and the weight does not.
+    assert len(rows) == 132, (
         f"the matrix parses {len(rows)} rows, 130 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
     # 227 -> 224 on 12-17: row 62 (tool count and breadth) went to weight 0 by
