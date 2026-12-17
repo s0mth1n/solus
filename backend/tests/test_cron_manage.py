@@ -835,6 +835,11 @@ def test_recurring_missed_beyond_grace_runs_once_late_with_one_note(
     now = time.time()
     # a 5-minute job whose last slot was an hour ago: beyond the
     # clamp(period/2, 2m, 2h) catch-up grace, inside the 24h catch-up window
+    # THE HOUR THE SUITE RUNS AT IS NOT THIS TEST'S SUBJECT (main 12-18):
+    # with the default quiet window (23-07) it was red every night, because a
+    # late catch-up is held then - a different path, pinned by the test below.
+    # An empty window makes the clock irrelevant to what is asserted here.
+    app.cfg.quiet_start = app.cfg.quiet_end = app._local_now().hour
     sid = app.store.schedule_add(300, now - 3600, "stretch the legs")
 
     async def go():
@@ -844,13 +849,52 @@ def test_recurring_missed_beyond_grace_runs_once_late_with_one_note(
         await asyncio.gather(t, return_exceptions=True)
     run(go())
     row = app.store.schedule_get(sid)
-    # it ran, late, and the row says so
+    # it ran, late, and the row says so - and says the run is happening rather
+    # than that the slot was missed, which is the writer for a slot given up on
     assert "late" in (row["last_status"] or ""), row["last_status"]
+    # the run has already written its own late status by now; what must never
+    # come back is the missed-slot verdict, "(down)", which is the writer for
+    # a run that will not happen
+    assert "(down)" not in row["last_status"], row["last_status"]
     assert row["next_due"] > now + 200      # and the period moved on
     notes = [b for k, b in app.tg.sent
              if k == "text" and "was due while I was down" in b]
     assert len(notes) == 1 and "stretch the legs" in notes[0]
     assert "running it now, late" in notes[0]
+    srv.stop()
+
+
+def test_a_late_catch_up_in_quiet_hours_says_when_it_will_run(tmp_path):
+    """The catch-up promised "running it now" and the quiet-hours hold then
+    moved the same row to the morning (main 12-18): a sentence about work the
+    product then refused to do, and a row that said the slot was missed
+    although the run was still coming. In quiet hours the line names the time
+    it will actually run, and the row says held, not missed."""
+    app, srv = make_app(tmp_path, [])
+    now = time.time()
+    hour = app._local_now().hour
+    app.cfg.quiet_start, app.cfg.quiet_end = hour, (hour + 1) % 24
+    sid = app.store.schedule_add(300, now - 3600, "stretch the legs")
+
+    async def go():
+        t = asyncio.create_task(app._schedule_loop())
+        await asyncio.sleep(1.0)
+        t.cancel()
+        await asyncio.gather(t, return_exceptions=True)
+    run(go())
+    row = app.store.schedule_get(sid)
+    until = app._local_now(app._quiet_end(now)).strftime("%H:%M")
+    assert "late" in (row["last_status"] or ""), row["last_status"]
+    assert "held to " + until in row["last_status"], row["last_status"]
+    # the missed SLOT is named, the missed-slot verdict is not: "(down)" is
+    # the writer for a run that will never happen
+    assert "(down)" not in row["last_status"], row["last_status"]
+    assert app.store.schedule_runs(sid, 5) == []     # nothing ran yet
+    notes = [b for k, b in app.tg.sent
+             if k == "text" and "was due while I was down" in b]
+    assert len(notes) == 1 and "stretch the legs" in notes[0]
+    assert "will run it at " + until in notes[0], notes[0]
+    assert "running it now" not in notes[0], notes[0]
     srv.stop()
 
 

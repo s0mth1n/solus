@@ -88,6 +88,18 @@ def late_line(what: str, when: str) -> str:
             "I am running it now, late.")
 
 
+def late_held_line(what: str, when: str, until: str) -> str:
+    """A schedule that came due while it was down, held out of quiet hours.
+
+    The catch-up path used to say "I am running it now, late" and then the
+    quiet-hours hold moved the same row to the morning: a sentence promising
+    work the product then refused to do, and the row it left behind said the
+    slot was missed although the run was still coming (main 12-18). The line
+    names the time it will actually run."""
+    return (f"The {when} run of \"{what[:60]}\" was due while I was down; "
+            f"it is quiet hours, so I will run it at {until}.")
+
+
 def missed_line(what: str, when: str, nxt: str, n: int = 1) -> str:
     """A schedule too old to run: named, so nothing is dropped quietly.
 

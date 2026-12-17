@@ -6896,11 +6896,35 @@ class Solus:
                                    if r["cron"]
                                    else now + r["every_seconds"])
                             if late_by <= backonline.CATCHUP_WINDOW_S:
-                                # IT RAN, LATE, AND SAYS SO (main 12-16): a
-                                # slot missed while the box was down used to
-                                # be given up on, so a thing he set simply
-                                # did not happen that day
-                                self.store.schedule_missed(sid, nxt, missed)
+                                # IT RUNS LATE, AND SAYS WHICH LATE (main
+                                # 12-18): a slot missed while the box was down
+                                # used to be given up on, so a thing he set
+                                # simply did not happen that day. Two things
+                                # were wrong with how it came back: the branch
+                                # stamped the row with the missed-slot writer,
+                                # so a job it was about to run carried
+                                # "missed HH:MM (down)" against its own run
+                                # row; and it promised "running it now" before
+                                # the quiet-hours hold below could defer the
+                                # same row to the morning. So the hold is
+                                # decided here, first, and the row says what is
+                                # happening to the run either way.
+                                if self._in_quiet_hours():
+                                    held_to = self._quiet_end(now)
+                                    until = _owner_str(self.cfg, held_to,
+                                                       "%H:%M")
+                                    self.store.schedule_defer(sid, held_to)
+                                    self._mark_deferred(sid, held_to)
+                                    self.store.schedule_late_pending(
+                                        sid, missed, "held to " + until)
+                                    self.trace("schedule_late_held", id=sid,
+                                               missed=missed)
+                                    await self._say(
+                                        backonline.late_held_line(
+                                            r["text"], missed, until))
+                                    continue
+                                self.store.schedule_late_pending(
+                                    sid, missed, "running now")
                                 self.trace("schedule_late", id=sid,
                                            missed=missed)
                                 await self._say(backonline.late_line(

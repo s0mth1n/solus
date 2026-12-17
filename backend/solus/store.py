@@ -7905,6 +7905,22 @@ class Store:
         self.db.commit()
         return n
 
+    def schedule_late_pending(self, sid: int, missed_hhmm: str,
+                              how: str) -> None:
+        """A slot missed while down, inside the catch-up window: the run is
+        still coming, so the row says what is happening to it and never
+        "missed".
+
+        The catch-up branch used to call schedule_missed(), the writer for a
+        slot given up on, so a job it was about to run carried "missed 23:18
+        (down)" as its status - a record contradicting its own run row - and
+        in quiet hours that status outlived the whole hold (main 12-18).
+        "how" is the state, e.g. "running now" or "held to 07:00"."""
+        self.db.execute(
+            "UPDATE schedules SET last_status=? WHERE id=?",
+            (f"late (missed {missed_hhmm}, {how})", sid))
+        self.db.commit()
+
     def schedule_missed(self, sid: int, next_due: float,
                         missed_hhmm: str) -> None:
         """A recurring slot missed beyond the catch-up grace: skip ahead,
