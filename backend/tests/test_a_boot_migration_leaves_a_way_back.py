@@ -29,7 +29,14 @@ def _store_at_current(tmp_path):
 
 
 def _bump_to_5(monkeypatch, data=True):
-    """The next release: CURRENT 5, one trivial migration."""
+    """The next release: one version past CURRENT, one trivial migration.
+
+    The version is computed rather than written as 5 (12-17): the test used to
+    hard-code the number, so the day a real migration 5 landed the fixture was
+    describing the current release instead of the next one and both tests here
+    went red for a reason that had nothing to do with backups.
+    """
+    nxt = int(migrations.CURRENT) + 1
     def _step(db, schema: str = "") -> None:
         cols = [r[1] for r in db.execute("PRAGMA table_info(kv)")]
         if "probe_marker" not in cols:
@@ -37,16 +44,17 @@ def _bump_to_5(monkeypatch, data=True):
 
     # migrations.CURRENT is the version; store.SCHEMA is the DDL text and
     # must be left alone
-    monkeypatch.setattr(migrations, "CURRENT", 5, raising=False)
+    monkeypatch.setattr(migrations, "CURRENT", nxt, raising=False)
     monkeypatch.setattr(migrations, "MIGRATIONS",
                         list(migrations.MIGRATIONS)
-                        + [migrations.Migration(5, "probe.added", _step,
+                        + [migrations.Migration(nxt, "probe.added", _step,
                                                 data=data, what="a column")],
                         raising=False)
 
 
 def _backups(d):
-    return sorted(glob.glob(os.path.join(d, "backups", "pre-migration-v5-*.db")))
+    return sorted(glob.glob(os.path.join(d, "backups",
+                                         "pre-migration-v*.db")))
 
 
 def test_a_boot_migration_takes_its_own_backup_and_records_it(tmp_path,
@@ -109,6 +117,10 @@ def test_a_store_with_data_and_no_recorded_version_still_gets_a_record(tmp_path,
     made = _backups(d)
     assert made, "a store with data and no version got no backup"
     rec = json.load(open(os.path.join(d, ".previous-version")))
-    assert rec["backup"] == made[0], rec
+    # in made, not made[0]: a store with rows and no recorded version walks
+    # every step, and more than one backup can be taken on the way (12-17).
+    # What the test is about is that the record names a real backup and
+    # rollback can find it, which is what the two lines below assert.
+    assert rec["backup"] in made, rec
     plan = upgrade.rollback_plan(d)
     assert plan["action"] == "restore", plan

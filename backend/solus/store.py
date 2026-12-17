@@ -302,6 +302,16 @@ CREATE TABLE IF NOT EXISTS sent_files (
 );
 CREATE INDEX IF NOT EXISTS idx_sent_files_ts ON sent_files(ts);
 
+CREATE TABLE IF NOT EXISTS photo_cache (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,        -- where the photo is kept, under photos/
+  conversation TEXT NOT NULL,       -- the session it was shown in
+  message_id TEXT,                  -- the message it came with, when known
+  bytes INTEGER NOT NULL DEFAULT 0,
+  added REAL NOT NULL               -- when it was kept
+);
+CREATE INDEX IF NOT EXISTS idx_photo_cache_conv ON photo_cache(conversation);
+
 CREATE TABLE IF NOT EXISTS delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,                -- when it was first queued
@@ -2645,6 +2655,20 @@ class Store:
     def clear_session(self, session: str) -> None:
         self.db.execute("DELETE FROM messages WHERE session=?", (session,))
         self.db.commit()
+        # THE PHOTOS GO WITH THE CONVERSATION (12-17). After a clear the model
+        # cannot be asked about them, so keeping them is the only wrong
+        # answer: this is the one deletion that is exact rather than a policy.
+        self._forget_photos(session)
+
+    def _forget_photos(self, session: str) -> int:
+        """Delete the photos kept for a cleared conversation, through the one
+        module that owns the cache. Never raises: a clear must not fail
+        because a file could not be removed."""
+        try:
+            from . import photocache
+            return photocache.forget_conversation(self, self.data_dir, session)
+        except Exception:                 # noqa: BLE001 - see the docstring
+            return 0
 
     def archive_and_clear(self, session: str, key: str | None = None,
                           title: str | None = None) -> int:
@@ -2666,6 +2690,7 @@ class Store:
             self.db.execute("DELETE FROM messages WHERE session=?",
                             (session,))
             self.db.commit()
+            self._forget_photos(session)
             self.session_gen += 1
             return n
         except Exception:

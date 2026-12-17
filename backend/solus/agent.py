@@ -3687,6 +3687,11 @@ class Solus:
             self.store.db.execute(
                 "DELETE FROM messages WHERE session = ?", (CHAT_SESSION,))
             self.store.db.commit()
+            # THE PHOTOS GO WITH THE CHAT (12-17): after a clear the model
+            # cannot be asked about them, so keeping them is the only wrong
+            # answer. The same hook the two store paths use, called here
+            # because this path deletes the rows itself.
+            self.store._forget_photos(CHAT_SESSION)
             # the wipe takes the summary's saved versions with it: a cleared
             # chat has none left to list or restore
             self.store.chat_summary_reset(drop_versions=True)
@@ -4925,6 +4930,20 @@ class Solus:
                 self.cfg.data_dir, "out"))
             self.store.kv_set("last_prune", today)
             self.trace("nightly_prune", **res)
+            # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
+            # already holds every other retention: age, count and bytes per
+            # conversation, and a file whose conversation is gone. It records
+            # a line the way last_prune does, because a cleaner with no line
+            # is a cleaner nobody can tell has run.
+            try:
+                from . import photocache as _photos
+                _pc = _photos.sweep(self.store, self.cfg.data_dir)
+                self.store.kv_set("last_photo_sweep", today)
+                self.trace("photo_cache_sweep", **{k: v for k, v in _pc.items()
+                                                   if k != "why"})
+            except Exception as e:        # noqa: BLE001 - never the job's end
+                self.trace("photo_cache_sweep_failed",
+                           err=type(e).__name__)
             try:
                 # weekly: report (never print) secrets that reached storage
                 if time.time() - float(self.store.kv_get(

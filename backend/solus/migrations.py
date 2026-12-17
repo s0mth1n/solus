@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 
-CURRENT = 4          # the schema version this build writes
+CURRENT = 5          # the schema version this build writes
 
 
 class MigrationError(Exception):
@@ -329,6 +329,34 @@ def _memory_chat_down(db, schema: str = "") -> None:
                 pass
 
 
+# ----------------------------------------------------------------- migration 5
+PHOTO_CACHE_DDL = """CREATE TABLE IF NOT EXISTS photo_cache (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,
+  conversation TEXT NOT NULL,
+  message_id TEXT,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  added REAL NOT NULL
+)"""
+
+
+def _photo_cache(db, schema: str = "") -> None:
+    """photo_cache: the manifest that gives a kept photo a lifetime.
+
+    A table rather than a folder convention, because the question the cleaner
+    has to answer - can a live conversation still reference this file? - is a
+    row, not a filename. A store that already exists does not read the schema
+    text again, so this is a numbered migration as well as a line in the
+    schema."""
+    db.execute(PHOTO_CACHE_DDL)
+    db.execute("CREATE INDEX IF NOT EXISTS idx_photo_cache_conv"
+               " ON photo_cache(conversation)")
+
+
+def _photo_cache_down(db, schema: str = "") -> None:
+    db.execute("DROP TABLE IF EXISTS photo_cache")
+
+
 # ------------------------------------------------------------------- the list
 class Migration:
     def __init__(self, version: int, name: str, up, *, data: bool = False,
@@ -355,6 +383,10 @@ MIGRATIONS = [
               down=_memory_chat_down, what=(
                   "give every stored fact the chat it was said in and his own "
                   "words, so an answer can say where a fact came from")),
+    Migration(5, "photo_cache", _photo_cache, data=False,
+              down=_photo_cache_down, what=(
+                  "a manifest for photos kept so they can be looked at twice, "
+                  "so the cache has a lifetime and a clear can delete them")),
 ]
 
 
