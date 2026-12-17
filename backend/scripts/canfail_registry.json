@@ -245,6 +245,13 @@
   "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
  },
  {
+  "name": "the app boots and never points the egress record at the data dir",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            _egress.configure_log(cfg.data_dir)\n        except Exception:                 # noqa: BLE001 - never block boot\n            pass",
+  "replace": "        pass  # mutation: the wiring removed",
+  "test": "tests/test_egress_durable_record.py::test_the_app_s_boot_is_what_points_the_record_at_the_data_dir"
+ },
+ {
   "name": "the clock in a day statement is dropped again",
   "file": "backend/solus/agent.py",
   "find": "    m = _CLOCK_IN.search(text or \"\")",

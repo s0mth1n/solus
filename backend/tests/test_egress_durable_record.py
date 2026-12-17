@@ -57,6 +57,26 @@ def _lines(path):
         return [json.loads(l) for l in f if l.strip()]
 
 
+def test_the_app_s_boot_is_what_points_the_record_at_the_data_dir(tmp_path):
+    """THE EDGE, NOT THE FUNCTION (12-17).
+
+    A test that calls egress.configure_log itself proves configure_log works
+    and proves nothing about whether anything calls it. This one boots the app
+    the way the product does and reads the path afterwards - the same lesson
+    the night's other lanes paid for three times: a mechanism that is green
+    and reachable from nothing.
+    """
+    from test_core import make_app
+    egress.configure_log("")                 # nothing configured beforehand
+    assert egress.log_path() == ""
+    app, llm = make_app(tmp_path, [])
+    try:
+        assert egress.log_path() == os.path.join(str(tmp_path), "egress.jsonl"), (
+            "the app booted and did not point the egress record at its data dir")
+    finally:
+        llm.stop()
+
+
 def test_the_record_survives_a_restart(tmp_path):
     egress.configure_log(str(tmp_path))
     egress.reset()
@@ -140,15 +160,22 @@ def test_the_file_is_created_0600(tmp_path):
 
 
 def test_rotation_keeps_the_newest_and_drops_the_oldest(tmp_path, monkeypatch):
+    """Driven through guarded_get, because rotation is a property of the path
+    the product takes, not of record() called by hand."""
     monkeypatch.setattr(egress, "_LOG_MAX_BYTES", 400)
     monkeypatch.setattr(egress, "_LOG_KEEP", 3)
     egress.configure_log(str(tmp_path))
     egress.reset()
-    for i in range(40):
-        egress.record("GET", f"http://host{i}.example/page", "allowed")
+    srv, port = _serve()
+    try:
+        for _ in range(40):
+            assert _fetch(port).status_code == 200
+    finally:
+        srv.shutdown()
     path = egress.log_path()
     assert os.path.exists(path) and os.path.exists(path + ".1")
     assert os.path.exists(path + ".2")
     assert not os.path.exists(path + ".3"), "the oldest must be deleted"
     newest = _lines(path)
-    assert newest[-1]["host"] == "host39.example"
+    assert newest[-1]["host"] == "127.0.0.1"
+    assert newest[-1]["verdict"] == "allowed"
