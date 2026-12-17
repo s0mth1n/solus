@@ -29969,6 +29969,13 @@ class Solus:
             # be lost for good - and on a group delegation every sibling is
             # marked told on the strength of this same line.
             self.trace("task_ack_not_sent", id=task_id)
+            # THE FLAG MUST NOT OUTLIVE THE ACK IT GUARDS (12-17): every other
+            # path that decides the ack will not be sent clears it, and this
+            # one did not. _milestone stays quiet while the flag is set, so a
+            # refused start line silenced that task's progress line for the
+            # rest of its life and leaked the kv row - he got neither the ack
+            # nor the milestone, on the strength of a send that never landed.
+            self._ack_pending_clear(task_id)
             return False
         try:
             self.store.task_mark_acked(task_id)
