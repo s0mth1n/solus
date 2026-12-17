@@ -140,6 +140,30 @@ def _fd_identity(data_dir: str, pid: int | None) -> dict:
     return out
 
 
+def _proc_age_s(pid: int | None) -> float | None:
+    """How long this process has been running, from the kernel, not from kv.
+
+    A pulse in the store can belong to the process before this one: on the last
+    deploy the unit was active while the app was still booting, and health
+    reported alive 173 s, which was the previous process's last write. A number
+    that can belong to a predecessor must not be presented as this process's
+    age, and the process's own start time is the only reading that settles it.
+    None when it cannot be read, which is not the same as zero.
+    """
+    if not pid:
+        return None
+    try:
+        with open("/proc/uptime", encoding="utf-8") as fh:
+            up = float(fh.read().split()[0])
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            rest = fh.read().rsplit(b")", 1)[1].split()
+        start_ticks = float(rest[19])          # field 22: starttime
+        hz = float(os.sysconf("SC_CLK_TCK") or 100)
+        return max(0.0, up - start_ticks / hz)
+    except (OSError, ValueError, IndexError, AttributeError, TypeError):
+        return None
+
+
 def _pulse(data_dir: str, pid: int | None = None) -> dict:
     """The agent's own last write, and whether its descriptors agree with it.
 
@@ -150,10 +174,22 @@ def _pulse(data_dir: str, pid: int | None = None) -> dict:
     to and nobody else can see.
     """
     out = {"alive_age_s": None, "wal_age_s": None, "orphaned": False,
-           "targets": [], "checked": False}
+           "targets": [], "checked": False, "process_age_s": None,
+           "pulse_predates_process": False}
+    _pid_here = pid if pid is not None else _pid(data_dir)
+    out["process_age_s"] = _proc_age_s(_pid_here)
     alive = _kv_float(data_dir, "alive_ts")
     if alive:
         out["alive_age_s"] = round(max(0.0, time.time() - alive), 1)
+    # A PULSE OLDER THAN THE PROCESS IS NOT THIS PROCESS'S (main 12-17): it is
+    # the one the process before this left behind, and reporting it as "alive
+    # Ns" says a fresh process has been idle for its predecessor's uptime.
+    # The age is dropped rather than shown, and the fact is named.
+    if out["alive_age_s"] is not None \
+            and out["process_age_s"] is not None \
+            and out["alive_age_s"] > out["process_age_s"] + 5:
+        out["pulse_predates_process"] = True
+        out["alive_age_s"] = None
     try:
         p = os.path.join(data_dir, "solus.db-wal")
         if os.path.exists(p):
@@ -317,21 +353,6 @@ def _whatsapp(cfg, data_dir: str) -> dict:
     return out
 
 
-def _kv_float(data_dir: str, key: str) -> float | None:
-    db = os.path.join(data_dir, "solus.db")
-    if not os.path.exists(db):
-        return None
-    try:
-        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=2.0)
-        try:
-            row = con.execute("SELECT v FROM kv WHERE k=?", (key,)).fetchone()
-        finally:
-            con.close()
-        return float(row[0]) if row else None
-    except (sqlite3.Error, TypeError, ValueError):
-        return None
-
-
 def _kv_str(data_dir: str, key: str) -> str:
     db = os.path.join(data_dir, "solus.db")
     if not os.path.exists(db):
@@ -480,6 +501,11 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
         # not writing anything (live 12-17)
         problems.append(store.get("error") or "the store will not accept a "
                         "write, so nothing is being saved")
+    if up and pulse["pulse_predates_process"]:
+        problems.append(
+            "the agent has been up "
+            f"{pulse['process_age_s']:.0f}s and has not written a pulse yet, "
+            "so it is either still booting or its store is not taking writes")
     if up and pulse["orphaned"]:
         # THE TWO FACTS THAT CANNOT BOTH BE TRUE (main 12-17): the store file
         # is being written and the agent's pulse is not in it. Say that,
