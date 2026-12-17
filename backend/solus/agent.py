@@ -21985,46 +21985,57 @@ class Solus:
                 text, reply_to)
             return
         kept, _left = vision.fit(images)
-        try:
-            out = await self.llm.chat(
-                [{"role": "system",
-                  "content": "You look at photographs of paper and say which "
-                             "are pages, and what they say."},
-                 {"role": "user",
-                  "content": vision.parts(kept, photo_pdf.PROMPT)}],
-                # 8192, NOT 2000, AND STILL NOT ENOUGH FOR TWO DENSE PAGES
-                # (12-17, measured on nim-vision). A photographed page of
-                # small text is the picture this lane exists for, and at 2000
-                # the model spent the whole budget in reasoning and returned
-                # nothing: HTTP 200, content null, finish_reason "length",
-                # completion 2000 of which 2000 was reasoning. Nothing raises
-                # on that, which is why it was silent.
-                #
-                # Measured at temperature 0, one call per cell:
-                #   one dense page   cap 4096: reason 2146, completion 3858,
-                #                    content 3167 chars - 94% of the cap
-                #   one dense page   cap 8192: reason 2128, completion 3837
-                #   TWO dense pages  cap 8192: reason 8192, completion 8192,
-                #                    content 0, finish "length"
-                # So this raise fixes one page and does not fix an album: the
-                # next change here is one call per page, as photo_doc already
-                # does, rather than a larger number.
-                max_tokens=8192, needs_vision=True)
-        except NoVisionProvider:
-            await self._answer_without_front_turn(
-                "I can't read images on this setup, so I can't scan that "
-                "page. Describe it or paste the text and I'll make the PDF.",
-                text, reply_to)
-            return
-        except VisionUnavailable:
-            # the shared honest line: the provider failed, not the model, and
-            # no interval is promised (this copy arrived with a branch that
-            # landed after the same sentence was fixed elsewhere)
-            await self._answer_without_front_turn(
-                self._vision_failed_line(), text, reply_to)
-            return
-        parsed = photo_pdf.parse((out or {}).get("content") or "")
-        if not parsed:
+        # ONE CALL PER PAGE (12-17, measured). The album used to go up in a
+        # single call, and two dense pages exhausted 8192 tokens: the whole cap
+        # spent in reasoning, content null, finish_reason "length", HTTP 200,
+        # nothing raised. One page per call has room - a dense page used 3837
+        # completion with 2128 of them reasoning at 8192 - and it means one
+        # page failing cannot take the others with it.
+        #
+        # Order is the album's, not the provider's: the loop walks the photos
+        # in the order they arrived and stamps each reply with the page it came
+        # from, so a five-page scan comes back as a five-page document rather
+        # than as five answers. A page that returns nothing usable is recorded
+        # and named in the reply; the rest still become the file.
+        _per_page, _lost, _doc_title = [], [], ""
+        for _i, _img in enumerate(kept, 1):
+            try:
+                out = await self.llm.chat(
+                    [{"role": "system",
+                      "content": "You look at photographs of paper and say "
+                                 "which are pages, and what they say."},
+                     {"role": "user",
+                      "content": vision.parts([_img], photo_pdf.PROMPT)}],
+                    # 8192, not 2000: a photographed page of small text spent
+                    # the whole 2000 budget in reasoning and answered nothing
+                    # (12-17: content null, finish_reason "length", HTTP 200).
+                    max_tokens=8192, needs_vision=True)
+            except NoVisionProvider:
+                await self._answer_without_front_turn(
+                    "I can't read images on this setup, so I can't scan that "
+                    "page. Describe it or paste the text and I'll make the "
+                    "PDF.", text, reply_to)
+                return
+            except VisionUnavailable:
+                # the shared honest line: the provider failed, not the model,
+                # and no interval is promised (this copy arrived with a branch
+                # that landed after the same sentence was fixed elsewhere)
+                await self._answer_without_front_turn(
+                    self._vision_failed_line(), text, reply_to)
+                return
+            _got = photo_pdf.parse((out or {}).get("content") or "")
+            if not _got:
+                # A PAGE THAT DID NOT COME BACK IS NAMED, NOT SWALLOWED, and
+                # the pages that did still become the file.
+                _lost.append(_i)
+                self.trace("photo_pdf_page_lost", page=_i)
+                continue
+            for _p in _got["pages"]:
+                _per_page.append(dict(_p, photo=_i))
+            if not _doc_title:
+                _doc_title = _got.get("document") or ""
+        parsed = {"pages": _per_page, "document": _doc_title}
+        if not parsed["pages"]:
             await self._answer_without_front_turn(
                 "I couldn't read those photos well enough to scan them. Send "
                 "sharper ones (flat, straight on, whole page in frame) and "
@@ -22075,13 +22086,18 @@ class Solus:
         for n, why in unread:
             line += (f"\nPage {n}: I couldn't read its text ({why}), so it is "
                      f"the image alone.")
+        for n in _lost:
+            # the page was sent and the reader returned nothing usable: he is
+            # told which one, and the file he got still has the rest
+            line += (f"\nPage {n}: the read came back empty, so the PDF has "
+                     f"the other pages but not that one.")
         for n, what in left_out:
             line += (f"\nPhoto {n} looks like {what}, not a page, so I left it "
                      f"out.")
         self._mark(item, "photo_pdf")
         self.trace("photo_pdf_built", pages=len(pages), size=size,
                    left_out=[n for n, _ in left_out],
-                   unread=[n for n, _ in unread])
+                   unread=[n for n, _ in unread], lost=_lost)
         await self._answer_without_front_turn(line, text, reply_to)
 
     def _arm_wait_note(self, line: str) -> None:
