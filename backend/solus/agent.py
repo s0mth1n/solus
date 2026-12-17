@@ -13204,13 +13204,24 @@ class Solus:
                 c = r["content"] if isinstance(r["content"], str) else ""
                 lines.append(f"{r['role']}: {c[:300]}")
             body = "\n".join(lines)[-9000:]
+            # HIS OWN WORDS GO IN FRONT OF THE SUMMARISER (row 2, ported
+            # 12-17 from Hermes agent/context_compressor.py::
+            # _build_verbatim_user_section). `body` cuts every line at 300
+            # characters, so a preference with its condition on it reached the
+            # summariser already shortened - and the summariser then had to
+            # remember what it had never fully seen. The section is built from
+            # the same rows, word for word, and it is input to the fold rather
+            # than part of the stored summary: the summary stays one capped
+            # paragraph, and the words are there for it to keep.
+            said = summ.verbatim_user_section(old)
             new = ""
             try:
                 out = await self.llm.chat(
                     [{"role": "user", "content":
                       summ.PROMPT + "\n\n"
                       f"Summary so far:\n{prev or '(none)'}\n\n"
-                      f"New messages:\n{body}"}],
+                      f"New messages:\n{body}"
+                      + (f"\n\n{said}" if said else "")}],
                     max_tokens=500, light=True, task="compression", background=True)
                 new = (out.get("content") or "").strip()
             except Exception as e:
