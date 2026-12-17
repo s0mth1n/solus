@@ -183,3 +183,35 @@ def test_the_wrapper_and_the_module_agree():
     assert (wrapper.stdout.strip().splitlines()[-1]
             == module.stdout.strip().splitlines()[-1]), (
         wrapper.stdout, module.stdout)
+
+
+def test_an_override_that_cannot_run_is_not_a_suggestion(tmp_path):
+    """CANFAIL_PYTHON set to a python without pytest refuses, even when
+    another interpreter on PATH has it.
+
+    The override used to be only the first candidate in the loop: its probe
+    failed and the loop fell through to python3, so on a box where that python
+    has pytest the wrapper ran anyway and the refusal path was unreachable -
+    the green depended on the environment, which is the family this night was
+    spent removing. The good python here is put FIRST on PATH, which is the
+    gate's own arrangement.
+    """
+    bare = _python_without_pytest(tmp_path)
+    good_dir = tmp_path / "good-bin"
+    good_dir.mkdir()
+    # a script, not a symlink: a symlinked venv python resolves its prefix
+    # from the link's own directory and loses its site-packages, so it would
+    # not be a good python at all and the test would pass for the wrong reason
+    good = good_dir / "python3"
+    good.write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+    good.chmod(0o755)
+    probe = subprocess.run([str(good), "-c", "import pytest"],
+                           capture_output=True)
+    assert probe.returncode == 0, "the good python on PATH has no pytest"
+    env = dict(os.environ, CANFAIL_PYTHON=bare,
+               PATH=str(good_dir) + ":/usr/bin:/bin")
+    out = subprocess.run([str(WRAPPER)], capture_output=True, text=True,
+                         env=env, cwd=str(ROOT))
+    assert out.returncode == 2, (out.returncode, out.stdout, out.stderr)
+    assert "could not be failed" not in out.stdout, out.stdout
+    assert "CANFAIL_PYTHON" in out.stderr, out.stderr
