@@ -12596,11 +12596,35 @@ class Solus:
                 # number he typed - "4111,1111" in the log, and in the audit
                 # row beside it. A count says the drop happened; his message
                 # row already says what he wrote.
+                # gap_note and gap_fields are MODULE functions in store.py,
+                # not methods: called as self.store.gap_note this raised
+                # AttributeError, the except below swallowed it, and the
+                # whole report - audit row, trace and the line to him - was
+                # dead on main. Found 12-17 while making it speak.
+                from .store import gap_fields as _gap_fields
+                from .store import gap_note as _gap_note
                 self.store.audit_add(
                     "model", "stated_not_stored",
-                    f"msg={msg_id} " + self.store.gap_note(gap))
-                self.trace("stated_not_stored",
-                           **self.store.gap_fields(gap))
+                    f"msg={msg_id} " + _gap_note(gap))
+                self.trace("stated_not_stored", **_gap_fields(gap))
+                # AND IT SAYS SO (12-17). The audit row and the trace are
+                # for whoever reads the log, and a dropped fact is exactly
+                # the thing he would not know to look for. The line names a
+                # COUNT, never the values: the same rule that keeps a card
+                # number out of the audit row applies to a reply that would
+                # put it in his history a second time. He said them, so he
+                # can say them again - what he could not do was know they
+                # were lost.
+                try:
+                    _n = len(gap["missing"])
+                    await self._say(
+                        "One thing you told me just now did not make it into "
+                        "memory" if _n == 1 else
+                        f"{_n} things you told me just now did not make it "
+                        "into memory")
+                except Exception as _se:           # noqa: BLE001
+                    self.trace("stated_not_stored_say_failed",
+                               err=type(_se).__name__)
         except Exception:                              # noqa: BLE001
             pass
         # the extraction returned, so the turn is written: the intake row
