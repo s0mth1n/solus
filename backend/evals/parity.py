@@ -108,6 +108,33 @@ def fingerprint(fn) -> str:
     return hashlib.sha256(src.encode("utf-8")).hexdigest()[:12]
 
 
+def source(fn) -> str:
+    """The scenario's own source text, kept with the proof.
+
+    A fingerprint alone can say that a check changed and nothing about how,
+    so a moved anchor and a vanished one read the same: both are a hash that
+    no longer matches. The gate keeps the text it hashed, which is what lets
+    a mismatch be reported as STALE - the claim was proved, the check moved
+    under it - with the line that moved named on both sides (main 12-18)."""
+    import inspect
+    try:
+        return inspect.getsource(fn)
+    except (OSError, TypeError):       # noqa: BLE001 - a source-less check
+        return ""
+
+
+def first_difference(expected: str, found: str) -> tuple:
+    """The first line that is not the same on both sides, trimmed for a
+    report: (expected line, found line). Empty strings when nothing differs."""
+    a, b = (expected or "").splitlines(), (found or "").splitlines()
+    for i in range(max(len(a), len(b))):
+        la = a[i] if i < len(a) else ""
+        lb = b[i] if i < len(b) else ""
+        if la.strip() != lb.strip():
+            return la.strip()[:140], lb.strip()[:140]
+    return "", ""
+
+
 def load_gate(path: str = "") -> dict:
     """The gate: {id: {"fingerprint", "proof"}} or {id: {"skip": reason}}.
     A missing gate is not an error - it means nothing has been proved."""
@@ -162,8 +189,25 @@ def run(only: str = "", timeout: float = 90.0, checks=None, gate=None) -> list:
                 status = "UNPROVEN"
                 detail = "no proof recorded; run --prove"
             elif want != got:
-                status = "UNPROVEN"
-                detail = f"scenario changed since it was proved ({want} -> {got})"
+                # STALE, NOT UNPROVEN (main 12-18). A fingerprint that no
+                # longer matches means the check moved under a proof that was
+                # recorded, which is a different fact from "never proved" -
+                # and reading it as unproven sends the reader looking for a
+                # check that vanished when the anchor only moved. The gate
+                # keeps the source it hashed, so it names the line on both
+                # sides rather than only the two hashes.
+                status = "STALE"
+                recorded = str(entry.get("source") or "")
+                detail = (f"the check changed since it was proved: "
+                          f"{want} -> {got}")
+                if recorded:
+                    exp_line, got_line = first_difference(recorded, source(fn))
+                    if exp_line or got_line:
+                        detail += (f"; expected {exp_line!r}, "
+                                   f"found {got_line!r}")
+                else:
+                    detail += ("; no recorded source to compare against "
+                               "(proved before the gate kept one)")
         out.append({"id": rid, "what": what, "status": status,
                     "detail": detail[:400],
                     "seconds": round(time.time() - t0, 2)})
@@ -184,17 +228,19 @@ def prove(results: list, checks: dict, path: str = "") -> int:
     except Exception:      # noqa: BLE001 - a proof without a rev is still one
         rev = ""
     for r in results:
-        if r["status"] not in ("PASS", "UNPROVEN"):
+        if r["status"] not in ("PASS", "UNPROVEN", "STALE"):
             continue
         fn = checks.get(r["id"])
         if fn is None:
             continue
         gate[r["id"]] = {"fingerprint": fingerprint(fn),
+                         "source": source(fn)[:4000],
                          "proof": f"{rev or 'unknown'}: PASS"}
     with open(path or GATE_PATH, "w", encoding="utf-8") as fh:
         json.dump(dict(sorted(gate.items())), fh, indent=1)
         fh.write("\n")
-    return sum(1 for r in results if r["status"] in ("PASS", "UNPROVEN"))
+    return sum(1 for r in results
+               if r["status"] in ("PASS", "UNPROVEN", "STALE"))
 
 
 def report(results: list) -> str:
@@ -203,12 +249,22 @@ def report(results: list) -> str:
         lines.append(f"{r['status']:<10} {r['id']:<4} {r['what']}"
                      + (f"  {r['detail']}" if r["detail"] else ""))
     n = {k: sum(1 for r in results if r["status"] == k)
-         for k in ("PASS", "FAIL", "SKIP", "UNPROVEN", "UNCOVERED")}
+         for k in ("PASS", "FAIL", "SKIP", "STALE", "UNPROVEN",
+                   "UNCOVERED")}
     lines.append("")
     lines.append(f"{n['PASS']} of {len(results)} PARITY checks pass, "
                  f"{n['FAIL']} fail, {n['SKIP']} skip, "
+                 f"{n['STALE']} stale, "
                  f"{n['UNPROVEN']} unproven, "
                  f"{n['UNCOVERED']} have no check yet")
+    if n["STALE"]:
+        lines.append("")
+        lines.append("STALE - these were proved, and the check changed since: "
+                     "the claim did not vanish, the anchor moved (--prove "
+                     "after a green run re-records it):")
+        for r in results:
+            if r["status"] == "STALE":
+                lines.append(f"  ~ {r['id']}: {r['detail']}")
     if n["UNPROVEN"]:
         lines.append("")
         lines.append("UNPROVEN - these pass, but not against the scenario or "
@@ -271,7 +327,8 @@ def main(argv=None) -> int:
     bad = any(r["status"] == "FAIL" for r in res)
     # a failing check simply gets no proof: one red id must not stop the
     # checks that are green from recording the tree they were green on
-    if a.prove and any(r["status"] in ("PASS", "UNPROVEN") for r in res):
+    if a.prove and any(r["status"] in ("PASS", "UNPROVEN", "STALE")
+                       for r in res):
         n = prove(res, CHECKS)
         print(f"proved {n} check(s) in "
               f"{os.path.relpath(GATE_PATH, _ROOT)}")

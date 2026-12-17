@@ -38,14 +38,36 @@ def test_a_skip_is_a_disposition_and_never_a_pass():
     assert "the harness cannot see it" in out, out
 
 
-def test_a_scenario_edited_since_it_was_proved_is_unproven():
-    res = _run({"C5": _green},
-               {"C5": {"fingerprint": "deadbeefdead", "proof": "abc1234: PASS"}})
-    assert [r["status"] for r in res] == ["UNPROVEN"], res
-    assert "scenario changed since it was proved" in res[0]["detail"]
+def test_a_scenario_edited_since_it_was_proved_is_stale():
+    """The claim was proved and the check moved under it. That is STALE, not
+    UNPROVEN, and the gate names the line that moved on both sides: a moved
+    anchor must not read as a vanished thing (main 12-18)."""
+    # the anchor this check was proved with, gone from the check it has now
+    recorded = ("async def _green():\n"
+                "    anchor = 'the old signature'\n"
+                "    return None\n")
+    gate = {"C5": {"fingerprint": "deadbeefdead", "source": recorded,
+                   "proof": "abc1234: PASS"}}
+    res = _run({"C5": _green}, gate)
+    assert [r["status"] for r in res] == ["STALE"], res
+    detail = res[0]["detail"]
+    assert "deadbeefdead" in detail, detail
+    assert parity.fingerprint(_green) in detail, detail
+    assert "expected \"anchor = 'the old signature'\"" in detail, detail
+    assert "found 'return None'" in detail, detail
     out = parity.report(res)
     assert "0 of 1 PARITY checks pass" in out, out
-    assert "UNPROVEN" in out, out
+    assert "1 stale" in out, out
+    assert "STALE" in out and "UNPROVEN" not in out, out
+
+
+def test_a_stale_check_with_no_recorded_source_says_that():
+    """A proof written before the gate kept the source cannot name the line,
+    and says so rather than pretending the two hashes are the whole story."""
+    res = _run({"C5": _green},
+               {"C5": {"fingerprint": "deadbeefdead", "proof": "abc1234: PASS"}})
+    assert [r["status"] for r in res] == ["STALE"], res
+    assert "no recorded source" in res[0]["detail"], res[0]["detail"]
 
 
 def test_a_proved_and_unchanged_scenario_is_a_pass():

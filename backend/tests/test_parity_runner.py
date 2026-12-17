@@ -14,7 +14,14 @@ def test_an_id_with_no_check_is_uncovered_not_a_pass():
     async def ok():
         return None
 
-    out = parity.run(checks={"C5": ok})
+    # THE STAND-IN IS PROVED AGAINST A GATE THIS TEST WRITES (main 12-18):
+    # reading the real evals/gate.json made this assertion depend on ambient
+    # state, and it was red on main for exactly that reason - the recorded
+    # fingerprint belongs to the real check, so the stand-in could never
+    # match it.
+    out = parity.run(checks={"C5": ok},
+                     gate={"C5": {"fingerprint": parity.fingerprint(ok),
+                                  "proof": "test: PASS"}})
     by_id = {r["id"]: r for r in out}
     assert by_id["C5"]["status"] == "PASS", by_id["C5"]
     assert by_id["C6"]["status"] == "UNCOVERED", by_id["C6"]
