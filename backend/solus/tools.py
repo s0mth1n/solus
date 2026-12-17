@@ -9760,7 +9760,17 @@ async def _set_reminder(args, ctx, app):
     if not (minutes == minutes) or minutes < 0 or minutes > 60 * 24 * 366:
         return "error: minutes must be between 0 and one year"
     minutes = max(minutes, 0.1)
-    rid = ctx.store.reminder_add(time.time() + minutes * 60, args["text"][:300],
+    # ONE CLOCK FOR THE REMINDER LANE (main 12-17). This used time.time()
+    # while the time he named was resolved against app._local_now(), so a
+    # caller holding its own clock (a test, a replay) got a row due at one
+    # instant and an ack naming another - "set for 09:05 (in 1255 minutes)"
+    # for a reminder he asked for at 6am. The app has one clock.
+    try:
+        _now_app = app._local_now().timestamp() if app is not None \
+            else time.time()
+    except Exception:
+        _now_app = time.time()
+    rid = ctx.store.reminder_add(_now_app + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
     from . import agent as _ag3
     _ag3._TURN_REMINDER.set(True)
@@ -9776,7 +9786,7 @@ async def _set_reminder(args, ctx, app):
             # ONE clock format for the whole feature: the ack used to
             # hardcode 12-hour while the fire line used the owner's rule,
             # so one reminder told him two different times (live 12-11)
-            _due = time.time() + minutes * 60
+            _due = _now_app + minutes * 60
             try:
                 clock = app._clock_hm(_due)
             except Exception:
@@ -9818,7 +9828,7 @@ async def _set_reminder(args, ctx, app):
     out = f"reminder {rid} set for {minutes:g} min; the ack is sent"
     if _named_clock and app is not None:
         try:
-            _clock_line = app._clock_hm(time.time() + minutes * 60)
+            _clock_line = app._clock_hm(_now_app + minutes * 60)
         except Exception:
             _clock_line = None
         if _clock_line:

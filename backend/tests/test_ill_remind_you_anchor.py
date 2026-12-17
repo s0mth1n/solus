@@ -24,7 +24,11 @@ NOW = datetime(2026, 12, 17, 9, 5, tzinfo=IST)
 def _turn(tmp_path, msg, steps):
     app, srv = make_app(tmp_path, {"front": list(steps), "worker": []})
     app.cfg.timezone = "Asia/Calcutta"
-    app._local_now = lambda ts=None: NOW
+    # ts=None means "now"; a ts must be formatted as that instant, because
+    # app._clock_hm goes through this clock. Returning NOW for every ts made
+    # the ack name the fake now (09:05) for a reminder due at 06:00.
+    app._local_now = lambda ts=None: NOW if ts is None else \
+        datetime.fromtimestamp(ts, IST)
     said = []
 
     async def say(text, reply_to=None, **kw):
