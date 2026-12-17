@@ -2032,3 +2032,50 @@ def write_markdown(path: str, out: dict, rows: list,
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def document_numbers(doc: str) -> dict:
+    """Every figure COMPARISON.md states, computed from its own table.
+
+    The numbers in that document were typed by a pass that ran once; the table
+    below them is edited by every lane. So a sentence and the table drift
+    apart, and nothing notices - the headline read 122.5 points while the table
+    scored 121.5, and the marker count was a constant that recorded its own
+    history rather than the file's. This derives them so a test can compare the
+    sentence to the table instead of to another typed number.
+    """
+    rows = rows_of(doc)
+    out = compute(rows, {r[0]: {"state": "backed"} for r in rows},
+                  downgrade=False)
+    points = round(sum(r["w"] * r["points"] for r in out["rows"]), 1)
+    tally = {"ahead": 0, "tie": 0, "other": 0, "nc": 0}
+    for r in rows:
+        try:
+            p = points_of(r[VERDICT])
+        except ValueError:
+            p = None
+        tally["ahead" if p == 1.0 else "tie" if p == 0.5 else
+              "other" if p == 0.0 else "nc"] += 1
+    weights = {0: 0, 1: 0, 2: 0, 3: 0}
+    for r in rows:
+        w = weight_of(r[FIT])
+        if w in weights:
+            weights[w] += 1
+    # only a matrix row can carry a marker: a sentence that talks about
+    # markers contains the literal too, and counting it made the file one
+    # marker richer every time the sentence was written
+    marked_lines = [l for l in doc.splitlines()
+                    if "<!--claim:" in l and len(cells(l)) == COLS
+                    and cells(l)[0].isdigit()]
+    marked = {cells(l)[0] for l in marked_lines}
+    markers = sum(l.count("<!--claim:") for l in marked_lines)
+    scored_ids = {r["row"] for r in out["rows"]
+                  if r["w"] and r["points"] is not None}
+    return {
+        "points": points, "weight": out["weight"], "scored": out["scored"],
+        "score": out["score"], "rows": len(rows), "tally": tally,
+        "weights": weights, "markers": markers,
+        "marker_rows": len(marked),
+        "scored_with_marker": len(scored_ids & marked),
+        "markers_on_unscored": len(marked - scored_ids),
+    }
