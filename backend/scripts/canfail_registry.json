@@ -7,6 +7,13 @@
   "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
  },
  {
+  "name": "a URL where a file belongs is read as an upload source",
+  "file": "backend/solus/egress.py",
+  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+  "replace": "        if False:\n            return False",
+  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
+ },
+ {
   "name": "a bare tree is read as though it were a checkpoint",
   "file": "backend/solus/agent.py",
   "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
