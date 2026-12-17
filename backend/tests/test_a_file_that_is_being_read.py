@@ -34,8 +34,15 @@ from test_core import FakeTG
 
 
 def _app(tmp_path):
+    # THE KEY IS DELIBERATELY ABSENT, AND THE NAME SAYS SO (12-17). The
+    # provider exists for the config shape only - no test here calls a model,
+    # they arm the wait note and check what he is told - so naming a real
+    # variable (NIM_KEY) made the file pass only if the machine happened to
+    # carry it, which is the ambient state test_test_env_hygiene exists to
+    # stop. "NOKEY" is the hygiene rule's own word for a key meant to be
+    # absent; nothing is set, and nothing needs to be.
     prov = Provider(name="nim", base_url="https://example.invalid/v1",
-                    api_key_env="NIM_KEY", model="vision-test", vision=True)
+                    api_key_env="NIM_NOKEY", model="vision-test", vision=True)
     cfg = Config(telegram_token_env="X", allowed_users=[1],
                  providers=[prov], data_dir=str(tmp_path), max_workers=1,
                  auto_memory=False)
