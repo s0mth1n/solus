@@ -353,22 +353,14 @@ FRONT_TOOLS = [
     _fn("history_search",
         "Search what the owner said in his own threads: this chat, his side "
         "chats, and conversations filed in the archive. A group's thread is "
-        "never searched.",
-        {"query": {"type": "string"}}, ["query"]),
-    _fn("history_detail",
-        "Open the detail behind this chat's running summary: the messages "
-        "the summary replaced are still stored word for word. op=search "
-        "finds them by words and returns their ids; op=expand returns those "
-        "messages by id, exactly as they were said. Only what is behind the "
-        "summary, at most 6 messages a call. Use it when the summary gives "
-        "the gist and you need the actual words, number or date.",
-        {"op": {"type": "string",
-                "description": "search | expand"},
-         "query": {"type": "string",
-                   "description": "for search: the words to look for"},
+        "never searched. Give ids instead of a query to open those messages "
+        "word for word: the ones behind the running summary, at most 6 a "
+        "call.",
+        {"query": {"type": "string",
+                   "description": "words to search for"},
          "ids": {"type": "array", "items": {"type": "number"},
-                 "description": "for expand: message ids a search returned"}},
-        ["op"]),
+                 "description": "message ids from a hit, to open them"}},
+        []),
     _fn("schedule_task", "Schedule work: 'in 30 minutes', 'every 6 hours', "
         "'daily 08:00'. The text is the task brief when it fires.",
         {"when": {"type": "string"}, "text": {"type": "string"}},
@@ -1310,7 +1302,7 @@ TOOLSETS = {
                "forget", "memory_update", "memory_file",
                "memory_list", "memory_pin",
                "commitment", "constraint",
-               "history_search", "history_detail"},
+               "history_search"},
     # The schedule group is the FRONT's, not a worker's entitlement:
     # manage_schedule sits here so the front's own toolset pin carries it,
     # and it refuses a worker on its own flags (below) rather than relying
@@ -1394,10 +1386,15 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "fact_history",
                "list_schedules", "memory_update", "device_status",
                # off the front block since 12-16 to hold it under the
-               # 5000-byte budget: the fan-out tool and his own message
-               # history. Both stay one use_toolsets call away and the
-               # front prompt says which (prompts.py rule 19).
-               "delegate_group", "history_search",
+               # 5000-byte budget: the fan-out tool. It stays one
+               # use_toolsets call away and the front prompt says which
+               # (prompts.py rule 19).
+               "delegate_group",
+               # history_search came BACK on 12-17 (row 1): the front is the
+               # only turn that reads the rolling summary, and the ids it
+               # prints are how a message the summary replaced is opened
+               # again - an admin-only tool the front never sees is a way
+               # back that no turn can take.
                # THE MEMORY DIAGNOSTICS, off the front block 12-17. They are
                # the tools that inspect the memory rather than use it - how
                # old a fact is, why a recall matched, what changed, a
@@ -1825,8 +1822,7 @@ GROUP_GUEST_BLOCKED = {
 # anyone: a group turn is answered in front of other people, and his history,
 # his files and his record of people are not theirs to hear (group-isolation).
 GROUP_PRIVATE_READERS = {
-    "history_search", "history_detail", "memory_file", "self_report",
-    "commitment",
+    "history_search", "memory_file", "self_report", "commitment",
     "constraint", "briefcase", "person", "forget", "task_status",
     "list_tasks", "note_task", "stop_task",
 }
@@ -10054,47 +10050,41 @@ async def _request_secret(args, ctx, app):
 
 
 def _history_search(args, ctx, app):
+    ids = args.get("ids")
+    if ids not in (None, [], ""):
+        return _history_open(args, ctx)
+    if not str(args.get("query") or "").strip():
+        return ("error: history_search needs a query to search, or ids to "
+                "open the messages behind the summary")
     hits = ctx.store.history_search(args["query"])
     return "\n".join(hits) if hits else "no matching messages"
 
 
-def _history_detail(args, ctx, app):
-    """The detail behind the rolling summary, on request (row 1).
+def _history_open(args, ctx):
+    """The detail behind the rolling summary, opened by id (row 1).
 
-    picoclaw's shape, ported: a search over the messages a summary replaced,
-    and an expand that returns them word for word by id
-    (pkg/seahorse/short_retrieval.go, tool_grep.go, tool_expand.go). Two
-    things are load-bearing and both are here rather than in a prompt. Every
-    word returned is read out of the stored row, so a search cannot invent a
-    line he never wrote. And the range is the summary's own last folded id,
-    so this reopens what compaction replaced instead of replacing compaction.
+    picoclaw's shape, ported: a search returns ids and an expand returns the
+    messages themselves (pkg/seahorse/short_retrieval.go::ExpandMessages,
+    tool_expand.go). Two things are load-bearing and both are here rather
+    than in a prompt. Every word returned is read out of the stored row, so
+    this cannot invent a line he never wrote. And the range is the summary's
+    own last folded id, so this reopens what compaction replaced instead of
+    replacing compaction.
     """
     from . import summ as _summ
-    store = getattr(ctx, "store", None)
-    if store is None:
-        return "error: nothing is readable here"
+    store = ctx.store
     try:
         upto = int((store.chat_summary() or {}).get("upto", 0) or 0)
     except (TypeError, ValueError):
         upto = 0
     if upto <= 0:
         return ("there is no running summary yet, so no message is behind "
-                "one. history_search reads this chat and the archive.")
-    op = str(args.get("op") or "").strip().lower()
-    if op == "search":
-        words = str(args.get("query") or "").split()
-        if not words:
-            return "error: search needs the words to look for"
-        rows = store.chat_rows_matching(words, upto, _summ.REOPEN_MAX_HITS)
-        total = store.chat_match_total(words, upto)
-        return _summ.render_hits(rows, words, total, upto)
-    if op != "expand":
-        return "error: op is search or expand"
+                "one. Give a query to search instead.")
     ids = args.get("ids")
     if isinstance(ids, (int, float, str)):
         ids = [ids]
     if not isinstance(ids, list) or not ids:
-        return "error: expand needs ids, from a search"
+        return "error: give the ids of the messages to open"
     if len(ids) > _summ.REOPEN_MAX_IDS:
         return (f"refused: one call opens at most {_summ.REOPEN_MAX_IDS} "
                 f"messages and {len(ids)} were asked for. Nothing was "
@@ -11665,7 +11655,6 @@ _IMPLS = {
     "set_reminder": _set_reminder,
     "speak": _speak,
     "history_search": _history_search,
-    "history_detail": _history_detail,
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
     "device_status": _device_status,

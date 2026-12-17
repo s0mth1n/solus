@@ -1,18 +1,23 @@
 """The detail behind the summary (row 1), ported from picoclaw's seahorse.
 
+One name, two jobs: history_search finds what he said and now prints the id of
+every live row it hits, and the same tool given ids returns those messages word
+for word from behind the running summary.
+
 What is pinned here, both directions:
 
 - a turn that compaction replaced comes back word for word when it is asked
-  for by id, and a search finds it by his own words;
-- a search that matches nothing returns nothing, because a plausible line he
-  never wrote is worse than no line at all;
+  for by id, and a search hit carries the id that opens it;
+- a search that matches nothing returns nothing, and an id that is not a
+  message is named rather than swapped for a plausible neighbour, because a
+  line he never wrote is worse than no line at all;
 - an ordinary turn still compacts, and one call cannot page the compacted
   region back - the bound is what stops the summary becoming optional.
 
 The mechanism is picoclaw's (pkg/seahorse/short_retrieval.go::Grep and
 ::ExpandMessages, tool_grep.go, tool_expand.go, registered in
-pkg/agent/context_seahorse.go); the code is ours, because they are Go and
-this is Python.
+pkg/agent/context_seahorse.go); the code is ours, because they are Go and this
+is Python.
 """
 
 from solus import summ
@@ -36,8 +41,12 @@ def _fill(app, n):
                               f"message {i} code Q{i:04d}x")
 
 
-def _detail(app, **args):
-    return run(T.run_tool("history_detail", args, _ctx(app), app))
+def _open(app, ids):
+    return run(T.run_tool("history_search", {"ids": ids}, _ctx(app), app))
+
+
+def _find(app, query):
+    return run(T.run_tool("history_search", {"query": query}, _ctx(app), app))
 
 
 def _rolled(tmp_path, first=None, count=60):
@@ -51,27 +60,26 @@ def _rolled(tmp_path, first=None, count=60):
 
 
 def test_a_compacted_turn_comes_back_word_for_word(tmp_path):
-    # long enough that a snippet window could not hold it: the fact sits in
-    # the middle and the whole line has to come back, not the first 120
-    # characters of it
+    # long enough that a snippet could not hold it: the fact sits in the
+    # middle, and the whole line has to come back, not its first characters
     line = ("he said the deposit is 25000 and it is due friday and the "
             "account he read out ends 4417 and then he talked about the "
             "roof and the gate and the neighbours for a while, and after "
             "all of that the number that matters is still 25000")
-    assert 120 < len(line) < summ.REOPEN_MAX_CHARS
+    assert len(line) > 200
     app, srv, rid, upto = _rolled(tmp_path, first=line)
     assert rid and rid <= upto          # the fold really did replace it
-    out = _detail(app, op="expand", ids=[rid])
+    out = _open(app, [rid])
     assert line in out                  # verbatim, not summarised
     srv.stop()
 
 
-def test_a_search_finds_it_by_his_own_words(tmp_path):
+def test_a_search_hit_carries_the_id_that_opens_it(tmp_path):
     line = "the deposit is 25000 and it is due friday"
     app, srv, rid, upto = _rolled(tmp_path, first=line)
-    hit = _detail(app, op="search", query="deposit 25000")
-    assert f"#{rid}" in hit
-    assert "deposit" in hit
+    hit = _find(app, "deposit 25000")
+    assert f"#{rid}" in hit             # the id is printed with the hit
+    assert line in _open(app, [rid])    # and opening it returns the words
     srv.stop()
 
 
@@ -80,8 +88,8 @@ def test_a_query_that_matches_nothing_returns_nothing(tmp_path):
     neighbour: a line he never wrote, handed back because something had to
     be handed back."""
     app, srv, rid, upto = _rolled(tmp_path, first="the deposit is due friday")
-    miss = _detail(app, op="search", query="zanzibarquux")
-    assert "no message behind the summary matches" in miss
+    miss = _find(app, "zanzibarquux")
+    assert "no matching messages" in miss
     assert "deposit" not in miss and "message 0" not in miss
     srv.stop()
 
@@ -93,7 +101,7 @@ def test_an_ordinary_turn_still_compacts(tmp_path):
     first = int(app.store.chat_summary()["upto"])
     assert first > 0 and app.store.chat_summary()["text"]
     # reading detail back does not move the summary, and nothing was deleted
-    _detail(app, op="search", query="message")
+    _find(app, "message")
     assert int(app.store.chat_summary()["upto"]) == first
     _fill(app, 40)
     assert run(app._roll_summary()) is True
@@ -105,7 +113,7 @@ def test_an_ordinary_turn_still_compacts(tmp_path):
 
 def test_one_call_cannot_page_the_region_back(tmp_path):
     app, srv, rid, upto = _rolled(tmp_path, first="the deposit is due friday")
-    out = _detail(app, op="expand", ids=list(range(1, upto + 1)))
+    out = _open(app, list(range(1, upto + 1)))
     assert "refused" in out
     assert str(summ.REOPEN_MAX_IDS) in out      # the bound is named
     assert "deposit" not in out                # and nothing was returned
@@ -115,7 +123,7 @@ def test_one_call_cannot_page_the_region_back(tmp_path):
 def test_a_long_message_comes_back_cut_and_says_so(tmp_path):
     long_line = "start " + ("padding words " * 400) + "end"
     app, srv, rid, upto = _rolled(tmp_path, first=long_line)
-    out = _detail(app, op="expand", ids=[rid])
+    out = _open(app, [rid])
     assert "start" in out
     assert "cut " in out and "the message is longer" in out
     assert "end" not in out.replace("the message is longer", "")
@@ -126,7 +134,7 @@ def test_a_long_message_comes_back_cut_and_says_so(tmp_path):
 def test_an_id_that_is_not_a_message_is_named_and_nothing_is_substituted(
         tmp_path):
     app, srv, rid, upto = _rolled(tmp_path, first="the deposit is due friday")
-    out = _detail(app, op="expand", ids=[999999])
+    out = _open(app, [999999])
     assert "999999" in out and "no such message" in out
     assert "deposit" not in out
     srv.stop()
@@ -138,7 +146,7 @@ def test_a_message_after_the_summary_is_not_reachable(tmp_path):
     with what is already in front of it."""
     app, srv, rid, upto = _rolled(tmp_path, first="the deposit is due friday")
     live = app.store.add_message("chat", "user", "said after the fold")
-    out = _detail(app, op="expand", ids=[live])
+    out = _open(app, [live])
     assert "not behind the summary" in out
     assert "said after the fold" not in out
     srv.stop()
@@ -147,8 +155,17 @@ def test_a_message_after_the_summary_is_not_reachable(tmp_path):
 def test_with_no_summary_there_is_nothing_behind_one(tmp_path):
     app, srv = _agent(tmp_path)
     _fill(app, 3)
-    out = _detail(app, op="search", query="message")
-    assert "no running summary" in out
+    rid = app.store.add_message("chat", "user", "the deposit is due friday")
+    out = _open(app, [rid])
+    assert "no running summary" in out and "deposit" not in out
+    srv.stop()
+
+
+def test_an_empty_call_teaches_the_two_shapes(tmp_path):
+    app, srv = _agent(tmp_path)
+    _fill(app, 3)
+    out = run(T.run_tool("history_search", {}, _ctx(app), app))
+    assert "query" in out and "ids" in out
     srv.stop()
 
 
@@ -166,6 +183,7 @@ def test_the_front_is_offered_it_and_a_group_never_is():
 
     names = {t["function"]["name"]
              for t in T.filter_tools(T.FRONT_TOOLS, C())}
-    assert "history_detail" in names        # a mechanism nothing loads is not
-    assert "history_detail" in T._IMPLS     # one: the schema and the handler
-    assert "history_detail" in T.GROUP_PRIVATE_READERS
+    assert "history_search" in names        # a mechanism nothing loads is not
+    assert "history_search" in T._IMPLS     # one: the schema and the handler
+    assert "history_search" in T.GROUP_PRIVATE_READERS
+    assert "history_detail" not in T._IMPLS  # the second name is gone

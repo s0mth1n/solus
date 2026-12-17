@@ -7,15 +7,15 @@
 
 THE RANGE IS THE MECHANISM. A summary line records the id of the last
 message it folded (store.chat_summary -> "upto"), and that range is what
-makes the detail behind a summary reachable again (REOPEN_*, render_hits,
+makes the detail behind a summary reachable again (REOPEN_*,
 render_expanded). It is also the bound: the tool can only reach what
 compaction actually replaced, because past that id the model already holds
 the message verbatim. That property - not a prompt asking it to be careful -
 is what stops paging detail back from becoming a way around compaction, and
-every other limit here (6 messages, 1200 characters each, 4800 in all, 8
-search hits with 120-character snippets) only makes it expensive enough to be
-a decision. A summary that keeps no id range has lost its way back: nothing
-below can find the originals, however well they are stored.
+every other limit here (6 messages a call, 1200 characters each, 4800 in
+all) only makes it expensive enough to be a decision. A summary that keeps no
+id range has lost its way back: nothing below can find the originals, however
+well they are stored.
 """
 
 from __future__ import annotations
@@ -157,48 +157,20 @@ def strip_plans(text: str) -> str:
 # ::ExpandMessages, pkg/seahorse/tool_grep.go::GrepTool and tool_expand.go,
 # registered at pkg/agent/context_seahorse.go (RegisterTool calls). picoclaw
 # is Go, MIT, Copyright (c) 2026 PicoClaw contributors; this is Python, so what
-# is taken is the shape - a summary line that keeps an id range, a search that
-# returns ids and snippets, an expand that returns the originals by id - and
-# none of its source.
+# is taken is the shape - a summary line that keeps an id range, and a way to
+# ask for the originals by id - and none of its source.
 #
 # THE BOUND IS PART OF THE MECHANISM, NOT A LIMIT ON IT. A tool that hands
 # back the whole compacted region in one call makes the summary pointless:
 # the cheapest way to answer anything becomes "page it all back", and the
 # model stops paying for compaction while still paying for the tokens. So one
-# expand returns at most REOPEN_MAX_IDS messages, each cut at
-# REOPEN_MAX_CHARS, at most REOPEN_TOTAL_CHARS in all; one search returns at
-# most REOPEN_MAX_HITS ids with REOPEN_SNIPPET-character snippets and no full
-# text. Recovering a 300-message compacted region therefore costs about fifty
-# calls, which is a decision the model has to make each time rather than
+# call that opens detail returns at most REOPEN_MAX_IDS messages, each cut at
+# REOPEN_MAX_CHARS, at most REOPEN_TOTAL_CHARS in all. Recovering a
+# 300-message compacted region therefore costs about fifty calls, which is a decision the model has to make each time rather than
 # something that happens by default.
 REOPEN_MAX_IDS = 6
 REOPEN_MAX_CHARS = 1200
 REOPEN_TOTAL_CHARS = 4800
-REOPEN_MAX_HITS = 8
-REOPEN_SNIPPET = 120
-
-
-def _flat(text) -> str:
-    return " ".join(str(text or "").split())
-
-
-def snippet(text, words, width: int = REOPEN_SNIPPET) -> str:
-    """A window of the stored message around the earliest word it matched.
-
-    The window is cut out of the stored text and never built from the query,
-    so a snippet is always something he actually wrote."""
-    flat = _flat(text)
-    low, at = flat.lower(), -1
-    for w in words or []:
-        i = low.find(str(w).lower())
-        if i >= 0 and (at < 0 or i < at):
-            at = i
-    if at < 0:
-        at = 0
-    start = max(0, at - width // 3)
-    piece = flat[start:start + width]
-    return (("..." if start else "") + piece
-            + ("..." if start + width < len(flat) else ""))
 
 
 def clip(text, cap: int = REOPEN_MAX_CHARS) -> tuple:
@@ -210,29 +182,6 @@ def clip(text, cap: int = REOPEN_MAX_CHARS) -> tuple:
     if len(s) <= cap:
         return s, 0
     return s[:cap], len(s) - cap
-
-
-def render_hits(rows, words, total: int, upto: int) -> str:
-    """What a search behind the summary hands back: ids, roles, snippets.
-
-    A search that matched nothing says so and returns nothing. There is no
-    fallback to the nearest message: something plausible where the truth is
-    "no match" is the failure this whole row is about."""
-    q = " ".join(str(w) for w in words or [])
-    if not rows:
-        return (f"no message behind the summary matches {q!r}. Nothing was "
-                "returned.")
-    lines = [f"{len(rows)} of {int(total)} message(s) behind the summary "
-             f"match (it covers #1-#{int(upto)}), newest first:"]
-    for r in rows:
-        lines.append(f"#{int(r['id'])} {r['role']}: "
-                     f"{snippet(r['content'], words)}")
-    if int(total) > len(rows):
-        lines.append("The rest are older: ask for narrower words to reach "
-                     "them.")
-    lines.append("history_detail op=expand ids=[...] returns one word for "
-                 "word.")
-    return "\n".join(lines)
 
 
 def _when(ts) -> str:

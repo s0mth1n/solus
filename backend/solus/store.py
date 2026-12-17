@@ -8547,51 +8547,6 @@ class Store:
             "AND id=?", (session, rid)).fetchone()
         return dict(r) if r else None
 
-    @staticmethod
-    def _match_clause(words) -> tuple:
-        """Every word has to be in the message: a query of two words is
-        both of them, not either, so a hit is not a coincidence of one
-        common word."""
-        def esc(w):   # LIKE escaping with "!" so no backslash games
-            return str(w).replace("!", "!!").replace("%", "!%").replace(
-                "_", "!_")
-        clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
-        return clause, [f"%{esc(w)}%" for w in words]
-
-    def chat_rows_matching(self, words, upto_id, limit: int,
-                           session: str = "chat") -> list:
-        """Messages at or behind the summary holding every word, newest
-        first, at most `limit` rows.
-
-        `upto_id` is the summary's own last folded id and the bound is the
-        point (row 1): the rows past it are the ones the model already holds
-        verbatim, so searching them would answer with what is already in
-        front of it, and searching the whole table would make the summary
-        optional instead of the way in."""
-        words = [str(w) for w in (words or []) if str(w).strip()][:6]
-        if not words or int(limit) <= 0:
-            return []
-        clause, like = self._match_clause(words)
-        rows = self.db.execute(
-            "SELECT id, role, content, ts FROM messages WHERE session=? "
-            f"AND id<=? AND ({clause}) ORDER BY id DESC LIMIT ?",
-            [session, int(upto_id)] + like + [int(limit)]).fetchall()
-        return [dict(r) for r in rows]
-
-    def chat_match_total(self, words, upto_id,
-                         session: str = "chat") -> int:
-        """How many messages behind the summary hold every word, so a
-        capped search can say what it did not show."""
-        words = [str(w) for w in (words or []) if str(w).strip()][:6]
-        if not words:
-            return 0
-        clause, like = self._match_clause(words)
-        r = self.db.execute(
-            "SELECT COUNT(*) FROM messages WHERE session=? AND id<=? "
-            f"AND ({clause})",
-            [session, int(upto_id)] + like).fetchone()
-        return int(r[0]) if r else 0
-
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
                        archived_only: bool = False) -> list:
@@ -8631,16 +8586,17 @@ class Store:
         arch_own = "session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
         if archived_only:
             message_rows = (
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         else:
             message_rows = (
-                "SELECT 'live' AS source, session, role, content, ts "
+                "SELECT 'live' AS source, id, session, role, content, ts "
                 f"FROM messages WHERE {live_own} UNION ALL "
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         rows = self.db.execute(
-            f"SELECT source, session, role, content, ts FROM ({message_rows}) "
+            f"SELECT source, id, session, role, content, ts FROM "
+            f"({message_rows}) "
             f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
             params).fetchall()
         out = []
@@ -8656,7 +8612,13 @@ class Store:
                             "role": str(r["role"]),
                             "ts": float(r["ts"]), "quote": quote})
             else:
-                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}: " + quote)
+                # A LIVE ROW CARRIES ITS ID (row 1): the id is what opens the
+                # message word for word with history_search ids=[...], and
+                # only a live row has one that resolves - the archive is a
+                # separate table with its own ids.
+                tag = f" #{int(r['id'])}" if r["source"] == "live" else ""
+                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}{tag}: "
+                           + quote)
         # The rolling summaries outlive the raw messages: search them too,
         # words in any order, best match first. These logs belong to `chat`.
         try:
