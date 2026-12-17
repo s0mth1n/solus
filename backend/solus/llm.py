@@ -1883,6 +1883,93 @@ class LLM:
             return True
         return False
 
+    # WHAT THE POOL KNOWS SURVIVES A RESTART (main 12-17). _down_until,
+    # _setaside and _fails were created empty at construction, so a restart
+    # forgot every cooldown: the next turn handed a 429'd key straight back to
+    # the provider and re-climbed the ladder from its first rung. The record is
+    # written whenever one of them changes and read once, when the store is
+    # attached.
+    #
+    # WHAT IS NOT IN IT, AND WHY (main 12-17): _parked. A parked key stops
+    # being tried "until the process restarts or he fixes it", and that restart
+    # is the retry path for a key he has just fixed - persisting it would make
+    # a fixed key stay parked until someone edited a file. _learn is not in it
+    # either: the learned pace is a measurement and relearns.
+    POOL_STATE_KEY = "llm_pool_state"
+
+    def save_pool_state(self) -> None:
+        """Write the deadlines and the failure streaks. Best-effort: a pool
+        that cannot write its state still serves turns."""
+        st = getattr(self, "usage_store", None)
+        if st is None:
+            return
+        try:
+            st.kv_set(self.POOL_STATE_KEY, json.dumps({
+                "down_until": dict(self._down_until),
+                "setaside": dict(self._setaside),
+                "setaside_reason": dict(self._setaside_reason),
+                "fails": {k: list(v) for k, v in self._fails.items()},
+            }))
+        except Exception as e:          # noqa: BLE001 - never blocks a turn
+            cb = getattr(self, "trace_cb", None)
+            if cb:
+                try:
+                    cb("pool_state_save_failed", err=type(e).__name__)
+                except Exception:
+                    pass
+
+    def load_pool_state(self) -> None:
+        """Read it back: absolute deadlines, expired ones dropped, and only the
+        keys that still exist in config.
+
+        A cooldown that restarts its clock on every boot is worse than one that
+        is forgotten - it can extend for ever across restarts - so what is
+        stored is the epoch it ends at, not how long it was. A key removed from
+        config must not be resurrected by the record, and a key added since
+        must not inherit an old deadline."""
+        st = getattr(self, "usage_store", None)
+        if st is None:
+            return
+        try:
+            raw = st.kv_get(self.POOL_STATE_KEY, "")
+            data = json.loads(raw) if raw else {}
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        try:
+            names = {p.name for p in self.cfg.providers}
+        except Exception:
+            names = set()
+        now = time.time()
+
+        def _num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return 0.0
+
+        for name, until in (data.get("down_until") or {}).items():
+            if name in names and _num(until) > now:
+                self._down_until[name] = _num(until)
+        for name, until in (data.get("setaside") or {}).items():
+            if name in names and _num(until) > now:
+                self._setaside[name] = _num(until)
+                why = (data.get("setaside_reason") or {}).get(name)
+                if why:
+                    self._setaside_reason[name] = str(why)
+        for name, pair in (data.get("fails") or {}).items():
+            if name not in names or not isinstance(pair, (list, tuple)) \
+                    or len(pair) != 2:
+                continue
+            n, ts = int(_num(pair[0])), _num(pair[1])
+            # THE STREAK IS THE RUNG, NOT THE CLOCK (main 12-17): a key that had
+            # climbed to the 900-second rung comes back at 900, not at 60, so
+            # the count is restored with its timestamp and the 24h-clean rule
+            # still applies to it.
+            if n > 0 and ts and now - ts <= 86400:
+                self._fails[name] = (n, ts)
+
     def _fail(self, p: Provider, kind: str, server_wait: float = 0) -> float:
         """Record a failure and set the cooldown, escalating per consecutive
         failure: 1m, 5m, 15m, capped at 1h (OpenClaw model-failover /
@@ -1903,6 +1990,7 @@ class LLM:
             n = 0                       # 24h clean: forget the streak
         n += 1
         self._fails[key] = (n, now)
+        self.save_pool_state()
         # A BENCH IS ONLY USEFUL IF SOMEONE ELSE CAN TAKE THE TURN (12-15):
         # benching the only entry that could serve turns a recoverable
         # failure into a turn that waits out a cooldown it caused itself
@@ -1941,6 +2029,7 @@ class LLM:
             self.__dict__.setdefault("_last_wait", {})[key] = wait
             return 0.0
         self._down_until[key] = now + wait
+        self.save_pool_state()
         return wait
 
     # ---- learned pace: no assumed rate limits ----
@@ -2035,6 +2124,7 @@ class LLM:
             secs = min(secs, max(window, self.SETASIDE_CAP_S))
         until = time.time() + secs
         self._setaside[p.name] = until
+        self.save_pool_state()
         when = self._when(until)
         if kind == "daily":
             said = (f"rate limited {n} times in a row and its daily cap is "

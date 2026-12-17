@@ -201,5 +201,33 @@
   "find": "        parts.append(VERBATIM_HEADING + \"\\n\" + \"\\n\\n\".join(words)\n                     + \"\\n\\n\" + OVERRIDE_LINE)",
   "replace": "        parts.append(OVERRIDE_LINE + \"\\n\" + VERBATIM_HEADING + \"\\n\"\n                     + \"\\n\\n\".join(words))",
   "test": "tests/test_compaction_keeps_his_words.py::test_the_override_line_is_the_last_line_of_the_note"
+ },
+ {
+  "name": "the pool writes no state, so a restart forgets the cooldown",
+  "file": "backend/solus/llm.py",
+  "find": "            st.kv_set(self.POOL_STATE_KEY, json.dumps({",
+  "replace": "            pass  # mutation: nothing written\n            st.kv_set(\"unused\", json.dumps({",
+  "test": "tests/test_pool_state_survives_restart.py::test_a_cooldown_keeps_its_deadline_across_a_restart"
+ },
+ {
+  "name": "an expired cooldown is honoured after a restart",
+  "file": "backend/solus/llm.py",
+  "find": "            if name in names and _num(until) > now:\n                self._down_until[name] = _num(until)",
+  "replace": "            if name in names:\n                self._down_until[name] = _num(until)",
+  "test": "tests/test_pool_state_survives_restart.py::test_an_expired_cooldown_is_not_honoured_after_a_restart"
+ },
+ {
+  "name": "a key removed from config is resurrected by the record",
+  "file": "backend/solus/llm.py",
+  "find": "            if name in names and _num(until) > now:\n                self._setaside[name] = _num(until)",
+  "replace": "            if _num(until) > now:\n                self._setaside[name] = _num(until)",
+  "test": "tests/test_pool_state_survives_restart.py::test_a_key_removed_from_config_is_not_resurrected"
+ },
+ {
+  "name": "the failure streak is lost, so the ladder restarts at its first rung",
+  "file": "backend/solus/llm.py",
+  "find": "            if n > 0 and ts and now - ts <= 86400:\n                self._fails[name] = (n, ts)",
+  "replace": "            if False:\n                self._fails[name] = (n, ts)",
+  "test": "tests/test_pool_state_survives_restart.py::test_the_failure_streak_comes_back_at_its_rung"
  }
 ]
