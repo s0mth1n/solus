@@ -1,404 +1,414 @@
 {
- "convert": {
-  "enums": {},
-  "required": [
-   "from",
-   "to",
-   "value"
-  ],
-  "types": {
-   "from": "string",
-   "to": "string",
-   "value": "number"
-  }
- },
- "date_math": {
-  "enums": {
-   "op": [
-    "weekday",
-    "day",
-    "between",
-    "diff",
-    "days_between",
-    "add",
-    "shift",
-    "plus",
-    "minus"
-   ]
+  "convert": {
+    "enums": {},
+    "required": [
+      "from",
+      "to",
+      "value"
+    ],
+    "types": {
+      "from": "string",
+      "to": "string",
+      "value": "number"
+    }
   },
-  "required": [
-   "op"
-  ],
-  "types": {
-   "date": "string",
-   "date2": "string",
-   "days": "integer",
-   "op": "string"
-  }
- },
- "delegate_task": {
-  "enums": {},
-  "required": [
-   "brief",
-   "title"
-  ],
-  "types": {
-   "brief": "string",
-   "done_when": "string",
-   "model": "string",
-   "title": "string",
-   "toolsets": "array",
-   "words": "string"
-  }
- },
- "documents": {
-  "enums": {},
-  "required": [
-   "question"
-  ],
-  "types": {
-   "claims": "array",
-   "question": "string"
-  }
- },
- "forget": {
-  "enums": {},
-  "required": [
-   "query"
-  ],
-  "types": {
-   "query": "string"
-  }
- },
- "group_digest": {
-  "enums": {},
-  "required": [
-   "name"
-  ],
-  "types": {
-   "hours": "number",
-   "name": "string"
-  }
- },
- "group_memory": {
-  "enums": {},
-  "required": [
-   "op"
-  ],
-  "types": {
-   "id": "number",
-   "name": "string",
-   "op": "string",
-   "text": "string"
-  }
- },
- "group_state": {
-  "enums": {},
-  "required": [
-   "op"
-  ],
-  "types": {
-   "name": "string",
-   "op": "string",
-   "value": "string"
-  }
- },
- "history_search": {
-  "enums": {},
-  "required": [],
-  "types": {
-   "ids": "array",
-   "query": "string"
-  }
- },
- "list_tasks": {
-  "enums": {},
-  "required": [],
-  "types": {}
- },
- "manage_schedule": {
-  "enums": {
-   "action": [
-    "list",
-    "pause",
-    "resume",
-    "delete",
-    "done",
-    "move",
-    "change"
-   ]
+  "date_math": {
+    "enums": {
+      "op": [
+        "weekday",
+        "day",
+        "between",
+        "diff",
+        "days_between",
+        "add",
+        "shift",
+        "plus",
+        "minus"
+      ]
+    },
+    "required": [
+      "op"
+    ],
+    "types": {
+      "date": "string",
+      "date2": "string",
+      "days": "integer",
+      "op": "string"
+    }
   },
-  "required": [
-   "action"
-  ],
-  "types": {
-   "action": "string",
-   "query": "string",
-   "when": "string"
-  }
- },
- "maps": {
-  "enums": {
-   "op": [
-    "geocode",
-    "distance"
-   ]
+  "delegate_task": {
+    "enums": {},
+    "required": [
+      "brief",
+      "title"
+    ],
+    "types": {
+      "brief": "string",
+      "done_when": "string",
+      "model": "string",
+      "title": "string",
+      "toolsets": "array",
+      "words": "string"
+    }
   },
-  "required": [],
-  "types": {
-   "from": "string",
-   "op": "string",
-   "place": "string",
-   "to": "string"
-  }
- },
- "memory_pin": {
-  "enums": {},
-  "required": [
-   "query"
-  ],
-  "types": {
-   "pinned": "boolean",
-   "query": "string"
-  }
- },
- "note_task": {
-  "enums": {},
-  "required": [
-   "note",
-   "task_id"
-  ],
-  "types": {
-   "note": "string",
-   "retry": "boolean",
-   "task_id": "integer"
-  }
- },
- "people_audit": {
-  "enums": {},
-  "required": [],
-  "types": {}
- },
- "person": {
-  "enums": {
-   "op": [
-    "ask",
-    "remember",
-    "correct",
-    "threads",
-    "merge",
-    "split",
-    "followup",
-    "follow_up",
-    "done",
-    "due",
-    "phone",
-    "reach"
-   ]
+  "documents": {
+    "enums": {},
+    "required": [
+      "question"
+    ],
+    "types": {
+      "claims": "array",
+      "question": "string"
+    }
   },
-  "required": [
-   "op"
-  ],
-  "types": {
-   "due": "string",
-   "from": "string",
-   "group": "string",
-   "kind": "string",
-   "name": "string",
-   "op": "string",
-   "phone": "string",
-   "text": "string",
-   "to": "string",
-   "want": "string"
-  }
- },
- "project_score": {
-  "enums": {},
-  "required": [],
-  "types": {}
- },
- "recall": {
-  "enums": {},
-  "required": [
-   "query"
-  ],
-  "types": {
-   "all": "boolean",
-   "query": "string"
-  }
- },
- "recipe_list": {
-  "enums": {},
-  "required": [],
-  "types": {}
- },
- "recipe_run": {
-  "enums": {},
-  "required": [
-   "name"
-  ],
-  "types": {
-   "argument": "string",
-   "name": "string"
-  }
- },
- "recipe_save": {
-  "enums": {},
-  "required": [
-   "name"
-  ],
-  "types": {
-   "argument": "string",
-   "name": "string",
-   "steps": "array"
-  }
- },
- "remember": {
-  "enums": {
-   "kind": [
-    "fact",
-    "preference",
-    "project",
-    "note"
-   ]
+  "forget": {
+    "enums": {},
+    "required": [
+      "query"
+    ],
+    "types": {
+      "query": "string"
+    }
   },
-  "required": [
-   "kind",
-   "text"
-  ],
-  "types": {
-   "kind": "string",
-   "text": "string"
-  }
- },
- "schedule_task": {
-  "enums": {},
-  "required": [
-   "text",
-   "when"
-  ],
-  "types": {
-   "text": "string",
-   "when": "string"
-  }
- },
- "send_person": {
-  "enums": {},
-  "required": [
-   "name",
-   "words"
-  ],
-  "types": {
-   "added": "string",
-   "name": "string",
-   "words": "string"
-  }
- },
- "set_reminder": {
-  "enums": {},
-  "required": [
-   "text"
-  ],
-  "types": {
-   "minutes": "number",
-   "text": "string",
-   "when": "string"
-  }
- },
- "speak": {
-  "enums": {},
-  "required": [
-   "text"
-  ],
-  "types": {
-   "text": "string"
-  }
- },
- "stop_task": {
-  "enums": {},
-  "required": [
-   "task_id"
-  ],
-  "types": {
-   "task_id": "integer"
-  }
- },
- "task_status": {
-  "enums": {},
-  "required": [
-   "task_id"
-  ],
-  "types": {
-   "task_id": "integer"
-  }
- },
- "tool_search": {
-  "enums": {},
-  "required": [
-   "query"
-  ],
-  "types": {
-   "limit": "integer",
-   "query": "string"
-  }
- },
- "use_toolsets": {
-  "enums": {},
-  "required": [],
-  "types": {
-   "disable": "array",
-   "enable": "array"
-  }
- },
- "watch": {
-  "enums": {
-   "mode": [
-    "changed",
-    "contains",
-    "condition",
-    "topic"
-   ]
+  "group_digest": {
+    "enums": {},
+    "required": [
+      "name"
+    ],
+    "types": {
+      "hours": "number",
+      "name": "string"
+    }
   },
-  "required": [
-   "mode"
-  ],
-  "types": {
-   "action": "string",
-   "cooldown_minutes": "integer",
-   "every_minutes": "integer",
-   "fire_each": "boolean",
-   "mode": "string",
-   "pattern": "string",
-   "topic": "string",
-   "url": "string"
+  "group_memory": {
+    "enums": {},
+    "required": [
+      "op"
+    ],
+    "types": {
+      "id": "number",
+      "name": "string",
+      "op": "string",
+      "text": "string"
+    }
+  },
+  "group_state": {
+    "enums": {},
+    "required": [
+      "op"
+    ],
+    "types": {
+      "name": "string",
+      "op": "string",
+      "value": "string"
+    }
+  },
+  "history_search": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "ids": "array",
+      "query": "string"
+    }
+  },
+  "list_tasks": {
+    "enums": {},
+    "required": [],
+    "types": {}
+  },
+  "manage_schedule": {
+    "enums": {
+      "action": [
+        "list",
+        "pause",
+        "resume",
+        "delete",
+        "done",
+        "move",
+        "change"
+      ]
+    },
+    "required": [
+      "action"
+    ],
+    "types": {
+      "action": "string",
+      "query": "string",
+      "when": "string"
+    }
+  },
+  "maps": {
+    "enums": {
+      "op": [
+        "geocode",
+        "distance"
+      ]
+    },
+    "required": [],
+    "types": {
+      "from": "string",
+      "op": "string",
+      "place": "string",
+      "to": "string"
+    }
+  },
+  "memory_pin": {
+    "enums": {},
+    "required": [
+      "query"
+    ],
+    "types": {
+      "pinned": "boolean",
+      "query": "string"
+    }
+  },
+  "memory_update": {
+    "enums": {},
+    "required": [
+      "new"
+    ],
+    "types": {
+      "new": "string",
+      "old": "string"
+    }
+  },
+  "note_task": {
+    "enums": {},
+    "required": [
+      "note",
+      "task_id"
+    ],
+    "types": {
+      "note": "string",
+      "retry": "boolean",
+      "task_id": "integer"
+    }
+  },
+  "people_audit": {
+    "enums": {},
+    "required": [],
+    "types": {}
+  },
+  "person": {
+    "enums": {
+      "op": [
+        "ask",
+        "remember",
+        "correct",
+        "threads",
+        "merge",
+        "split",
+        "followup",
+        "follow_up",
+        "done",
+        "due",
+        "phone",
+        "reach"
+      ]
+    },
+    "required": [
+      "op"
+    ],
+    "types": {
+      "due": "string",
+      "from": "string",
+      "group": "string",
+      "kind": "string",
+      "name": "string",
+      "op": "string",
+      "phone": "string",
+      "text": "string",
+      "to": "string",
+      "want": "string"
+    }
+  },
+  "project_score": {
+    "enums": {},
+    "required": [],
+    "types": {}
+  },
+  "recall": {
+    "enums": {},
+    "required": [
+      "query"
+    ],
+    "types": {
+      "all": "boolean",
+      "query": "string"
+    }
+  },
+  "recipe_list": {
+    "enums": {},
+    "required": [],
+    "types": {}
+  },
+  "recipe_run": {
+    "enums": {},
+    "required": [
+      "name"
+    ],
+    "types": {
+      "argument": "string",
+      "name": "string"
+    }
+  },
+  "recipe_save": {
+    "enums": {},
+    "required": [
+      "name"
+    ],
+    "types": {
+      "argument": "string",
+      "name": "string",
+      "steps": "array"
+    }
+  },
+  "remember": {
+    "enums": {
+      "kind": [
+        "fact",
+        "preference",
+        "project",
+        "note"
+      ]
+    },
+    "required": [
+      "kind",
+      "text"
+    ],
+    "types": {
+      "kind": "string",
+      "text": "string"
+    }
+  },
+  "schedule_task": {
+    "enums": {},
+    "required": [
+      "text",
+      "when"
+    ],
+    "types": {
+      "text": "string",
+      "when": "string"
+    }
+  },
+  "send_person": {
+    "enums": {},
+    "required": [
+      "name",
+      "words"
+    ],
+    "types": {
+      "added": "string",
+      "name": "string",
+      "words": "string"
+    }
+  },
+  "set_reminder": {
+    "enums": {},
+    "required": [
+      "text"
+    ],
+    "types": {
+      "minutes": "number",
+      "text": "string",
+      "when": "string"
+    }
+  },
+  "speak": {
+    "enums": {},
+    "required": [
+      "text"
+    ],
+    "types": {
+      "text": "string"
+    }
+  },
+  "stop_task": {
+    "enums": {},
+    "required": [
+      "task_id"
+    ],
+    "types": {
+      "task_id": "integer"
+    }
+  },
+  "task_status": {
+    "enums": {},
+    "required": [
+      "task_id"
+    ],
+    "types": {
+      "task_id": "integer"
+    }
+  },
+  "tool_search": {
+    "enums": {},
+    "required": [
+      "query"
+    ],
+    "types": {
+      "limit": "integer",
+      "query": "string"
+    }
+  },
+  "use_toolsets": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "disable": "array",
+      "enable": "array"
+    }
+  },
+  "watch": {
+    "enums": {
+      "mode": [
+        "changed",
+        "contains",
+        "condition",
+        "topic"
+      ]
+    },
+    "required": [
+      "mode"
+    ],
+    "types": {
+      "action": "string",
+      "cooldown_minutes": "integer",
+      "every_minutes": "integer",
+      "fire_each": "boolean",
+      "mode": "string",
+      "pattern": "string",
+      "topic": "string",
+      "url": "string"
+    }
+  },
+  "watch_stop": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "query": "string",
+      "watch_id": "integer"
+    }
+  },
+  "weather": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "days": "integer",
+      "lat": "number",
+      "lon": "number",
+      "place": "string"
+    }
+  },
+  "web_search": {
+    "enums": {},
+    "required": [
+      "query"
+    ],
+    "types": {
+      "engine": "string",
+      "query": "string"
+    }
   }
- },
- "watch_stop": {
-  "enums": {},
-  "required": [],
-  "types": {
-   "query": "string",
-   "watch_id": "integer"
-  }
- },
- "weather": {
-  "enums": {},
-  "required": [],
-  "types": {
-   "days": "integer",
-   "lat": "number",
-   "lon": "number",
-   "place": "string"
-  }
- },
- "web_search": {
-  "enums": {},
-  "required": [
-   "query"
-  ],
-  "types": {
-   "engine": "string",
-   "query": "string"
-  }
- }
 }
