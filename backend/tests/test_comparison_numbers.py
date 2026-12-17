@@ -136,3 +136,31 @@ def test_an_unreadable_verdict_refuses_rather_than_scoring():
         assert "row 132" in str(e) and "Behind" in str(e), str(e)
         return
     raise AssertionError("an unreadable verdict scored instead of refusing")
+
+
+def test_a_cell_states_the_verdict_the_row_carries():
+    """The verdict is the token the score is made of, and nothing checked that
+    the prose describing a cell agrees with it.
+
+    On 12-17 a merge kept main's row 89 cell - verdict Tie - while the note had
+    already been rewritten to say "the verdict is Hermes ahead", and the head
+    went to integration carrying 55.1 for a tree that computes 54.5. The row
+    count was right, the headline matched the table, and every guard was green
+    because a verdict word is invisible to all of them. So: if a row's prose
+    states a verdict, the cell must carry it.
+    """
+    doc = _doc()
+    bad = []
+    for r in A.rows_of(doc):
+        verdict = r[5].strip()
+        prose = " ".join([r[2], r[3], r[7]])
+        for m in re.finditer(
+                r"(?:the\s+)?verdict\s+(?:is|becomes|stays|moves\s+to|"
+                r"remains)\s+(?:a\s+|the\s+)?"
+                r"(Tie|Solus ahead|[A-Z][A-Za-z]+ ahead)", prose):
+            stated = m.group(1)
+            if stated.lower() != verdict.lower():
+                bad.append((r[0], stated, verdict))
+    assert not bad, (
+        "rows whose prose states a verdict the cell does not carry: "
+        + ", ".join(f"row {n} says {s!r} and carries {v!r}" for n, s, v in bad))
