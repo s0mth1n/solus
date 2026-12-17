@@ -66,3 +66,28 @@ def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
     text = inspect.getsource(rehearsal)
     assert "a deploy waits" in text
     assert '"SOLUS_SOAK_SECONDS": str(soak)' in text
+
+
+def test_the_soak_verdict_reads_the_installs_own_words():
+    """A liveness failure reported as itself, not as a failed upgrade.
+
+    install.sh's soak_check returns 1 from two places, both about liveness after
+    the soak. The rehearsal used to read that exit code as "the upgrade
+    finished", so a dead agent at 120s was reported as a broken upgrade while
+    every later check read a tree the upgrade had updated correctly (main
+    12-17). These are the three lines the install can print, and the verdict
+    the rehearsal now takes from them."""
+    from solus.rehearsal import _soak_verdict
+
+    ok, line = _soak_verdict("install: it is gone 120s after it started (pid 12).")
+    assert ok is False and "it is gone 120s" in line, (ok, line)
+
+    ok, line = _soak_verdict("install: it answered at boot and not 120s later "
+                             "(health deadline 60s), so it has wedged.")
+    assert ok is False and "has wedged" in line, (ok, line)
+
+    ok, line = _soak_verdict("  still answering 5s after it started")
+    assert ok is True and line.startswith("still answering"), (ok, line)
+
+    ok, line = _soak_verdict("nothing about a soak here")
+    assert ok is None and "no post-soak line" in line, (ok, line)

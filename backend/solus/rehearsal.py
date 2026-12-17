@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import sqlite3
@@ -83,6 +84,49 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
                            stderr=subprocess.STDOUT, timeout=timeout)
         f.seek(0)
         return p.returncode, f.read()
+
+
+
+# THE INSTALL'S POST-SOAK CHECK, SAID AS ITSELF (main 12-17). install.sh's
+# soak_check returns 1 from exactly two places, both about liveness after the
+# soak - "it is gone Ns after it started" and "it answered at boot and not Ns
+# later, so it has wedged" - and everything else returns 0, including a health
+# read that exits non-zero while the agent is up with its store open. The
+# rehearsal used to read that exit code as "the upgrade finished", so a liveness
+# failure was reported as a failed upgrade while every later check read a tree
+# the upgrade had updated correctly. It is its own check now, and the install's
+# own words are carried into the report instead of being dropped.
+_SOAK_LINES = (
+    r"it is gone \d+s after it started[^\n]*",
+    r"it answered at boot and not \d+s later[^\n]*",
+    r"still answering \d+s after it started[^\n]*",
+)
+
+
+def _soak_verdict(out: str) -> tuple:
+    """(ok, the install's own line). ok is None when it printed none of them."""
+    for pat in _SOAK_LINES:
+        m = re.search(pat, out or "")
+        if m:
+            line = m.group(0).strip()
+            return (line.startswith("still answering"), line)
+    return (None, "the install printed no post-soak line")
+
+
+def _install_tail(rep, out: str, limit: int = 15) -> None:
+    """The install's own output, kept in the report.
+
+    A rehearsal that swallows it cannot be diagnosed from its log: the gate
+    grepped both captured logs for the post-soak line and found nothing,
+    because nothing was kept. The next failure of this kind costs a re-run
+    unless this stays."""
+    lines = [ln for ln in (out or "").splitlines() if ln.strip()]
+    if not lines:
+        rep.say("        install output: (empty)")
+        return
+    rep.say(f"        install output, last {min(limit, len(lines))} lines:")
+    for ln in lines[-limit:]:
+        rep.say("        | " + ln[:200])
 
 
 def _source() -> tuple:
@@ -814,7 +858,13 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         env2 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        env2, timeout=timeout)
-        rep.check("the upgrade finished", rc == 0, f"exit {rc}")
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        rep.check("the upgrade finished", rc == 0,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        rep.check("the agent was still answering after the soak",
+                  _soak_ok is True, _soak_line)
         rep.check("it fetched the new revision rather than recloning",
                   "updating the existing checkout" in out)
         rep.check("it ran the migration preflight on a copy",
@@ -958,7 +1008,13 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=new_b),
                        timeout=timeout)
-        rep.check("the upgrade went through", rc == 0, f"exit {rc}")
+        _soak_ok, _soak_line = _soak_verdict(out)
+        if rc != 0:
+            _install_tail(rep, out)
+        rep.check("the upgrade went through", rc == 0,
+                  f"exit {rc}: {_soak_line}" if rc != 0 else f"exit {rc}")
+        rep.check("the agent was still answering after the soak",
+                  _soak_ok is True, _soak_line)
         rep.check("the newer build is what is installed now",
                   "1.1.0" in _version_of(py, prefix, env),
                   _version_of(py, prefix, env))
