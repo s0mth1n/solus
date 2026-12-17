@@ -4267,10 +4267,24 @@ class Solus:
             line = ("denied: this deletes something that cannot be brought "
                     "back, and I ask for a code from your authenticator "
                     "before that. No authenticator is set up yet.")
-            line += (f" Set one up here, it takes a minute: {link}"
-                     if link else
-                     " Ask him to set one up, and say plainly that nothing "
-                     "was deleted.")
+            if link:
+                line += f" Set one up here, it takes a minute: {link}"
+            else:
+                # WHY THERE IS NO LINK, when the reason is a setting (12-17).
+                # "Ask him to set one up" is not an answer when the box cannot
+                # issue the page at all: the owner is told to ask for
+                # something nobody can produce. The secret request's refusal
+                # already names public_base_url; this one names it too.
+                try:
+                    from . import consent as _cns
+                    _why = ("" if _cns.base_url() else
+                            " This box has no public_base_url set, so it "
+                            "cannot issue the enrolment page - that is the "
+                            "thing to fix first.")
+                except Exception:          # noqa: BLE001 - the line still says it
+                    _why = ""
+                line += (" Ask him to set one up, and say plainly that "
+                         "nothing was deleted." + _why)
             return True, line
         except Exception:                  # noqa: BLE001 - cannot decide
             return True, ("denied: this deletes something that cannot be "
