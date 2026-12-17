@@ -153,8 +153,15 @@ def test_every_space_argument_option_in_gits_usage_is_in_our_list(tmp_path):
     assert found, "git printed no usage line to compare against: " + usage[:200]
     missing = found - shellrun._GIT_ARG_OPTS
     assert not missing, (
-        "git's usage shows these options taking a following word and the rule "
-        f"does not know it: {sorted(missing)}")
+        "GIT TAKES AN ARGUMENT HERE AND THE RULE DOES NOT KNOW IT.\n"
+        f"  missing from solus/shellrun.py _GIT_ARG_OPTS: "
+        f"{', '.join(sorted(missing))}\n"
+        f"  git's usage shows them as [-X <arg>]: {', '.join(sorted(found))}\n"
+        "  what it costs: the option eats the next word, so the word after it "
+        "is read as the subcommand and a `git --opt <path> push` is classified "
+        "as a local command.\n"
+        "  fix: add each one to _GIT_ARG_OPTS in solus/shellrun.py, then add "
+        "the shape to test_what_a_command_does_decides so it stays pinned.")
 
 
 def test_no_known_option_is_left_out_of_both_lists(tmp_path):
@@ -169,5 +176,9 @@ def test_no_known_option_is_left_out_of_both_lists(tmp_path):
                and o not in shellrun._GIT_FLAGS
                and o not in ("-h",)}
     assert not unknown, (
-        f"git's usage names options this rule has never heard of: "
-        f"{sorted(unknown)}")
+        "GIT NAMES AN OPTION THIS RULE HAS NEVER HEARD OF.\n"
+        f"  not in _GIT_ARG_OPTS and not in _GIT_FLAGS: "
+        f"{', '.join(sorted(unknown))}\n"
+        "  fix: put each one on the side git puts it on - an option that takes "
+        "a following word goes in _GIT_ARG_OPTS, one that does not goes in "
+        "_GIT_FLAGS - and say in the commit which of the two the binary showed.")
