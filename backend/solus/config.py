@@ -558,6 +558,19 @@ def _proc_mode(v) -> str:
     return str(v).lower()
 
 
+def _deny_globs(tools_section) -> list:
+    """tools.policy.deny, read defensively: a config with `tools:` holding
+    something other than a mapping is a typo, and a typo must not stop the
+    app booting (before this key was read, such a file was ignored)."""
+    if not isinstance(tools_section, dict):
+        return []
+    policy = tools_section.get("policy")
+    deny = policy.get("deny") if isinstance(policy, dict) else None
+    if isinstance(deny, str):
+        deny = [deny]
+    return [str(p).strip() for p in (deny or []) if str(p).strip()]
+
+
 def load(path: str) -> Config:
     with open(path, "r", encoding="utf-8") as f:
         text = f.read()
@@ -796,10 +809,7 @@ def load(path: str) -> Config:
             raw.get("doc_vectors_embedder", "") or "").strip(),
         deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
-        tools_deny=[str(p).strip()
-                    for p in (((raw.get("tools") or {}).get("policy") or {})
-                              .get("deny") or [])
-                    if str(p).strip()],
+        tools_deny=_deny_globs(raw.get("tools")),
     )
     # the owner's own switches (set from chat, always approved) win over
     # the yaml; read errors leave the yaml values alone

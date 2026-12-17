@@ -107,3 +107,14 @@ def test_the_config_carries_the_list_and_the_app_applies_it(tmp_path):
     Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     assert not tool_allowed("mcp__filesystem__read_file", ctx())
     assert tool_allowed("mcp__other__read_file", ctx())
+
+
+def test_a_mistyped_tools_section_denies_nothing_and_does_not_stop_boot():
+    """A config that puts something else under `tools:` was ignored before
+    this key existed, and a typo must not be the reason the app will not
+    start. One string where a list was meant is read as one entry."""
+    from solus.config import _deny_globs
+    assert _deny_globs(["not", "a", "mapping"]) == []
+    assert _deny_globs({"policy": "deny: shell"}) == []
+    assert _deny_globs(None) == []
+    assert _deny_globs({"policy": {"deny": "shell"}}) == ["shell"]
