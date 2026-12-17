@@ -122,3 +122,57 @@ def test_a_ledger_that_cannot_write_never_blocks_the_send(tmp_path):
                    for _k, b in app.tg.sent), app.tg.sent
     finally:
         srv.stop()
+
+
+def test_a_message_sent_in_pieces_has_its_row_before_the_first_piece(tmp_path):
+    """The same defect one level up (main 12-17).
+
+    A long reply is several transport calls. The record has to exist before
+    the first of them, for the whole message - not only for the pieces after
+    the first, which is what opening the row per call gave.
+    """
+    app, srv, tg = _app(tmp_path)
+    try:
+        seen = {}
+        real_post = tg._post
+
+        async def post(method, **kw):
+            if "rows" not in seen:
+                # the instant the first piece is on its way
+                seen["rows"] = _states(app)
+            return await real_post(method, **kw)
+        tg._post = post
+        body = " ".join(f"w{i}" for i in range(2500))    # several pieces
+        run(tg.send(body))
+        assert seen["rows"], "no row existed before the first piece"
+        assert len(seen["rows"]) == 1, seen["rows"]
+        assert seen["rows"][0]["state"] == "pending", seen["rows"]
+        # one row for the message when it is all out, not one per piece
+        rows = _states(app)
+        assert len(rows) == 1, rows
+        assert rows[0]["state"] == "sent", rows
+    finally:
+        srv.stop()
+
+
+def test_a_piece_that_fails_leaves_the_message_row_and_the_tail_row(tmp_path):
+    """What landed is the message row; what is owed is the tail's own row."""
+    app, srv, tg = _app(tmp_path)
+    try:
+        calls = {"n": 0}
+
+        async def post(method, **kw):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"message_id": 1}
+            raise OSError("ConnectError: connection refused")
+        tg._post = post
+        body = " ".join(f"w{i}" for i in range(2500))
+        run(tg.send(body))
+        rows = _states(app)
+        assert len(rows) == 2, rows
+        states = sorted(r["state"] for r in rows)
+        assert states == ["pending", "sent"], rows
+        assert len(tg._outbox) == 1, tg._outbox
+    finally:
+        srv.stop()
