@@ -508,3 +508,45 @@ def test_a_stable_answer_is_read_normally(monkeypatch):
         assert r.status_code == 200 and r.content == page.body
     finally:
         page.stop()
+
+
+def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
+    """The engine fetch is a fetch, so it asks the address rule (12-17).
+
+    An engine's host is fixed by the template, which is why this was the last
+    unguarded fetch left: but the code that makes it is the same shape as the
+    watch baseline and the research read, and an engine name that answers from
+    a private address - a hijacked name, a hosts entry, a 302 - was fetched,
+    followed and parsed into the results he reads. Without the guard this
+    server is hit and its lines come back as search results.
+    """
+    lines = ["- Solus | Home: https://solus.co.in/",
+             "- Solus: https://getsol.us/"]
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):                              # noqa: N802
+            hits.append(self.path)
+            body = "\n".join(lines).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(tools, "_ENGINES", [(
+        "fake", f"http://127.0.0.1:{srv.server_address[1]}/?q={{q}}",
+        lambda t: t.splitlines())])
+    monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
+    monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
+    try:
+        out = run(tools._web_search({"query": "solus agent android"},
+                                    None, None))
+    finally:
+        srv.shutdown()
+    assert hits == [], f"the engine server was fetched: {hits}"
+    assert "Solus | Home" not in out
