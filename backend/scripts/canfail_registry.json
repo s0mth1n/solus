@@ -196,6 +196,13 @@
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
  },
  {
+  "name": "the context breakdown is answered by the model",
+  "file": "backend/solus/agent.py",
+  "find": "        if cmd in (\"/context\", \"/ctx\"):",
+  "replace": "        if False:  # mutation: the command falls through to the model",
+  "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
+ },
+ {
   "name": "the failure streak is lost, so the ladder restarts at its first rung",
   "file": "backend/solus/llm.py",
   "find": "            if n > 0 and ts and now - ts <= 86400:\n                self._fails[name] = (n, ts)",
