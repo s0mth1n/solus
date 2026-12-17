@@ -381,3 +381,47 @@ def test_the_failed_backup_is_traced(tmp_path, monkeypatch):
         "weekly_backup")]
     assert [e["event"] for e in evs] == ["weekly_backup_bad"], evs
     assert evs[0]["file"].startswith("solus-"), evs
+
+
+def _opens_but_fails_integrity(path):
+    """A database sqlite will open and answer from, whose own
+    PRAGMA integrity_check reports damage. Not the same case as a garbage
+    file: that raises DatabaseError on connect, and the skip catches it there,
+    so a test built on one proves nothing about the integrity gate."""
+    con = sqlite3.connect(str(path))
+    con.execute("CREATE TABLE t(a TEXT, b TEXT)")
+    con.execute("CREATE INDEX t_a ON t(a)")
+    con.executemany("INSERT INTO t VALUES(?,?)",
+                    [("A" * 200, "row%d" % i) for i in range(50)])
+    con.commit()
+    con.close()
+    raw = open(path, "rb").read()
+    at = raw.find(b"A" * 200)
+    assert at > 0, "the record to damage was not found in the file"
+    with open(path, "wb") as f:
+        f.write(raw[:at] + b"B" * 200 + raw[at + 200:])
+    probe = sqlite3.connect(str(path))      # it opens: the damage is a record
+    try:
+        verdict = probe.execute("PRAGMA integrity_check").fetchone()[0]
+    finally:
+        probe.close()
+    assert verdict != "ok", "the file this test builds must fail its own check"
+    return verdict
+
+
+def test_a_snapshot_that_opens_but_fails_its_integrity_check_is_skipped(tmp_path):
+    """The integrity gate on its own (12-17): a copy sqlite opens and answers
+    from, whose check says its rows and its index disagree. A garbage file
+    never reaches this gate - it raises DatabaseError first - so this is the
+    only case that can hold it. With the gate gone the damaged copy wins on
+    recency, which is the restore that loses his memory to a file that looks
+    fine."""
+    st = Store(str(tmp_path))
+    st.remember("fact", "the good fact")
+    _snapshot(st, tmp_path, "20261201-030000")
+    _opens_but_fails_integrity(tmp_path / "backups" / "solus-20261203-030000.db")
+    _wedge(tmp_path)
+    st2 = Store(str(tmp_path))
+    assert st2.restored_backup == "solus-20261201-030000.db"
+    rows = st2.db.execute("SELECT text FROM memory").fetchall()
+    assert any(r["text"] == "the good fact" for r in rows)
