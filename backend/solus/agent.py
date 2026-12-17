@@ -26254,9 +26254,16 @@ class Solus:
             nm = fn.get("name", "")
             if nm in _FRONT_PARKS or nm.startswith(("browser_", "phone_",
                                                     "mcp__")):
-                # these may park on an owner approval card (its own
-                # 10-minute clock governs, the turn watchdog sees the
-                # parked turn): a tool timeout would cut the card off
+                # THESE ARE OUT OF THE PER-CALL CAP ON PURPOSE (main 12-17).
+                # They may park on an owner approval card, whose own
+                # 10-minute clock governs, and a per-call timeout would cut
+                # the card off under him. The trade is worth writing down
+                # where the cap is defined: the tool most likely to hang -
+                # shell, a browser call, a phone or MCP server - is the one
+                # this cap does NOT cover. What bounds it instead is the
+                # whole-turn cap: front_timeout, 240s by default, enforced
+                # around the turn, and the turn watchdog closes the row.
+                # There is a bound; it is not this one.
                 cap_t = None
             try:
                 out = await asyncio.wait_for(
@@ -26264,9 +26271,45 @@ class Solus:
             except asyncio.TimeoutError:
                 self.trace("front_tool_timeout", tool=fn.get("name", "?"),
                            after=round(cap_t))
-                out = (f"error: {fn.get('name', 'the tool')} did not "
-                       "finish in time; nothing was done. Tell him it "
-                       "failed and offer to retry.")
+                # WHAT A TIMEOUT PROVES, AND WHAT IT DOES NOT (main 12-17).
+                # wait_for cancels the coroutine it awaited; it does not stop
+                # a thread that coroutine handed the work to. Measured on a
+                # tool whose work runs in a thread: the work finished two
+                # seconds AFTER this branch had told the model nothing was
+                # done. So "nothing was done" is a claim this code cannot
+                # establish, and it is wrong in the direction that costs him
+                # most - told it did not happen, then it happens. The honest
+                # sentence is the one below; "nothing was done" survives only
+                # for a tool that declares its cancellation is complete, and
+                # none does today (_CANCEL_PROVEN is empty).
+                _tool = fn.get("name", "the tool")
+                if _tool in _CANCEL_PROVEN:
+                    _said = (f"That call didn't finish in time and nothing "
+                             "was done.")
+                    out = (f"error: {_tool} did not finish in time; nothing "
+                           "was done. He has been told.")
+                else:
+                    # THE MODEL MAY ADD ITS OWN OFFER AFTER THIS, AND THAT IS
+                    # FINE (main 12-17). "Want me to retry?" is additive, not
+                    # a second promise, and the product cannot tell whether an
+                    # arbitrary sentence is about this timeout without parsing
+                    # prose. Do not build a suppressor for it: one notice with
+                    # its own private suppression is how five of them appear.
+                    _said = (f"That call didn't finish in time and may "
+                             "still be running. I don't have its result.")
+                    out = (f"error: {_tool} did not finish in time and may "
+                           "still be running; its result is unknown. He has "
+                           "been told that already - do not repeat it, and "
+                           "do not promise a retry you cannot make.")
+                # A NOTICE THAT DEPENDS ON THE MODEL RELAYING IT IS NOT A
+                # NOTICE (main 12-17). The product says it, once, here.
+                try:
+                    _to = getattr(self, "_current_msg_id", None)
+                    if not await self._say(_said, reply_to=_to):
+                        self.trace("front_tool_timeout_not_said", tool=_tool)
+                except Exception as e:   # noqa: BLE001 - the turn goes on
+                    self.trace("front_tool_timeout_say_failed",
+                               err=type(e).__name__)
             ok = not out.startswith(("error", "denied", "no such", "no task"))
         except Exception as e:
             out, ok = f"error: {type(e).__name__}: {e}", False
@@ -40537,6 +40580,12 @@ def _clean(text: str) -> str:
         return ""
     return re.sub(r"\s*—\s*", ", ", text or "").strip()
 
+
+# TOOLS WHOSE CANCELLATION IS COMPLETE, so a timeout proves nothing was done.
+# Empty on purpose: every tool here hands its work to a thread, a subprocess or
+# a network client, and cancelling the coroutine does not cancel those. Add a
+# name only when its work provably stops when the coroutine does.
+_CANCEL_PROVEN = set()
 
 _FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
                 "watch_stop", "skills_admin", "agent_settings",
