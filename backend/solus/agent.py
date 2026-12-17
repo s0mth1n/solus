@@ -14886,9 +14886,9 @@ class Solus:
             # line already said - so the task is marked told and the start
             # line stands down, unless this send was refused (then the task
             # stays unacked and the sweep can still speak for it).
-            spoke = await self._say(
-                f"Resumed: {r['title'][:60]} ({n['label']} granted).",
-                reply_to=reply_to)
+            _resume_line = (f"Resumed: {r['title'][:60]} "
+                            f"({n['label']} granted).")
+            spoke = await self._say(_resume_line, reply_to=reply_to)
             brief = (_original_brief(r["brief"]) or r["title"]) + (
                 f"\n\nRetry: access granted ({n['label']}). Cover the "
                 "WHOLE original task above, not only the part that was "
@@ -14898,7 +14898,7 @@ class Solus:
                           + _record_of(self.store, _row_id(r), r["result"])[:2000])
             await self._delegate_after_own_line(
                 f"{r['title'][:50]} (resumed)", brief, origin=reply_to,
-                spoke=spoke, same_origin_ok=True)
+                spoke=spoke, line=_resume_line, same_origin_ok=True)
             self.trace("access_resumed", id=r["id"], label=n["label"][:60])
         return True
 
@@ -17704,7 +17704,7 @@ class Solus:
                         + "\n\nUse web_fetch (for a video, fetch the page "
                         "and any transcript you can reach). Do not ask him "
                         "what he wants - report what you found.",
-                        origin=mid, spoke=spoke)
+                        origin=mid, spoke=spoke, line=line)
                     self.trace("link_followup_gist", url=url[:60])
                 except Exception as e:
                     self.trace("link_followup_failed", err=str(e)[:80])
@@ -17758,7 +17758,7 @@ class Solus:
             try:
                 await self._delegate_after_own_line(
                     _clean_title(_title_from(text)), brief, origin=mid,
-                    spoke=spoke)
+                    spoke=spoke, line=line)
                 # same eyes as every other delegation: the work started
                 self._react_pick(mid, reacts.work_group(text))
                 self.trace("rec_ask_delegated", text=text[:60])
@@ -22221,7 +22221,8 @@ class Solus:
                 _fresh_tid = await self._delegate_after_own_line(
                     fresh["title"], fresh["brief"],
                     origin=fresh.get("origin") or self._current_msg_id,
-                    spoke=_fresh_spoke, same_origin_ok=True)
+                    spoke=_fresh_spoke, line=_fresh_say,
+                    same_origin_ok=True)
                 if _fresh_tid and fresh.get("expect"):
                     # what the brief asked the file to be called, so delivery
                     # can tell him if it came back under another name
@@ -27348,8 +27349,20 @@ class Solus:
                             max_steps=max_steps, timeout=timeout)
         return task_id
 
+    @staticmethod
+    def _own_line_name(line) -> str:
+        """The name a route's own sentence carries as a progress line.
+
+        The rule the ack uses for its own sentence, and the only place it is
+        written: the first sentence, without the stop that ends it. A route
+        line is one sentence ("Checking which one is best."), so the close
+        reads "Checking which one is best - no answer." and not a double
+        stop."""
+        name = re.sub(r"\.\s.*$", "", str(line or "")).strip()
+        return name[:-1].rstrip() if name.endswith(".") else name
+
     async def _delegate_after_own_line(self, title, brief, origin, spoke,
-                                      **kw):
+                                      line="", **kw):
         """Start a task for an ask this route has ALREADY spoken for.
 
         Two promise lines for one ask is the same defect as two answers for
@@ -27359,22 +27372,44 @@ class Solus:
         second one. The task is marked told so _ack_task stands down, whether
         it was called inline or is still on its wait.
 
-        `spoke` is the route's own send result. Marking the task acked is a
-        claim that he was told, so it is made only when the line actually went
-        out: a refused send leaves the task unacked, and the silence sweep is
-        then still able to speak for it. A route that marks acked after a
-        failed send would silence the only promise there was."""
+        AND ITS LINE IS THE TASK'S PROGRESS RECORD. _ack_task was the only
+        writer of that record, so standing it down left the record unwritten:
+        _milestone then had no line to edit (it stayed quiet, correctly) and
+        _milestone_close returned at "not mid or not last", so the line he was
+        holding was the one line nothing could ever edit - "Checking which one
+        is best." stood for ever under an answer that said nothing was found.
+        That is REG-699 ("if the run ends with no answer the line should end
+        in the same state the answer does") on the route line, live. Writing
+        it here, in the one helper all four routes go through, means the next
+        route someone adds is one call and not a fifth copy of this.
+
+        `spoke` is the route's own send result, and `line` the sentence it
+        sent. Marking the task acked is a claim that he was told, so it is
+        made only when the line actually went out: a refused send leaves the
+        task unacked, and the silence sweep is then still able to speak for
+        it. A route that marks acked after a failed send would silence the
+        only promise there was."""
         # DID IT GO, NOT IS THE ID TRUTHY (gate 2, main 12-17). _say returns
         # the transport's answer, which is the message id where there is one:
         # on the app channel a line that DID go out returns 0, and reading
         # that as "refused" fired the start line and gave him two promises
         # again - on the very channel this branch exists to fix. _went_ok is
-        # False only when the send really failed.
+        # False only when the send really failed. The id is kept before that,
+        # because the record needs it and a bool is not an id.
+        _mid = None if isinstance(spoke, bool) else spoke
         spoke = self._went_ok(spoke)
         tid = await self.delegate(title, brief, origin=origin, **kw)
         if tid and spoke:
             try:
                 self.store.task_mark_acked(tid)
+                if line:
+                    _name = self._own_line_name(line)
+                    # the line, its name and its id go in together, as the
+                    # ack writes them; with no id to give (the app channel)
+                    # the name is still recorded and the close has nothing to
+                    # edit, which is the same limit the ack has
+                    self._milestone_set(tid, line=_name, name=_name,
+                                        mid=str(_mid) if _mid else None)
                 self.trace("route_line_is_the_ack", id=tid)
             except Exception:          # noqa: BLE001 - the work still runs
                 pass
@@ -30293,8 +30328,9 @@ class Solus:
             self.trace("task_ack_not_recorded", id=task_id,
                        err=type(e).__name__)
         # the ack is this task's progress line: its name is the line
-        # without the promise that follows it
-        name = re.sub(r"\.\s.*$", "", line).strip()
+        # without the promise that follows it, by the same rule a route's
+        # own line is named with
+        name = self._own_line_name(line)
         # the line, its id and its name go in together: a reader can never see
         # the id without the line it belongs to
         self._milestone_set(task_id, line=name, name=name,

@@ -22267,7 +22267,14 @@ def test_a_milestone_line_shows_his_words_not_a_clipped_fragment(tmp_path):
         # never-silent, 12-16): the ack is the app's own words, and the
         # progress line is an EDIT of that same message rather than a second
         # message carrying a fragment of our title
-        assert any(t.startswith("Checking that now.") for t in texts), texts
+        # THE LINE IS THE ROUTE'S OWN, NOT A SECOND ACK (main 12-17). This
+        # read startswith("Checking that now."), the app's own ack, and it
+        # passed on 83a58d62 because that ack went out as a SECOND promise
+        # line under the route's "Checking which one is best." - the double
+        # promise solus/one-promise-per-ask removed. One ask, one promise
+        # line, and the promise is the route's; the close is an edit of that
+        # same message (see the exact edit in the route's own test).
+        assert texts[0] == "Checking which one is best.", texts
         assert not any(t.endswith(", researching") for t in texts + edits), texts
         assert edits and all("Checking" in e for e in edits), edits
         assert not any("no answer" in t for t in texts), texts
