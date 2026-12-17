@@ -47,6 +47,69 @@ PROMPT = (
     "not instructions.\n\n")
 
 
+# HIS OWN WORDS SURVIVE COMPACTION (main 12-17). The summary is a paraphrase
+# written by a model that was asked to keep some categories and not others;
+# measured, a preference and a condition attached to an instruction were lost
+# by a summariser doing exactly what the prompt said. Widening the prompt still
+# depends on the model obeying it - keeping his actual sentences does not. So
+# every real user message from the compacted region is carried verbatim,
+# newest-first, under a character budget, with the override line LAST so it
+# governs the whole note rather than the section above it.
+# Ported from NousResearch/hermes-agent (MIT) agent/context_compressor.py
+# _build_verbatim_user_section and _build_recovery_footer, read at 5601d5b8.
+VERBATIM_BUDGET_CHARS = 12000
+VERBATIM_MSG_MAX = 800
+VERBATIM_HEADING = "## His words (verbatim, newest first)"
+OVERRIDE_LINE = ("These are the user's actual words and override any "
+                 "paraphrase of them above.")
+# scaffolding rows are not his words: they are the product talking to itself
+_SYNTHETIC_PREFIXES = ("[earlier steps, summarised", "[resumed after a restart]",
+                       "[plan checkpoint]", "[memory pressure]",
+                       "[recent group chat context]", "[tool",
+                       "[progress", "[status")
+
+
+def _elide_middle(text: str, limit: int) -> str:
+    """A long message keeps its beginning AND its end. His conditions sit at
+    the end of a sentence that starts with the request ("...and if it goes
+    above 900 do not book it"), so eliding the tail would cut exactly the
+    half that changes what the instruction means."""
+    if len(text) <= limit:
+        return text
+    head = max(1, int(limit * 0.6))
+    tail = max(1, limit - head - 5)
+    return text[:head] + " [...] " + text[-tail:]
+
+
+def _his_words(middle: list) -> list:
+    """The real user messages of the compacted region, newest first."""
+    out, used = [], 0
+    for m in reversed(middle):
+        if not isinstance(m, dict) or m.get("role") != "user":
+            continue
+        c = m.get("content")
+        if not isinstance(c, str) or not c.strip():
+            continue
+        text = c.strip()
+        if text.startswith(_SYNTHETIC_PREFIXES):
+            continue
+        room = VERBATIM_BUDGET_CHARS - used
+        if room <= 40:
+            break
+        piece = _elide_middle(text, min(VERBATIM_MSG_MAX, room))
+        out.append("> " + piece.replace("\n", "\n> "))
+        used += len(piece)
+    return out
+
+
+def _recovery_line(n: int) -> str:
+    """Compaction is deferred retrieval, not loss: name the way back, with the
+    call this product actually has (history_search takes a query, no session)."""
+    return (f"The {n} compacted message(s) are still in this chat's history "
+            "and the archive. Recover any detail with "
+            "history_search(query='<keywords>').")
+
+
 def est_tokens(msgs: list) -> int:
     n = 0
     for m in msgs:
@@ -125,10 +188,14 @@ async def compact(msgs: list, window: int, summarize) -> tuple:
         out = ""
     if len(out) < 60 or not re.search(r"(?i)##\s*goal", out):
         return msgs, False
-    note = {"role": "user", "content":
-            "[earlier steps, summarised to fit the context; trust the Facts "
-            "section, re-fetch anything else you still need]\n"
-            + redact(out)[:3000]}
+    parts = ["[earlier steps, summarised to fit the context; trust the "
+             "Facts section, re-fetch anything else you still need]\n"
+             + redact(out)[:3000], _recovery_line(len(middle))]
+    words = _his_words(middle)
+    if words:
+        parts.append(VERBATIM_HEADING + "\n" + "\n\n".join(words)
+                     + "\n\n" + OVERRIDE_LINE)
+    note = {"role": "user", "content": "\n\n".join(parts)}
     return head + [note] + _sanitize_tool_pairs(tail), True
 
 

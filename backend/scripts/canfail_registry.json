@@ -180,5 +180,26 @@
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
   "replace": "",
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "his own words are dropped from the summary",
+  "file": "backend/solus/compact.py",
+  "find": "    words = _his_words(middle)\n    if words:",
+  "replace": "    words = []\n    if words:  # mutation: no verbatim section",
+  "test": "tests/test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "a long message is elided from the front only",
+  "file": "backend/solus/compact.py",
+  "find": "    return text[:head] + \" [...] \" + text[-tail:]",
+  "replace": "    return text[:head + tail] + \" [...]\"",
+  "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
+ },
+ {
+  "name": "the override line stops being the last line of the note",
+  "file": "backend/solus/compact.py",
+  "find": "        parts.append(VERBATIM_HEADING + \"\\n\" + \"\\n\\n\".join(words)\n                     + \"\\n\\n\" + OVERRIDE_LINE)",
+  "replace": "        parts.append(OVERRIDE_LINE + \"\\n\" + VERBATIM_HEADING + \"\\n\"\n                     + \"\\n\\n\".join(words))",
+  "test": "tests/test_compaction_keeps_his_words.py::test_the_override_line_is_the_last_line_of_the_note"
  }
 ]

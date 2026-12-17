@@ -309,6 +309,12 @@ def _summary_digest(text: str) -> str:
         return " ".join((m.group(1) if m else "").split())
 
     goal, facts = section("Goal"), section("Facts")
+    # HIS WORDS SURVIVE THE DIGEST TOO (main 12-17): the verbatim section and
+    # the override line are the part of the note that does not depend on the
+    # summariser obeying anything, so the digest keeps them whole and keeps the
+    # override last.
+    words = re.search(r"(?is)##\s*His words[^\n]*\n(.*?)"
+                      r"(?=These are the user's actual words|\Z)", text)
     parts = []
     if goal:
         parts.append("goal: " + goal[:200])
@@ -328,9 +334,15 @@ def _summary_digest(text: str) -> str:
         # feature exists for. The budget is met by dropping whole turns, which
         # is what _fit_messages does when a digest overflows.
         parts.append("FACTS: " + facts)
+    if words and words.group(1).strip():
+        parts.append("HIS WORDS: " + " ".join(words.group(1).split())[:6000])
     if not parts:
         return ""
-    return "- summary: " + " | ".join(parts)
+    line = "- summary: " + " | ".join(parts)
+    if "These are the user's actual words" in text:
+        line += " | " + ("These are the user's actual words and override any "
+                         "paraphrase of them above.")
+    return line
 
 
 def _turn_digest(turn: list) -> str:
