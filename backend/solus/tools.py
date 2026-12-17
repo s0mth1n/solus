@@ -12091,11 +12091,14 @@ async def _skill_hub(args, ctx, app):
             newer = skillprovenance.updates(ctx.data_path("."), index, entries)
         except Exception as e:                   # noqa: BLE001
             return f"error: could not read the record ({type(e).__name__})"
+        loose = skillprovenance.unmanaged(ctx.data_path("."))
+        tail = (f"\n{len(loose)} imported guide(s) have no record, so I cannot "
+                "say whether they are stale: " + ", ".join(loose)) if loose else ""
         if not newer:
-            return f"nothing to update from {len(entries)} guides{note}"
+            return f"nothing to update from {len(entries)} guides{note}" + tail
         return (f"{len(newer)} installed guide(s) have a newer version:\n"
                 + "\n".join(f"- {u['name']} (installed {u['at']})"
-                            for u in newer))
+                            for u in newer) + tail)
     if action == "install":
         name = str(args.get("name") or "").strip().lower()
         match = [e for e in entries if e["name"] == name]

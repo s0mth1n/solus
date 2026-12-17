@@ -79,6 +79,27 @@ def forget_locked(data_dir: str, name: str) -> None:
         os.replace(tmp, _path(data_dir))
 
 
+def unmanaged(data_dir: str) -> list[str]:
+    """Imported skills with no record, so a lost record is visible.
+
+    THE CRASH WINDOW: the draft is written first and the record after it, so a
+    kill between the two leaves an installed guide with no provenance. It is
+    not silently absent from the update check - it is reported as unmanaged,
+    which is what it is: the hub cannot say where it came from, so it cannot
+    say whether it is stale either. (The other order would be worse: a record
+    for a guide that was refused.)
+    """
+    out = []
+    for name in curator._names(curator.approved_dir(data_dir)) \
+            + curator._names(curator.drafts_dir(data_dir)):
+        sk = curator.get(data_dir, name)
+        if not sk or sk.get("source") != "import":
+            continue
+        if name not in entries(data_dir):
+            out.append(name)
+    return sorted(set(out))
+
+
 def updates(data_dir: str, index_url: str, entries_now: list[dict]) -> list[dict]:
     """Installed skills whose catalogue digest is no longer the one recorded.
 

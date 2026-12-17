@@ -117,13 +117,40 @@ def parse_index(text: str, index_url: str) -> tuple[list[dict], int]:
     return entries, skipped
 
 
-async def fetch_index(index_url: str, resolve=skillimport.resolve_public,
-                      send=skillimport._send) -> tuple[list[dict], int]:
+_INDEX_TYPES = tuple(skillimport._TEXT_TYPES) + ("application/json",)
+
+
+async def _fetch(url: str, types=_INDEX_TYPES) -> bytes:
+    """The bytes at url, through the DECLARED EGRESS CLIENT.
+
+    solus/egress.py is the one place a request leaves this app: it judges every
+    address (and every redirect hop) before the socket opens, pins the judged
+    address into the transport, and writes the durable record. A hub that
+    reached the network on its own path would be the second door on the same
+    house - the shape of every defect found on 12-17 - so the fetch is this
+    call and nothing else. skillimport keeps its own sender for the URL import
+    path; the hub does not use it.
+    """
+    from . import egress
+    resp = await egress.guarded_get(url, timeout=20)
+    if resp.status_code != 200:
+        raise skillimport._bad(f"the host answered {resp.status_code}", 502)
+    ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+    if ctype not in types:
+        raise skillimport._bad("that is not a text file")
+    body = b""
+    async for chunk in resp.aiter_bytes():
+        body += chunk
+        if len(body) > skillimport.MAX_BYTES:
+            raise skillimport._bad(
+                f"file is over {skillimport.MAX_BYTES // 1000} KB")
+    return body
+
+
+async def fetch_index(index_url: str) -> tuple[list[dict], int]:
     """The catalogue at index_url, parsed. https, SSRF-safe, size-capped."""
     skillimport.check_url(index_url)
-    raw = await skillimport.fetch_bytes(index_url, resolve, send,
-                                        types=tuple(skillimport._TEXT_TYPES)
-                                        + ("application/json",))
+    raw = await _fetch(index_url)
     return parse_index(skillimport.decode_text(raw), index_url)
 
 
@@ -144,9 +171,7 @@ def describe(e: dict) -> str:
     return f"{e['name']}{tags}: {e['description'][:120]}"
 
 
-async def install(data_dir: str, entry: dict, index_url: str,
-                  resolve=skillimport.resolve_public,
-                  send=skillimport._send) -> dict:
+async def install(data_dir: str, entry: dict, index_url: str) -> dict:
     """Fetch one catalogue entry, check its digest, and land it as a draft.
 
     The draft goes through skillimport.save_draft, which is the same lock, the
@@ -157,7 +182,7 @@ async def install(data_dir: str, entry: dict, index_url: str,
     parts = urlsplit(entry["url"])
     if parts.scheme != "https" or parts.netloc.lower() != host.lower():
         raise skillimport._bad("that entry points at another host; not fetching it")
-    raw = await skillimport.fetch_bytes(entry["url"], resolve, send)
+    raw = await _fetch(entry["url"], types=skillimport._TEXT_TYPES)
     got = "sha256:" + hashlib.sha256(raw).hexdigest()
     if got != entry["digest"]:
         raise skillimport._bad(
