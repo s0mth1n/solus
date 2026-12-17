@@ -12929,6 +12929,20 @@ class Solus:
         except Exception as e:                      # noqa: BLE001
             self.trace("fact_drop_check_error", error=str(e)[:120])
 
+    _TODO_PRIORITY_TAG = re.compile(r"\s*!(high|med|medium|low)\s*$", re.I)
+
+    @classmethod
+    def _todo_priority(cls, text: str) -> tuple:
+        """A trailing !high / !med / !low sets the line's priority and is not
+        part of its words (COMPARISON row 121). A tag, not a sentence: the
+        owner types the todo and says how urgent it is in the same breath."""
+        m = cls._TODO_PRIORITY_TAG.search(text or "")
+        if not m:
+            return text, "med"
+        pr = m.group(1).lower()
+        pr = "med" if pr == "medium" else pr
+        return (text or "")[:m.start()].rstrip(), pr
+
     async def _second_person(self, reply: str) -> str:
         """A reply that talks ABOUT the owner ("He's got a standing rule")
         is rewritten to speak TO him. Only runs when the reply holds
@@ -19428,7 +19442,9 @@ class Solus:
                     else:
                         pid = int(proj["id"])
                         note = f" In {proj['name']}."
-                tid = self.store.todo_add(words, project_id=pid)
+                words, pr = self._todo_priority(words)
+                tid = self.store.todo_add(words, project_id=pid,
+                                          priority=pr)
                 await self._say(f"Todo {tid} added." + note)
                 return True
             rows = self.store.todo_list()
@@ -19466,8 +19482,9 @@ class Solus:
                     await self._say(f"No project {head.strip()}. "
                                     f"/project new {head.strip()}")
                     return True
-                tid = self.store.todo_add(tail.strip(),
-                                          project_id=int(proj["id"]))
+                _t, pr = self._todo_priority(tail.strip())
+                tid = self.store.todo_add(_t, project_id=int(proj["id"]),
+                                          priority=pr)
                 await self._say(f"Todo {tid} added to {proj['name']}.")
                 return True
             proj = self.store.project_get(rest)
