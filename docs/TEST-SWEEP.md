@@ -5,7 +5,8 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 (not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 565 of the 883 files in the list at `c2acee39` have been attempted.
+tree: 761 of the 884 files in the list at `b4ea1bf` have been attempted, and the
+first 566 of those were measured at older heads (see below).
 Anything not listed here has not been run and says nothing about its state.
 
 ## Two heads, and why it matters
@@ -17,8 +18,10 @@ that block may already be fixed and a green there proves less than it looks.
 Treat 1-320 as history: a true reading of a tree that no longer exists, and any
 red in it needs re-checking against main before it is believed.
 
-Files 321 onward were measured at `c2acee39`. The file list grew from 872 to 883
-in between, so list positions before and after do not line up.
+Files 321-565 were measured at `c2acee39` and 567-761 at `b4ea1bf`. The file list
+grew from 872 to 883 and then to 884 in between; the same file
+(`test_recall_correction_first.py`) sits at position 566 in both later lists, so
+the blocks join with no gap and no overlap.
 
 ## Chunks that ran
 
@@ -62,11 +65,6 @@ The two failures in the file are real and stand:
 `test_identical_refusals_do_not_kill_a_run_that_has_its_answer` and
 `test_memory_update_injected`.
 
-<<<<<<< Updated upstream
-## Not run
-
-Files 201-872 of the 872-file list have not been run. Nothing here covers them.
-=======
 ## Slow files
 
 Several files here are slow enough that a 20-file chunk cannot finish in a
@@ -144,8 +142,27 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 `test_no_lost_messages.py`, `test_orphan_sentence.py`, `test_phone_regress.py`,
 `test_photo_retry.py`.
 
+## Files 567-761 at b4ea1bf, one file at a time
+
+195 files measured with a 20-second cap each: 180 green, 8 red, 7 unmeasured.
+
+| File | First reading |
+| --- | --- |
+| `test_recall_framing.py` (2 red) | Stale assertion, fixed on `solus/recall-framing-reads-the-prompt`: both tests grepped `inspect.getsource(agent)` for a sentence the product builds across two adjacent literals, so one failed on wording the prompt does have and the other raised ValueError on a substring not in the file. The file now reads the frame out of the system prompt the model is given |
+| `test_scoreline.py` (4 red) | `assert '2026-12-17' == '2026-12-16'`, plus three about the audit dated 2026-12-17 not being fresh: the stored audit's date has moved on since the fixture was written |
+| `test_sentences_say_why_not_what.py` | `tools.py: line 12139, line 12151` - two sentences built from a type name |
+| `test_sessions.py` | `assert 382 <= (60 + 320)` - a segment budget over its cap by 2 |
+| `test_stale_outbox.py` | Two rows in the outbox where the test expects nothing sent after an hour down |
+| `test_stub_shape.py` | Hand-built stubs drifted from the objects they stand for; the failing list is truncated in the assertion |
+| `test_sysprompt.py` | `assert 4 == 3` - a fourth lane that builds a system message is not in the test's list |
+| `test_test_env_hygiene.py` | `test_chain_window.py` names `api_key_env=K_` and never sets it, so that file passes only if the environment carries it |
+
+Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
+about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
+`test_reminders_memory.py`, `test_rollback_rehearsal.py`, `test_run10.py`,
+`test_score_audit.py`, `test_standing_from_card.py`.
+
 ## Not run
 
-Files 566-883 of the 883-file list at `c2acee39` have not been run. Nothing here
+Files 762-883 of the 883-file list at `b4ea1bf` have not been run. Nothing here
 covers them.
->>>>>>> Stashed changes
