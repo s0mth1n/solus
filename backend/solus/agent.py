@@ -21947,6 +21947,7 @@ class Solus:
                 self.trace("fast_delegate", title=_fd_title[:60])
                 return
             self._delegated_this_turn = False
+            self._screen_look_said = {}
             self._searched_this_turn = False
             self._search_quoted_this_turn = False
             # the routing record starts here: an ask whose subject is a live
@@ -27256,6 +27257,42 @@ class Solus:
             self._front_net_ok = True
         return ""
 
+    async def _screen_look(self, name: str, out: str) -> str:
+        """A failed look at the phone screen: one line to him, one sentence to
+        the model, and neither twice in a turn (12-17).
+
+        The failure used to reach the model only, once per call, with nothing
+        going to him - so read, tap, read again on a phone that has gone
+        unreadable produced three error strings for one problem, and whether he
+        heard anything at all was the model's choice. Same class as the
+        front-tool timeout: a failure he should know about is the product's
+        line to say.
+        """
+        if name not in _SCREEN_LOOK_LINES or not _tool_failed(out):
+            return out
+        said = getattr(self, "_screen_look_said", None)
+        if said is None:
+            said = self._screen_look_said = {}
+        if name in said:
+            # THE MODEL IS NOT HANDED A FRESH ERROR STRING TO PASS ON. The
+            # first one already told it what happened; this says the state has
+            # not changed and that the owner is not to hear it again.
+            return ("error: the screen is still unreadable and he has already "
+                    "been told this turn. Do not say it to him again; if you "
+                    "cannot see it, say what you could not read.")
+        said[name] = True
+        try:
+            _to = getattr(self, "_current_msg_id", None)
+            if not await self._say(_SCREEN_LOOK_LINES[name], reply_to=_to):
+                self.trace("screen_look_not_said", tool=name)
+        except Exception as e:        # noqa: BLE001 - the turn goes on
+            self.trace("screen_look_say_failed", err=type(e).__name__)
+        _said = str(out).rstrip()
+        if not _said.endswith((".", "!", "?")):
+            _said += "."
+        return (f"{_said} He has been told that already - do not say it to him "
+                "again. Retrying is fine; promising him it will work is not.")
+
     async def _front_tool_inner(self, call: dict,
                                origin: str = "model") -> str:
         name = call["function"]["name"]
@@ -27312,7 +27349,8 @@ class Solus:
                 args = json.loads(call["function"].get("arguments") or "{}")
             except json.JSONDecodeError:
                 return "error: bad arguments"
-            return await self.phone.call(name, args)
+            return await self._screen_look(
+                name, await self.phone.call(name, args))
         try:
             args = json.loads(call["function"].get("arguments") or "{}")
         except json.JSONDecodeError:
@@ -34066,6 +34104,17 @@ _PAGE_LOADS = ("browser_open", "browser_navigate", "browser_goto",
 _ASKS_FOR_FACTS = re.compile(
     r"\b(numbers?|prices?|costs?|how (many|much)|contact|address|ratings?|"
     r"scores?|phone|email)\b", re.I)
+
+
+# A LOOK AT HIS PHONE SCREEN THAT FAILED IS HIS TO HEAR (12-17). phone_tree
+# and phone_screenshot are one failure from where he sits - he asked to look at
+# his phone and got nothing - but they fail differently enough to say so
+# differently: one could not read the screen, the other could not take the
+# picture. Each gets its own line, and each is said once per turn.
+_SCREEN_LOOK_LINES = {
+    "phone_tree": "I couldn't read your phone's screen just now.",
+    "phone_screenshot": "I couldn't take a screenshot of your phone just now.",
+}
 
 
 def _tool_failed(out: str) -> bool:
