@@ -22349,11 +22349,16 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
     """researching, then writing the PDF, then researching again is three
     milestone calls and must be TWO lines (main 12-13, verifier measurement).
 
-    The record that holds only the most recent line per task catches an
-    adjacent repeat and nothing else: by the third call the last line is
-    "writing the PDF", so the second "researching" would go out as a new
-    message. The per-line guard is the only thing suppressing it, which is
-    why it is not redundant with the check below it."""
+    TWO RULES COULD SUPPRESS THE THIRD CALL AND ONLY ONE OF THEM FIRES HERE
+    (main 12-17). The per-line guard was the only one when this was written:
+    the record holds only the most recent line, so by the third call the last
+    line is "writing the PDF" and a second "researching" would go out. Since
+    _milestone re-reads the record for the ack's mid, the third call now finds
+    a progress_id and returns quietly instead, and the guard is not what stops
+    it in this scenario - measured, with the guard's kv reads removed the line
+    count here is unchanged. The guard still owns the case it was written for:
+    a worker re-run that starts with progress_id None and has only the store's
+    record between it and a second identical line."""
     app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
 
     async def go():
@@ -22364,10 +22369,20 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
         await app._milestone("web_search", "Iceland population lookup",
                              None, task_id=9)
     run(go())
-    said = [e.get("text") for e in app.appapi.events_since(0)
-            if e["type"] == "reply"]
-    assert said == ["Iceland population lookup, researching",
-                    "Iceland population lookup, writing the PDF"], said
+    # ONE PROGRESS LINE, EDITED IN PLACE, AND THE APP TOLD (main 12-17).
+    # The second milestone is an edit of the first message, not a second one,
+    # so it reaches the app as a progress event carrying the new words: the
+    # app stream mirrors sends and an edit had no event, which left the line
+    # saying "researching" in the app while Telegram had already moved on.
+    said = [(e["type"], e.get("text")) for e in app.appapi.events_since(0)
+            if e["type"] in ("reply", "progress")]
+    assert said == [("reply", "Iceland population lookup, researching"),
+                    ("progress",
+                     "Iceland population lookup, writing the PDF")], said
+    # the third call is a repeat of the first and adds nothing, which is what
+    # this test is named for
+    assert app._milestone_rec(9)["line"] == (
+        "Iceland population lookup, writing the PDF")
     srv.stop()
 
 
