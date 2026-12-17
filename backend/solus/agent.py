@@ -1485,6 +1485,11 @@ class Solus:
             pass
         try:
             llm.usage_store = store
+            # the pool's cooldowns are runtime state that outlives the process
+            try:
+                llm.load_pool_state()
+            except Exception:      # noqa: BLE001 - a pool still serves
+                pass
             llm.on_usage_notice = self._usage_notice
             from . import usage as _u
             _u.configure(getattr(cfg, "timezone", None))
