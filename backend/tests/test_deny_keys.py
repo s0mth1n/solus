@@ -52,6 +52,68 @@ def test_the_env_file_with_the_keys_is_refused(key_files):
         assert str(path) in why
 
 
+def test_the_folder_the_env_file_lives_in_is_refused(key_files, tmp_path):
+    """A key file beside the env file is a key file whatever it is called
+    (12-17): /etc/solus/solana-key.json was readable because only the env file
+    itself and the config were named, and a name is not a folder."""
+    Cfg, env_file, token, cfg_file = key_files
+    key = env_file.parent / "solana-key.json"
+    key.write_text("[1,2,3]\n")
+    why = deny.refuse(str(key), Cfg())
+    assert why and "the folder the app keeps its keys in" in why
+
+
+def test_the_folder_is_derived_from_the_env_file_not_named(tmp_path,
+                                                           monkeypatch):
+    """Point the env file somewhere else and the folder follows it: a constant
+    would be right for one deploy and wrong for the next."""
+    first = tmp_path / "etc" / "solus"
+    first.mkdir(parents=True)
+    (first / "solus.env").write_text("K=v\n")
+    second = tmp_path / "opt" / "keys"
+    second.mkdir(parents=True)
+    (second / "solus.env").write_text("K=v\n")
+    (second / "wallet.json").write_text("{}\n")
+    (first / "notes.txt").write_text("hi\n")
+
+    class Cfg:
+        data_dir = str(tmp_path / "data")
+    (tmp_path / "data").mkdir()
+
+    monkeypatch.setenv("SOLUS_ENV_FILE", str(second / "solus.env"))
+    monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
+    assert deny.secret_dirs() == [str(second)]
+    assert deny.refuse(str(second / "wallet.json"), Cfg())
+    assert deny.refuse(str(first / "notes.txt"), Cfg()) is None
+
+
+def test_the_folder_above_the_git_token_is_refused(tmp_path, monkeypatch):
+    folder = tmp_path / "git" / "secrets"
+    folder.mkdir(parents=True)
+    token = folder / "git-token"
+    token.write_text("ghp_x\n")
+
+    class Cfg:
+        data_dir = str(tmp_path / "data")
+    (tmp_path / "data").mkdir()
+    monkeypatch.delenv("SOLUS_ENV_FILE", raising=False)
+    monkeypatch.setenv("SOLUS_GIT_TOKEN_FILE", str(token))
+    assert deny.refuse(str(folder / "wallet.json"), Cfg())
+
+
+def test_a_key_file_in_the_home_folder_does_not_deny_the_home_folder(
+        tmp_path, monkeypatch):
+    """The guard: refusing `/` or the folder that holds home would refuse the
+    box, so those answers are skipped and the env file itself is still caught
+    by name."""
+    home = deny._home()
+    monkeypatch.setenv("SOLUS_ENV_FILE", os.path.join(home, ".solus.env"))
+    monkeypatch.delenv("SOLUS_GIT_TOKEN_FILE", raising=False)
+    assert deny.secret_dirs() == []
+    assert deny.refuse(os.path.join(home, "notes.txt")) is None
+    assert deny.refuse(os.path.join(home, ".solus.env"))
+
+
 def test_a_normal_command_is_still_allowed(key_files):
     Cfg = key_files[0]
     assert deny.refuse_command("echo hi", Cfg()) is None
