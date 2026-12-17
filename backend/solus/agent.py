@@ -11336,18 +11336,38 @@ class Solus:
             # a time - the subject is the conversation, not the words
             # (live 12-11, REG-615: the reply said "Updated" and the store
             # kept 4pm)
-            rows = [r for r in rows if _TIME_TOKEN.search(r["text"] or "")][:1]
+            # THE CLOCK IS THE RESOLVER'S NOW (main 12-17): this asked
+            # _TIME_TOKEN, digits with am/pm, so a row the setter itself had
+            # written as "18:00" carried no clock to it, no row was chosen,
+            # and the correction was dropped in silence. _CLOCK_MARK is the
+            # cheap half - one regex, no parse - so fifty rows cost fifty
+            # regexes and a parse only where a clock is really written.
+            rows = [r for r in rows
+                    if _CLOCK_MARK.search(r["text"] or "")
+                    and _clock_spans(r["text"] or "")][:1]
         for r in rows:
-            toks = re.findall(r"\w+", r["text"].lower())
-            hit = next((t for t in toks
-                        if (t.startswith(old_v) if old_v else
-                            _TIME_TOKEN.fullmatch(t))
-                        and any(c.isdigit() for c in t)), None)
-            if not hit or hit == new_v.lower():
+            # WHERE the clock sits is a different question from what it
+            # means, and the resolver does not answer it (see _clock_spans).
+            # The word-token search this replaces could not find a clock in
+            # "9:30 am" at all: \w+ splits that into 9, 30 and am, and no
+            # token is a clock, so a stored 9:30 am could not be corrected
+            # however he worded it.
+            spans = _clock_spans(r["text"] or "")
+            if old_v is not None:
+                # the value he said he did NOT mean, compared the way the row
+                # writes it: "not 4" names the 4pm this row carries, which a
+                # time comparison alone would miss - "4" is 04:00 to the
+                # resolver, and the row means 16:00
+                spans = [sp for sp in spans
+                         if r["text"][sp[0]:sp[1]].replace(" ", "")
+                         .lower().startswith(old_v)]
+            if not spans:
+                continue
+            start, end, _hm = spans[0]
+            if r["text"][start:end].replace(" ", "").lower() == new_v.lower():
                 continue
             self._corr_had_target = True
-            fixed = re.sub(r"(?i)\b" + re.escape(hit) + r"\b",
-                           new_v, r["text"], count=1)
+            fixed = r["text"][:start] + new_v + r["text"][end:]
             if fixed == r["text"]:
                 continue
             new_id = self.store.remember(r["kind"], fixed, source="chat", log_action=False,
@@ -31159,9 +31179,6 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         return 86400, due, None
     return None
 
-
-# a clock time inside a stored sentence: "at 4pm", "9:30pm"
-_TIME_TOKEN = re.compile(r"(?i)\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
 
 _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "night": 20, "tonight": 20, "noon": 12,
