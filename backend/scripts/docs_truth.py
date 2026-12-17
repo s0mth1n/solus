@@ -56,8 +56,11 @@ DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
         "docs/PROGRESS.md"]
 
 MARKER = re.compile(r"<!--\s*claim:\s*(?P<body>.*?)-->")
-KINDS = ("code", "test", "file", "config", "row", "missing", "route",
-         "unverified")
+# stub= and frozen= are code= with a different mutation (12-17): a body stub
+# or a value freeze proves behaviour, where a rename only proves the test
+# touches the symbol.
+KINDS = ("code", "stub", "frozen", "test", "file", "config", "row", "missing",
+         "route", "unverified")
 # a row that ships off has to say so: the reader must not think it is on
 OFF_PHRASE = re.compile(
     r"(?i)off by default|default off|ships off|starts off|"
@@ -179,8 +182,13 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
     if "unverified" in kinds:
         return {"status": "unverified", "detail": kinds["unverified"][:200]}
     out = {"status": "checked", "detail": ""}
-    if "code" in kinds:
-        path, _, lit = kinds["code"].partition("::")
+    # STUB= AND FROZEN= NAME THE SAME SHAPE AS CODE= (12-17): the difference
+    # is how the prover breaks the literal - a body stub or a value freeze -
+    # not what the tree must contain, so the containment and uniqueness rules
+    # are the same for all three.
+    _lit_kind = next((k for k in ("code", "stub", "frozen") if k in kinds), None)
+    if _lit_kind:
+        path, _, lit = kinds[_lit_kind].partition("::")
         if not lit:
             # code=path:: names the file itself: it has to exist
             _resolve(path)

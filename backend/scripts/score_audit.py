@@ -345,7 +345,9 @@ def resolve_marker(m: dict, test_cache: dict,
             if _literal_present(path, literal):
                 closed.append(f"{path} now has {literal!r}")
         return bad, closed
-    for spec in m.get("code", []):
+    # stub= and frozen= name the same file-and-literal shape as code=; the
+    # difference is how the prover breaks it, not what the tree must contain.
+    for spec in (m.get("code", []) + m.get("stub", []) + m.get("frozen", [])):
         path, _, literal = spec.partition("::")
         full = _repo_path(path)
         if full is None:
@@ -459,6 +461,78 @@ def _mutate(literal: str) -> str:
     return literal + _MUT
 
 
+def _freeze(literal: str) -> str | None:
+    """The literal with its VALUE replaced by a sentinel of the same shape.
+
+    A rename breaks a name; it cannot break a value. So a constant, an
+    initialiser or a default argument that is load-bearing by value proves
+    vacuous under `_mutate` while a freeze reds its test - `verify_step = 0`
+    is the case that found this (12-17). Returns None when the literal has no
+    value this can change, so the caller can say so rather than pretend.
+    """
+    m = re.match(r"^(.*?=\s*)(.+)$", literal)
+    if not m:
+        return None
+    lhs, rhs = m.group(1), m.group(2).strip()
+    tail = ""
+    cut = rhs.find("  #")
+    if cut < 0:
+        cut = rhs.find(" #")
+    if cut > 0:
+        tail, rhs = rhs[cut:], rhs[:cut].rstrip()
+    if rhs in ("True", "False"):
+        new = "False" if rhs == "True" else "True"
+    elif re.fullmatch(r"-?\d+", rhs):
+        new = "1" if rhs == "0" else "0"
+    elif re.fullmatch(r"-?\d*\.\d+", rhs):
+        new = "0.0" if float(rhs) else "1.0"
+    elif len(rhs) > 1 and rhs[0] in "\"'" and rhs[-1] == rhs[0]:
+        new = rhs[0] * 2
+    elif rhs.startswith("["):
+        new = "[]"
+    elif rhs.startswith("{"):
+        new = "{}"
+    elif rhs.startswith("("):
+        new = "()"
+    else:
+        return None
+    return lhs + new + tail
+
+
+def _stub(source: str, literal: str) -> str | None:
+    """The named function with its BODY replaced by a raise.
+
+    A rename or a freeze changes a name or a value; neither changes what a
+    function DOES, so a test that only needs the module to import reds for the
+    wrong reason - gate 7 found four of five "proven" claims were NameError or
+    ImportError at collection rather than a behaviour change (12-17). A stub
+    keeps the signature and makes the function lie, which is the only mutation
+    that tests behaviour.
+    """
+    i = source.find(literal)
+    if i < 0:
+        return None
+    line_start = source.rfind("\n", 0, i) + 1
+    line_end = source.find("\n", i)
+    if line_end < 0:
+        return None
+    indent = len(source[line_start:i]) - len(source[line_start:i].lstrip())
+    head = source[:line_end + 1]
+    rest = source[line_end + 1:].split("\n")
+    keep = 0
+    for ln in rest:
+        if not ln.strip():
+            keep += 1
+            continue
+        cur = len(ln) - len(ln.lstrip())
+        if cur <= indent:
+            break
+        keep += 1
+    tail = "\n".join(rest[keep:])
+    body = " " * (indent + 4) + 'raise AssertionError("mutated")\n'
+    return head + body + tail
+
+
 def prove_row(marks: list, test_cache: dict) -> dict | None:
     """Can the tests a row names fail on the code that row names?
 
@@ -478,8 +552,22 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         for spec in m.get("code", []):
             path, _, literal = spec.partition("::")
             if literal and _repo_path(path):
-                lits.append((path, literal))
-    rec = {"tests": tests, "literals": [f"{p}::{l}" for p, l in lits],
+                lits.append((path, literal, "rename"))
+        # FROZEN= IS A SECOND MUTATION MODE (12-17): a rename cannot break a
+        # value, so constants and initialisers need a freeze and a marker that
+        # says which one the row means.
+        for spec in m.get("frozen", []):
+            path, _, literal = spec.partition("::")
+            if literal and _repo_path(path):
+                lits.append((path, literal, "freeze"))
+        # STUB= IS THE BEHAVIOURAL MODE (12-17): a rename proves the test
+        # touches the symbol; a stub proves the test depends on what it does.
+        for spec in m.get("stub", []):
+            path, _, literal = spec.partition("::")
+            if literal and _repo_path(path):
+                lits.append((path, literal, "stub"))
+    rec = {"tests": tests,
+           "literals": [f"{p}::{l}" for p, l, _mode in lits],
            "result": "unproven", "detail": ""}
     if not lits:
         rec["detail"] = ("the row names no code literal, so there is "
@@ -495,7 +583,7 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
     reds = []
     broke = []
     ambiguous = []
-    for path, literal in lits:
+    for path, literal, mode in lits:
         full = _repo_path(path, root)
         try:
             orig = open(full, encoding="utf-8", errors="replace").read()
@@ -525,7 +613,21 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             # ships mutated source
             raise RuntimeError(f"refusing to mutate {full}: outside the "
                                f"proof copy {root}")
-        broken = orig.replace(literal, _mutate(literal), 1)
+        if mode == "stub":
+            swapped = _stub(orig, literal)
+            if swapped is None:
+                ambiguous.append(f"{literal!r} is not a function this can stub")
+                continue
+            broken = swapped
+        elif mode == "freeze":
+            swapped = _freeze(literal)
+            if swapped is None:
+                ambiguous.append(f"{literal!r} has no value this can freeze, "
+                                 f"so a frozen= marker cannot prove it")
+                continue
+            broken = orig.replace(literal, swapped, 1)
+        else:
+            broken = orig.replace(literal, _mutate(literal), 1)
         got = []
         # the file lives in the copy, so an interrupted run leaves the
         # working tree untouched; the original goes back either way, so the
