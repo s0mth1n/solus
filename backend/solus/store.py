@@ -465,6 +465,7 @@ CREATE TABLE IF NOT EXISTS people (
   merged_into INTEGER,       -- the record this one was folded into
   merged_at REAL,            -- when that merge happened
   tg_chat_id INTEGER,        -- how to reach them on Telegram, when known
+  wa_phone TEXT,             -- how to reach them on WhatsApp, when known
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
@@ -4095,7 +4096,7 @@ class Store:
 
     def people_upsert(self, name: str, relation: str = "",
                       notes: str = "", trust: str = "agent",
-                      source: str = "dream") -> int:
+                      source: str = "dream", wa_phone: str = "") -> int:
         """Insert a new person or merge into the existing row: a nonempty
         new relation wins, a new note is appended (never duplicated),
         and trust only upgrades. Returns the row id, 0 for no name."""
@@ -4110,9 +4111,10 @@ class Store:
         if row is None:
             cur = self.db.execute(
                 "INSERT INTO people(name, relation, notes, trust, source,"
-                " created, updated) VALUES (?,?,?,?,?,?,?)",
+                " created, updated, wa_phone) VALUES (?,?,?,?,?,?,?,?)",
                 (name, (relation or "")[:120], (notes or "")[:600],
-                 trust, source, now, now))
+                 trust, source, now, now,
+                 "".join(ch for ch in str(wa_phone or "") if ch.isdigit())[:15]))
             self.db.commit()
             self._vault_route_cache = None
             try:
@@ -4130,9 +4132,15 @@ class Store:
         if self._TRUST_RANK.get(row["trust"], 1) \
                 >= self._TRUST_RANK[trust]:
             trust = row["trust"]            # never a downgrade
+        if wa_phone:
+            rel_phone = "".join(ch for ch in str(wa_phone)
+                                if ch.isdigit())[:15]
+        else:
+            rel_phone = row["wa_phone"] if "wa_phone" in row.keys() else ""
         self.db.execute(
-            "UPDATE people SET relation=?, notes=?, trust=?, updated=?"
-            " WHERE id=?", (rel, merged, trust, now, row["id"]))
+            "UPDATE people SET relation=?, notes=?, trust=?, updated=?,"
+            " wa_phone=? WHERE id=?",
+            (rel, merged, trust, now, rel_phone, row["id"]))
         self.db.commit()
         self._vault_route_cache = None
         try:
@@ -9895,6 +9903,17 @@ class Store:
         for r in self._people_chain(person_id):
             best = max(best, float(r.get("last_spoke") or 0))
         return best
+
+    def people_set_phone(self, person_id: int, wa_phone: str) -> bool:
+        """The WhatsApp number for one person, digits only. A number he gives
+        for someone is his record of that person, so it is stored, never
+        guessed at, and an empty string clears it."""
+        digits = "".join(ch for ch in str(wa_phone or "") if ch.isdigit())
+        cur = self.db.execute(
+            "UPDATE people SET wa_phone=?, updated=? WHERE id=?",
+            (digits[:15], time.time(), int(person_id)))
+        self.db.commit()
+        return bool(cur.rowcount)
 
     def person_due(self, now: float, limit: int = 50) -> list:
         """Person follow-ups whose day has come, oldest first, each with the

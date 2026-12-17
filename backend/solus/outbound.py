@@ -12,9 +12,11 @@ that nothing leaves without him seeing it first:
   the ledger   every attempt is a row: sent, denied or failed, with the
                reason. "Did I tell Suresh" is answered from these rows, and
                a failed send never reads as a sent one.
-  the channel  a registry. Telegram is the only entry today; an email entry
-               is added with register() and neither the card nor the ledger
-               changes.
+  the channel  a registry. Telegram and WhatsApp are the entries; an email
+               entry is added with register() and neither the card nor the
+               ledger changes. WhatsApp was the hole (row 74, main 12-17):
+               the transport could always send to a number, and the registry
+               could not name one, so send_person refused everyone there.
 
 Nothing here invents a recipient: a name that matches two people is a
 question, and a name with no record is not a person.
@@ -29,13 +31,63 @@ async def _telegram(app, address: str, words: str):
     return await app.tg.send_to(int(address), words)
 
 
+def _field(person, key: str) -> str:
+    """One field off a person record, whether it is a dict (what people.find
+    hands back) or a sqlite3.Row (what a SELECT hands back). A Row has no
+    .get, and the telegram entry used to be skipped in silence for one, so a
+    person with both a chat id and a number fell through to the wrong
+    channel."""
+    p = person or {}
+    try:
+        return str(p.get(key) or "")
+    except AttributeError:
+        try:
+            return str(p[key] or "") if key in p.keys() else ""
+        except (KeyError, TypeError):
+            return ""
+
+
+def _wa_digits(person) -> str:
+    """The number on their record, digits only. A number is stored as digits
+    when it is given (store.people_set_phone), and normalised again here so a
+    record written by any other path still addresses the same person."""
+    return "".join(ch for ch in _field(person, "wa_phone")
+                   if ch.isdigit())[:15]
+
+
+async def _whatsapp(app, address: str, words: str):
+    """WhatsApp reaches a NUMBER, not a chat.
+
+    The transport already sends to whatever WA_TO holds for the length of one
+    call - that is how an inbound reply answers the number it came from - so a
+    send to another person is that same mechanism, set around this one call and
+    reset after it. Nothing about the owner's own chat changes.
+    """
+    wa = getattr(app, "wa", None)
+    if wa is None:
+        raise RuntimeError("WhatsApp is not set up on this box")
+    from .whatsapp import WA_TO
+    token = WA_TO.set(str(address))
+    try:
+        return await wa.send(words)
+    finally:
+        WA_TO.reset(token)
+
+
 CHANNELS: dict[str, dict] = {
     "telegram": {
         "name": "Telegram",
-        "address": lambda person: str(person.get("tg_chat_id") or ""),
+        "address": lambda person: _field(person, "tg_chat_id"),
         "why_not": "no Telegram chat on their record, so they have not "
                    "started the bot",
         "send": _telegram,
+    },
+    "whatsapp": {
+        "name": "WhatsApp",
+        "address": _wa_digits,
+        "why_not": "no WhatsApp number on their record, so nothing can be "
+                   "sent to them there",
+        "send": _whatsapp,
     },
 }
 
