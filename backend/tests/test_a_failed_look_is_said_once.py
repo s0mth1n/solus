@@ -116,3 +116,44 @@ def test_the_two_kinds_are_each_said_once_in_one_turn(tmp_path):
         srv.stop()
     assert said == ["I couldn't read your phone's screen just now.",
                     "I couldn't take a screenshot of your phone just now."]
+
+
+# ---- the task boundary: one sentence in the report, not from the worker ----
+
+def test_the_report_line_covers_each_kind_and_both(tmp_path):
+    from solus import agent
+    assert agent._screen_look_report_line(set()) == ""
+    assert agent._screen_look_report_line({"phone_tree"}) == (
+        "I couldn't read your phone's screen on this run.")
+    assert agent._screen_look_report_line({"phone_screenshot"}) == (
+        "I couldn't take a screenshot of your phone on this run.")
+    assert agent._screen_look_report_line(
+        {"phone_tree", "phone_screenshot"}) == (
+        "I couldn't read your phone's screen or take a screenshot on this run.")
+
+
+def test_a_worker_look_failure_is_recorded_for_the_report(tmp_path):
+    """The worker does not speak to him; it records, and the report says it."""
+    from solus import tools
+    app, srv, said = _app(tmp_path, TREE_FAIL)
+    ctx = tools.ToolContext(app.cfg, app.store)
+    try:
+        out = run(app._worker_tool_inner(_call("phone_tree"), ctx, 1))
+    finally:
+        srv.stop()
+    assert said == [], "a worker must not put a line in front of him"
+    assert ctx.screen_look_failed == {"phone_tree"}
+    assert out.startswith("error:")
+
+
+def test_the_report_carries_the_sentence_once(tmp_path):
+    from types import SimpleNamespace
+    from solus import agent
+    ctx = SimpleNamespace(screen_look_failed={"phone_tree"})
+    out = agent._with_screen_look_note("Done - the folder is empty.", ctx)
+    assert out == ("Done - the folder is empty.\n(I couldn't read your phone's "
+                   "screen on this run.)")
+    assert out.count("couldn't read your phone's screen") == 1
+    # nothing to say, and nothing to say it about
+    assert agent._with_screen_look_note("Done.", SimpleNamespace()) == "Done."
+    assert agent._with_screen_look_note("", ctx) == ""

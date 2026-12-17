@@ -30656,6 +30656,9 @@ class Solus:
                 text = (text.rstrip() + "\n(Read from the phone screen with "
                         "some failed taps, so this list or count may be "
                         "incomplete.)")
+            # ONE SENTENCE FOR THE RUN, IN THE REPORT, where he reads it
+            # (main 12-17): a task that could not read his screen says so once.
+            text = _with_screen_look_note(text, ctx)
             if status == "done" and _is_page_action_request(f"{title} {brief}") \
                     and not any(n.startswith(("browser_", "phone_"))
                                 for n in tool_counts) \
@@ -30858,7 +30861,9 @@ class Solus:
                 status, _stop_reason, _partial = _sealed_outcome(
                     status, text, stop_reason=locals().get("force_reason"),
                     produced=bool(locals().get("real") or _has_rows),
-                    declared=_declared, failed=_failed)
+                    declared=_declared,
+                    text_is_stop_line=bool(locals().get("force_reason")),
+                    failed=_failed)
                 self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial, "failed_tools": _failed}))
@@ -32346,9 +32351,19 @@ class Solus:
                     args = {**args, "expect": m.group(1)}
             # the worker's own scratch: a screenshot belongs with this
             # task's files, not at the top of out/ beside another task's
-            return redact(await self.phone.call(
+            _out = redact(await self.phone.call(
                 name, args,
                 where=os.path.join(self.cfg.data_dir, "out", f"w{task_id}")))
+            # A FAILED LOOK IS SAID ONCE, AT THE TASK BOUNDARY (main 12-17).
+            # Not here: from a task run what reaches him is the task's report,
+            # and a product line from inside a worker is a second voice for one
+            # problem. This only records that it happened; the report composes
+            # the one sentence, beside the other notes it already adds.
+            if name in _SCREEN_LOOK_LINES and _tool_failed(_out):
+                _seen = getattr(ctx, "screen_look_failed", None) or set()
+                _seen.add(name)
+                ctx.screen_look_failed = _seen
+            return _out
         mcp = getattr(self, "mcp", None)
         if mcp is not None and mcp.owns(name):
             if getattr(ctx, "scheduled_reduced", False):
@@ -34421,6 +34436,33 @@ _SCREEN_LOOK_LINES = {
     "phone_tree": "I couldn't read your phone's screen just now.",
     "phone_screenshot": "I couldn't take a screenshot of your phone just now.",
 }
+
+
+def _screen_look_report_line(seen) -> str:
+    """The one sentence a task report adds for a look that failed (12-17).
+
+    A task run is where read, tap, read again happens most, and what reaches
+    him from one is the report. So the failure is said there, once, beside the
+    other notes the report already carries - never from inside the worker,
+    where it would be a second voice for one problem.
+    """
+    seen = set(seen or ())
+    if not seen:
+        return ""
+    if seen >= {"phone_tree", "phone_screenshot"}:
+        return ("I couldn't read your phone's screen or take a screenshot on "
+                "this run.")
+    if "phone_screenshot" in seen:
+        return "I couldn't take a screenshot of your phone on this run."
+    return "I couldn't read your phone's screen on this run."
+
+
+def _with_screen_look_note(text: str, ctx) -> str:
+    """``text`` with the one look sentence appended, or unchanged (12-17)."""
+    line = _screen_look_report_line(getattr(ctx, "screen_look_failed", None))
+    if not line or not text:
+        return text
+    return text.rstrip() + "\n(" + line + ")"
 
 
 def _tool_failed(out: str) -> bool:
@@ -37956,6 +37998,7 @@ def _unrecovered_tool_failures(last: dict) -> list:
 def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
                     produced: bool = False,
                     declared: str | None = None,
+                    text_is_stop_line: bool = False,
                     failed: list | None = None) -> tuple:
     """The runner's verdict for one worker run: (status, stop_reason, partial).
 
@@ -37972,10 +38015,16 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
     if stop_reason in _HARD_STOPS:
         return "failed", stop_reason, False
     if stop_reason in _SOFT_STOPS:
-        # stopped early: partial when there is something to hand over, failed
-        # when there is nothing
-        return ("partial" if produced or text.strip() else "failed",
-                stop_reason, bool(produced or text.strip()))
+        # THE RUNNER'S STOP LINE IS NOT OUTPUT (main 12-17). For a cap or a
+        # stall the sentence that reaches him is written by _forced_final, so
+        # counting `text` here made every soft stop partial: the runner's own
+        # explanation was the something-to-hand-over, and a stalled run that
+        # produced nothing could never seal "failed". `text_is_stop_line` says
+        # whose sentence it is; when it is the runner's, only what the model
+        # produced counts.
+        hand_over = bool(produced) or (bool(text.strip())
+                                       and not text_is_stop_line)
+        return ("partial" if hand_over else "failed", stop_reason, hand_over)
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
     if status == "done" and failed:
