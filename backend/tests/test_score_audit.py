@@ -924,3 +924,21 @@ def test_the_marker_check_still_bites():
                         "<!--claim: row_12_no_replay", 1)
     assert any("they do not name" in p for p in _marker_problems(moved)), (
         _marker_problems(moved))
+
+
+def test_a_row_whose_tests_skipped_is_never_called_proven():
+    """A skipped test is neither a red nor a green, so a row with skips cannot
+    be proven on the box that saw them. Row 63 was called proven on a box where
+    ten of its fifteen tests skipped; without the mcp SDK the same mutation
+    leaves the file green, so the word carried a condition nobody could see."""
+    import score_audit as sa
+    reds = [("def _storage_class():", "solus/mcp_auth.py",
+             "tests/test_mcp_oauth.py")]
+    got = sa._skip_cell(reds, 10, 5)
+    assert got is not None
+    verdict, detail = got
+    assert verdict == "skipped", verdict
+    assert "10" in detail and "5 passed" in detail and "10 skipped" in detail
+    assert "proven" not in verdict
+    # a row with no skips keeps the old verdict, whatever its reds
+    assert sa._skip_cell(reds, 0, 15) is None

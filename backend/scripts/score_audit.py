@@ -192,8 +192,29 @@ def _save_test_cache(key, value) -> None:
         pass
 
 
+def _counts_of(stdout: str) -> dict:
+    """How many tests passed, failed, skipped or errored in one run.
+
+    A SKIPPED TEST IS NOT A RED (main 12-17, and this document already says
+    so). Row 63 was called proven on a box where ten of its fifteen tests
+    skipped, because the red was seen somewhere else and the cell carried no
+    conditions; on a box without the mcp SDK the same mutation leaves the file
+    green. So the counts travel with the verdict and a row with skips cannot
+    be called proven on any box.
+    """
+    out = {"passed": 0, "failed": 0, "skipped": 0, "errors": 0}
+    for line in (stdout or "").strip().splitlines()[-4:]:
+        for word, key in (("passed", "passed"), ("failed", "failed"),
+                          ("skipped", "skipped"), ("error", "errors"),
+                          ("errors", "errors")):
+            m = re.search(r"(\d+) " + word + r"\b", line)
+            if m:
+                out[key] = max(out[key], int(m.group(1)))
+    return out
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None,
-                  disk: bool = True):
+                  disk: bool = True, counts: dict | None = None):
     """(ok, why). One file, serially: this box is shared.
 
     `root` runs it against a copy of the tree instead of the working tree.
@@ -250,6 +271,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     except Exception as e:
         cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
         return cache[key]
+    if counts is not None:
+        counts.update(_counts_of(got.stdout))
     ok = got.returncode == 0
     why = ""
     # A COLLECTION ERROR IS NOT A FAILING TEST (gate 6, 12-17): pytest exits 2
@@ -542,6 +565,164 @@ def _stub(source: str, literal: str) -> str | None:
     return head + body + tail
 
 
+def _statement_span(source: str, i: int):
+    """(start, end) of the whole statement around position i.
+
+    A line is not a statement. A signature can span four lines and an
+    initialiser can span six, so a mutation that rewrites one line leaves the
+    rest of the statement behind and the module stops parsing - which is how
+    nine rows came back uncollectable on 12-17. This walks back to the start of
+    a continued statement and forward to its end by bracket balance.
+    """
+    # the statement starts on the literal's own line: a marker names the line
+    # it means, and walking backwards from there swallowed a whole file when
+    # the line above happened to end in a comma
+    start = source.rfind("\n", 0, i) + 1
+    depth, j, quote = 0, start, ""
+    while j < len(source):
+        c = source[j]
+        if quote:
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                quote = ""
+            j += 1
+            continue
+        if c in "\"'":
+            quote = c
+            j += 1
+            continue
+        if c == "#":
+            nl = source.find("\n", j)
+            j = len(source) if nl < 0 else nl
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "\n" and depth <= 0:
+            return start, j
+        j += 1
+    return start, len(source)
+
+
+def _construct(statement: str) -> str:
+    """What kind of thing this statement is, in words a reader can act on."""
+    body = statement.strip()
+    if re.match(r"(async\s+def|def)\s", body):
+        return ("a function definition" if body.count("\n") == 0 else
+                "a function definition whose signature spans lines")
+    if re.match(r"class\s", body):
+        return "a class definition"
+    if re.match(r"from\s+\S+\s+import|import\s", body):
+        return "an import"
+    if re.match(r"(while|if|elif)\s", body):
+        return "a loop or branch header"
+    if re.match(r"[A-Za-z_]\w*(\s*:\s*[^=]+)?\s*=", body):
+        return ("an assignment" if body.count("\n") == 0 else
+                "an assignment whose value spans lines")
+    if re.match(r"(return|raise|await|yield)\s", body):
+        return "a statement inside a function body"
+    return "a statement this cannot rewrite whole"
+
+
+def _neuter(source: str, literal: str):
+    """(mutated source, None) or (None, why it cannot be done whole).
+
+    Break what the statement DOES without breaking the module's import, and
+    work on the whole statement rather than the line: a def keeps its signature
+    however many lines it spans and loses only its body, an import becomes a
+    name bound to None, an assignment is frozen to None, a while/if/elif keeps
+    its statement with a False condition, and a quoted sentence is replaced by
+    another one.
+
+    The second element names the construct that beat the mutation, so a row
+    that cannot be proved says what stopped it instead of the word
+    "uncollectable".
+    """
+    i = source.find(literal)
+    if i < 0:
+        return None, "the literal is not in the file any more"
+    start, end = _statement_span(source, i)
+    stmt = source[start:end]
+    body = stmt.strip()
+    indent = stmt[:len(stmt) - len(stmt.lstrip())]
+
+    if re.match(r"(async\s+def|def)\s+\w+", body):
+        colon = stmt.find(":")
+        while colon >= 0 and stmt[:colon].count("(") != stmt[:colon].count(")"):
+            colon = stmt.find(":", colon + 1)
+        if colon < 0:
+            return None, _construct(stmt) + " with no body to replace"
+        head = source[start:start + colon + 1] + "\n"
+        rest = source[start + colon + 1:].split("\n")
+        keep = 0
+        for ln in rest:
+            if not ln.strip():
+                keep += 1
+                continue
+            if len(ln) - len(ln.lstrip()) <= len(indent):
+                break
+            keep += 1
+        tail = "\n".join(rest[keep:])
+        pad = " " * (len(indent) + 4)
+        return (source[:start] + head + pad + 'raise AssertionError("mutated")'
+                "\n" + tail), None
+
+    if re.match(r"from\s+\S+\s+import\s", body):
+        names = body.split("import", 1)[1].strip().strip("()")
+        names = [n.strip().split(" as ")[-1].strip() for n in names.split(",")
+                 if n.strip()]
+        if not names or not all(re.fullmatch(r"\w+", n) for n in names):
+            return None, _construct(stmt) + " whose imported names are not plain"
+        return (source[:start] + indent + "\n".join(f"{n} = None" for n in names)
+                + source[end:]), None
+
+    if re.match(r"import\s", body):
+        m = re.match(r"import\s+(\w+)(?:\s+as\s+(\w+))?\s*$", body)
+        if not m:
+            return None, "an import this cannot rebind"
+        return (source[:start] + indent + f"{m.group(2) or m.group(1)} = None"
+                + source[end:]), None
+
+    m = re.match(r"([A-Za-z_]\w*)(\s*:\s*[^=]+)?\s*=", body)
+    if m and not re.match(r"(while|if|elif)\s", body):
+        return (source[:start] + indent + f"{m.group(1)} = None"
+                + source[end:]), None
+
+    m = re.match(r"(while|if|elif)\s", body)
+    if m:
+        return (source[:start] + indent + f"{m.group(1)} False:"
+                + source[end:]), None
+
+    if re.search(r"[\"'][^\"']{4,}[\"']", literal) or re.match(r"[\"']", body):
+        return source[:i] + '"mutated"' + source[i + len(literal):], None
+
+    return None, _construct(stmt)
+
+
+def _skip_cell(reds: list, skips: int, passed: int):
+    """(verdict, detail) for a row whose tests did not all run, or None.
+
+    The rule this exists for: a skipped test is not a red, and it is not a
+    green either, so a row that had skips cannot be called proven on this box
+    however its other tests behaved. Row 63 was called proven on a box where
+    ten of its fifteen tests skipped; on a box without the mcp SDK the same
+    mutation leaves the file green, which means the word "proven" was a claim
+    with its conditions stripped off.
+    """
+    if not skips:
+        return None
+    detail = (f"{skips} of the tests this row names skipped on this box "
+              f"({passed} passed, {skips} skipped), so a green here is not "
+              "evidence and a red here may be a test that never ran")
+    if reds:
+        detail += ("; breaking " + repr(reds[0][0]) + " in " + reds[0][1]
+                   + " did turn " + reds[0][2] + " red")
+    return "skipped", detail
+
+
 def prove_row(marks: list, test_cache: dict) -> dict | None:
     """Can the tests a row names fail on the code that row names?
 
@@ -552,6 +733,14 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
 
     The literal is restored from the text held in memory, in a finally, so a
     failing or interrupted run still leaves the tree as it found it.
+
+    MUTATE, COMPILE, THEN RUN - in that order. A mutation that leaves the
+    module unable to parse or import has not broken the behaviour, it has
+    broken the file, and a test that fails on it proves nothing. Two bugs of
+    exactly that shape shipped in this prover on 12-17 (a backwards walk that
+    swallowed a whole file when the line above ended in a comma, and a rewrite
+    that dropped everything before the statement), and both were caught by
+    compiling the mutated source rather than by reading the diff.
     """
     tests = [t for m in marks for t in m.get("test", [])]
     if not tests:
@@ -583,13 +772,17 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                          "nothing to break")
         return rec
     root = proof_root()
+    base_counts = {}
     for t in tests:
         rel = t.partition("::")[0]
-        ok, why = run_test_file(rel, test_cache, root)
+        _c = {}
+        ok, why = run_test_file(rel, test_cache, root, counts=_c)
+        base_counts[rel] = _c
         if not ok:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
+    unmutable = []
     uncollectable = []
     broke = []
     ambiguous = []
@@ -624,9 +817,9 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             raise RuntimeError(f"refusing to mutate {full}: outside the "
                                f"proof copy {root}")
         if mode == "stub":
-            swapped = _stub(orig, literal)
+            swapped, why = _neuter(orig, literal)
             if swapped is None:
-                ambiguous.append(f"{literal!r} is not a function this can stub")
+                unmutable.append(f"{literal!r}: {why}")
                 continue
             broken = swapped
         elif mode == "freeze":
@@ -650,12 +843,13 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 # a fresh cache and no disk cache: the baseline run above
                 # cached the green result for this same file, and the cache
                 # is keyed by root and file, not by what the file now says
-                ok, why = run_test_file(rel, {}, root, disk=False)
-                got.append((rel, ok, why))
+                _c = {}
+                ok, why = run_test_file(rel, {}, root, disk=False, counts=_c)
+                got.append((rel, ok, why, _c))
         finally:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(orig)
-        for rel, ok, why in got:
+        for rel, ok, why, _c in got:
             if not ok and "did not collect" in (why or ""):
                 # the mutation broke the file rather than the behaviour
                 uncollectable.append(f"{literal!r} made {rel} uncollectable")
@@ -666,6 +860,12 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 # first red would leave the second file unproven
                 reds.append((literal, path, rel))
     rec["broken"] = broke
+    if unmutable and not reds:
+        rec["result"] = "uncollectable"
+        rec["detail"] = ("; ".join(unmutable[:3]) + " - the mutation cannot be "
+                         "made without breaking the module's import, so this "
+                         "proves nothing either way")
+        return rec
     if uncollectable:
         rec["result"] = "uncollectable"
         rec["detail"] = ("; ".join(uncollectable[:3])
@@ -677,6 +877,18 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         rec["detail"] = ("; ".join(ambiguous[:3])
                          + " - a literal that is not unique in its file "
                            "cannot prove which line a red came from")
+        return rec
+    # A ROW WITH SKIPS CANNOT BE PROVEN ON THE BOX THAT SAW THEM (main 12-17).
+    # The count goes in the cell so a reader knows what the red was worth.
+    # one run's worth, not the sum of both: the baseline and the broken run
+    # execute the same tests, so adding them would double every count
+    skips = max([c.get("skipped", 0) for c in base_counts.values()]
+                + [c.get("skipped", 0) for _rel, _ok, _why, c in got] + [0])
+    passed = max([c.get("passed", 0) for c in base_counts.values()]
+                 + [c.get("passed", 0) for _rel, _ok, _why, c in got] + [0])
+    cell = _skip_cell(reds, skips, passed)
+    if cell:
+        rec["result"], rec["detail"] = cell
         return rec
     if reds:
         rec["result"] = "proven"
@@ -1709,7 +1921,8 @@ def _numbers(out: dict, behind: list) -> dict:
     hyp = round(p["score"] + 0.5 * wb / p["weight"] * 100.0, 1) \
         if p["weight"] else 0.0
     proofs = out.get("proofs") or {}
-    by = {"proven": 0, "vacuous": 0, "unproven": 0, "red-baseline": 0}
+    by = {"proven": 0, "vacuous": 0, "unproven": 0, "red-baseline": 0,
+          "skipped": 0}
     for v in proofs.values():
         by[v["result"]] = by.get(v["result"], 0) + 1
     return {"score": p["score"], "scored": p["scored"], "weight": p["weight"],
@@ -1720,6 +1933,8 @@ def _numbers(out: dict, behind: list) -> dict:
             "claimed": out.get("claimed", 0), "named": out.get("named", 0),
             "proven": by["proven"], "vacuous": by["vacuous"],
             "unproven": by["unproven"], "red_base": by["red-baseline"],
+            "uncollectable": by.get("uncollectable", 0),
+            "skipped": by.get("skipped", 0),
             "proof_seconds": round(sum(v.get("seconds", 0)
                                        for v in proofs.values()), 1)}
 
@@ -1871,13 +2086,13 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
               f"{n['vacuous']} stay green with their own code broken and are "
               f"not evidence for their row. {n['unproven']} name no code "
               f"literal to break, and {n['red_base']} name a test that "
-              "already fails here. A mutation that breaks the import rather "
-              "than the behaviour counts as red here and proves less than a "
-              "failing assertion, so on 12-16 the rows were re-run by hand "
-              "with the module left parseable: 15 of the 18 fail as "
-              "assertions; rows 45 and 124 red only at collection because a "
-              "rename is the only literal they name, and row 63 does not red "
-              "at all, because its test skips without the mcp SDK installed. "
+              "already fails here. "
+              f"{n['skipped']} red only where every test the row names "
+              "actually ran: a skipped test is not evidence either way, so "
+              "those rows carry their counts and are not called proven here. "
+              f"{n['uncollectable']} could not be broken without breaking "
+              "the module's import, which is not proof either way, and the "
+              "table below names each one and says what the break did. "
               "The proofs cost "
               f"{n['proof_seconds']} seconds of test time in total, which is "
               "why this command is slow and why the proof is not skipped.", ""]
@@ -1992,7 +2207,8 @@ def _verify(text: str, nums: dict) -> list:
                        f"table has {len(proof_rows)}")
         for word, key in (("proven", "proven"), ("vacuous", "vacuous"),
                           ("unproven", "unproven"),
-                          ("red-baseline", "red_base")):
+                          ("red-baseline", "red_base"),
+                          ("skipped", "skipped")):
             if proof_rows and proof_rows.count(word) != nums.get(key):
                 bad.append(f"the table has {proof_rows.count(word)} {word} "
                            f"rows, the run computed {nums.get(key)}")
