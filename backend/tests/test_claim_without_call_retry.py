@@ -38,7 +38,7 @@ CORRECTION = ("I did not change your reminders: nothing was written, so "
               "nothing changed.")
 
 
-def _drive(tmp_path, ask, steps, history=5, stub_say=True):
+def _drive(tmp_path, ask, steps, history=5, stub_say=True, mid=1):
     queue = list(steps)
 
     def step(body):
@@ -64,7 +64,7 @@ def _drive(tmp_path, ask, steps, history=5, stub_say=True):
         app._say = say
 
     async def go():
-        await app.handle({"text": ask, "message_id": 1})
+        await app.handle({"text": ask, "message_id": mid})
         for _ in range(80):
             await asyncio.sleep(0.02)
     try:
@@ -297,3 +297,18 @@ def test_the_turn_never_delivers_half_a_sentence(tmp_path):
     for text in [b for k, b in app.tg.sent if k == "text"]:
         assert not re.match(r"(?i)^(and|but|or|so|then|also)\b", text.strip()), \
             text
+
+
+def test_a_string_message_id_still_counts_as_answered(tmp_path):
+    """The ack is written as int(_current_msg_id or 0) and the reply-drop
+    compares int(reply_to or 0); the never-silent guards compared reply_to
+    raw. So a turn whose message id arrived as a string did not match, and
+    the failure sentence came back - the same bug, silently, which is the
+    worst shape for a fix to fail in. One booking, one sentence, whatever
+    shape the id arrives in."""
+    app, srv, events, said = _drive(tmp_path, ASK, [{"content": CORRECTION}] * 3,
+                                    stub_say=False, mid="1")
+    assert [f for e, f in events if e == "deterministic_reminder"]
+    said = [b for k, b in app.tg.sent if k == "text"]
+    assert len(said) == 1, said
+    assert "12:30" in said[0], said
