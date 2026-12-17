@@ -217,6 +217,13 @@
   "test": "tests/test_compaction_keeps_his_words.py::test_the_override_line_is_the_last_line_of_the_note"
  },
  {
+  "name": "the pin keeps one address and loses the fallback",
+  "file": "backend/solus/egress.py",
+  "find": "        pin = _pin_list(answers)",
+  "replace": "        pin = [_pin_of(answers)]",
+  "test": "tests/test_egress.py::test_a_multi_answer_host_tries_the_second_address"
+ },
+ {
   "name": "the pool writes no state, so a restart forgets the cooldown",
   "file": "backend/solus/llm.py",
   "find": "            st.kv_set(self.POOL_STATE_KEY, json.dumps({",

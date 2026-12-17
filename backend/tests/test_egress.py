@@ -550,3 +550,51 @@ def test_a_search_engine_on_a_private_address_is_refused(monkeypatch):
         srv.shutdown()
     assert hits == [], f"the engine server was fetched: {hits}"
     assert "Solus | Home" not in out
+
+
+def test_a_multi_answer_host_tries_the_second_address(monkeypatch):
+    """A judged set, tried in turn: one dead answer is not a dead page.
+
+    The first cut of the pin kept ONE address (`_pin_of`: first IPv4), so a
+    host with several public answers lost the fallback the plain connect had -
+    a fetch that used to succeed on the second address failed on the first
+    (12-17). Every answer here was judged by the same resolution, so trying
+    them in order is still a pin: nothing outside that list can be reached.
+    """
+    import socket as _socket
+    body = b"<html><body><p>second answer</p></body></html>"
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):                              # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    # bound to 127.0.0.2, so the FIRST answer (127.0.0.1, same port) refuses
+    srv = HTTPServer(("127.0.0.2", 0), Handler)
+    port = srv.server_address[1]
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    real = _socket.getaddrinfo
+
+    def answers(host, p, *a, **k):
+        if str(host) == "multi.test":
+            return [(_socket.AF_INET, _socket.SOCK_STREAM, 6, "", (ip, p or 0))
+                    for ip in ("127.0.0.1", "127.0.0.2")]
+        return real(host, p, *a, **k)
+
+    monkeypatch.setattr(_socket, "getaddrinfo", answers)
+    try:
+        r = run(egress.guarded_get(f"http://multi.test:{port}/page",
+                                   allowed=["multi.test"], timeout=5))
+    finally:
+        srv.shutdown()
+    assert r.status_code == 200
+    assert "second answer" in r.text
+    assert hits == ["/page"]

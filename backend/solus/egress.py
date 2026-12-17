@@ -491,11 +491,26 @@ def resolve_verdict(host: str, declared: bool) -> str:
 
 
 def _pin_of(addresses) -> str:
-    """The one address to connect to: the first IPv4 answer, else the first."""
+    """The first address to try: the first IPv4 answer, else the first."""
     for ip in addresses or ():
         if ":" not in ip:
             return ip
     return addresses[0] if addresses else ""
+
+
+def _pin_list(addresses) -> list:
+    """EVERY judged address, IPv4 first, in the order they will be tried.
+
+    ONE ADDRESS WAS NOT ENOUGH (12-17). The first cut pinned `_pin_of` - a
+    single answer - so a host with several public answers lost the fallback the
+    plain connect had: if the first answer was down, the fetch failed instead
+    of trying the second, and every multi-answer host on a bad day was a failed
+    page. All the answers here were judged by the same resolution, so trying
+    them in turn is still a pin: nothing outside this list can be reached.
+    """
+    v4 = [ip for ip in addresses or () if ":" not in ip]
+    v6 = [ip for ip in addresses or () if ":" in ip]
+    return v4 + v6
 
 
 class _PinnedBackend:
@@ -510,20 +525,36 @@ class _PinnedBackend:
     request is still routed by it.
     """
 
-    def __init__(self, inner, host: str, ip: str):
+    def __init__(self, inner, host: str, ips):
         self._inner = inner
         self._host = (host or "").lower().rstrip(".")
-        self._ip = ip
+        self._ips = [ip for ip in (ips or []) if ip]
 
-    def _target(self, host):
+    def _targets(self, host) -> list:
         h = (host or "").lower().rstrip(".")
-        return self._ip if h == self._host else host
+        return self._ips if h == self._host else []
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None,
                           socket_options=None):
-        return await self._inner.connect_tcp(
-            self._target(host), port, timeout=timeout,
-            local_address=local_address, socket_options=socket_options)
+        targets = self._targets(host)
+        if not targets:
+            return await self._inner.connect_tcp(
+                host, port, timeout=timeout, local_address=local_address,
+                socket_options=socket_options)
+        # THE JUDGED ADDRESSES IN TURN: every one of them was judged by the
+        # resolution the pin came from, so a dead first answer costs a connect
+        # rather than the page.
+        import httpcore
+        last = None
+        for ip in targets:
+            try:
+                return await self._inner.connect_tcp(
+                    ip, port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                last = e
+        raise last if last is not None else httpcore.ConnectError(
+            "no pinned address to connect to")
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         return await self._inner.connect_unix_socket(
@@ -533,7 +564,7 @@ class _PinnedBackend:
         return await self._inner.sleep(seconds)
 
 
-def _pinned_transport(host: str, ip: str, **kw):
+def _pinned_transport(host: str, ips, **kw):
     """An httpx transport whose pool connects to the pinned address."""
     import httpcore
     import httpx
@@ -544,7 +575,7 @@ def _pinned_transport(host: str, ip: str, **kw):
     transport = httpx.AsyncHTTPTransport(**kw)
     transport._pool = httpcore.AsyncConnectionPool(
         ssl_context=make_ctx(verify=True, trust_env=False),
-        network_backend=_PinnedBackend(httpcore.AnyIOBackend(), host, ip))
+        network_backend=_PinnedBackend(httpcore.AnyIOBackend(), host, ips))
     return transport
 
 
@@ -664,7 +695,7 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
                 f"I stopped following redirects: {netpolicy.host_of(target)} "
                 "sent me back to a page I had already checked.", "loop")
         seen.add(target)
-        pin = _pin_of(answers)
+        pin = _pin_list(answers)
         kw = {"timeout": httpx.Timeout(timeout, connect=10),
               "follow_redirects": False, "headers": headers or {}}
         transport = None
