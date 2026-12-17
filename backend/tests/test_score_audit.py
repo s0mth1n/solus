@@ -947,3 +947,37 @@ def test_a_row_whose_tests_skipped_is_never_called_proven():
     assert "proven" not in verdict
     # a row with no skips keeps the old verdict, whatever its reds
     assert sa._skip_cell(reds, 0, 15) is None
+
+
+def test_edit_row_keeps_the_claim_comment_that_cells_strips():
+    """Rebuilding a row from rows_of drops its marker; edit_row does not."""
+    import score_audit as A
+    text = open(A.DOC, encoding="utf-8").read()
+    line = next(l for l in text.splitlines()
+                if len(A.cells(l)) == A.COLS and A.cells(l)[0] == "39"
+                and "<!--claim: row_39" in l)
+    old = A.cells(line)
+    # the naive rebuild every lane reaches for first
+    naive = "| " + " | ".join(c.replace("|", "\\|") for c in old) + " |"
+    assert A.markers_of(naive) == [], "cells no longer strips the claim comment"
+    assert A.markers_of(line), "row 39 is supposed to carry a marker"
+
+    new = list(old)
+    new[7] = "rewritten evidence cell with no line numbers"
+    out = A.edit_row(text, "39", new)
+    fixed = next(l for l in out.splitlines()
+                 if len(A.cells(l)) == A.COLS and A.cells(l)[0] == "39"
+                 and "<!--claim: row_39" in l)
+    assert A.markers_of(fixed) == A.markers_of(line)
+    assert A.cells(fixed)[7] == "rewritten evidence cell with no line numbers"
+
+
+def test_edit_row_refuses_a_cell_count_that_is_not_the_table():
+    import score_audit as A
+    text = open(A.DOC, encoding="utf-8").read()
+    try:
+        A.edit_row(text, "39", ["39", "title"])
+    except ValueError as e:
+        assert "cells" in str(e)
+    else:
+        raise AssertionError("a short row was accepted")

@@ -68,6 +68,37 @@ def rows_of(text: str) -> list:
     return out
 
 
+def edit_row(text: str, row_id, new_cells: list) -> str:
+    """Replace one row's cells, carrying its claim comment through.
+
+    `cells` strips HTML comments, so rebuilding a row from `rows_of` output
+    silently deletes the row's `<!--claim: ... -->` marker and the marker guard
+    reds only afterwards. Every lane that edits a row needs the comment back,
+    so this is the one path to use: it re-attaches the comment and refuses if
+    the row's marker count would drop anyway.
+    """
+    row_id = str(row_id)
+    if len(new_cells) != COLS:
+        raise ValueError(f"row {row_id}: {len(new_cells)} cells, the table has {COLS}")
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        got = cells(line)
+        if len(got) != COLS or got[0] != row_id:
+            continue
+        m = _MARK.search(line)
+        claim = line[m.start():m.end()] if m else ""
+        escaped = [str(c).replace("|", "\\|") for c in new_cells]
+        if claim:
+            escaped[-1] = escaped[-1] + " " + claim
+        new_line = "| " + " | ".join(escaped) + " |"
+        lost = [k for k in markers_of(line) if k not in markers_of(new_line)]
+        if lost:
+            raise ValueError(f"row {row_id}: this edit would drop a marker: {lost[0]}")
+        lines[i] = new_line
+        return "\n".join(lines)
+    raise ValueError(f"row {row_id}: no row with {COLS} cells and that id")
+
+
 def weight_of(fit: str):
     m = re.match(r"\s*(\d)", fit or "")
     return int(m.group(1)) if m else None
