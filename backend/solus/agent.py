@@ -9336,16 +9336,16 @@ class Solus:
         # are marked.
         said_ok = False
         try:
-            await self._say(line)
-            said_ok = True
+            # THE SEND'S OWN ANSWER, NOT ONLY ITS EXCEPTION (12-17): a
+            # transport that refuses the line returns 0 and raises nothing, so
+            # this used to mark the orphans as said on a line he never got and
+            # write the row for it. The row is the funnel's, and only when the
+            # line landed.
+            said_ok = self._went_ok(await self._say(line))
         except Exception as e:         # noqa: BLE001 - boot is never blocked
             self.trace("handback_orphan_say_failed", err=type(e).__name__)
         if not said_ok:
             return
-        try:
-            self.store.add_message(CHAT_SESSION, "assistant", line)
-        except Exception:              # noqa: BLE001
-            pass
         for key in keys:
             try:
                 self.store.kv_set(key, "1")
@@ -11665,7 +11665,6 @@ class Solus:
         except VisionUnavailable:
             self.trace("queued_retry_vision_failed")
             _vf = self._vision_failed_line()
-            self.store.add_message(CHAT_SESSION, "assistant", _vf)
             await self._say(_vf, reply_to=reply_to)
             return
         except NoVisionProvider:
@@ -11675,7 +11674,6 @@ class Solus:
             _nv = ("I can't read images on this setup - no model here "
                    "can see them. Describe it or paste the text and "
                    "I'll work with that.")
-            self.store.add_message(CHAT_SESSION, "assistant", _nv)
             await self._say(_nv, reply_to=reply_to)
             return
         except AllProvidersDown as e:
@@ -15862,7 +15860,6 @@ class Solus:
                     _what = "; ".join([_clip(t, 40) for t in _run]
                                       or [_clip(_live, 60)])
                     _ty = f"Any time - still on: {_what}"
-                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
                     await self._say(
                         _ty, reply_to=item.get("message_id"))
                 else:
@@ -15870,7 +15867,6 @@ class Solus:
                     # 60s, which reads as a dropped turn. The reaction
                     # stays, and one short line answers him.
                     _ty = "Any time."
-                    self.store.add_message(CHAT_SESSION, "assistant", _ty)
                     await self._say(
                         _ty, reply_to=item.get("message_id"))
                 return
@@ -15943,7 +15939,6 @@ class Solus:
                           if counts["notes"] else "."))
                 self.store.add_message(CHAT_SESSION, "user",
                                        text or f"[he attached {name}]")
-                self.store.add_message(CHAT_SESSION, "assistant", msg)
                 await self._say(msg, reply_to=item["message_id"])
                 return
             _why = docread.unreadable_reason(extracted)
@@ -15953,7 +15948,6 @@ class Solus:
                 # was asked about a file it had never seen and answered from
                 # nothing; he never heard that the file was unreadable.
                 line = _inbound_unreadable_line(name, _why)
-                self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self._say(line, reply_to=item.get("message_id"))
                 self.trace("inbound_unreadable", name=name[:60],
                            why=_why[:60])
@@ -22445,7 +22439,11 @@ class Solus:
                     # a picture no model can be shown: say why, spend nothing
                     self.trace("turn_image_refused", reason=e.why[:120])
                     _bad = e.line()
-                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
+                    # THE ROW IS THE FUNNEL'S (12-17): _say records the line
+                    # only when it landed, and this site wrote the row first,
+                    # so a refused line left the record saying he had been
+                    # told something he never received. One writer, after the
+                    # send result is known.
                     await self._say(_bad, reply_to=reply_to)
                     return
                 except Exception as e:
@@ -22455,7 +22453,6 @@ class Solus:
                     self.trace("turn_image_unfetched", error=type(e).__name__)
                     _bad = _fetch_failed_line(
                         e, "that image", "Send it again and I'll look.")
-                    self.store.add_message(CHAT_SESSION, "assistant", _bad)
                     await self._say(_bad, reply_to=reply_to)
                     return
 
@@ -22539,7 +22536,6 @@ class Solus:
                 _nv = ("I can't read images on this setup - no model here "
                        "can see them. Describe it or paste the text and "
                        "I'll work with that.")
-                self.store.add_message(CHAT_SESSION, "assistant", _nv)
                 await self._say(_nv, reply_to=reply_to)
                 return
             except AllProvidersDown as e:
@@ -22548,7 +22544,6 @@ class Solus:
                     # time, and do not park the turn on a retry that cannot
                     # work
                     _line = _reject_line(e.model or e.provider, e.reason)
-                    self.store.add_message(CHAT_SESSION, "assistant", _line)
                     await self._say(_line, reply_to=reply_to)
                     self.trace("turn_rejected", reason=str(e.reason)[:120])
                     return
