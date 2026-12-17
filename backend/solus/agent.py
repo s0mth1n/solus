@@ -9331,9 +9331,9 @@ class Solus:
                         and not _is_generic_ack(_core):
                     self.trace("partial_with_answer", id=tid,
                                chars=len(_ans))
-                    await self._say(_ans, reply_to=origin)
+                    _went = await self._say(_ans, reply_to=origin)
                 else:
-                    await self._say(
+                    _went = await self._say(
                         "That one stopped before it finished - this much "
                         "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
