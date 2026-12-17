@@ -25242,12 +25242,41 @@ class Solus:
             path, caption=self._caption(caption, guard_key), **kw)
 
     async def _say_photo(self, path, caption="", guard_key=None, **kw):
-        return await self.tg.send_photo(
+        sent = await self.tg.send_photo(
             path, caption=self._caption(caption, guard_key), **kw)
+        self._record_media_sent(path, caption, "photo", sent)
+        return sent
 
     async def _say_voice(self, audio, ext, caption="", guard_key=None, **kw):
-        return await self.tg.send_voice(
+        sent = await self.tg.send_voice(
             audio, ext, caption=self._caption(caption, guard_key), **kw)
+        self._record_media_sent("", caption, "voice", sent, ext=ext)
+        return sent
+
+    def _record_media_sent(self, path, caption, kind, sent, ext="") -> None:
+        """ONE ROW FOR A PICTURE OR A VOICE NOTE THAT WENT (12-17).
+
+        sent_files is the durable record of what reached him, and it was
+        written only for documents: _deliver_files is the one path that records
+        and _say_photo/_say_voice call the transport directly, so a picture or
+        a voice note reached him and left nothing. The row goes in here, at the
+        wrappers every photo and voice send passes through, and only when the
+        transport took it - so the record can never claim a file he never got,
+        and every caller that appears later is covered without touching it.
+
+        The name is the caption when there is one and the file's basename
+        otherwise, one rule for the whole table; a voice note has no path (the
+        transport takes bytes), so it falls back to its own name and extension.
+        The kind column is what tells a reader it was a picture, so the name
+        does not have to carry that job.
+        """
+        if not sent:
+            return
+        name = (caption or "").strip()
+        if not name:
+            name = (os.path.basename(str(path)) if path
+                    else f"voice note.{ext or 'ogg'}")
+        self._record_file_sent(name, str(path or ""), None, kind=kind)
 
     @staticmethod
     def _date_conflict_line(dc: dict) -> str:
