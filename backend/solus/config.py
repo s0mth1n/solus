@@ -290,6 +290,10 @@ class Config:
     # on the event loop (spec F); never blocks, tests assert on it
     burst_debounce: float = 5.0  # merge window for rapid texts; a
     # 4000+ char paste stretches it a little (see agent._burst_wait)
+    ack_delay_s: float = 4.0     # how long the start line waits before it is
+    # sent, so a task that answers quickly costs ONE message (the answer) and
+    # not two. A task still running when this fires gets its start line, in
+    # the same words (main 12-17).
     front_reasoning_default: str = "none"  # effort a FRONT turn sends when
     # no reasoning_level is set and the provider lists it: nemotron thinks by
     # default and that cost 25.3s per non-light front call against 0.6s with
@@ -719,6 +723,7 @@ def load(path: str) -> Config:
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),
+        ack_delay_s=float(raw.get("ack_delay_s", 4.0)),
         chain_hold=float(raw.get("chain_hold", 14.0)),
         front_reasoning_default=str(raw.get("front_reasoning_default", "none")),
         chain_max_hold=float(raw.get("chain_max_hold", 90.0)),

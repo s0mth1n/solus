@@ -1452,6 +1452,12 @@ class Solus:
         # iceland_population.txt has been created ..." twelve seconds before
         # "I've started a task to find Iceland's current population ...").
         self._ack_gate = {}
+        # a start line waits a moment before it is sent, so a task that
+        # answers quickly says ONE thing: the answer (main 12-17). _ack_skip
+        # is the set of tasks whose answer arrived first; their line is never
+        # sent, and _ack_timers holds the armed wait so it can be cancelled.
+        self._ack_timers = {}
+        self._ack_skip = set()
         self._turn_open = False
         # one browser, two users (the owner's turn and background workers):
         # the owner's page turn holds this for the whole turn, a worker
@@ -8095,6 +8101,9 @@ class Solus:
             # one of them (live 12-09: a done turn with no delivery event
             # and no way to tell which side was missing)
             self._trace_queue("results_get", res)
+            # the result is in hand, so this task's start line never goes
+            # out: one message for a task that answered, never two
+            self._drop_ack((res or {}).get("task_id"))
             _gate = self.__dict__.get("_ack_gate", {}).get(
                 (res or {}).get("task_id"))
             if _gate is not None and not _gate.is_set():
@@ -8148,6 +8157,7 @@ class Solus:
                        err=type(e).__name__)
         if getattr(self, "_delivery_live", False):
             return
+        self._drop_ack((res or {}).get("task_id"))
         try:
             await self._deliver(res)
         except Exception as e:  # noqa: BLE001 - the sweep retries it
@@ -26472,11 +26482,12 @@ class Solus:
             self.__dict__.setdefault("_ack_gate", {})[task_id] = \
                 asyncio.Event()
         if origin is not None:
-            # one short line, in our words, before the worker's first
-            # step (main 12-16: a delegated ask used to open with his own
-            # sentence handed back to him, or with nothing at all)
-            await self._ack_task(task_id, origin,
-                                 _turn or brief or title)
+            # one short line, in our words, if the work is still going
+            # (main 12-16: a delegated ask used to open with his own
+            # sentence handed back to him, or with nothing at all; main
+            # 12-17: and it is held for a moment first, so a task that
+            # answers in a second costs one message, not two)
+            self._arm_ack(task_id, origin, _turn or brief or title)
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
@@ -29073,6 +29084,79 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - the turn still ends
             self.trace("turn_text_resend_failed", err=type(e).__name__)
 
+    def _arm_ack(self, task_id: int, origin, ask: str = "") -> None:
+        """Hold the start line for a moment, then send it if the task is
+        still running.
+
+        A task that answers before the wait is over says ONE thing: the
+        answer. Two messages for one ask that took ninety milliseconds is the
+        shape main ruled out (12-17), and the ordering fix that preceded this
+        could not remove it: the ack was correct and early, and early was the
+        problem. Nothing about the line changes for work that lasts - it goes
+        out in the same words - it simply waits long enough for a quick
+        answer to make it unnecessary.
+
+        The wait is not a delay of the work: the worker starts immediately,
+        and a result for this task drops the armed line before it can fire
+        (_drop_ack), which is what guarantees he never reads an ack under an
+        answer he has already had."""
+        delay = 0.0
+        try:
+            delay = float(getattr(self.cfg, "ack_delay_s", 4.0) or 0.0)
+        except (TypeError, ValueError):
+            delay = 4.0
+
+        async def _later():
+            try:
+                if delay > 0:
+                    await asyncio.sleep(delay)
+            except asyncio.CancelledError:
+                raise
+            if self._ack_dropped(task_id):
+                return
+            try:
+                await self._ack_task(task_id, origin, ask)
+            except Exception as e:      # noqa: BLE001 - the work still runs
+                self.trace("task_ack_failed", id=task_id,
+                           err=type(e).__name__)
+
+        try:
+            timers = self.__dict__.setdefault("_ack_timers", {})
+            old = timers.get(task_id)
+            if old is not None and not old.done():
+                old.cancel()
+            timers[task_id] = asyncio.create_task(_later())
+        except Exception as e:          # noqa: BLE001
+            self.trace("task_ack_not_armed", id=task_id,
+                       err=type(e).__name__)
+
+    def _ack_dropped(self, task_id) -> bool:
+        try:
+            return task_id in (self.__dict__.get("_ack_skip") or set())
+        except TypeError:
+            return False
+
+    def _drop_ack(self, task_id) -> None:
+        """A result is in hand: the start line for it is never sent.
+
+        Called on both delivery routes, before anything is said, so the two
+        facts cannot cross: either the line went out while the work was still
+        running, or the answer did and the line never will."""
+        if task_id is None:
+            return
+        try:
+            skip = self.__dict__.setdefault("_ack_skip", set())
+            skip.add(task_id)
+        except Exception:               # noqa: BLE001
+            pass
+        try:
+            t = (self.__dict__.get("_ack_timers") or {}).pop(task_id, None)
+            if t is not None and not t.done():
+                t.cancel()
+                self.trace("task_ack_dropped", id=task_id)
+        except Exception:               # noqa: BLE001
+            pass
+
     async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
         """He is told the work started, in one short line of our own
         words, before the worker's first step.
@@ -29084,6 +29168,10 @@ class Solus:
         instead of sending a second one (main 12-16).
         """
         if not task_id or origin is None:
+            return False
+        if self._ack_dropped(task_id):
+            # the answer is in hand: an ack now would be the second message
+            self.trace("task_ack_skipped_answer_first", id=task_id)
             return False
         if int(origin or 0) in (self.__dict__.get("_approval_acked_mids")
                                 or set()):
