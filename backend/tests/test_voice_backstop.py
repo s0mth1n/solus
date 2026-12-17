@@ -59,7 +59,8 @@ def test_a_turn_that_already_spoke_is_not_spoken_again(tmp_path, monkeypatch):
         return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
-    app._spoke_this_turn = True
+    # the turn spoke: recorded against the message it answered, not a flag
+    app._note_spoke(960)
     try:
         _drive(app)
     finally:

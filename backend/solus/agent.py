@@ -7684,9 +7684,27 @@ class Solus:
         if ok is False:
             self.trace("voice_backstop_refused")
             return reply
-        self._spoke_this_turn = True
+        self._note_spoke(reply_to)
         self.trace("voice_backstop_spoke", chars=len(reply))
         return ""
+
+    def _note_spoke(self, mid) -> None:
+        """Record that THIS message was answered out loud.
+
+        Keyed on the message id, not on a flag: a flag stays true for the life
+        of the process, so the first voice note of the day would silence the
+        never-silent guard for every turn after it (12-17). The oldest ids are
+        dropped for the same reason _approval_acked_mids caps: ids are
+        monotonic, so the oldest cannot be about a turn still running.
+        """
+        self._spoke_this_turn = True      # the voice backstop's own skip
+        try:
+            mids = self.__dict__.setdefault("_spoke_mids", set())
+            mids.add(int(mid or 0))
+            while len(mids) > 50:
+                mids.discard(min(mids))
+        except (TypeError, ValueError):
+            pass
 
     async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set
@@ -21872,7 +21890,8 @@ class Solus:
                 self.trace("front_failure_claim_dropped", text=reply[:60])
                 reply = ""
             if reply and _VOICE_ASK_TURN.search(text or "") \
-                    and not getattr(self, "_spoke_this_turn", False):
+                    and int(reply_to or 0) not in (
+                        self.__dict__.get("_spoke_mids") or set()):
                 # he asked to be answered by voice and the turn answered in
                 # text: the tool was offered and not chosen. Speak it once,
                 # in place of the text, because a voice note and the same
@@ -21995,7 +22014,8 @@ class Solus:
                         delegated = True
                         reply = ""
                 if (not reply and not delegated
-                        and not getattr(self, "_spoke_this_turn", False)):
+                        and int(reply_to or 0) not in (
+                            self.__dict__.get("_spoke_mids") or set())):
                     # a voice note that replaced the text is an answer, not
                     # an empty turn: saying "nothing ran" after he has just
                     # heard it is the product contradicting itself (12-17)
@@ -22076,7 +22096,9 @@ class Solus:
                     and not getattr(self, "_dup_silence", False) \
                     and not getattr(self, "_reminder_acked", False) \
                     and int(reply_to or 0) not in (self.__dict__.get(
-                        "_approval_acked_mids") or set()):
+                        "_approval_acked_mids") or set()) \
+                    and int(reply_to or 0) not in (
+                        self.__dict__.get("_spoke_mids") or set()):
                 # never silent: an empty or void completion always gets
                 # one honest line (dogfood 12-09: a bare "?" got nothing).
                 # It may not claim a failure while work is in flight: the
@@ -22107,7 +22129,9 @@ class Solus:
                     and not getattr(self, "_dup_silence", False) \
                     and not getattr(self, "_reminder_acked", False) \
                     and int(reply_to or 0) not in (self.__dict__.get(
-                        "_approval_acked_mids") or set()):
+                        "_approval_acked_mids") or set()) \
+                    and int(reply_to or 0) not in (
+                        self.__dict__.get("_spoke_mids") or set()):
                 # never end a turn with no task, no reply and no reaction
                 self.trace("silent_turn_guard", msg=reply_to)
                 self._acted.add(reply_to)

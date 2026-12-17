@@ -9383,8 +9383,9 @@ async def _speak(args, ctx, app):
     text = app._guard_spoken(text, mid, where="speak")
     got = await _tts.synthesize(text, app.cfg, trace=app.trace)
     if got:
-        # the turn spoke, so the voice backstop must not speak it again
-        app._spoke_this_turn = True
+        # the turn spoke, so the voice backstop must not speak it again, and
+        # the never-silent guard must not call an answered turn empty
+        app._note_spoke(getattr(app, "_current_msg_id", None))
     if not got:
         return ("error: the voice note could not be made. Reply in text, and "
                 "say the voice note failed.")
