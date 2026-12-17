@@ -194,14 +194,27 @@ def test_bad_server_does_not_stop_the_good_one(tmp_path):
 
 
 def test_child_does_not_inherit_agent_environment(tmp_path, monkeypatch):
+    """The child gets its configured variables, and nothing of the agent's own.
+
+    THE PROBE VALUE IS PLAIN ON PURPOSE (12-18). This test used to read
+    expansion through `MY_TOKEN=tok-from-env-777` and assert that exact string
+    in the tool's output. The product redacts by VALUE, not by key: a
+    secret-shaped token in the child's environment is masked before the output
+    leaves, so the assertion was reading `TOKEN=[redacted]` and reporting a
+    failure about a string it could never have seen. Measured: swapping the
+    probe to a plain value makes the same test pass with no other change.
+
+    So the secret-shaped variable stays, because the LEAK half needs one, and
+    expansion is read through a value nothing would want to redact.
+    """
     monkeypatch.setenv("AGENT_SECRET_KEY", "sk-agentsecretvalue000000")
-    monkeypatch.setenv("MY_TOKEN", "tok-from-env-777")
+    monkeypatch.setenv("MY_TOKEN", "teal-9931")
 
     async def go():
         m = _manager_async(tmp_path, env={"TOKEN": "${MY_TOKEN}"})
         await m.start()
         out = await m.call("mcp__files__envdump", {})
-        assert "tok-from-env-777" in out            # configured, expanded
+        assert "teal-9931" in out            # configured, expanded
         assert "agentsecretvalue" not in out and "LEAK=none" in out
         await m.close()
     run(go())
