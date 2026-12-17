@@ -20769,10 +20769,6 @@ def test_an_ask_about_his_folder_with_no_storage_access_says_so_and_never_blames
     assert not calls, calls
 
 
-_WORKING_LINE = ("Working on that now. I'll send you the result when it's "
-                 "done.")
-
-
 def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     """One ask, one answer.
 
@@ -20791,11 +20787,11 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
 
     # THE SENTENCE COMES FROM THE PRODUCT, not a copy of it (gate 2, 12-17):
     # a copied line moves with the code and stays green. This is the line the
-    # real delegate sends for this ask, built by the function that builds it,
-    # so the test fails if the product's acknowledgement stops going out.
+    # real delegate sends for this ask, built by the function that builds it.
     from solus.agent import _ack_line, _clean_title
     ask = "Delete the file note.txt in my Solus folder"
     expected = _ack_line(ask, _clean_title(ask) or "Work in the Solus folder")
+    assert expected, "the product's acknowledgement is empty"
 
     async def fake_delegate(title, brief, origin=None, **kw):
         # the fake sends the line the real delegate sends, so "the lane added
@@ -20810,7 +20806,11 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
     assert len(calls) == 1, calls
     # exactly one acknowledgement: the delegation's, and nothing from the
-    # workspace lane on top of it
+    # workspace lane on top of it. THAT THE REAL DELEGATE STILL SENDS ITS
+    # LINE is not this test's job - the fake stands in for it - and it is
+    # covered by the delegation family: silencing _ack_line reds
+    # tests/test_delegate_dedupe.py and
+    # tests/test_one_ask_one_message_while_it_runs.py.
     assert texts == [expected], texts
 
 
