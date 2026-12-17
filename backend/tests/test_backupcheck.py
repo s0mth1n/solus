@@ -269,7 +269,21 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
                                                            monkeypatch):
     """The other half: a copy the app cannot read is not a way back, because
     store._restore_backup opens it in the app's own process. The writer hands
-    it to whoever owns the data dir, so the check and the restore both work."""
+    it to whoever owns the data dir, so the check and the restore both work.
+
+    THE UMASK IS STATED HERE, NOT INHERITED (12-18). The writer hands a copy
+    over only when the copy needs it: a different owner, or a mode other than
+    0600. So this test has to say which shape it is testing, and it used to
+    inherit the process umask instead. The sweep found what that cost: run
+    after any file that builds an app, this test failed - solus/agent.py's
+    app turn calls privatefs.harden(), which sets the WHOLE PROCESS umask to
+    077, so the copy came out 0600 already, the writer skipped the hand-off
+    because there was nothing to hand over, and the assertion on the call
+    failed while the backup itself was exactly right. Alone, umask 022 left
+    the copy 0644 and the writer fixed it. Both shapes must end owned by the
+    data dir's owner with mode 0600, which is what the restore depends on, so
+    that is asserted directly as well as the hand-off itself.
+    """
     from solus import migrations
     data = _live(tmp_path)
     db = os.path.join(str(data), "solus.db")
@@ -282,7 +296,14 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     stale = os.path.join(str(data), "backups", "solus-20261216-000000.db")
     open(stale, "wb").close()
     os.chmod(stale, 0o644)
-    dst = migrations.backup(db, str(data), "v5")
+    # a writer whose umask leaves the new copy group-readable: the shape that
+    # makes the hand-off necessary, said here rather than inherited from
+    # whatever ran before this file
+    was = os.umask(0o022)
+    try:
+        dst = migrations.backup(db, str(data), "v5")
+    finally:
+        os.umask(was)
     assert dst, "no copy was made"
     owner = os.stat(str(data))
     handed = [p for p, _u, _g in seen]
@@ -290,6 +311,10 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     assert stale in handed, "the copy already there was left unreadable"
     for _p, u, g in seen:
         assert u == owner.st_uid and g == owner.st_gid, seen
+    # and the outcome itself, which is what the restore reads
+    st = os.stat(dst)
+    assert (st.st_uid, st.st_gid) == (owner.st_uid, owner.st_gid), st
+    assert (st.st_mode & 0o777) == 0o600, oct(st.st_mode & 0o777)
     assert oct(os.stat(dst).st_mode & 0o777) == "0o600"
 
 
