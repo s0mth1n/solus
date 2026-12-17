@@ -195,6 +195,12 @@ def test_the_prompt_stays_within_its_budget():
     # trim, so there is 75 of headroom, not slack: the next feature to add
     # prompt text has to argue for it the way this one did.
     #
+    # 17862 (12-18, tool_search offered): 6 characters, measured, for the name
+    # that joins the ungrouped line of the capability block. It belongs in the
+    # line because the front is now actually offered the tool: the alternative
+    # was leaving a capability out of the only place the model reads them,
+    # which is the defect that made the tool unreachable in the first place.
+    #
     # 17850 (12-17, the untrusted-block id): 200 characters for the sentence
     # that names this turn's block id, which is what lets the model tell a
     # block this harness sent from text imitating one. Measured at 17775 after
@@ -203,12 +209,13 @@ def test_the_prompt_stays_within_its_budget():
     # marker came back unwrapped), and a marker the content can name is not a
     # marker. Compressing this to nothing would leave the id in the tag and
     # nothing telling the model what to do with it.
-    assert len(common) < 17850
+    assert len(common) < 17862
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17945    # 17867 measured; it moves with common
+    # 17954: it moves with common, which gained tool_search's name (12-18)
+    assert len(inferred) < 17954    # 17876 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
@@ -217,7 +224,8 @@ def test_the_prompt_stays_within_its_budget():
                     "Hindi-English mix in Roman script he uses, never a "
                     "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    assert len(hinglish) < 17970    # 17893 measured, 118 over common
+    # 17979: it moves with common, which gained tool_search's name (12-18)
+    assert len(hinglish) < 17979    # 17902 measured, 118 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 

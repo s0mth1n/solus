@@ -332,6 +332,16 @@
    "task_id": "integer"
   }
  },
+ "tool_search": {
+  "enums": {},
+  "required": [
+   "query"
+  ],
+  "types": {
+   "limit": "integer",
+   "query": "string"
+  }
+ },
  "use_toolsets": {
   "enums": {},
   "required": [],

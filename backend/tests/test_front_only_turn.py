@@ -61,6 +61,11 @@ FRONT_ONLY_TODAY = {
     # The turn shape is a plain ask the front could answer with something it
     # was not offered this turn; the alternative is a toolset hop on a plain
     # ask, which is the delegation this list exists to prevent.
+    # tool_search (12-18): the turn is looking for a capability it was not
+    # offered, and a worker has no catalogue to search - delegating it ends in
+    # the worker's refusal and the model's own claim that nothing matched. It
+    # is front-only for the same reason use_toolsets is: the turn that widens
+    # what it can do cannot be the turn that is handed away.
     "tool_search",
 }
 

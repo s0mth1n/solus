@@ -1603,7 +1603,13 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
 # with the default groups, no group contains it, and the refusal pointed at
 # `use_toolsets` - advice that cannot work, because no group has it either.
 # speak is here for the same reason (solus/voice-replies, 12-16).
-UNGROUPED_OK = {"use_toolsets", "file_done", "send_download",
+# ALWAYS-ALLOWED, UNGROUPED TOOLS (main 12-18). tool_search belongs here for
+# the reason use_toolsets does: it is the switch that finds the tools in groups
+# that are OFF, so putting it in a group would make it unreachable in exactly
+# the case it exists for. It was in FRONT_TOOLS and in no group and not in this
+# set, so tool_allowed let it through only while nothing was enabled - and the
+# front pins its default groups on every turn, so it was never offered at all.
+UNGROUPED_OK = {"use_toolsets", "tool_search", "file_done", "send_download",
                 "device_status", "speak", "request_secret", "project_score"}
 
 _GROUPED: set | None = None
