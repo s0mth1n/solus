@@ -174,6 +174,68 @@ def _calls_in(fn):
         stack.extend(ast.iter_child_nodes(node))
 
 
+_SEND_METHODS = ("send", "send_document", "send_photo", "send_album",
+                 "send_voice")
+
+
+def _tg_names(fn):
+    """What this function calls the transport: `self.tg`, or an alias.
+
+    `tg = getattr(self, "tg", None)` then `tg.send(line)` is the same door as
+    `self.tg.send`, and the scan used to see only the second spelling, so
+    agent.py's _poll_say went round the funnel with the ledger reading green
+    (12-17). Any name bound from a getattr for "tg" counts, and so does the
+    plain name `tg`, so a revert to the alias is caught."""
+    names = {"tg"}
+    for node in ast.walk(fn):
+        if isinstance(node, ast.Assign) and any(
+                isinstance(c, ast.Constant) and c.value == "tg"
+                for c in ast.walk(node.value)):
+            for t in node.targets:
+                if isinstance(t, ast.Name):
+                    names.add(t.id)
+    return names
+
+
+def _send_bypasses(modules):
+    """The sends in *modules* that are not inside a funnel.
+
+    Returned as (module, function, attr), keyed by file and function rather
+    than line so a merge that shifts lines does not turn this red."""
+    funnels = {"_say", "_say_document", "_say_photo", "_say_voice"}
+    offenders = []
+    for name, path in modules:
+        with open(path, encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            # the funnels are agent.py's; a function of the same name
+            # elsewhere is not the door
+            if name == "agent.py" and fn.name in funnels:
+                continue
+            aliases = _tg_names(fn)
+            for node in _calls_in(fn):
+                f = node.func
+                if not isinstance(f, ast.Attribute) or \
+                        f.attr not in _SEND_METHODS:
+                    continue
+                recv = f.value
+                is_transport = (
+                    (isinstance(recv, ast.Attribute) and recv.attr == "tg")
+                    or (isinstance(recv, ast.Name) and recv.id in aliases))
+                if not is_transport:
+                    continue
+                # a file with no caption carries no text
+                if f.attr in ("send_photo", "send_album") \
+                        and not node.keywords and len(node.args) <= 1:
+                    continue
+                hit = (name, fn.name, f.attr)
+                if hit not in offenders:
+                    offenders.append(hit)
+    return offenders
+
+
 def test_every_send_goes_through_the_funnel():
     """A path added later cannot skip the guards: any send that carries text
     has to be inside `_say` or one of the caption funnels, and the caption
@@ -182,40 +244,11 @@ def test_every_send_goes_through_the_funnel():
     Every module under solus/ is scanned, so the claim the name makes is
     about the package rather than about one file. It was about one file
     until now, and the send that went round the funnel lived in the other
-    one (main 12-16)."""
-    funnels = {"_say", "_say_document", "_say_photo", "_say_voice"}
-    offenders = []
-    scanned = 0
+    one (main 12-16). The scan also reads a local alias of self.tg, because
+    the second bypass that went round the funnel was spelled that way."""
     modules = _package_sources()
     assert len(modules) > 10, len(modules)
-    for name, path in modules:
-        with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read())
-        scanned += 1
-        for fn in ast.walk(tree):
-            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            # the funnels are agent.py's; a function of the same name
-            # elsewhere is not the door
-            if name == "agent.py" and fn.name in funnels:
-                continue
-            for node in _calls_in(fn):
-                f = node.func
-                if not isinstance(f, ast.Attribute) or f.attr not in (
-                        "send", "send_document", "send_photo", "send_album",
-                        "send_voice"):
-                    continue
-                if not (isinstance(f.value, ast.Attribute)
-                        and f.value.attr == "tg"):
-                    continue
-                # a file with no caption carries no text
-                if f.attr in ("send_photo", "send_album") \
-                        and not node.keywords and len(node.args) <= 1:
-                    continue
-                hit = (name, fn.name, node.lineno, f.attr)
-                if hit not in offenders:
-                    offenders.append(hit)
-    assert scanned == len(modules)
+    offenders = _send_bypasses(modules)
     # THESE ARE REAL BYPASSES, NOT EXEMPTIONS (main 12-16): a text sent from
     # one of them skips every guard and leaves no delivery row. Looking past
     # agent.py found them the first time the scan did; each needs its own
@@ -227,8 +260,7 @@ def test_every_send_goes_through_the_funnel():
     # that goes red on drift rather than on a new bypass (main 12-16).
     known = sorted([
     ])
-    found = sorted((module, fn_name, attr)
-                   for module, fn_name, _line, attr in offenders)
+    found = sorted(offenders)
     assert found == known, {
         "new bypasses": [k for k in found if k not in known],
         "fixed but still listed": [k for k in known if k not in found],
@@ -264,6 +296,24 @@ def test_every_send_goes_through_the_funnel():
     # and every caption funnel goes through the one caption guard
     assert src.count("self._caption(caption, guard_key)") == 3, \
         src.count("self._caption(caption, guard_key)")
+
+
+def test_the_scan_catches_a_local_alias_of_the_transport(tmp_path):
+    """A scan that cannot go red on the thing it was widened for is a green
+    light, not a check. This probe is the shape agent.py had: an alias taken
+    from getattr, then a send on the alias."""
+    probe = tmp_path / "probe.py"
+    probe.write_text(
+        "class A:\n"
+        "    async def poll(self, line):\n"
+        "        tg = getattr(self, 'tg', None)\n"
+        "        if tg is not None:\n"
+        "            await tg.send(line)\n"
+        "    async def other(self, line):\n"
+        "        self.tg.send(line)\n",
+        encoding="utf-8")
+    assert sorted(_send_bypasses([("probe.py", str(probe))])) == [
+        ("probe.py", "other", "send"), ("probe.py", "poll", "send")]
 
 
 # ---------- the claim guard on a card and a caption ----------

@@ -5758,11 +5758,17 @@ class Solus:
                 self.trace("loop_stall_watch_error", err=type(e).__name__)
 
     async def _poll_say(self, line: str) -> None:
-        """One line about the poller itself, said once and recorded."""
+        """One line about the poller itself, said once and recorded.
+
+        THROUGH THE FUNNEL BY NAME (12-17): this used to take a local alias
+        of self.tg and call send on it, which skipped every outgoing guard
+        and left no delivery row. The ledger could not see it either, because
+        it matched only X.tg.send. The line interpolates a task row's "doing"
+        field, so a wrapper could ride out here.
+        """
         try:
-            tg = getattr(self, "tg", None)
-            if tg is not None:
-                await tg.send(line)
+            if getattr(self, "tg", None) is not None:
+                await self._say(line)
             self.store.add_message(CHAT_SESSION, "assistant", line)
         except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
             self.trace("poll_notice_failed", err=type(e).__name__)

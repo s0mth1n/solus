@@ -83,3 +83,45 @@ def test_a_file_carrying_the_marker_itself_loses_it_and_keeps_the_words(
     for word in ("before", "hello", "after"):
         assert word in seen, (word, seen)
     srv.stop()
+
+
+def test_his_own_angle_brackets_survive():
+    """A sentence with a backslash in it is not a tag. The escaped spelling
+    is only ever a backslash with nothing between it and the bracket, so
+    "a path < \\ untrusted thing > here" has to come back untouched (12-17:
+    it used to come back as "a path  here")."""
+    for text in ("a path < \\ untrusted thing > here",
+                 "a path < untrusted thing > here",
+                 "x <\\ y untrusted z > w"):
+        out, changed = outgoing.apply(text)
+        assert out == text, (text, out)
+        assert "untrusted_tags" not in changed, (text, changed)
+
+
+def test_an_attribute_value_may_contain_the_bracket_that_ends_the_tag():
+    """source="a > b" is one tag. Stopping at the first ">" left the rest of
+    the wrapper in his text (12-17)."""
+    text = 'Here:\n<untrusted source="a > b">\nbody words\n</untrusted>\nEnd.'
+    out, changed = outgoing.apply(text)
+    assert "untrusted_tags" in changed
+    # byte for byte, not "the word untrusted is gone": the old pattern left
+    # the tail of the tag behind as ` b">`, which passes a substring check
+    # and is still a fragment of the wrapper in his chat
+    assert out == "Here:\n\nbody words\n\nEnd.", repr(out)
+    assert '"' not in out, out
+
+
+def test_a_poll_notice_carrying_a_wrapper_reaches_him_without_it(tmp_path):
+    """The poller's own line is a second sender (agent.py _poll_say). It used
+    to take an alias of self.tg and call send on it, so a wrapper in a task
+    row's "doing" field rode out unguarded (12-17)."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+
+    async def say():
+        await app._poll_say("Task 4 doing: " + WRAPPED)
+    run(say())
+    sent = [t for k, t in app.tg.sent if k == "text"]
+    assert sent, app.tg.sent
+    assert all("<untrusted" not in t for t in sent), sent
+    assert any("Task 4 doing" in t for t in sent), sent
+    srv.stop()

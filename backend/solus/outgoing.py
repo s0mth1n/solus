@@ -269,12 +269,26 @@ def _display(text: str, ctx) -> str:
 # Text only: a card carries a command that must reach him byte for byte, and
 # an approval of altered bytes is not an approval. The inner text stays: it is
 # what he asked to read.
-# BOTH SPELLINGS (12-17): wrap_untrusted neutralises a marker that appears
-# inside content as "<\\untrusted ...>", so a file that carries the literal
-# open marker reached him with a backslash in it. He should lose the marker
-# and keep the words around it, so the escaped form is stripped too.
+# BOTH SPELLINGS, AND NOTHING ELSE (12-17). wrap_untrusted neutralises a
+# marker that appears inside content by putting a backslash immediately after
+# the bracket ("<\\untrusted ...>", "<\\/untrusted>"), so that spelling has
+# to go too or a file that carries the marker itself reaches him wearing a
+# backslash. What must NOT match is ordinary prose: "a path < \\ untrusted
+# thing > here" is a sentence he wrote, and the escaped form is only ever a
+# backslash with no space between it and the bracket.
+#
+# Attributes are matched as attributes, quoted values included, because a
+# value can contain ">": source="a > b" is one tag, not a tag and a fragment.
+# Stopping at the first ">" left the rest of the wrapper in his text.
+# A KNOWN COST, not a bug to rediscover: this is a blanket strip, so a
+# sentence that EXPLAINS the marker - "it looks like <untrusted source="x">
+# and closes with </untrusted>" - loses its two examples. Telling a wrapper
+# from a question about a wrapper is not something a regex can do, and a
+# stray tag in his chat was the worse of the two.
+_ATTRS = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
 _UNTRUSTED_TAGS = re.compile(
-    r"<\s*\\?\s*/?\s*(?:untrusted|app-instruction)\b[^>]*>", re.I)
+    r"<\/?(?:untrusted|app-instruction)\b" + _ATTRS + ">"
+    r"|<\\/?(?:untrusted|app-instruction)\b" + _ATTRS + ">", re.I)
 
 
 def _untrusted_tags(text: str, ctx) -> str:
