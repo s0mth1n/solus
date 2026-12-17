@@ -9152,8 +9152,16 @@ class Solus:
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
+            # A DECISION, NOT A MOVE (12-17). This marks a task delivered with
+            # no line at all, which looks like the defect this pass is about
+            # and is not: he asked for the silence, the result is where he
+            # asked for it, and closing the row is what keeps the delivery
+            # sweep from speaking for a task whose silence was the point. The
+            # only thing wrong here was the name - "schedule_silent_delivery"
+            # says delivery for a branch that delivers nothing - so it says
+            # what it does, and said=False says what did not happen.
             self.store.task_mark_delivered(tid, [])
-            self.trace("schedule_silent_delivery", id=tid)
+            self.trace("schedule_silent_marked", id=tid, said=False)
             return
         if not res["ok"]:
             if res.get("say_as_is") and str(res.get("text") or "").strip():
@@ -9247,8 +9255,14 @@ class Solus:
                 # so a failure for it is not a second message. Live 12-09:
                 # "That one failed: I attempted to build a PDF..." arrived
                 # 49 seconds after the answer that had already shipped.
+                # A DECISION, NOT A MOVE (12-17). Nothing is said here and
+                # the task is closed, which is right: this ask has already
+                # been answered, so a failure for it is not a second message,
+                # and closing the row is what stops the silence sweep speaking
+                # for it later. The trace name was already honest; said=False
+                # makes the reason a reader needs explicit.
                 self.trace("late_failure_suppressed", id=tid,
-                           len=len(str(res.get("text") or "")))
+                           len=len(str(res.get("text") or "")), said=False)
                 self.store.task_mark_delivered(tid, [])
                 return
             _stop_said = ""

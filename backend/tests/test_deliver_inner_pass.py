@@ -311,3 +311,44 @@ def test_a_name_mismatch_that_landed_is_traced_as_told(tmp_path):
         assert len(_said_any(app, "rather than critique-new.pdf")) == 1
     finally:
         srv.stop()
+
+
+# ---------------------------------------- the two marks that mean "closed, not
+# said". Both are decisions, not moves: the record is right and nothing was said
+
+def test_a_silent_schedule_closes_its_task_without_claiming_a_line(tmp_path):
+    """He set the schedule to silent, so the result lives in /runs and the
+    chat hears nothing. The mark is right - it keeps the delivery sweep from
+    speaking for a silence he asked for - and the trace must not call it a
+    delivery."""
+    app, srv = make_app(tmp_path, [])
+    seen = _traced(app)
+    tid = app.store.task_create("morning prices", "b", origin_msg=3)
+    app.store.kv_set(f"task_silent:{tid}", "1")
+    try:
+        _run_branch(app, tid, ok=True, text=ANSWER)
+        assert _delivered(app, tid)
+        assert [k for k, _b in app.tg.sent] == [], app.tg.sent
+        marked = [f for e, f in seen if e == "schedule_silent_marked"]
+        assert marked and marked[-1]["said"] is False, marked
+    finally:
+        srv.stop()
+
+
+def test_a_suppressed_late_failure_closes_the_task_and_says_it_said_nothing(
+        tmp_path):
+    """The ask was answered already, so a failure for it is not a second
+    message. The row closes and the trace says no line went with it."""
+    app, srv = make_app(tmp_path, [])
+    seen = _traced(app)
+    tid = app.store.task_create("fare check", "cheapest fare", origin_msg=3)
+    app.store.kv_set("ask_said:3", '{"tid": 99, "mid": 7, "text": "x"}')
+    try:
+        _run_branch(app, tid, ok=False,
+                    text="That one failed: the page would not load.")
+        assert _delivered(app, tid)
+        assert [k for k, _b in app.tg.sent] == [], app.tg.sent
+        told = [f for e, f in seen if e == "late_failure_suppressed"]
+        assert told and told[-1]["said"] is False, told
+    finally:
+        srv.stop()
