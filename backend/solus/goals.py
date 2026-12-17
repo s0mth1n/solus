@@ -376,13 +376,15 @@ def register(app) -> Goals:
     # was only ever exercised when the real clock happened to be inside his
     # night, and a caller holding its own clock could not drive it at all.
     def _app_now(app):
-        """The app's clock, with the same fallback quiet.local_hour has: a
-        double that has no clock is not a reason to crash the boot."""
+        """The app's clock, and only that: no fallback to the wall clock.
+
+        A fallback here would be the silent-wall-clock defect again - a double
+        with no _local_now would read the real hour and a test on that shape
+        would pass or fail by the time of day. A missing clock raises, naming
+        the attribute.
+        """
         def now():
-            try:
-                return app._local_now().timestamp()
-            except Exception:
-                return time.time()
+            return app._local_now().timestamp()
         return now
 
     goals = Goals(app.store, start_run, cancel_run, send,

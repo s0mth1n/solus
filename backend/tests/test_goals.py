@@ -163,6 +163,19 @@ def test_register_hook(tmp_path):
         def _reduced_set(self, task_id, on):
             self.reduced = (task_id, on)
 
+        def _local_now(self, ts=None):
+            """A DECLARED CLOCK (main 12-17). The goals window reads the app's
+            clock now, and quiet.local_hour refuses to fall back to the wall
+            clock - so this double states its hour instead of inheriting the
+            suite's. 12:00 is outside the default 23-7 window, which is what
+            "tick starts a pass" needs to mean at any hour the suite runs."""
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo as _ZI
+            zone = _ZI(getattr(self.cfg, "timezone", "") or "Asia/Calcutta")
+            if ts is None:
+                return _dt(2026, 12, 17, 12, 0, tzinfo=zone)
+            return _dt.fromtimestamp(ts, zone)
+
         async def delegate(self, title, brief, max_steps=None,
                            timeout=None):
             self.delegated = (title, brief, max_steps, timeout)
@@ -666,3 +679,56 @@ def test_a_goal_wrapping_up_in_his_night_is_held_not_sent(tmp_path):
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
     assert texts, app.tg.sent
     assert any("chapter 1" in t for t in texts), texts
+
+
+def test_a_goals_window_with_no_clock_does_not_read_the_boxs(tmp_path, monkeypatch):
+    """THE GOALS HALF OF THE NO-CLOCK RULE (main 12-17).
+
+    quiet.local_hour's fallback was pinned and goals' was not: restoring
+    goals._app_now's `except Exception: return time.time()` left the file at 24
+    passed, because nothing drove the goals window with an app that has no
+    clock. So the fallback could come back and the suite would not say a word.
+
+    This is that test. The double has no _local_now, the box clock is faked at
+    03:00 - inside his 23-7 night, so a wall-clock fallback would quietly hold
+    the pass - and the tick must raise instead, naming the attribute it needs.
+    """
+    import pytest
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    from solus import goals as goals_mod
+    from solus.store import Store
+
+    class Cfg:
+        quiet_start, quiet_end = 23, 7
+        timezone = "Asia/Calcutta"
+        goal_max_steps = 9
+        goal_max_minutes = 30
+        heartbeat_minutes = 0
+
+    class App:
+        cfg = Cfg()
+        store = Store(str(tmp_path))
+        workers = {}
+
+        def _reduced_set(self, task_id, on):
+            self.reduced = (task_id, on)
+
+        async def delegate(self, title, brief, max_steps=None, timeout=None):
+            return 5
+
+        async def _delegate_fresh(self, title, brief, **kw):
+            return await self.delegate(title, brief, **kw), True
+
+    three_am = _dt(2026, 12, 17, 3, 0,
+                   tzinfo=_ZI("Asia/Calcutta")).timestamp()
+    monkeypatch.setattr(goals_mod.time, "time", lambda: three_am)
+    app = App()
+    g = goals_mod.register(app)
+    # the window is read as soon as a goal exists (add decides whether a pass
+    # can start now), so that is where a missing clock surfaces - and it is the
+    # same closure tick reads, so a silent wall-clock fallback would have said
+    # "03:00, his night, hold" here instead of raising.
+    with pytest.raises(AttributeError) as e:
+        g.add("write a short book")
+    assert "_local_now" in str(e.value), str(e.value)
