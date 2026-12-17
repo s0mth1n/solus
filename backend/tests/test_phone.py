@@ -5,6 +5,7 @@ import json
 import time
 
 import os
+import re
 
 from solus import tools
 from solus.agent import Solus, CHAT_SESSION, _unique_files
@@ -147,7 +148,19 @@ def test_shell_output_and_exit_code(tmp_path):
     ctx = tools.ToolContext(app.cfg, app.store)
     out = run(tools._shell({"command": "echo hi; exit 3"}, ctx, app))
     srv.stop()
-    assert out == "exit 3 (no network)\nhi\n"   # sandbox note, 5e77cf2
+    # THE COMMAND'S OWN OUTPUT IS DATA NOW (12-17, the tool-result wrapper):
+    # our exit note stays outside the block and everything the command printed
+    # arrives inside <untrusted ... source="shell output">. The id is per-turn
+    # and random on purpose - it is what a forged block cannot guess - so this
+    # pins the shape instead of the literal string the old assertion compared.
+    # The exit code and the body are asserted exactly as before; only where
+    # they sit changed.
+    head, _, rest = out.partition("\n")
+    assert head == "exit 3 (no network)"          # sandbox note, 5e77cf2
+    m = re.fullmatch(r'<untrusted id="[0-9a-f]+" source="shell output">\n'
+                     r'(.*)\n</untrusted>', rest, re.S)
+    assert m, out
+    assert m.group(1).rstrip("\n") == "hi"
 
 
 # ---- fix 4: title is derived from the brief, never the literal "task" ----
