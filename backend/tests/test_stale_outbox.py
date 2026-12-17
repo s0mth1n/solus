@@ -150,6 +150,11 @@ def test_whatsapp_keeps_the_same_rule(tmp_path, monkeypatch, clock):
                     if t.strip().lower() == "the answer he waited for"], (
             "it sent the stale answer itself", state["sent"])
         assert "went stale and were not sent" in joined, state["sent"]
-        assert ch.deliveries()[0]["state"] == "stale"
+        # the newest row is now the recovery line's own row (every send has
+        # one), so the stale row is found by what it says, not by its index
+        stale = [r for r in ch.deliveries(limit=20)
+                 if str(r.get("summary") or "").lower().startswith(
+                     "the answer he waited for")]
+        assert stale and stale[0]["state"] == "stale", ch.deliveries(limit=20)
     finally:
         srv.stop()

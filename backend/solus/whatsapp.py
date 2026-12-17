@@ -283,6 +283,14 @@ class Unconfirmed(Exception):
     but only when exactly one unconfirmed send fits (12-16)."""
 
 
+def _may_have_landed(error: str) -> bool:
+    """The Telegram door's rule, used unchanged: anything that is not proof
+    of a non-delivery may have landed, and a duplicate is worse than a
+    delay."""
+    from .telegram import may_have_landed
+    return may_have_landed(error)
+
+
 def _wamid(res) -> str:
     """The server's ack for one send, or "" when the response carried none."""
     if not isinstance(res, dict):
@@ -372,6 +380,10 @@ class WhatsApp:
         # the last send error, kept so the outbox can classify the failure
         # instead of guessing from "send failed" (12-17)
         self._last_send_error = ""
+        # the obligation row of the send in flight, and the row a failed send
+        # hands to the caller that queues or doubts it (main 12-17)
+        self._open_obligation = None
+        self._last_obligation = None
         self.to = ""                  # the number that last wrote
         self.chat_id = None           # the agent reads it; WA has no chat id
         self.thread_id = None
@@ -775,7 +787,79 @@ class WhatsApp:
     def _recipient(self) -> str:
         return WA_TO.get() or self.to
 
-    async def _retry(self, what: str, fn):
+    #: what a redelivery says when the attempt before it may have landed
+    DUP_MARK = "(sent again - this may be a repeat)"
+
+    def _obligation_open(self, kind: str, summary: str) -> int | None:
+        """The pending row for a send that is about to happen, or None.
+
+        THE ROW EXISTS BEFORE THE SEND (main 12-17). Every other row on this
+        channel was written after a failure, so a crash between "the answer
+        is ready" and the server's ack left nothing at all: the words gone
+        and nothing saying so. Best-effort like the rest of the ledger - if it
+        cannot be written the send still goes."""
+        if not self.store:
+            return None
+        if getattr(self, "_last_obligation", None):
+            # the same send, trying again: one row for one send
+            self._open_obligation = self._last_obligation
+            return self._last_obligation
+        try:
+            did = self.store.delivery_add(
+                "whatsapp", str(kind or "text"),
+                (str(summary or "").strip().split("\n")[0][:120]
+                 or "(" + str(kind) + ")"))
+            self._open_obligation = did
+            return did
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[whatsapp] obligation row not written: {e}", flush=True)
+            self._open_obligation = None
+            return None
+
+    def _obligation_settled(self, did) -> None:
+        """The send landed: the row says so, and no caller needs it."""
+        self._open_obligation = None
+        self._last_obligation = None
+        if not did or not self.store:
+            return
+        try:
+            self.store.delivery_sent(did)
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[whatsapp] obligation row not settled: {e}", flush=True)
+
+    def _obligation_failed(self, did, error: str = "") -> None:
+        """The send did not go: the row stays for the caller that queues or
+        doubts it, and it carries the kind of failure and the wait the
+        platform asked for, so a restart can tell what happened."""
+        if not did:
+            return
+        self._last_obligation = did
+        if not self.store:
+            return
+        try:
+            kind, wait = classify_send_error(str(error or ""))
+            self.store.delivery_attempt(did, str(error or "")[:300], None,
+                                        kind=kind, wait=wait)
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[whatsapp] obligation kind not written: {e}", flush=True)
+
+    def _take_obligation(self) -> int | None:
+        """The pending row of the send that just failed, once."""
+        did = getattr(self, "_last_obligation", None)
+        self._last_obligation = None
+        self._open_obligation = None
+        return did
+
+    def _doubt_on_row(self, did, error: str = "") -> None:
+        """The row says this redelivery may be a duplicate (main 12-17)."""
+        if not did or not self.store:
+            return
+        try:
+            self.store.delivery_dup_risk(did, str(error or "")[:300])
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[whatsapp] duplicate mark not written: {e}", flush=True)
+
+    async def _retry(self, what: str, fn, on_doubt=None):
         """A send that fails is retried with backoff, never dropped: the
         words were already produced and he is waiting for them.
 
@@ -798,6 +882,16 @@ class WhatsApp:
                         # unconfirmed, not "did not go" (12-16)
                         raise Unconfirmed(f"{type(e).__name__}: {e}")
                     return None
+                if on_doubt is not None and _may_have_landed(
+                        self._last_send_error):
+                    # A REDELIVERY THAT MIGHT DUPLICATE CARRIES THE MARK
+                    # (main 12-17). An attempt that provably did not leave is
+                    # retried clean; one that may have landed is only ever
+                    # repeated with the mark on it, and the row says the same.
+                    try:
+                        on_doubt(self._last_send_error)
+                    except Exception:      # noqa: BLE001 - never block a send
+                        pass
                 await asyncio.sleep(delay)
                 delay *= 2
         return None
@@ -847,11 +941,26 @@ class WhatsApp:
         except Exception:              # noqa: BLE001 - never block a reply
             pass
         if buttons:
+            # A CARD HAS A ROW BEFORE IT IS SENT, LIKE ANY OTHER MESSAGE
+            # (main 12-17): it had none, so a crash between "the card is
+            # ready" and the ack left nothing, and a refused card was dropped
+            # with no row, no queue and nothing said.
+            did = self._obligation_open("text", text)
             try:
-                return await self._send_buttons(text, buttons)
+                mid = await self._send_buttons(text, buttons)
             except Unconfirmed as e:
+                self._obligation_failed(did, str(e))
                 self._note_unconfirmed(text, str(e))
                 return None
+            if mid is None:
+                self._obligation_failed(did, self._last_send_error)
+                if str(text or "").strip():
+                    self._queue(str(text))      # adopts that row
+                print(f"[whatsapp] kept the card for a later retry: "
+                      f"{len(str(text or ''))} chars", flush=True)
+                return None
+            self._obligation_settled(did)
+            return mid
         from .telegram import outgoing_text
         # the same words Telegram gets, in this channel's own markup: **bold**
         # becomes *bold*, a heading loses its hashes, a link keeps its label
@@ -986,6 +1095,10 @@ class WhatsApp:
         item.setdefault("attempts", 0)
         item.setdefault("next_at", 0.0)
         item.setdefault("queued_at", time.time())
+        if self.store and not item.get("id"):
+            _open = self._take_obligation()
+            if _open:
+                item["id"] = _open
         if self.store and not item.get("id"):
             try:
                 summary = (str(item.get("text") or "")
@@ -1146,8 +1259,11 @@ class WhatsApp:
             if ok:
                 self._forget_temp(item.get("path", ""))
             return ok
+        # THE ITEM'S OWN ROW IS THE ROW (main 12-17): opening another here
+        # left a second row for one thing he was told
         mid = await self._send_text(for_whatsapp(
-            redact_literals(outgoing_text(item.get("text", "")))))
+            redact_literals(outgoing_text(item.get("text", "")))),
+            obligation=False)
         return mid is not None
 
     async def _say_late(self, age: float) -> None:
@@ -1318,10 +1434,11 @@ class WhatsApp:
         automatically: "I cannot tell whether it went" is its own outcome
         (12-16)."""
         first = str(text or "").strip().split("\n")[0][:60]
-        did = None
+        did = self._take_obligation()
         if self.store:
             try:
-                did = self.store.delivery_add("whatsapp", "text", first)
+                if not did:
+                    did = self.store.delivery_add("whatsapp", "text", first)
                 self.store.delivery_unconfirmed(did, why)
             except Exception:          # noqa: BLE001
                 did = None
@@ -1330,25 +1447,45 @@ class WhatsApp:
         print(f"[whatsapp] unconfirmed, not resent: {first!r} ({why})",
               flush=True)
 
-    async def _send_text(self, text: str) -> int | None:
+    async def _send_text(self, text: str, obligation: bool = True) -> int | None:
         to = self._recipient()
         if not to or not text:
             return None
         if not any(c.isalnum() or c == "?" for c in text):
             return None               # emoji-only text is never a reply
         from .msgshape import split as _shape_split
+        # THE ROW EXISTS BEFORE THE WORDS LEAVE (main 12-17), unless the
+        # caller already opened one for this message: a queued item and a
+        # card both carry their own, and one message is one row.
+        did = self._obligation_open("text", text) if obligation else None
         last = None
-        for chunk in _shape_split(text, TEXT_LIMIT):
-            last = await self._retry("send", lambda c=chunk: self._post({
-                "messaging_product": "whatsapp",
-                "recipient_type": "individual",
-                "to": to,
-                "type": "text",
-                "text": {"preview_url": False, "body": c},
-            }))
-            if last is None:
-                return None
+        try:
+            for chunk in _shape_split(text, TEXT_LIMIT):
+                mark = {"on": False}
+
+                async def go(c=chunk, m=mark):
+                    body = (self.DUP_MARK + "\n" + c) if m["on"] else c
+                    return await self._post({
+                        "messaging_product": "whatsapp",
+                        "recipient_type": "individual",
+                        "to": to,
+                        "type": "text",
+                        "text": {"preview_url": False, "body": body},
+                    })
+
+                def doubted(_why, m=mark, _did=did):
+                    m["on"] = True
+                    self._doubt_on_row(_did, _why)
+
+                last = await self._retry("send", go, on_doubt=doubted)
+                if last is None:
+                    self._obligation_failed(did, self._last_send_error)
+                    return None
+        except Unconfirmed as e:
+            self._obligation_failed(did, str(e))
+            raise
         if last is None:
+            self._obligation_failed(did, self._last_send_error)
             return None
         # a send is only sent when the server acked it with a wamid. Baileys'
         # discipline (packages/baileys/src/Socket/messages-send.ts, 20e78d4:
@@ -1357,7 +1494,9 @@ class WhatsApp:
         # is unconfirmed - it may have gone - which is not the same as "it
         # did not go", and neither may be reported as sent (12-16).
         if not _wamid(last):
+            self._obligation_failed(did, "the server answered without an ack")
             raise Unconfirmed("the server answered without an ack")
+        self._obligation_settled(did)
         # a send that works is the proof a number is not dead any more
         self._clear_dead_target()
         return self._remember(text)
@@ -1375,8 +1514,11 @@ class WhatsApp:
             return None
         if len(flat) > BUTTON_MAX or any(len(l) > BUTTON_TITLE
                                         for l, _ in flat):
+            # the card's row is already open; a second one would be two rows
+            # for one message he was sent
             return await self._send_text(
-                text + "\n\n" + " / ".join(l for l, _ in flat))
+                text + "\n\n" + " / ".join(l for l, _ in flat),
+                obligation=False)
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
@@ -1390,7 +1532,22 @@ class WhatsApp:
                      "reply": {"id": d[:256], "title": l}} for l, d in flat]},
             },
         }
-        got = await self._retry("send", lambda: self._post(payload))
+        mark = {"on": False}
+
+        async def go(m=mark):
+            p = payload
+            if m["on"]:
+                p = json.loads(json.dumps(payload))
+                body = p["interactive"]["body"]
+                body["text"] = (self.DUP_MARK + "\n"
+                                + str(body.get("text") or ""))[:1024]
+            return await self._post(p)
+
+        got = await self._retry("send", go,
+                                on_doubt=lambda why: (
+                                    mark.__setitem__("on", True),
+                                    self._doubt_on_row(
+                                        self._open_obligation, why)))
         if got is None:
             return None
         # an approval card is a send like any other: without a wamid we do
