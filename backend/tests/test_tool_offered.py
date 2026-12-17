@@ -58,14 +58,28 @@ def test_a_worker_is_told_the_tool_is_not_its_own(tmp_path):
               "front": []}
     app, srv = make_app(tmp_path, script)
     tid = app.store.task_create("parent", "big job")
-    run(app._worker_run(tid, "parent", "big job"))
-    srv.stop()
+    handbacks_seen = []
+    run_handbacks = app._run_handbacks
+
+    async def capture_handbacks(task_id, result):
+        handbacks_seen.extend(
+            getattr(app, "_handbacks", {}).get(str(task_id), []))
+        return await run_handbacks(task_id, result)
+
+    app._run_handbacks = capture_handbacks
+    try:
+        run(app._worker_run(tid, "parent", "big job"))
+    finally:
+        del app._run_handbacks
+        srv.stop()
     told = json.dumps(srv.requests[1]["messages"])
     assert "unknown tool" not in told
-    # THE SENTENCE CHANGED, THE RULE DID NOT (12-17): the worker is now told
-    # what actually happened - the call was handed back to the front turn -
-    # which is more specific than "not a tool a worker can use" and names
-    # where it went. The assertion pins the rule, not the old wording.
-    assert "is a tool only the front turn can use" in told, told[:400]
-    assert "handed back to it" in told
+    assert any(item.get("name") == "use_toolsets"
+               for item in handbacks_seen)
+    tool_replies = [str(m.get("content") or "")
+                    for m in srv.requests[1]["messages"]
+                    if m.get("role") == "tool"]
+    assert any("use_toolsets" in reply
+               and "not a tool a worker can use" not in reply
+               for reply in tool_replies), tool_replies
     assert "use use_toolsets" not in told, "advice a worker cannot take"
