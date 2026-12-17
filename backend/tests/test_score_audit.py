@@ -581,6 +581,36 @@ def test_the_headline_agrees_with_the_table():
 # document is now the claim, and test_comparison_numbers.py compares it to the
 # rows that carry a marker. This keeps the shape check: one marker per row, no
 # marker on a row that does not exist.
+def _marker_problems(doc: str) -> list:
+    """Every way a claim marker can be attached to nothing.
+
+    Kept as a function because a property check that cannot fail is worthless:
+    test_the_marker_check_still_bites feeds it doctored documents and requires
+    a problem from each one. The three failures it names are the three that
+    happen - a marker on a line that is not a row, a marker naming a row the
+    table does not have, and a marker sitting on a row other than the one it
+    names - and they are separate because each one misleads differently.
+    """
+    n = A.document_numbers(doc)
+    bad = []
+    if n["markers"] <= 0:
+        bad.append("no markers at all: the check is measuring nothing")
+    if n["markers"] < n["marker_rows"]:
+        bad.append(f"{n['markers']} markers on {n['marker_rows']} rows: a "
+                   "marker was counted on a row it is not on")
+    loose = doc.count("<!--claim:") - n["markers"]
+    if loose:
+        bad.append(f"{loose} marker comment(s) sit on a line that is not a "
+                   "matrix row")
+    if n["orphan_markers"]:
+        bad.append(f"markers naming a row the table does not have: "
+                   f"{n['orphan_markers']}")
+    if n["markers_off_their_row"]:
+        bad.append(f"markers sitting on a row they do not name: "
+                   f"{n['markers_off_their_row']}")
+    return bad
+
+
 def test_every_marker_sits_on_a_matrix_row_and_names_that_row():
     """A row may carry more than one marker, and the counts are reported
     rather than forced equal.
@@ -597,20 +627,7 @@ def test_every_marker_sits_on_a_matrix_row_and_names_that_row():
     path = os.path.join(os.path.dirname(__file__), "..", "..",
                         "docs", "COMPARISON.md")
     doc = open(path, encoding="utf-8").read()
-    n = A.document_numbers(doc)
-    assert n["markers"] > 0
-    assert n["markers"] >= n["marker_rows"], (
-        f"{n['markers']} markers on {n['marker_rows']} rows: a marker was "
-        "counted on a row it is not on")
-    assert n["markers"] == doc.count("<!--claim:"), (
-        f"{doc.count('<!--claim:')} marker comments in the document but "
-        f"{n['markers']} on matrix rows: {doc.count('<!--claim:') - n['markers']}"
-        " sit on a line that is not a row")
-    assert n["orphan_markers"] == [], (
-        f"markers naming a row the table does not have: {n['orphan_markers']}")
-    assert n["markers_off_their_row"] == [], (
-        f"markers sitting on a row they do not name: "
-        f"{n['markers_off_their_row']}")
+    assert _marker_problems(doc) == [], _marker_problems(doc)
 
 
 def test_no_row_number_appears_twice_in_the_matrix():
@@ -881,3 +898,29 @@ def test_a_file_that_does_not_collect_is_not_a_failed_test():
                         "test": ["tests/test_carddisplay.py"]}], {})
     assert rec["result"] == "uncollectable", rec
     assert "no test ran" in rec["detail"] or "uncollectable" in rec["detail"], rec
+
+def test_the_marker_check_still_bites():
+    """The multi-marker change loosened markers == marker_rows, so the point
+    of this test is that the loosening did not turn the check into one that
+    cannot fail. Each doctored document below is one of the three real ways a
+    marker ends up attached to nothing, and each must produce a problem."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "COMPARISON.md")
+    doc = open(path, encoding="utf-8").read()
+    assert _marker_problems(doc) == [], "the real document already fails"
+    # 1. a marker on a line that is not a matrix row
+    first = doc.splitlines()[0]
+    loose = doc.replace(first, first + "\n<!--claim: row_5 \\| "
+                        "code=solus/x.py::y -->", 1)
+    assert "not a matrix row" in " ".join(_marker_problems(loose)), (
+        _marker_problems(loose))
+    # 2. a marker naming a row the table does not have
+    orphan = doc.replace("<!--claim: row_34_no_replay",
+                         "<!--claim: row_999_no_replay", 1)
+    assert any("does not have" in p for p in _marker_problems(orphan)), (
+        _marker_problems(orphan))
+    # 3. a marker sitting on a row other than the one it names
+    moved = doc.replace("<!--claim: row_34_no_replay",
+                        "<!--claim: row_12_no_replay", 1)
+    assert any("they do not name" in p for p in _marker_problems(moved)), (
+        _marker_problems(moved))
