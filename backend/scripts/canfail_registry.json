@@ -63,6 +63,13 @@
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  },
  {
+  "name": "a form upload is invisible to the upload rule",
+  "file": "backend/solus/egress.py",
+  "find": "            if \"=@\" not in raw and \"=<\" not in raw:\n                continue          # -F name=value: data the command carries",
+  "replace": "            continue  # mutation: the \"=\" blind spot",
+  "test": "tests/test_upload_sources_forms.py::test_a_form_upload_is_refused_like_an_upload_file"
+ },
+ {
   "name": "a key removed from config is resurrected by the record",
   "file": "backend/solus/llm.py",
   "find": "            if name in names and _num(until) > now:\n                self._setaside[name] = _num(until)",
@@ -145,6 +152,13 @@
   "find": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if _ck is None:",
   "replace": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if False:  # mutation: boot resumes regardless",
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_boot_does_not_announce_a_resume_it_will_refuse"
+ },
+ {
+  "name": "every form value is read as a file",
+  "file": "backend/solus/egress.py",
+  "find": "            if \"=@\" not in raw and \"=<\" not in raw:\n                continue          # -F name=value: data the command carries",
+  "replace": "            pass  # mutation: every form value is a file",
+  "test": "tests/test_upload_sources_forms.py::test_a_data_argument_is_not_read_as_a_file"
  },
  {
   "name": "his own words are dropped from the summary",

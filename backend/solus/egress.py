@@ -233,28 +233,77 @@ def detect_direction(command: str) -> str:
 # The flags that make a command READ a local file and send it. Their operand is
 # the upload source: `-d @file`, `--data-binary @file`, `-F name=@file`,
 # `--upload-file file`, `-T file`, wget's `--post-file` / `--body-file`.
-_UPLOAD_SOURCES = (
-    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary"
-               r"|-F|--form|--upload-file|-T)[ \t]*@?([^\s'\";|&]+)"),
-    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*@?"
-               r"([^\s'\";|&]+)"),
+# A FLAG THAT ALWAYS NAMES A FILE IT OPENS: -T/--upload-file, and wget's
+# --post-file/--body-file (which may be written --post-file=/path or with a
+# space).
+_UPLOAD_FILES = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:--upload-file|-T)[ \t]*@?([^\s;|&]+)"),
+    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*=?@?"
+               r"([^\s;|&]+)"),
 )
+
+# A FLAG WHOSE VALUE MAY NAME ONE, and the "=" is the FORM FIELD's, not a
+# key=value pair: `-F file=@/path` and `-F file=</path` read a file, `-F
+# file=hello` is data. The first cut dropped every capture containing "=",
+# which was right for `-d key=value` and blind for the form and for
+# `--post-file=/path` - measured on 13b37421, `curl -F
+# file=@/etc/solus/solus.env` returned None and nothing was seen at all.
+_UPLOAD_FORMS = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-F|--form)[ \t]*([^\s;|&]+)"),
+)
+
+# A FLAG THAT CARRIES DATA, unless the value starts with @ (curl reads that
+# file): `-d key=value` is data the command carries and is never a file.
+_UPLOAD_DATA = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary)"
+               r"[ \t]*(@[^\s;|&]+)"),
+)
+
+
+def _file_of(value: str) -> str:
+    """The file a flag's value names, or "" when the value is data.
+
+    Quoting is stripped before the check, because `-F 'file=@"/etc/x"'` is the
+    same upload as the unquoted one and a rule that only sees the unquoted
+    shape is a rule with a spelling it cannot read.
+    """
+    v = str(value or "").strip().strip("'\"")
+    if "=" in v:
+        v = v.split("=", 1)[1]
+    v = v.strip().strip("'\"").lstrip("@<").strip().strip("'\"")
+    return v
 
 
 def upload_sources(command: str) -> list:
     """The local files a command uploads, as written in it.
 
-    Only the flags that read a file: a `-d 'text=hi'` form is data the command
-    carries, not a file it opens, and treating it as one would refuse ordinary
-    work.
+    Three kinds of flag, because they mean three different things: one always
+    names a file it opens, one may (`-F name=@path`) and one carries data
+    (`-d key=value`) unless the value is `@path`. A `-d 'text=hi'` form is
+    data, not a file, and treating it as one would refuse ordinary work; a
+    `-F file=@path` form is a file, and dropping it because of the "=" is the
+    blind spot this function had (12-17).
     """
+    text = str(command or "")
     out = []
-    for pattern in _UPLOAD_SOURCES:
-        for m in pattern.finditer(str(command or "")):
-            source = m.group(1).strip()
-            if not source or source.startswith("-") or "=" in source:
-                continue
-            out.append(source)
+    for pattern in _UPLOAD_FILES:
+        for m in pattern.finditer(text):
+            source = _file_of(m.group(1))
+            if source and not source.startswith("-"):
+                out.append(source)
+    for pattern in _UPLOAD_FORMS:
+        for m in pattern.finditer(text):
+            raw = str(m.group(1) or "")
+            if "=@" not in raw and "=<" not in raw:
+                continue          # -F name=value: data the command carries
+            source = _file_of(raw)
+            if source and not source.startswith("-"):
+                out.append(source)
+    for pattern in _UPLOAD_DATA:
+        for m in pattern.finditer(text):
+            source = _file_of(m.group(1))
+            if source and not source.startswith("-"):
+                out.append(source)
     return out
 
 
