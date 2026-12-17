@@ -7634,6 +7634,24 @@ class Solus:
         words still reach him (12-17)."""
         if not str(reply or "").strip():
             return reply
+        # THE WORDS ARE GUARDED BEFORE THEY ARE SPOKEN (12-17): a voice note
+        # cannot be edited after it is sent, so the guard chain has to run
+        # here rather than in _say, which never sees these words - the note
+        # replaces the text. Without this the spoken reply is the one string
+        # in the product that no guard has read: an unbacked claim or a
+        # fabricated id goes out in his ear instead of being corrected.
+        try:
+            from . import outgoing as _out
+            spoken, changed = _out.apply(
+                reply, _out.Ctx(app=self, reply_to=reply_to, kind="text"))
+            if changed:
+                self.trace("outgoing_guards", guards=",".join(changed),
+                           where="voice")
+        except Exception as e:      # noqa: BLE001 - never lose the reply
+            self.trace("outgoing_guards_failed", err=str(e)[:200],
+                       where="voice")
+            spoken = reply
+        reply = spoken
         try:
             from . import tts as _tts
             if not _tts.engine(self.cfg):
@@ -7648,7 +7666,10 @@ class Solus:
             self.trace("voice_backstop_empty", chars=len(reply))
             return reply
         try:
-            ok = await self.tg.send_voice(audio, "ogg", "", reply_to)
+            # the send is the funnel's, not the transport's: _say_voice is
+            # the one place a voice payload leaves, so a later guard or a
+            # change to the caption rules reaches this note too (12-17)
+            ok = await self._say_voice(audio, "ogg", reply_to=reply_to)
         except Exception as e:      # noqa: BLE001
             self.trace("voice_backstop_send_failed", err=type(e).__name__)
             return reply
