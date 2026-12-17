@@ -1788,7 +1788,9 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
          "if the numbers in it do not close.", "",
          (f"Computed at `{_git_head()}`. Recompute at that commit and these "
           "figures must match; if they do not, this file describes a "
-          "different tree." if _git_head() else
+          "different tree. That commit may be behind `main`: the stamp says "
+          "which tree these figures describe, not that it is the newest one."
+          if _git_head() else
           "Computed at an unknown commit: git could not say, so these "
           "figures cannot be tied to a tree."), "",
          _mode_sentence(out), "",
