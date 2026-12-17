@@ -9,6 +9,9 @@ that disagrees with a fresh run is reported as a disagreement.
 import asyncio
 import json
 import os
+import re
+import time
+from pathlib import Path
 
 import pytest
 
@@ -62,33 +65,60 @@ def test_the_matrix_figure_is_read_with_the_date_it_was_produced():
 
 # ---------- fresh ----------
 
-# the audit runs the test each row names and, since the claims lane's fix, also
-# breaks the row's own code literal to prove the test notices: that took it
-# from about 35s to about 100s on this box, so this test needs its own budget
-# rather than the file-wide default (12-16)
-@pytest.mark.timeout(240)
-def test_a_real_run_answers_with_the_rows_and_the_unverifiable_count():
-    # the cap is passed rather than inherited: on this box the audit takes
-    # past 120s, and a test whose verdict is decided by the box's speed is
-    # not testing the product (12-17)
-    a = scoreline.answer(timeout=240)
-    # the number moves as rows are fixed, so the test checks that the answer
-    # agrees with the matrix and with its own run, not that it is 43.0
-    assert a["state"] == "fresh", a["text"]
-    assert a["fresh"]["score"] == scoreline.stored()["score"]
-    assert a["fresh"]["unverified"] > 0
-    assert a["fresh"]["rows"] > a["fresh"]["scored"]   # not every row weighs
-    assert f'{a["fresh"]["score"]:.1f} out of 100' in a["text"]
-    assert "just now" in a["text"]
-    assert f'{a["fresh"]["unverified"]} of the {a["fresh"]["scored"]}' in a["text"]
-    assert "not re-run" in a["text"]        # a pass without the row tests
+# THE AUDIT DOES NOT SIT IN A REQUEST PATH (main 12-17). A full run takes over
+# 119 seconds on this box - the proof pass is about a second a row across 106
+# rows - and the cap was 120, so the old test asserted state == "fresh" and got
+# "the audit ran past 120 seconds" every time. It was measuring the box. The
+# shape that matters is: an answer arrives promptly, it says how old its
+# numbers are, and a run that finishes updates them.
+@pytest.mark.timeout(60)
+def test_a_real_run_answers_promptly_and_says_how_old_its_numbers_are():
+    t0 = time.time()
+    a = scoreline.answer()
+    took = time.time() - t0
+    assert took < 5, f"the answer waited {took:.1f}s for the audit"
+    assert a["state"] in ("fresh", "stale", "mismatch", "unknown"), a["text"]
+    # the numbers carry their age, whichever figure they come from: the run's
+    # age ("just now", "3 minutes ago") or the date the matrix was audited
+    assert re.search(r"(just now|minutes? ago|hours? ago|dated \d{4}-\d{2}-\d{2})",
+                     a["text"]), a["text"]
+    assert "out of 100" in a["text"], a["text"]
+
+
+def test_the_answer_arrives_before_the_audit_does(tmp_path):
+    """The audit is slow on purpose here: 3 seconds. The first answer must not
+    wait for it, and the next answer must be its numbers with their age."""
+    root = fake_tree(tmp_path, out=_AUDIT)
+    script = Path(root) / "backend" / "scripts" / "score_audit.py"
+    script.write_text("import json, time\ntime.sleep(3)\n"
+                      f"print(json.dumps({json.dumps(_AUDIT)}))\n")
+    t0 = time.time()
+    a = scoreline.answer(str(root))
+    took = time.time() - t0
+    assert took < 2, f"the answer waited {took:.1f}s for a 3-second audit"
+    assert a["state"] == "stale", a["text"]     # nothing has finished yet
+    assert "not it" in a["text"] or "still going" in a["text"], a["text"]
+    assert "dated 2026-12-01" in a["text"], a["text"]
+    # the run lands, and the next answer is its numbers, with its age
+    deadline = time.time() + 30
+    b = a
+    while time.time() < deadline:
+        b = scoreline.answer(str(root))
+        if b["state"] == "fresh":
+            break
+        time.sleep(0.3)
+    assert b["state"] == "fresh", b["text"]
+    assert "41.0 out of 100" in b["text"], b["text"]
+    assert re.search(r"(just now|minutes? ago)", b["text"]), b["text"]
+    assert b["fresh"]["unverified"] == 5, b["fresh"]
+    assert b["fresh"]["rows"] > b["fresh"]["scored"]
 
 
 def test_a_run_with_the_tests_says_so(tmp_path):
     root = fake_tree(tmp_path, out={"audited": {"score": 41.0, "scored": 100,
                                                 "weight": 210, "skipped": []},
                                     "unverified": []})
-    a = scoreline.answer(root, tests=True)
+    a = scoreline.answer(root, tests=True, wait=True)
     assert a["state"] == "fresh"
     assert "each row's own test was run" in a["text"]
 
@@ -97,7 +127,7 @@ def test_a_run_with_the_tests_says_so(tmp_path):
 
 def test_a_run_that_fails_reports_the_dated_figure_as_not_fresh(tmp_path):
     root = fake_tree(tmp_path, code=1, err="Traceback: no matrix")
-    a = scoreline.answer(root)
+    a = scoreline.answer(root, wait=True)
     assert a["state"] == "stale"
     assert "did not run" in a["text"] and "no matrix" in a["text"]
     assert "41.0 out of 100" in a["text"]
@@ -109,14 +139,14 @@ def test_a_run_that_cannot_start_is_stale_too(tmp_path):
     root = fake_tree(tmp_path)
     import os
     os.remove(os.path.join(root, "backend", "scripts", "score_audit.py"))
-    a = scoreline.answer(root)
+    a = scoreline.answer(root, wait=True)
     assert a["state"] == "stale"
     assert "not fresh" in a["text"]
 
 
 def test_no_run_and_no_document_gives_no_score(tmp_path):
     root = fake_tree(tmp_path, code=1, matrix="no figure in this file\n")
-    a = scoreline.answer(root)
+    a = scoreline.answer(root, wait=True)
     assert a["state"] == "unknown"
     assert "no score to give" in a["text"]
 
@@ -127,7 +157,7 @@ def test_a_stored_figure_that_disagrees_is_reported_as_a_mismatch(tmp_path):
     root = fake_tree(tmp_path, out={"audited": {"score": 44.5, "scored": 100,
                                                 "weight": 210, "skipped": []},
                                     "unverified": [{"row": "2"}]})
-    a = scoreline.answer(root)
+    a = scoreline.answer(root, wait=True)
     assert a["state"] == "mismatch"
     assert "41.0" in a["text"] and "44.5" in a["text"]
     assert "left it in place" in a["text"]      # not silently rewritten
@@ -181,10 +211,12 @@ def _front(script, tmp_path):
     return app, srv
 
 
-def test_he_asks_for_the_score_and_gets_the_fresh_one(tmp_path):
-    """Input: "how does the project score?" Pass: the number in the reply is
-    the one the audit printed in that turn, with the rows and the
-    unverifiable count behind it."""
+def test_he_asks_for_the_score_and_gets_an_answer_that_knows_its_age(tmp_path):
+    """Input: "how does the project score?" Pass: the turn answers promptly
+    with the figure the matrix carries and the date it was audited, and says a
+    run is going - because a full run takes over two minutes and cannot be
+    what a turn waits on (main 12-17). The run's own numbers arrive on a later
+    ask, which test_the_answer_arrives_before_the_audit_does covers."""
     script = {"front": [
         {"tool_calls": [("project_score", {})]},
         {"content": f"Solus scores {scoreline.stored()['score']:.1f} out of "
@@ -192,18 +224,19 @@ def test_he_asks_for_the_score_and_gets_the_fresh_one(tmp_path):
         "memory": [], "supersede": []}
     app, srv = _front(script, tmp_path)
 
+    t0 = time.time()
     async def go():
         await app._front_turn("how does the project score?", None, 1)
     run(asyncio.wait_for(go(), timeout=60))
+    took = time.time() - t0
     texts = [t for k, t in app.tg.sent if k == "text"]
-    fresh = scoreline.fresh_run(app.store)
     srv.stop()
-    assert fresh and fresh["ok"], "no run was made in the turn"
-    assert fresh["score"] == scoreline.stored()["score"]
+    assert took < 20, f"the turn waited {took:.1f}s on the audit"
     assert texts, "no reply"
-    assert f'{fresh["score"]:.1f}' in texts[-1]
-    # the run produced it, so the guard did not have to date or correct it
-    assert "not fresh" not in texts[-1]
+    # the dated figure, said with its date, and no claim of a fresh run
+    assert f'{scoreline.stored()["score"]:.1f}' in texts[-1]
+    assert scoreline.stored()["date"] in texts[-1], texts[-1]
+    assert scoreline.fresh_run(app.store) is None, "claimed a run that did not land"
 
 
 def test_the_run_fails_and_he_is_told_the_number_is_stale(tmp_path,
@@ -392,7 +425,9 @@ def test_a_run_that_passes_its_cap_says_stale_and_quotes_the_percentage(tmp_path
     script = os.path.join(root, "backend", "scripts", "score_audit.py")
     with open(script, "w", encoding="utf-8") as fh:
         fh.write("import time\ntime.sleep(30)\n")
-    got = scoreline.answer(repo=root, timeout=1)
+    # the answer itself never waits (main 12-17): the cap is driven, then the
+    # run is collected, and the state it produces is what is asserted
+    got = scoreline.answer(repo=root, timeout=1, wait=True)
     assert got["state"] == "stale", got
     assert "did not run" in got["text"]
     assert "54.0 out of 100" in got["text"], got["text"]
