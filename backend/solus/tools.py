@@ -9567,6 +9567,16 @@ async def _set_reminder(args, ctx, app):
         # confirmation names the time. A relative offset in his words is
         # arithmetic, so it is read here rather than trusted.
         _rel = _ag._relative_minutes(_turn)
+        # HE SAID THE TIME AND THE MODEL DID NOT PASS IT (main 12-17). The
+        # tool required the model to carry his phrase, so a time he said
+        # reached the row only if the model repeated it - the model standing
+        # between him and his own words. The phrase is resolved here, the way
+        # the schedule path resolves it; _when_from_turn returns None for an
+        # offset or a recurrence, which are handled below.
+        if not when:
+            _tw = _ag._when_from_turn(_turn)
+            if _tw:
+                when = _tw
         # AN OFFSET AND A CLOCK TIME THAT DISAGREE IS A QUESTION, NOT A PICK
         # (main 12-17). "remind me in 1 day at 9am" carries both: the offset
         # reads 1440 minutes from now and the clock names 9am tomorrow, and
@@ -9646,7 +9656,12 @@ async def _set_reminder(args, ctx, app):
         _t = _ag._TURN_TEXT.get() or ""
         _day = _DAY_WORDS.search(_t)
         _part = _PART_OF_DAY.search(_t)
-        _clock = _ag._CLOCK_IN_TEXT.search(_t)
+        # A 24-HOUR CLOCK IS A CLOCK HE GAVE (main 12-17). This read
+        # _CLOCK_IN_TEXT, which is digits WITH am/pm, so "tomorrow at 18:00"
+        # and "tomorrow at 6" both came back as "he named a day but gave no
+        # time". The same question goes to the resolver as everywhere else.
+        _clock = _ag._clock_candidates(
+            _t, app.cfg.timezone, app._local_now().timestamp())
         if _day and not _clock and not _part:
             return ("error: he named a day but gave no time. Ask him what "
                     "time in one short line, offer a couple of hours if "
