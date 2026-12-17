@@ -30584,7 +30584,11 @@ def _recurrence_from_turn(turn: str):
         # cadence he plainly stated with "his message gives no time and no
         # cadence". The clock comes from the resolver, which reads the words,
         # and it is zone-free here: only the hour and minute are wanted.
-        hm = _clock_to_hm(rest) or _clock_to_hm(t[:m.start()])
+        # _word_clock_to_hm, NOT _clock_to_hm: the latter falls through to
+        # digits and read "every day 8 times" as 08:00, the exact bug the
+        # comment above about "at" being required for a bare hour records.
+        # Word forms only here; a digit clock still needs its "at".
+        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:m.start()])
         if not hm:
             return None
         return f"{word} at {hm[0]:02d}:{hm[1]:02d}"
