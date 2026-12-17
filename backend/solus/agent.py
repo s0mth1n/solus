@@ -34300,18 +34300,30 @@ _PDF_FLOOR = 200
 
 
 def _pdf_verdict(path: str) -> tuple:
-    """The stub check, and what it judged on: (ok, why, facts). A pdf that
-    opens with at least one page is real whatever its size; the size floor
-    only stands in when there is no reader to ask."""
+    """The stub check, and what it judged on: (ok, why, facts).
+
+    A READER BEATS A SIZE FLOOR, AND THE FLOOR IS ONLY FOR WHEN THERE IS NO
+    READER (main 12-17). The floor used to be asked first, which refused a file
+    a reader opens: a hand-built 174-byte pdf with no xref table opens with one
+    page in pypdf and came back too_small. The smallest thing pypdf's own writer
+    produces for a 1x1 page is 427 bytes, so such a file is degenerate rather
+    than produced - but degenerate is not the same as not a pdf, and this check
+    has no business refusing something that opens. So the reader is asked first:
+    at least one page is real whatever the size. With no reader available the
+    floor stands in (below it a page cannot be built at all) and the
+    header-and-EOF test decides above it. A file that will not open and is under
+    the floor is still called too_small, because that is the more useful of the
+    two true answers.
+    """
     try:
         size = os.path.getsize(path)
     except OSError:
         return False, "missing", {"size": 0}
-    if size < _PDF_FLOOR:
-        return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
     try:
         from pypdf import PdfReader
     except ImportError:
+        if size < _PDF_FLOOR:
+            return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
         try:
             with open(path, "rb") as fh:
                 head = fh.read(5)
@@ -34327,11 +34339,12 @@ def _pdf_verdict(path: str) -> tuple:
     try:
         pages = len(PdfReader(path).pages)
     except Exception as e:
+        if size < _PDF_FLOOR:
+            return False, "too_small", {"size": size, "floor": _PDF_FLOOR}
         return False, "unreadable", {"size": size,
                                      "err": type(e).__name__}
     return pages > 0, ("" if pages else "no_pages"), {"size": size,
                                                       "pages": pages}
-
 
 def _pdf_ok(path: str) -> bool:
     """T: a delivered pdf exists, holds more than a stub, and opens."""
