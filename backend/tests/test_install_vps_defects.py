@@ -689,3 +689,40 @@ def test_an_unreadable_version_is_not_printed_as_a_question_mark(tmp_path):
     assert "already current" in out, out
     assert "could not be read" in out, out
     assert "opt/solus/VERSION" in out, out
+
+
+def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
+    """A checkout killed mid-write leaves the commit on the box with a file that
+    is not what that commit says - and `git status` calls the tree CLEAN, because
+    the killed run had already written the index entry for that file. Measured on
+    wayset-gpu: a 2GB file 50MB short, status empty, and the re-run said "already
+    current, the code needs nothing". Dirt detection cannot see that, so an
+    interrupted install is restored without asking status anything."""
+    env, prefix = _installed_root(tmp_path)
+    tracked = prefix / "backend/solus/__init__.py"
+    # the index entry that a killed checkout had already written: the file looks
+    # accounted for, and status stops looking at it
+    subprocess.run(["git", "-C", str(prefix), "update-index", "--skip-worktree",
+                    "backend/solus/__init__.py"], check=True)
+    tracked.write_text("# half of a checkout that was killed\n")
+    # it starts torn: a test that began with the whole file could pass without
+    # the install doing anything at all
+    assert tracked.read_text() == "# half of a checkout that was killed\n"
+    whole = subprocess.run(["git", "-C", str(prefix), "show", "HEAD:backend/solus/__init__.py"],
+                           capture_output=True, text=True).stdout
+    assert tracked.read_text() != whole, whole        # it starts torn, not whole
+    status = subprocess.run(["git", "-C", str(prefix), "status", "--porcelain",
+                             "--untracked-files=no"], capture_output=True, text=True)
+    assert status.stdout.strip() == "", status.stdout        # the blind spot itself
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "are not trusted" in out, out
+    assert "Restoring them from" in out, out
+    assert "restored:" in out, out
+    assert tracked.read_text() == "", tracked.read_text()

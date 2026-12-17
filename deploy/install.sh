@@ -839,16 +839,30 @@ if [ "$DRY" != "1" ]; then
       # commit on the box with the wrong files in it. Measured on wayset-gpu:
       # HEAD at the new commit, VERSION back at the old one, and the re-run said
       # "already current, the code needs nothing" and started the box on that.
-      dirty=$(git -C "$PREFIX" status --porcelain --untracked-files=no 2>/dev/null || true)
-      if [ -n "$dirty" ]; then
-        if [ "$PREVIOUS_INCOMPLETE" = "1" ]; then
-          printf '  the last install stopped before its last step, and it left files that\n'
-          printf '  are not the commit. Restoring them from %s:\n' "${new_rev:0:12}"
-          printf '%s\n' "$dirty" | head -12 | sed 's/^/    /'
-          git -C "$PREFIX" checkout --quiet -f --detach "$new_rev" \
-            || die "the tree in $PREFIX could not be restored to ${new_rev:0:12}. Nothing was started."
-          printf '  restored: %s\n' "$(git -C "$PREFIX" rev-parse HEAD)"
-        else
+      # AN INTERRUPTED RUN'S TREE IS OURS, WHETHER OR NOT GIT CALLS IT DIRTY
+      # (main 12-17). A checkout killed mid-write leaves the commit on the box
+      # with a file that is not what that commit says, and `git status` calls
+      # the tree CLEAN: measured on wayset-gpu, a 2GB file 50MB short, status
+      # empty, because the killed run had already written the index entry for
+      # it. So the heal asks status nothing - it restores the commit and says
+      # so. Dirt detection is kept for the case where the last run finished,
+      # where a difference really is somebody's own edit.
+      if [ "$PREVIOUS_INCOMPLETE" = "1" ]; then
+        printf '  the last install stopped before its last step, so the files in\n'
+        printf '  %s are not trusted. Restoring them from %s:\n' "$PREFIX" "${new_rev:0:12}"
+        git -C "$PREFIX" checkout --quiet -f --detach "$new_rev" \
+          || die "the tree in $PREFIX could not be restored to ${new_rev:0:12}. Nothing was started."
+        # AND `checkout -f` IS NOT ENOUGH (main 12-17): it still trusts the index
+        # it was killed with, and skips any file whose recorded stat matches what
+        # is on disk - which is precisely the file a killed checkout truncated.
+        # checkout-index writes every file from the index and asks nothing, so
+        # what ends up on disk is the commit and not a mixture of the two.
+        git -C "$PREFIX" checkout-index -a -f \
+          || die "the files in $PREFIX could not be written from ${new_rev:0:12}. Nothing was started."
+        printf '  restored: %s\n' "$(git -C "$PREFIX" rev-parse HEAD)"
+      else
+        dirty=$(git -C "$PREFIX" status --porcelain --untracked-files=no 2>/dev/null || true)
+        if [ -n "$dirty" ]; then
           printf '  the commit in %s is the one that was asked for, but the files in it\n' "$PREFIX"
           printf '  are not that commit. These are the files that differ:\n'
           printf '%s\n' "$dirty" | head -20 | sed 's/^/    /'
