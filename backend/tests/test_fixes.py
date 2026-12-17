@@ -6477,6 +6477,7 @@ def test_web_search_returns_note_with_results(tmp_path, monkeypatch):
         lambda t: t.splitlines())])
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
+    _lift_the_address_rule(monkeypatch)
     out = run(tools._web_search({"query": "solus agent android"}, None, None))
     srv.shutdown()
     assert "Login" not in out and out.startswith("WEAK MATCH")
@@ -6503,6 +6504,25 @@ def test_named_engine_detection_and_query_cleanup():
     assert tools.named_engine("x y", "Bing")[0] == "bing"
 
 
+def _lift_the_address_rule(monkeypatch):
+    """The fake engines below are on loopback, which the address rule refuses.
+
+    Only the VERDICT is lifted: the answers the resolver returned are still the
+    answers the pin uses, so an engine fetch here exercises the guard, the pin
+    and the parse exactly as a real one does. The same lift tests/test_watches.py
+    and tests/test_egress.py use for their own local servers (12-17, when the
+    engine fetch went through egress).
+    """
+    from solus import egress
+    real = egress.resolve_addresses
+
+    def permissive(host, declared=False):
+        answers, _why = real(host, declared)
+        return answers, ""
+
+    monkeypatch.setattr(egress, "resolve_addresses", permissive)
+
+
 def _patched_engine(monkeypatch, lines):
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -6524,6 +6544,7 @@ def _patched_engine(monkeypatch, lines):
         lambda t: t.splitlines())])
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
+    _lift_the_address_rule(monkeypatch)
     return srv
 
 

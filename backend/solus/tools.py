@@ -354,8 +354,14 @@ FRONT_TOOLS = [
     _fn("history_search",
         "Search what the owner said in his own threads: this chat, his side "
         "chats, and conversations filed in the archive. A group's thread is "
-        "never searched.",
-        {"query": {"type": "string"}}, ["query"]),
+        "never searched. Give ids instead of a query to open those messages "
+        "word for word: the ones behind the running summary, at most 6 a "
+        "call.",
+        {"query": {"type": "string",
+                   "description": "words to search for"},
+         "ids": {"type": "array", "items": {"type": "number"},
+                 "description": "message ids from a hit, to open them"}},
+        []),
     _fn("schedule_task", "Schedule work: 'in 30 minutes', 'every 6 hours', "
         "'daily 08:00'. The text is the task brief when it fires.",
         {"when": {"type": "string"}, "text": {"type": "string"}},
@@ -1414,10 +1420,15 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "fact_history",
                "list_schedules", "memory_update", "device_status",
                # off the front block since 12-16 to hold it under the
-               # 5000-byte budget: the fan-out tool and his own message
-               # history. Both stay one use_toolsets call away and the
-               # front prompt says which (prompts.py rule 19).
-               "delegate_group", "history_search",
+               # 5000-byte budget: the fan-out tool. It stays one
+               # use_toolsets call away and the front prompt says which
+               # (prompts.py rule 19).
+               "delegate_group",
+               # history_search came BACK on 12-17 (row 1): the front is the
+               # only turn that reads the rolling summary, and the ids it
+               # prints are how a message the summary replaced is opened
+               # again - an admin-only tool the front never sees is a way
+               # back that no turn can take.
                # THE MEMORY DIAGNOSTICS, off the front block 12-17. They are
                # the tools that inspect the memory rather than use it - how
                # old a fact is, why a recall matched, what changed, a
@@ -4946,11 +4957,23 @@ async def _web_search_uncached(args, ctx, app, key):
             errors.append("time budget spent")
             break
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(10, connect=_SEARCH_CONNECT),
-                    follow_redirects=True,
-                    headers=_WIKI_UA if name == "wikipedia" else _UA) as c:
-                r = await c.get(tmpl.format(q=q))
+            # THROUGH THE GUARD (12-17). The host is fixed by the template,
+            # so this is the lowest-risk fetch in the tree - but
+            # follow_redirects here was the same shape as the watch baseline
+            # and the research read: an engine that answers 302 to a private
+            # address was a redirect nothing checked, and one unguarded
+            # follow_redirects left in the tree is how the next one gets
+            # written. guarded_get checks every hop and pins the address it
+            # judged.
+            from . import egress as _egress
+            try:
+                r = await _egress.guarded_get(
+                    tmpl.format(q=q), timeout=10,
+                    headers=_WIKI_UA if name == "wikipedia" else _UA)
+            except _egress.EgressRefused as e:
+                _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
+                errors.append(f"{name}:refused ({e.why})")
+                continue
         except _NET_ERRORS as e:
             _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
             # the engine's own sentence: this list is joined into the line
@@ -10294,8 +10317,60 @@ async def _request_secret(args, ctx, app):
 
 
 def _history_search(args, ctx, app):
+    ids = args.get("ids")
+    if ids not in (None, [], ""):
+        return _history_open(args, ctx)
+    if not str(args.get("query") or "").strip():
+        return ("error: history_search needs a query to search, or ids to "
+                "open the messages behind the summary")
     hits = ctx.store.history_search(args["query"])
     return "\n".join(hits) if hits else "no matching messages"
+
+
+def _history_open(args, ctx):
+    """The detail behind the rolling summary, opened by id (row 1).
+
+    picoclaw's shape, ported: a search returns ids and an expand returns the
+    messages themselves (pkg/seahorse/short_retrieval.go::ExpandMessages,
+    tool_expand.go). Two things are load-bearing and both are here rather
+    than in a prompt. Every word returned is read out of the stored row, so
+    this cannot invent a line he never wrote. And the range is the summary's
+    own last folded id, so this reopens what compaction replaced instead of
+    replacing compaction.
+    """
+    from . import summ as _summ
+    store = ctx.store
+    try:
+        upto = int((store.chat_summary() or {}).get("upto", 0) or 0)
+    except (TypeError, ValueError):
+        upto = 0
+    if upto <= 0:
+        return ("there is no running summary yet, so no message is behind "
+                "one. Give a query to search instead.")
+    ids = args.get("ids")
+    if isinstance(ids, (int, float, str)):
+        ids = [ids]
+    if not isinstance(ids, list) or not ids:
+        return "error: give the ids of the messages to open"
+    if len(ids) > _summ.REOPEN_MAX_IDS:
+        return (f"refused: one call opens at most {_summ.REOPEN_MAX_IDS} "
+                f"messages and {len(ids)} were asked for. Nothing was "
+                "returned. Ask again for the ones you need.")
+    rows, missing, not_behind = [], [], []
+    for raw in ids:
+        try:
+            rid = int(str(raw).strip())
+        except (TypeError, ValueError):
+            missing.append(str(raw)[:20])
+            continue
+        row = store.chat_row(rid)
+        if row is None:
+            missing.append(rid)
+        elif rid > upto:
+            not_behind.append(rid)
+        else:
+            rows.append(row)
+    return _summ.render_expanded(rows, missing, not_behind, upto)
 
 
 # a worker/model-created schedule runs unattended later, so every one
