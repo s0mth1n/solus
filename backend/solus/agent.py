@@ -9607,6 +9607,7 @@ class Solus:
             if _composed:
                 _composed = _keep_required_lines(res["text"], _composed)
                 self.trace("document_body_not_chat", id=tid)
+        _said = False
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -9753,7 +9754,11 @@ class Solus:
                     self._files_for[origin] = [str(f) for f in files]
             except Exception:
                 pass
-            self.store.add_message(CHAT_SESSION, "assistant", line)
+            # THE ROW FOLLOWS THE SEND (12-17). This add_message ran before
+            # anything was said, so a refused send still left a row claiming he
+            # had been told; the funnel records a line when it goes out
+            # (_record_said), so the one row this path still has to write is
+            # the voice note's, which never passes through _say.
             # reply in the way he spoke: a result for a voice note is spoken
             # when it lands, once, with the text beside it only when the words
             # carry a link, a number or a file
@@ -9761,7 +9766,8 @@ class Solus:
                            or str(res.get("status") or "") in
                            ("failed", "error"))
             _line_held = False
-            if not await self._speak_reply(line, origin, files=files):
+            _spoke = await self._speak_reply(line, origin, files=files)
+            if not _spoke:
                 # the mid comes back from the send: the fold of a later
                 # worker's result edits THIS message, and losing the id here
                 # meant a second worker's figure could never be added to the
@@ -9781,6 +9787,14 @@ class Solus:
             else:
                 # a voice note carried it: there is no text row to fold into
                 _mid = None
+                # the note went and no text passed through the funnel, so this
+                # is the only writer of its row (add_message drops the
+                # duplicate when the words did go beside it)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+            # WHAT "SAID" MEANS ON THIS PATH (12-17): not _mid alone. A voice
+            # note returns no mid because it is not a text row, so a test (or a
+            # guard) written against _mid calls a spoken answer nothing.
+            _said = bool(_spoke or _mid)
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -9842,20 +9856,50 @@ class Solus:
         # that answered nothing gets no done mark at all: a done mark means
         # the thing was delivered, and he reads reactions before the text
         # (main's ruling 12-12, REG-698)
-        if files:
+        # AND IT IS A CLAIM ABOUT THE WIRE, NOT ABOUT THE INTENT (12-17): the
+        # mark was chosen from the files this turn meant to send, so a refused
+        # attachment still got the big finish, and a refused text got 💯 for
+        # a line that never left. Both are now the record's answer, not the
+        # plan's.
+        if sent_files:
             self._react_pick(origin, reacts.DONE_BIG)
-        elif not _no_answer_line(line):
+        elif not _no_answer_line(line) and _said:
             self._react_pick(origin, reacts.DONE)
+        elif not _no_answer_line(line):
+            self.trace("done_reaction_skipped", id=tid, said=False)
         # a delivered answer can ask him something too, and a lane reading
         # the log must see that on this path as well: the emoji here is the
         # finish, not an answer to a question, and the record says so
         self._record_ask(line, origin, "delivery", asked=False,
                          reacted=False)
+        # A COMPOSED QUESTION NEEDS ITS OUTCOME HERE TOO (12-17): _record_ask
+        # records that the turn composed a question, and _note_ask_outcome is
+        # what says whether it reached him. The front turn and the chat reply
+        # both call it; this path composed asks and never said what happened to
+        # them, which is the same silence a row written before the send made.
+        self._note_ask_outcome(_said)
         if tid:
-            # durable delivery: a crash before this mark means the boot
-            # sweep re-delivers the result once
-            self.store.task_mark_delivered(tid, sent_files, index_files=True)
-            self.trace("deliver_step", id=tid, step="marked")
+            # A TASK IS CLOSED WHEN SOMETHING LANDED (12-17). This mark ran
+            # whatever the send did, so a refused text with no files closed the
+            # task with nothing on the wire and the delivery sweep then had no
+            # row left to retry: the one thing he never heard was that nothing
+            # arrived. A held line is the exception: the morning flush is its
+            # delivery, so the row is closed against the sweep and the trace
+            # says the line is waiting rather than that it landed.
+            if _said or sent_files:
+                # durable delivery: a crash before this mark means the boot
+                # sweep re-delivers the result once
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked")
+            elif _line_held:
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked_held",
+                           files=len(sent_files))
+            else:
+                self.trace("deliver_step", id=tid, step="not_marked",
+                           said=False, files=len(sent_files))
 
     def _back_running_names(self, reply: str) -> str:
         """A line that counts running tasks instead of naming them says
