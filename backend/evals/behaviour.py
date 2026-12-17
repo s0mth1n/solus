@@ -73,6 +73,34 @@ class Door:
         await self.app.handle({"text": text, "message_id": self._mid})
         return self._mid
 
+    async def burst(self, texts, gap=0.05):
+        """Deliver messages the way the transport does: through _route.
+
+        Door.say() awaits handle(), and handle() is where the burst fold
+        lives - so two say() calls can never overlap and the fold is never
+        reached. The transport calls _route(), which spawns handle() and
+        returns, so the second message lands while the first turn is still
+        deciding what to do with it. That difference is the whole of A1 and
+        C1: measured on say(), one burst cost two turns; on _route(), one.
+        """
+        for t in texts:
+            self._mid = self._mid + 1
+            await self.app._route({"text": t, "message_id": self._mid})
+            if gap:
+                await asyncio.sleep(gap)
+
+    def count_turns(self):
+        """How many front turns the app ran. A folded burst is one."""
+        seen = {"n": 0}
+        orig = self.app._turn
+
+        async def counted(item):
+            seen["n"] += 1
+            return await orig(item)
+
+        self.app._turn = counted
+        return seen
+
     # what he was told / shown, in order
     def texts(self):
         return [b for k, b in self.app.tg.sent if k == "text"]
