@@ -7785,6 +7785,15 @@ class Solus:
         if not obj:
             return
         mid = getattr(self, "_current_msg_id", None)
+        if mid is not None and mid in (getattr(self, "_reminder_ack_mids",
+                                                None) or ()):
+            # THIS MESSAGE ALREADY GOT ITS ACK AND ITS ROW (12-17). The only
+            # guard was that the backstop runs once per turn - structural, not
+            # asserted - and a second run for the same message both wrote a
+            # second reminder row and held a second ack, which the next turn
+            # would send: the same sentence twice about two rows for one ask.
+            self.trace("reminder_backstop_already_acked", mid=str(mid))
+            return
         self.store.reminder_add(parsed[1], obj[:300], msg_id=mid)
         self.trace("reminder_backstop", when=when[:30], text=obj[:60])
         # ONE ASK, ONE MESSAGE (main 12-17). The ack used to be sent here and

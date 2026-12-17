@@ -220,3 +220,68 @@ def test_a_refused_reply_is_not_retried_in_the_turn(tmp_path):
             "a refused reply was recorded as answered")
     finally:
         srv.stop()
+
+
+def _app(tmp_path, answer="MODEL ANSWER"):
+    app, srv = make_app(tmp_path, {"front": [{"content": answer}] * 6,
+                                   "worker": [{"content": "done"}] * 4})
+    return app, srv
+
+
+def test_acks_held_for_other_messages_go_out_on_their_own(tmp_path, monkeypatch):
+    """THE ALONE PATH, which nothing in the tree covered (gate 2, 12-17).
+
+    It only runs when the turn is answering a message that is not the one the
+    ack was held for, and the front turn always answers the id it acked - so
+    the held ids are seeded at the backstop, which is the only writer. Two
+    held ids and a reply for neither: each ack goes out once, under its own
+    id, and the reply does not swallow them."""
+    app, srv = _app(tmp_path)
+
+    async def seeding_backstop(text, reply=""):
+        app._reminder_ack_mids.update({901, 902})
+        app._reminder_ack_lines[901] = "Reminder set for Mon 21 Dec, 7:00 AM: a"
+        app._reminder_ack_lines[902] = "Reminder set for Tue 22 Dec, 7:00 AM: b"
+
+    monkeypatch.setattr(app, "_reminder_backstop", seeding_backstop)
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append((str(t), k.get("reply_to")))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+    try:
+        asyncio.run(app.handle({"text": "hello there", "message_id": 903}))
+        asyncio.run(asyncio.sleep(0.3))
+    finally:
+        srv.stop()
+    acked = [(t, rt) for t, rt in sent if t.startswith("Reminder set for")]
+    assert [rt for _t, rt in acked] == [901, 902], sent
+    assert app._reminder_ack_lines == {}, app._reminder_ack_lines
+
+
+def test_a_message_that_already_got_its_ack_is_not_acked_again(tmp_path):
+    """The one way an id could be re-held after delivery: a second backstop
+    run for the same message. Until now the only guard was that the backstop
+    runs once per turn, which is structural rather than asserted - and a
+    second run also writes a SECOND reminder row, so the guard is not only
+    about the sentence."""
+    app, srv = _app(tmp_path)
+    ask = "remind me at 8:15 pm tomorrow to call the bank"
+    try:
+        app._reminder_ack_mids = set()
+        app._reminder_ack_lines = {}
+        app._current_msg_id = 910
+        asyncio.run(app._reminder_backstop(ask, "MODEL ANSWER"))
+        assert app._reminder_ack_lines, "the ack was not held at all"
+        app._reminder_ack_lines.pop(910)          # the alone path delivered it
+        asyncio.run(app._reminder_backstop(ask, "MODEL ANSWER"))
+        assert app._reminder_ack_lines == {}, (
+            "a message that already got its ack was acked again: %r"
+            % (app._reminder_ack_lines,))
+        rows = [r["text"] for r in app.store.db.execute(
+            "SELECT text FROM reminders").fetchall()]
+        assert rows == ["call the bank"], rows
+    finally:
+        srv.stop()
