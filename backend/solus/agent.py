@@ -22166,19 +22166,40 @@ class Solus:
                 reply = ("Still working on that one." if _in_flight else
                          "I didn't get a usable answer out of that one. "
                          "Say it once more and I'll run it.")
-            if reply:
-                self.store.add_message(CHAT_SESSION, "assistant", reply)
-                if not delegated:
-                    self._mark_inline(text, reply)
+            _said = ""
             self._decor(self._roll_summary())
             if reply:
+                _said = reply          # what the log holds if the line goes
                 if reply_to:
                     self._acted.add(reply_to)
                 reply = self._late_reply_marked(reply, reply_to)
+                _went = True
                 if not await self._speak_reply(reply, reply_to):
-                    await self._say(reply, reply_to=reply_to)
-                await self._ensure_the_turn_spoke(reply, reply_to)
-                self._note_answered(reply_to)
+                    _went = bool(await self._say(reply, reply_to=reply_to))
+                if not _went:
+                    # A REFUSED SEND IS NOT AN ANSWER (12-17). _say returns
+                    # what the transport said - the id it went out with, or
+                    # False when it refused - and this site used to throw the
+                    # answer away. The message was then marked answered and
+                    # put in _acted, so a later turn could not answer it
+                    # again, and _ensure_the_turn_spoke could not rescue it
+                    # either: it only rescues a MERGE (merged > 0), and a
+                    # refusal is merged 0, sent 0. He got nothing and the
+                    # product believed he had been told.
+                    self.trace("reply_send_refused", msg=reply_to,
+                               chars=len(reply))
+                    if reply_to:
+                        self._acted.discard(reply_to)
+                else:
+                    await self._ensure_the_turn_spoke(reply, reply_to)
+                    self._note_answered(reply_to)
+                    # A LOG THAT LIES IS THE SAME LIE AS SILENCE (12-17).
+                    # The row was written before the send, so a refused line
+                    # left his conversation claiming he had been told
+                    # something he never saw. It is written where it went.
+                    self.store.add_message(CHAT_SESSION, "assistant", _said)
+                    if not delegated:
+                        self._mark_inline(text, _said)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
