@@ -4528,19 +4528,24 @@ _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
 _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so tests can zero it)
 
 
-async def _get_with_retry(url: str, timeout: float = 15):
+async def _get_with_retry(url: str, timeout: float = 15, allowed=None):
     """GET with backoff on transient network errors; raises the last one.
 
     Through the egress guard: the URL and every redirect hop are checked
     (solus/egress.py), so a page that bounces to a link-local address or to a
-    host the caller did not name is refused instead of fetched. The tool
-    declares the host it was asked for, which is what makes a redirect
-    anywhere else a refusal rather than a new fetch.
+    host the caller did not name is refused instead of fetched.
+
+    THE URL DOES NOT DECLARE ITSELF (12-17). This used to pass
+    `allowed=[host_of(url)]`, so every URL the model chose was the grant that
+    exempted it from the private-address verdict - and the exemption exists for
+    a host a TOOL names, not for the one a caller asked for. Measured on a
+    loopback server: the check returned "" and the fetch returned 200 with the
+    body, so any URL the model could be talked into was two steps from the LAN.
+    A caller that really is naming a host it owns passes `allowed` itself; the
+    fetch path passes nothing and is held to the public-address rule.
     """
     from . import egress
-    from .netpolicy import host_of
     last = None
-    allowed = [h for h in (host_of(url),) if h]
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             r = await egress.guarded_get(
