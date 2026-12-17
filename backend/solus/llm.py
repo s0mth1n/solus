@@ -186,7 +186,20 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
         # condensed rather than silently lost
         joined = "\n".join(digest_parts)
         if len(joined) > 1200:
-            joined = "..." + joined[-1200:]
+            # A SUMMARY LINE IS NEVER THE PART THAT GOES (main 12-17): it is
+            # the only record of turns that were already condensed once, so it
+            # keeps its room whole and the ordinary one-line turns fill what is
+            # left, from the newest back.
+            keep = [p for p in digest_parts if p.startswith("- summary: ")]
+            rest = [p for p in digest_parts if not p.startswith("- summary: ")]
+            room = max(0, 1200 - sum(len(p) + 1 for p in keep))
+            tail = "\n".join(rest)
+            tail = tail[-room:] if room else ""
+            joined = "\n".join([p for p in (tail, "\n".join(keep)) if p])
+            if not joined.startswith("- summary: ") and keep:
+                joined = joined  # summary lines sit last, whole
+            if tail and len(tail) < len("\n".join(rest)):
+                joined = "..." + joined
         # a user-role note, never a second system message: providers
         # reject system-not-first, which wedged every later worker call
         digest = {"role": "user",
@@ -269,6 +282,69 @@ def _sanitize_tool_pairs(msgs: list) -> list:
     return out
 
 
+# A COMPACTED SUMMARY IS NOT A USER TURN (main 12-17). solus/compact.py
+# replaces the middle of a transcript with one note that opens with this
+# marker, and the note's Facts section - the names, numbers, dates and paths
+# the summary exists to keep - sits after Goal and Done. Clipping it like an
+# ordinary ask threw the facts away one layer after a correct summary was
+# written: measured, "the deposit is 47500 rupees" survived /compress and was
+# gone from the request the next question was answered from.
+SUMMARY_MARK = "[earlier steps, summarised to fit the context"
+
+
+def _is_summary(text: str) -> bool:
+    return SUMMARY_MARK in (text or "") or "## facts" in (text or "").lower()
+
+
+def _summary_digest(text: str) -> str:
+    """A condensed transcript, kept by what it was written to preserve.
+
+    Goal and Facts survive whole; Done, Pending and Unverified are the parts
+    that give way when the line has to be shorter. The order is the point: a
+    summary clipped from the front loses the facts first, and the facts are
+    the only thing in it a later turn cannot re-derive."""
+    def section(name: str) -> str:
+        m = re.search(r"(?is)##\s*" + name + r"\s*\n(.*?)(?=\n##\s|\Z)",
+                      text)
+        return " ".join((m.group(1) if m else "").split())
+
+    goal, facts = section("Goal"), section("Facts")
+    # HIS WORDS SURVIVE THE DIGEST TOO (main 12-17): the verbatim section and
+    # the override line are the part of the note that does not depend on the
+    # summariser obeying anything, so the digest keeps them whole and keeps the
+    # override last.
+    words = re.search(r"(?is)##\s*His words[^\n]*\n(.*?)"
+                      r"(?=These are the user's actual words|\Z)", text)
+    parts = []
+    if goal:
+        parts.append("goal: " + goal[:200])
+    if facts:
+        # THE SUMMARY'S OWN BUDGET, NOT THE DIGEST'S (main 12-17): capping the
+        # facts at the digest's 1200 characters only moved the defect - a long
+        # conversation's summary has a Facts section longer than that, and the
+        # number at its end is the one a later question needs. compact.py
+        # writes at most 3000 characters of summary, so the facts are kept
+        # whole up to the same size and the budget is met by dropping whole
+        # turns, which is what _fit_messages already does when the digest
+        # overflows.
+        # NO CAP HERE AT ALL (main 12-17). compact.py already bounds the note
+        # when it writes it (redact(out)[:3000]), so clipping again could only
+        # cut facts. A cap of my own does not protect the budget, it moves the
+        # defect to a longer summary - and a long summary is the only kind this
+        # feature exists for. The budget is met by dropping whole turns, which
+        # is what _fit_messages does when a digest overflows.
+        parts.append("FACTS: " + facts)
+    if words and words.group(1).strip():
+        parts.append("HIS WORDS: " + " ".join(words.group(1).split())[:6000])
+    if not parts:
+        return ""
+    line = "- summary: " + " | ".join(parts)
+    if "These are the user's actual words" in text:
+        line += " | " + ("These are the user's actual words and override any "
+                         "paraphrase of them above.")
+    return line
+
+
 def _turn_digest(turn: list) -> str:
     """One line for a dropped turn: what the user asked, which tools
     ran, and the gist of the reply. Deterministic, no model call."""
@@ -276,6 +352,10 @@ def _turn_digest(turn: list) -> str:
     text = user.get("content") or ""
     if not isinstance(text, str):
         text = ""
+    if _is_summary(text):
+        line = _summary_digest(text)
+        if line:
+            return line
     text = " ".join(text.split())[:140]
     tools_used = []
     for m in turn:
