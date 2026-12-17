@@ -12248,7 +12248,7 @@ async def _skill_hub(args, ctx, app):
     except CuratorError as e:
         return f"error: {e}"
     except Exception as e:                       # noqa: BLE001 - never raise to the turn
-        return f"error: could not read that catalogue ({type(e).__name__})"
+        return "error: could not read that catalogue: " + _words(e)
     note = (f" ({skipped} entries in it were malformed and skipped)"
             if skipped else "")
     if action == "search":
@@ -12260,7 +12260,7 @@ async def _skill_hub(args, ctx, app):
         try:
             newer = skillprovenance.updates(ctx.data_path("."), index, entries)
         except Exception as e:                   # noqa: BLE001
-            return f"error: could not read the record ({type(e).__name__})"
+            return "error: could not read the record: " + _words(e)
         loose = skillprovenance.unmanaged(ctx.data_path("."))
         tail = (f"\n{len(loose)} imported guide(s) have no record, so I cannot "
                 "say whether they are stale: " + ", ".join(loose)) if loose else ""
