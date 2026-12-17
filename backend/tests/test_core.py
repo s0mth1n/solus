@@ -150,6 +150,7 @@ class FakeTG:
         self.sent = []          # ("text", body) / ("doc", path) / ("photo", path)
         self.outbound = []      # (chat_id, text): a send to another person
         self.reacts = []        # (message_id, emoji)
+        self.edits = []         # (message_id, text): which message an edit hit
         self.chat_id = 1
         self.chat_targets = []  # where each text went (None: his own chat)
 
@@ -225,6 +226,10 @@ class FakeTG:
 
     async def edit_message(self, message_id, text, **kw):
         self.sent.append(("edit", text))
+        # WHICH MESSAGE WAS EDITED (12-17): "the later milestone edits that
+        # message instead of sending a second one" is only true if it is the
+        # same id, and without recording it a test cannot tell.
+        self.edits.append((message_id, text))
 
     async def typing(self):
         pass
