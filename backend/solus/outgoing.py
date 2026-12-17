@@ -8,6 +8,8 @@ five applied and nobody can say which order they ran in.
 So the guards are registered here, once, in a stated order, and applied in one
 loop at the exit:
 
+  0. untrusted_tags our own <untrusted> / <app-instruction> markers are for
+                   the model; he reads the words, never the tag
   1. ids           internal ids and host paths never reach him
   2. date_conflict a statement that disagrees with a dated row asks which day
   3. claim         a number he never stated is not put in his mouth
@@ -257,6 +259,48 @@ def _display(text: str, ctx) -> str:
     return escape_bidi(text)
 
 
+# THE WRAPPERS ARE OURS TO ADD AND OURS TO REMOVE (12-17). <untrusted> and
+# <app-instruction> are trust markers for the model, not text for him: a reply
+# that quotes a page, a file or a command's output came back carrying the tag
+# verbatim, and a worker's report did the same - measured on both paths, the
+# tag reached his chat. Stripping happens here, in the one funnel every
+# outgoing text passes, so no sender can be the one that forgets.
+#
+# Text only: a card carries a command that must reach him byte for byte, and
+# an approval of altered bytes is not an approval. The inner text stays: it is
+# what he asked to read.
+# BOTH SPELLINGS, AND NOTHING ELSE (12-17). wrap_untrusted neutralises a
+# marker that appears inside content by putting a backslash immediately after
+# the bracket ("<\\untrusted ...>", "<\\/untrusted>"), so that spelling has
+# to go too or a file that carries the marker itself reaches him wearing a
+# backslash. What must NOT match is ordinary prose: "a path < \\ untrusted
+# thing > here" is a sentence he wrote, and the escaped form is only ever a
+# backslash with no space between it and the bracket.
+#
+# Attributes are matched as attributes, quoted values included, because a
+# value can contain ">": source="a > b" is one tag, not a tag and a fragment.
+# Stopping at the first ">" left the rest of the wrapper in his text.
+# A KNOWN COST, not a bug to rediscover: this is a blanket strip, so a
+# sentence that EXPLAINS the marker - "it looks like <untrusted source="x">
+# and closes with </untrusted>" - loses its two examples. Telling a wrapper
+# from a question about a wrapper is not something a regex can do, and a
+# stray tag in his chat was the worse of the two.
+_ATTRS = r"""(?:[^>"']|"[^"]*"|'[^']*')*"""
+_UNTRUSTED_TAGS = re.compile(
+    r"<\/?(?:untrusted|app-instruction)\b" + _ATTRS + ">"
+    r"|<\\/?(?:untrusted|app-instruction)\b" + _ATTRS + ">", re.I)
+
+
+def _untrusted_tags(text: str, ctx) -> str:
+    out = _UNTRUSTED_TAGS.sub("", text or "")
+    if out == text:
+        return text
+    # a wrapper on its own line leaves the blank line it stood on
+    return re.sub(r"\n{3,}", "\n\n", out).strip("\n")
+
+
+register("untrusted_tags", _untrusted_tags, kinds=("text", "caption"),
+         before="ids")
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))

@@ -9,8 +9,10 @@ Engines, and ``synthesize`` walks them in order until one speaks:
      lexicon-only frontend skips every word it does not know, which is why
      the piper voices are not the default here (see HOSTING.md).
   2. ``keyed`` - an OpenAI-compatible ``/audio/speech`` endpoint, only when
-     the owner configured cfg.tts (a key he already holds). Explicit config
-     goes first: it is the voice he chose.
+     the owner configured cfg.tts (a key he already holds). It is planned
+     when no other installed engine can speak the language of the reply:
+     nothing here knows its languages, so it is never refused for one. It is
+     not planned ahead of a local or edge voice that can already speak.
   3. ``edge`` - the optional ``edge-tts`` package when it is installed on the
      host (free, no account, but a network service).
 One engine's failure is not a silent reply: the next one is tried, and every
@@ -134,6 +136,12 @@ def voice_plan(cfg, language: str = "en", want: dict | None = None) -> dict:
     voice while a Hinglish one gets the Indian English one - no global
     setting that breaks the other case. An engine that cannot do what he
     asked says so instead of doing something else.
+
+    The order is: the local voice for English, then edge, then his own keyed
+    endpoint, then a reason. The keyed endpoint comes last because a local or
+    edge voice is a known voice for a known language, while its languages are
+    unknown to us - but it does come, so a host that has only that endpoint
+    can speak (12-17).
     """
     want = dict(want or {})
     lang = language if language in LANG_VOICES else "en"
@@ -147,6 +155,19 @@ def voice_plan(cfg, language: str = "en", want: dict | None = None) -> dict:
         key = "edge_male" if gender == "male" else "edge"
         return {"engine": "edge", "voice": voices.get(key) or voices["edge"],
                 "speed": speed or 1.0}
+    if "keyed" in have:
+        # HIS OWN ENDPOINT, PLANNED AT LAST (12-17). A host configured with
+        # only cfg.tts used to fall through every branch above and be told
+        # "No speech engine is set up on this host", while engines() named
+        # keyed and engine() returned it - so the speak tool was offered and
+        # synthesize returned None. Nothing here knows that endpoint's
+        # languages, so it is not refused for one; it takes no voice and no
+        # speed (one voice, its own pace), so a gender he asked for is
+        # refused rather than faked.
+        if gender:
+            return {"why": "The voice installed here has one style, so I "
+                           "cannot give you a different one. Text it is."}
+        return {"engine": "keyed", "voice": "", "speed": speed or 1.0}
     if lang != "en":
         return {"why": f"No installed voice can speak {LANG_NAMES[lang]}: the "
                        "local voice is English only. Here it is in text."}
@@ -307,9 +328,16 @@ def engines(cfg) -> list[str]:
 
 
 def engine(cfg) -> str | None:
-    """The engine a reply would use, or None when none is available."""
-    got = engines(cfg)
-    return got[0] if got else None
+    """The engine a reply would use, or None when none is available.
+
+    THE PLAN'S ANSWER, NOT engines()[0] (12-17): engines() lists every
+    engine that could speak, best first, while voice_plan decides which one
+    a reply actually uses - for English it prefers the local voice over a
+    configured endpoint. Returning engines()[0] named an engine the reply
+    would not use, and on a host with more than one engine it disagreed with
+    the plan about which voice he would hear.
+    """
+    return voice_plan(cfg, "en").get("engine")
 
 
 def one_liner(text: str) -> str:

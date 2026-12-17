@@ -10,6 +10,7 @@ the first step is a real tool call, and the ack has to come first.
 import asyncio
 import json
 
+from solus.agent import _ack_line
 from test_core import make_app, run
 
 GROUP = {"goal": "compare two note apps and recommend one",
@@ -105,7 +106,14 @@ def test_every_sibling_is_recorded_as_told(tmp_path):
 
 def test_a_single_delegation_still_acks_before_its_first_step(tmp_path):
     """The path that already held, pinned in the same shape so a change to
-    either one shows up here."""
+    either one shows up here.
+
+    THE LINE NOW WAITS (main 12-17), so the case this pins is the one where
+    the wait is over first: the hold is zero here, the line goes out at once,
+    and it is still ahead of the worker's first step. The other side - a task
+    that answers inside the wait says one thing, the answer - is pinned in
+    test_retry_ack.py::test_a_fast_task_says_one_thing_and_it_is_the_answer.
+    """
     script = {
         "front": [{"tool_calls": [("delegate_task",
                                   {"title": "note app A",
@@ -115,13 +123,28 @@ def test_a_single_delegation_still_acks_before_its_first_step(tmp_path):
                    {"content": "A is cheaper."}],
     }
     app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = 0.0
     log = ordered(app)
     try:
         drive(app, "price up note app a",
-              lambda: sum(1 for k, *_ in log if k == "text") >= 2)
+              lambda: app.store.task_acked(1)
+              and any(e[0] == "tool" and e[1] != "front" for e in log))
     finally:
         srv.stop()
-    tools = [i for i, e in enumerate(log) if e[0] == "tool"]
-    first_text = next(i for i, e in enumerate(log) if e[0] == "text")
-    assert tools, log
-    assert first_text < tools[0], log[:6]
+    # the line by the product's own record of it, never "the first text"
+    ack = str(app.store.kv_get("ack_line:1") or "")
+    assert ack, "no start line was recorded for the task"
+    # THE LINE ITSELF, NOT THE FIRST THING SAID (gate, 12-17). This took
+    # tools[0] from a log that also holds the front turn's own calls and then
+    # compared it against whatever text came first - which is the front turn's
+    # reply, so the assertion held whatever the ack did and would have stayed
+    # green if the line had been removed from this path altogether. Both sides
+    # are named now: the ack line, by its own words, and the worker's first
+    # step, by its task id.
+    texts = [i for i, e in enumerate(log) if e[0] == "text"]
+    tools = [i for i, e in enumerate(log)
+             if e[0] == "tool" and e[1] != "front"]
+    acked = [i for i in texts if log[i][1] == ack]
+    assert acked, log[:8]
+    assert tools, log[:8]
+    assert acked[0] < tools[0], log[:8]

@@ -529,6 +529,7 @@ def test_overlapping_turns_keep_their_own_origin(tmp_path):
 
 def test_pdf_renders_markdown_markers(tmp_path):
     from solus import docgen
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     out = str(tmp_path / "t.pdf")
     body = ("# Big\n### Day 1\n- **Beach** walk\n* star bullet\n---\n"
@@ -825,6 +826,7 @@ def test_branch_lines_are_removed_not_bounced(tmp_path):
                                      "filename": "c", "pick": "A - quiet"},
                              ctx))
     assert out.startswith("built") and "removed" in out
+    pytest.importorskip("pypdf")
     from pypdf import PdfReader
     text = " ".join(p.extract_text() for p in PdfReader(ctx.files[0]).pages)
     assert "Choose" not in text and "Cafe A is great" in text
@@ -6078,6 +6080,7 @@ def test_a_photo_while_the_vision_model_cools_still_waits(tmp_path):
 def test_a_pdf_attachment_still_reads_as_text(tmp_path):
     """THE PAIR, half two: docread still owns real documents. A PDF's text
     arrives as text, and nothing about it becomes an image part."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from fpdf import FPDF
     app, srv = _wired(tmp_path, [{"content": "Total 42, due 12 Jan."}],
                       app_api=True, app_port=0)
@@ -10807,6 +10810,7 @@ def test_file_done_reports_a_path_the_worker_can_open(tmp_path):
     just accepted. The report is now the path in the namespace the worker's
     own tools use, and the pin is that the path it hands back opens.
     """
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import asyncio as _aio
     from solus import tools
 
@@ -16171,7 +16175,7 @@ def test_the_models_row_choice_is_recorded(tmp_path):
     assert recs[-1]["sent"] == 1, recs
 
 
-def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
+def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path, monkeypatch):
     """The same ask again, on the search path.
 
     The front model answers the follow-up by searching. The no-origin guard
@@ -16222,8 +16226,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16265,7 +16269,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
     assert "Answer from that document's rows" in told, told[-400:]
 
 
-def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
+def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path, monkeypatch):
     """The same ask, one path further in.
 
     The front model reads the follow-up as a job and calls delegate_task. The
@@ -16318,8 +16322,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16362,7 +16366,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
     assert "Answer from that document's rows" in told, told[-400:]
 
 
-def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
+def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path, monkeypatch):
     """The sentence he will actually type, pinned.
 
     "and the second flight?" a minute after a table with the route on it was
@@ -16411,8 +16415,8 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16450,7 +16454,7 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
     assert "07:40 to 08:45" not in texts, texts
 
 
-def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
+def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path, monkeypatch):
     """The other direction of the scope check, pinned.
 
     A message that IS about the delivered document still answers from its
@@ -16498,8 +16502,8 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16535,7 +16539,7 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
     assert "07:40 to 08:45" not in texts, texts
 
 
-def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path):
+def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path, monkeypatch):
     """The contamination, reproduced from the real path.
 
     A worker builds a flights document, the task is delivered, and a minute
@@ -16586,8 +16590,8 @@ def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tm
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16918,6 +16922,7 @@ def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
 
 
 def test_letter_handoff_describes_creation_and_edit_not_the_pasted_head(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from solus import docgen
 
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
@@ -18847,6 +18852,7 @@ def _tiny_pdf(text: str) -> bytes:
 
 
 def test_worker_edit_reads_a_real_pdf_for_the_asked_value(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     ask = 'change the heading in the market report to "Pune Q3"'
     orig = _tiny_pdf("Old heading and the rest of the notice text")
     (tmp_path / "a").mkdir()
@@ -18904,6 +18910,7 @@ def test_a_pdf_that_already_holds_the_field_starts_no_edit(tmp_path):
     """Live 12-10: the letter already had a [Date] placeholder, the worker
     could not change anything, ran five minutes and handed back a copy with
     the source's hash. The premise is read first."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import hashlib
     app, srv, src, started, kws, fake = _pdf_app(
         tmp_path, "[Date] Dear neighbour about the gate letter text here")
@@ -22927,3 +22934,97 @@ def test_rehearsal_poll_stamp_never_writes_the_live_store(tmp_path, monkeypatch)
         assert not (live_path in target and uri is not True
                     and "mode=ro" not in target), (
             f"the live store was opened read-write: {target!r}")
+
+def test_migrations_pending_answers_without_opening_the_store(tmp_path):
+    """The pending probe reads the file and creates nothing.
+
+    THE NAME THAT WAS NEVER DEFINED (main 12-17): `--migrate` called
+    _migrations_pending and no such function existed in the tree, so
+    install.sh's step 4c/9 raised NameError before migrating and every
+    upgrade from a different schema died with the service stopped. The probe
+    also has to answer WITHOUT opening the store, because an open-and-close
+    is SQLite's last-close checkpoint and removes the -wal/-shm a running
+    agent holds. Three cases: no file, equal, lower.
+    """
+    import sqlite3 as _sq
+    from solus import migrations
+    from solus.__main__ import _migrations_pending
+    d = tmp_path / "d"
+    d.mkdir()
+    assert _migrations_pending(str(d)) is False       # no store: not pending
+    assert list(d.iterdir()) == []                    # and nothing created
+    db = d / "solus.db"
+    con = _sq.connect(str(db))
+    con.execute("CREATE TABLE t(x)")
+    con.execute(f"PRAGMA user_version={migrations.CURRENT}")
+    con.commit()
+    con.close()
+    before = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    assert _migrations_pending(str(d)) is False       # equal: not pending
+    after = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    assert after == before, f"the probe touched the data dir: {after} != {before}"
+    con = _sq.connect(str(db))
+    con.execute(f"PRAGMA user_version={max(0, migrations.CURRENT - 1)}")
+    con.commit()
+    con.close()
+    assert _migrations_pending(str(d)) is True        # lower: pending
+    assert sorted(p.name for p in d.iterdir()) == ["solus.db"], (
+        "the probe created a -wal or -shm beside the store")
+
+
+def _migrate_cfg(tmp_path, data_dir):
+    import json as _j
+    cfg = tmp_path / "c.json"
+    cfg.write_text(_j.dumps({
+        "providers": [{"name": "p", "base_url": "http://x/v1",
+                       "api_key_env": "K1", "model": "m"}],
+        "services": {"app_api": True},
+        "paths": {"data": str(data_dir)}}))
+    return str(cfg)
+
+
+def _run_migrate(cfg):
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    return _sp.run([_sys.executable, "-m", "solus", "--migrate", cfg],
+                   capture_output=True, text=True, timeout=60,
+                   cwd=str(_os.path.dirname(_os.path.dirname(
+                       _os.path.abspath(__file__)))),
+                   env={**_os.environ, "K1": "k"})
+
+
+def test_migrate_on_an_empty_data_dir_does_not_raise(tmp_path):
+    """The reproduction: an empty data dir, nothing to migrate, no NameError."""
+    d = tmp_path / "d"
+    d.mkdir()
+    r = _run_migrate(_migrate_cfg(tmp_path, d))
+    assert "NameError" not in (r.stdout + r.stderr), (r.stdout + r.stderr)[-500:]
+    assert r.returncode == 0, (r.stdout + r.stderr)[-500:]
+    assert list(d.iterdir()) == [], "migrate created files in an empty data dir"
+
+
+def test_migrate_reaches_the_probe_with_a_live_store(tmp_path):
+    """With no lock held, the probe is what runs - and it opens nothing.
+
+    The live-dir test above stops at the guard, so it never executes the
+    probe; this one holds the store open WITHOUT the lock file, which is the
+    shape where the guard passes and the pending check is the code that runs.
+    """
+    import os as _os
+    from solus.store import Store
+    d = tmp_path / "d"
+    live = Store(str(d))               # open, and no lock file taken
+    live.kv_set("alive_ts", "1")
+    wal = d / "solus.db-wal"
+    assert wal.exists()
+    ino = wal.stat().st_ino
+    try:
+        r = _run_migrate(_migrate_cfg(tmp_path, d))
+        assert "NameError" not in (r.stdout + r.stderr), (
+            (r.stdout + r.stderr)[-500:])
+        assert r.returncode == 0, (r.stdout + r.stderr)[-500:]
+        assert wal.exists() and wal.stat().st_ino == ino, (
+            "the probe replaced the live store's -wal")
+    finally:
+        live.db.close()

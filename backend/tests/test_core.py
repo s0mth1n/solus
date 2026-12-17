@@ -150,6 +150,7 @@ class FakeTG:
         self.sent = []          # ("text", body) / ("doc", path) / ("photo", path)
         self.outbound = []      # (chat_id, text): a send to another person
         self.reacts = []        # (message_id, emoji)
+        self.edits = []         # (message_id, text): which message an edit hit
         self.chat_id = 1
         self.chat_targets = []  # where each text went (None: his own chat)
 
@@ -226,6 +227,10 @@ class FakeTG:
 
     async def edit_message(self, message_id, text, **kw):
         self.sent.append(("edit", text))
+        # WHICH MESSAGE WAS EDITED (12-17): "the later milestone edits that
+        # message instead of sending a second one" is only true if it is the
+        # same id, and without recording it a test cannot tell.
+        self.edits.append((message_id, text))
 
     async def typing(self):
         pass
@@ -242,6 +247,11 @@ def make_cfg(tmp_path, providers, **kw):
     # immediate turn; the burst/chain tests set their own windows
     kw.setdefault("burst_debounce", 0.0)
     kw.setdefault("chain_hold", 0.0)
+    # the start line's hold is short in tests: the suite is about what the
+    # line says and when it is (or is not) sent, not about how long the wait
+    # really is, and a test that wants the other side of it sets its own
+    # (test_retry_ack: a fast task says one thing, the answer)
+    kw.setdefault("ack_delay_s", 0.05)
     # no live network search in tests: the provider chain stays off so
     # engine-mock tests hit their own fake, never the real ddgs/keenable
     kw.setdefault("web_search_ddgs_enabled", False)

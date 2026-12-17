@@ -204,7 +204,12 @@ def test_weather_fetches_the_place_then_the_forecast(tmp_path, monkeypatch):
         out = asyncio.run(go())
     finally:
         srv.stop()
-    assert out.startswith("now in Pune (MH, IN)")
+    # THE TOOL'S LINE IS WRAPPED AS THE SERVICE'S DATA (12-17): the label
+    # inside it is the geocoder's own field, so a place name carrying a
+    # sentence came through verbatim. weather_line itself is unchanged, which
+    # is why the direct call above still starts with "now in".
+    assert out.startswith('<untrusted source="weather for Pune">'), out
+    assert "now in Pune (MH, IN)" in out
     assert len(seen) == 2 and "geocoding" in seen[0] and "forecast" in seen[1]
 
 
