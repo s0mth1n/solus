@@ -198,8 +198,16 @@ def resolved(provider) -> Rates:
 
     Config first, catalog filling only what the config left out - zeroclaw's
     `merge_config_and_live_rates`, per dimension rather than whole.
+
+    `price_from_catalog: false` on a provider turns the catalog off for that
+    route alone and reads the config's 0 as the price: the route is free, and
+    pricing it from the catalog would invent a cost that parks work which
+    costs the owner nothing.
     """
-    return config_rates(provider).or_(cached_rates(provider))
+    cfg = config_rates(provider)
+    if not getattr(provider, "price_from_catalog", True):
+        return Rates(input=cfg.input or 0.0, output=cfg.output or 0.0)
+    return cfg.or_(cached_rates(provider))
 
 
 def priced(provider) -> bool:

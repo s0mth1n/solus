@@ -95,6 +95,29 @@ def test_parse_keeps_only_models_with_a_sane_cost():
     assert cat["nvidia"]["free"] == pricing.Rates(input=0.0, output=0.0)
 
 
+def test_a_route_marked_free_is_never_priced_from_the_catalog(tmp_path):
+    """The one that matters: a free model whose id the catalog knows.
+
+    Without the override this route would be billed at the catalog's rate,
+    show a cost that is not real, and the USD cap would pause work that costs
+    him nothing - a false cost that stops his agent is worse than a missing
+    one.
+    """
+    pricing.set_snapshot(_catalog())
+    p = _prov(price_from_catalog=False)     # id the catalog knows: 0.10/0.20
+    assert usage.cost_of(p, 1_000_000, 1_000_000) == 0.0
+    cfg = Config(telegram_token_env="T", allowed_users=[1],
+                 providers=[p], data_dir=str(tmp_path))
+    os.environ["K"] = "x"
+    assert usage.blind_providers(cfg) == []   # free is not blind
+
+
+def test_the_override_defaults_to_consulting_the_catalog():
+    assert _prov().price_from_catalog is True
+    pricing.set_snapshot(_catalog())
+    assert usage.cost_of(_prov(), 1_000_000, 0) == pytest.approx(0.10)
+
+
 def test_a_catalog_priced_provider_is_not_blind_to_the_cap(tmp_path):
     pricing.set_snapshot(_catalog())
     cfg = Config(telegram_token_env="T", allowed_users=[1],
