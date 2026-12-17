@@ -8,6 +8,7 @@ went.
 """
 
 import json
+import re
 import os
 
 from test_core import make_app, run
@@ -125,8 +126,15 @@ def test_two_pages_become_one_pdf_in_order(tmp_path):
     text = "\n".join((p.extract_text() or "") for p in reader.pages)
     assert "RENT AGREEMENT" in text               # the text that was read
     reply = _texts(app)[-1]
-    assert "Made rent-agreement.pdf from 2 photos - 2 pages" in reply
-    assert "KB" in reply and "saved at" in reply
+    # THE WHOLE LINE, not two words of it (12-17): "KB" and "saved at" both
+    # survive a rewording of the sentence around them, so the test stayed
+    # green while the words he reads could change. The sentence's own text is
+    # pinned here; the size comes from the product's formatter and the path
+    # from the file that was actually written.
+    assert re.fullmatch(
+        r"Made rent-agreement\.pdf from 2 photos - 2 pages, \d+ KB, saved at "
+        r".+\.\nPage 2: I couldn't read its text \(too dark to read\), so it "
+        r"is the image alone\.", reply), reply
     assert "Page 2: I couldn't read its text (too dark to read)" in reply
     srv.stop()
 

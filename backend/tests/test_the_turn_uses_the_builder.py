@@ -48,9 +48,9 @@ def test_the_turn_actually_goes_through_this_module(tmp_path):
     calls = []
     real = _sp.assemble
 
-    def watched(segments, window):
+    def watched(segments, window, *rest):
         calls.append(len(segments))
-        return real(segments, window)
+        return real(segments, window, *rest)
 
     _sp.assemble = watched
     try:

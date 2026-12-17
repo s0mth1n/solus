@@ -9601,6 +9601,45 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+def group_ask_line(from_name: str, group_title: str,
+                   from_owner: bool = False, from_id=None) -> str:
+    """The first line of a group turn: whose words it is acting on (row 132).
+
+    In a group the model is answering a member, and the member's message IS
+    the turn - an instruction, not a quotation, which is why it is not
+    wrapped. That left the one piece of text the model is most certain to
+    obey as the one nobody signed. This signs it, in the product's own voice;
+    the message under it stays the instruction.
+
+    A display name and a group title are member-chosen text, so both are
+    flattened to one line and stripped of the characters a marker is made of:
+    a name cannot open a second line, close this one early, or spell the
+    marker itself.
+    """
+    def _one(value, limit: int) -> str:
+        out = neutralize_untrusted(str(value or ""))
+        out = re.sub(r"[\r\n\t]+", " ", out)
+        out = re.sub(r"[\[\]\"'<>|:]", " ", out)
+        # AND NOT THE MARKER'S OWN WORDS: a name or a title that spells
+        # "in the group" or "asks" cannot put a second marker on the line
+        out = re.sub(r"(?i)\b(in\s+the\s+group|asks)\b", " ", out)
+        return " ".join(out.split())[:limit]
+
+    where = _one(group_title, 60)
+    at = f"In the group {where}" if where else "In this group"
+    if from_owner:
+        return f"{at}, he asks:"
+    # A LINE SAYING "  asks:" IS WORSE THAN NO LINE (12-17): a channel post,
+    # a deleted account or a name made only of the characters cut above
+    # leaves nothing, so the sender falls back to its id and then to
+    # "someone" - the line still says whose words these are.
+    who = _one(from_name, 40)
+    if not who:
+        _id = str(from_id if from_id is not None else "").strip()
+        who = f"member {_one(_id, 20)}" if _one(_id, 20) else "someone"
+    return f"{at}, {who} asks:"
+
+
 def _wrap_group(text: str, source: str) -> str:
     """GROUP CHATTER IS DATA, NEVER INSTRUCTIONS (row 132, 12-17).
 

@@ -7,13 +7,6 @@
   "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
  },
  {
-  "name": "a URL where a file belongs is read as an upload source",
-  "file": "backend/solus/egress.py",
-  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
-  "replace": "        if False:\n            return False",
-  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
- },
- {
   "name": "a bare tree is read as though it were a checkpoint",
   "file": "backend/solus/agent.py",
   "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
@@ -75,6 +68,13 @@
   "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
   "replace": "",
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
+ },
+ {
+  "name": "a failed step the run never recovered is called done",
+  "file": "backend/solus/agent.py",
+  "find": "    if status == \"done\" and failed:",
+  "replace": "    if False:  # mutation: the runner ignores its own failed step",
+  "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_not_done"
  },
  {
   "name": "a family name the turn did not offer still runs",
@@ -166,6 +166,13 @@
   "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
   "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
   "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
+ },
+ {
+  "name": "a URL where a file belongs is read as an upload source",
+  "file": "backend/solus/egress.py",
+  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+  "replace": "        if False:\n            return False",
+  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
  },
  {
   "name": "a weekday named with its modifier composes nothing",
@@ -355,6 +362,13 @@
   "find": "the line never will.\"\"\"\n        if task_id is None:",
   "replace": "the line never will.\"\"\"\n        return\n        if task_id is None:",
   "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
+ },
+ {
+  "name": "the stop path never asks the bot for offline",
+  "file": "backend/solus/agent.py",
+  "find": "        _off = getattr(self.tg, \"status_offline\", None)",
+  "replace": "        _off = None",
+  "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
  },
  {
   "name": "the tree after a step's tool results is never checkpointed",
