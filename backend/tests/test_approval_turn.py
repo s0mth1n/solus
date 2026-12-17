@@ -242,18 +242,23 @@ def test_text_form_tool_call_never_reaches_the_owner(tmp_path):
     buy milk' got the reply 'set_reminder(text="Buy milk", ...)' - the
     light model wrote the call as text and it shipped. A text-form call
     is salvaged into a real call; the owner never sees the raw text."""
-    app, srv = make_app(tmp_path, {"front": [
-        {"tool_calls": [("set_reminder", {
-            "when": "tomorrow 6pm",
-            "text": "check back about the visa docs"})]},
-        # the card-steer check is a tool-less light call but pops a
-        # front step in the mock
-        {"content": "NO"},
+    # KEYED (12-17): the steps say WHICH TURN they answer, because this turn
+    # shape is legitimate and out of order - message 1 parks on the card,
+    # message 2 runs to completion, and only then does message 1 resume. As
+    # one list the steps were handed out in the order the calls happened, so
+    # message 2's answer took the step written for message 1's resume and
+    # message 1 took the last one. The None key is the card-steer check: a
+    # tool-less light call that belongs to no turn.
+    app, srv = make_app(tmp_path, {"front": {
+        1: [{"tool_calls": [("set_reminder", {
+                "when": "tomorrow 6pm",
+                "text": "check back about the visa docs"})]},
+            {"content": "visa reply"}],
         # the light model writes the call as text instead of calling it
-        {"content": 'set_reminder(text="Buy milk", when="in 30 minutes")'},
-        {"content": "milk reply"},
-        {"content": "visa reply"},
-    ]})
+        2: [{"content": 'set_reminder(text="Buy milk", when="in 30 minutes")'},
+            {"content": "milk reply"}],
+        None: [{"content": "NO"}],
+    }})
     app.cfg.front_timeout = 30
 
     async def go():

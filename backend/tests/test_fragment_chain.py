@@ -352,8 +352,14 @@ def test_one_merged_turn_takes_at_most_max_items(tmp_path):
     """discord.js MessageCollector's `max`, ported (Apache-2.0): one
     batch takes at most N messages. A long trickle splits into turns
     instead of growing into one giant prompt, and nothing is dropped."""
-    app, srv = make_app(tmp_path, {"front": [{"content": "got it"}] * 6,
-                                   "worker": [{"content": "done"}]})
+    # KEYED (12-17): five fragments at a cap of three are two merged turns
+    # (200 and 203), each of which answers "got it" and then answers again
+    # because "got it" trips the claim-without-call retry. As one list of six
+    # the second turn's retry ate a step written for a turn that never came.
+    app, srv = make_app(tmp_path, {"front": {
+        200: [{"content": "got it"}, {"content": "got it"}],
+        203: [{"content": "got it"}, {"content": "got it"}]},
+        "worker": [{"content": "done"}]})
     app.cfg.burst_debounce = 0.3
     app.cfg.chain_hold = 0
     app.cfg.chain_max_hold = 0
