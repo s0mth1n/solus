@@ -106,7 +106,8 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
         return []
 
 
-def ground(store, claim: str, question: str = "", limit: int = 8) -> dict:
+def ground(store, claim: str, question: str = "", limit: int = 8,
+           cfg=None) -> dict:
     """The passage that supports this claim, or why none does.
 
     Returns {grounded, document, page, quote, score, why}. `score` is the
@@ -118,8 +119,12 @@ def ground(store, claim: str, question: str = "", limit: int = 8) -> dict:
     if not want:
         return {"grounded": False, "why": "that sentence has no words in it "
                                           "to check against the files"}
+    # THE SEAM IS FOR EVERY CALLER (main 12-17): this call passed no cfg, so
+    # grounding took passages' other branch and answered from the word index
+    # while the passage list beside it went through index.retrieve. One
+    # question, two halves - the exact shape the seam exists to prevent.
     hits = passages(store, f"{question} {claim}".strip() or claim,
-                    limit=limit)
+                    limit=limit, cfg=cfg)
     best, best_score = None, 0.0
     for h in hits:
         have = words(h.get("text") or "")
@@ -163,7 +168,7 @@ def answer(store, question: str, claims: list | None = None,
                 "grounded": [], "refused": []}
     ok, no = [], []
     for c in claims:
-        got = ground(store, c, question=question, limit=limit)
+        got = ground(store, c, question=question, limit=limit, cfg=cfg)
         row = {"claim": str(c)}
         row.update(got)
         (ok if got.get("grounded") else no).append(row)

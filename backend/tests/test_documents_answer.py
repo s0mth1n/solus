@@ -210,3 +210,65 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
         assert in_chat2 == _unwrap(via_tool2), (in_chat2, via_tool2)
     finally:
         srv.stop()
+
+def test_the_tool_path_goes_through_the_one_seam(tmp_path):
+    """The seam is a call, and this pins the call.
+
+    docanswer.passages used to ask store.search_documents directly whenever no
+    embedder was configured. Both branches now ask index.retrieve, and the way
+    to see the difference is not the bytes - with nothing configured,
+    retrieve() IS search_documents - but whether retrieve is consulted at all.
+    A sentinel returned by retrieve() only reaches the caller if the seam is
+    used.
+    """
+    from test_core import make_app
+    from solus import docanswer, index
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    try:
+        # the sentinel carries the claim's own words, so grounding can score
+        # it: the point is which half answered, not what it found
+        sentinel = [{"document": "sentinel.txt", "page": 7,
+                     "text": "the deposit is refunded within fourteen days"}]
+        real = index.retrieve
+        index.retrieve = lambda store, cfg, q, k=5: list(sentinel)
+        try:
+            got = docanswer.passages(app.store, "anything at all",
+                                     cfg=app.cfg)
+            # and the module's own grounding path, which is the caller that
+            # passed no cfg before: the claim and the passage list beside it
+            # must answer from the same half
+            grounded = docanswer.ground(app.store,
+                                        "the deposit is refunded",
+                                        question="deposit", cfg=app.cfg)
+        finally:
+            index.retrieve = real
+        assert got == sentinel, (
+            "docanswer did not ask index.retrieve, so the one-seam comment is "
+            f"wrong: it asked something else and got {got}")
+        assert grounded.get("document") == "sentinel.txt", (
+            "docanswer.ground did not ask index.retrieve: grounding answered "
+            f"from another half and got {grounded}")
+    finally:
+        srv.stop()
+
+
+def test_with_nothing_configured_retrieve_is_the_word_index(tmp_path):
+    """The other half of the claim, stated rather than assumed: with no
+    embedder configured, retrieve() returns exactly what the word index
+    returns - which is why the two paths could not be told apart by bytes."""
+    import os
+    from test_core import make_app
+    from solus import docindex, index
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    try:
+        p = os.path.join(str(tmp_path), "lease.txt")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("The deposit is refunded within fourteen days.")
+        docindex.index_document(app.store, p, "lease.txt")
+        app.cfg.doc_vectors_embedder = ""
+        assert index.retrieve(app.store, app.cfg, "deposit", k=4) == \
+            app.store.search_documents("deposit", limit=4)
+    finally:
+        srv.stop()
