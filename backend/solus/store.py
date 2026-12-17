@@ -253,6 +253,25 @@ CREATE TABLE IF NOT EXISTS said (
 );
 CREATE INDEX IF NOT EXISTS idx_said_mid ON said(mid);
 
+-- ONE ROW PER FILE THAT WENT (main 12-17). A delivered document used to
+-- leave nothing a reader could name: the message table held the prose answer,
+-- the task row held a path, and a file sent from a lane (a scan, a resend, a
+-- photo turned into a document) left nothing durable at all, because the map
+-- that tracked it was in memory. This is that record: the name he read on the
+-- file, where it sat when it went, and which message carried it. It is a
+-- separate table on purpose - a document is not prose, so nothing that reads
+-- the conversation for things he was told should pick it up as a sentence.
+CREATE TABLE IF NOT EXISTS sent_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'document',  -- document | photo | voice ...
+  name TEXT NOT NULL,                     -- the name he read on it
+  path TEXT NOT NULL,                     -- where it sat when it went
+  mid TEXT,                               -- the transport's id, when it has one
+  task_id INTEGER                         -- the job behind it, when known
+);
+CREATE INDEX IF NOT EXISTS idx_sent_files_ts ON sent_files(ts);
+
 CREATE TABLE IF NOT EXISTS delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,                -- when it was first queued
@@ -6624,6 +6643,33 @@ class Store:
         return cur.lastrowid
 
     # ---- what left, and what it came from ----
+
+    def file_sent(self, name: str, path: str, mid=None, task_id=None,
+                  kind: str = "document", now: float | None = None) -> int:
+        """One row for a file the transport took, naming what he read.
+
+        Written only after the transport took it: a refused file has no row,
+        so the record can never claim something he never received."""
+        cur = self.db.execute(
+            "INSERT INTO sent_files(ts, kind, name, path, mid, task_id)"
+            " VALUES (?,?,?,?,?,?)",
+            (float(now if now is not None else time.time()),
+             str(kind or "document"), str(name or ""), str(path or ""),
+             None if mid in (None, "") else str(mid),
+             int(task_id) if task_id else None))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def files_sent(self, mid=None, limit: int = 20) -> list:
+        """What went out, newest first - and for one message when mid is
+        given. This is what "what did you send me" reads."""
+        if mid in (None, ""):
+            return self.db.execute(
+                "SELECT * FROM sent_files ORDER BY id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+        return self.db.execute(
+            "SELECT * FROM sent_files WHERE mid=? ORDER BY id ASC",
+            (str(mid),)).fetchall()
 
     def said_add(self, mid, row_id, turn_id, text: str,
                  now: float | None = None) -> int:
