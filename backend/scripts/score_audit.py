@@ -252,9 +252,18 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
         return cache[key]
     ok = got.returncode == 0
     why = ""
+    # A COLLECTION ERROR IS NOT A FAILING TEST (gate 6, 12-17): pytest exits 2
+    # when the file cannot be imported or collected, and no test ran at all.
+    # The prover counted any red as the mutation being caught, so two rows
+    # were "proven" by an ImportError with zero tests executed. Exit 2 (and 5,
+    # no tests collected) is reported as its own thing and never as proof.
+    broken_collect = got.returncode in (2, 5)
     if not ok:
         tail = (got.stdout or "").strip().splitlines()[-3:]
         why = f"{rel} fails here: " + " / ".join(t.strip() for t in tail)
+        if broken_collect:
+            why = (f"{rel} did not collect (exit {got.returncode}), so no "
+                   f"test ran: ") + " / ".join(t.strip() for t in tail)
     cache[key] = (ok, why[:300])
     if disk:
         _save_test_cache(key, cache[key])
@@ -581,6 +590,7 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
+    uncollectable = []
     broke = []
     ambiguous = []
     for path, literal, mode in lits:
@@ -646,12 +656,22 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(orig)
         for rel, ok, why in got:
+            if not ok and "did not collect" in (why or ""):
+                # the mutation broke the file rather than the behaviour
+                uncollectable.append(f"{literal!r} made {rel} uncollectable")
+                continue
             if not ok:
                 # every literal is tried, not just the first: a row that
                 # names two tests needs both shown, and stopping at the
                 # first red would leave the second file unproven
                 reds.append((literal, path, rel))
     rec["broken"] = broke
+    if uncollectable:
+        rec["result"] = "uncollectable"
+        rec["detail"] = ("; ".join(uncollectable[:3])
+                         + " - a file that does not import is not a test that "
+                           "failed, so this proves nothing")
+        return rec
     if ambiguous:
         rec["result"] = "ambiguous"
         rec["detail"] = ("; ".join(ambiguous[:3])
@@ -718,11 +738,24 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
                 missing.append(why)
     checkable = bool(marks or named["files"] or named["symbols"]
                      or named["routes"] or named["config"] or named["tests"])
+    # PRESENT IS NOT PROVEN (12-17): a marker that only says "this file, route
+    # or config field exists" is true and checkable and weaker than evidence
+    # that behaviour depends on the code. Calling both "backed" let existence
+    # count as proof in the same word, so the two get their own names.
+    behavioural = any(m.get(k) for m in marks
+                      for k in ("code", "stub", "frozen", "test"))
+    if missing:
+        state = "missing"
+    elif closed:
+        state = "out-of-date"
+    elif behavioural:
+        state = "backed"
+    elif checkable:
+        state = "present"
+    else:
+        state = "unverified"
     return {"named": named, "missing": missing, "tests": tests,
-            "checkable": checkable, "closed": closed,
-            "state": ("missing" if missing else
-                      "out-of-date" if closed else
-                      "backed" if checkable else "unverified")}
+            "checkable": checkable, "closed": closed, "state": state}
 
 
 _ABSENCE = re.compile(
