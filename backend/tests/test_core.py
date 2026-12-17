@@ -1641,8 +1641,27 @@ def test_generic_ack_suppressed_after_delegate(tmp_path):
         {"content": "worker report"},
     ]
     app, srv = make_app(tmp_path, script)
-    ordered_workers(app)
-    run(app.handle({"text": "do the thing", "message_id": 1}))
+
+    async def hang(*a, **k):
+        await asyncio.sleep(60)
+
+    # the worker is parked, so the only thing that can speak for this turn is
+    # the start line: this pin is about that line, not about a scripted report
+    # racing it
+    app._worker_run = hang
+
+    async def go():
+        await app.handle({"text": "do the thing", "message_id": 1})
+        # THE START LINE IS NOT SYNCHRONOUS ANY MORE (12-17, 5cb4a761 and
+        # 5185d104). It is armed on ACK_DELAY_S and, when the turn itself said
+        # nothing, re-armed at turn end on _ACK_FLUSH_GRACE_S = 1.5s. This pin
+        # used to read app.tg.sent the instant handle() returned - before
+        # either could fire - so it read [] and called a line that was on its
+        # way a line that was never sent. The wait is inside the loop, and it
+        # is a wait rather than a fixed sleep: a sleep after run() would stop
+        # the clock and never let the flush run at all.
+        assert await wait_for_text(app, wait=10.0), app.tg.sent
+    run(go())
     # the model's filler is dropped; the one line he gets is the app's own
     # ack, which says what is being done instead of "On it" (main 12-16)
     texts = [b for k, b in app.tg.sent if k == "text"]
