@@ -3231,6 +3231,10 @@ class Solus:
     # audit or rule edits, which belong on the owner's own chat).
     COMMANDS = (
         ("/new", "/new", "Mark a new topic in this chat", False),
+        # not mobile-safe: it reopens pairing, the key and the channel, which
+        # belong on his own chat, not the app palette
+        ("/setup", "/setup",
+         "Reopen setup: shows what is set, asks only what you change", False),
         ("/stop", "/stop", "Stop everything that is running", True),
         ("/ps", "/ps", "Background processes: what is running and how the "
                        "rest ended", True),
@@ -18657,6 +18661,21 @@ class Solus:
                 and cmd in {n for n, _u, _d, m in self.COMMANDS if not m}:
             await self._say(f"{cmd} is not available from the app. "
                                "Use it from your own chat.")
+            return True
+        if cmd == "/setup":
+            # REPAIR MODE IS OWNER-ONLY (main 12-17). It reopens questions
+            # that can change the provider, the key and the channel, so in a
+            # group or a forwarded message anyone able to type it could
+            # re-point the box at their own provider. The same gate the
+            # approval cards use: the transport's owner id, when it has one.
+            owner = getattr(getattr(self, "tg", None), "owner_id", None)
+            if owner is not None and item.get("from_id") != owner:
+                await self._say("Only my owner can change my setup.")
+                self.trace("setup_refused_not_owner",
+                           frm=str(item.get("from_id"))[:20])
+                return True
+            from . import firstrun as _fr
+            await self._say(_fr.repair(self))
             return True
         if cmd == "/new":
             self._boundary()
