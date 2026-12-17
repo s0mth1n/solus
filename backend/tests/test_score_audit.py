@@ -174,7 +174,10 @@ def test_a_closed_gap_is_out_of_date_and_not_missing():
     line2 = ('| 92 | x | y | peers | Unknown | Hermes ahead | 3 core. | n | D '
              '<!--claim: row_92 | missing=solus/nothing_xyz.py::nope --> |')
     b = A.audit_row("y", {}, False, line2)
-    assert b["state"] == "backed", b
+    # a missing= marker is an absence claim, not behaviour: the row says the
+    # token is not here, and it is not, so it reads present. Only a
+    # code=/stub=/frozen=/test= marker proves behaviour and reads backed.
+    assert b["state"] == "present", b
     assert b["closed"] == []
 
 
