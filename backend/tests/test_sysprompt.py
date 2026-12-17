@@ -144,3 +144,71 @@ def test_a_real_front_turn_is_fitted_to_its_window(tmp_path):
     assert len(kept) > len(big)
     assert not any(e == "system_prompt_reduced" for e, _k in traced)
     srv.stop()
+
+
+def test_losing_the_profile_is_named_in_the_order_not_left_to_chance():
+    """The profile goes before the summary, and that is deliberate: losing the
+    conversation loses what was said, so the summary outlasts it. It means a
+    small window can leave the agent without who he is while it still has what
+    he said, which is exactly the kind of choice someone flips by accident, so
+    the block that went is named rather than inferred."""
+    segs = _blocks()
+    names = [S.classify(x) for x in segs]
+    gone = ("weekdays", "notes", "memory", "ruled_out", "profile")
+    room = sum(len(x) for x, n in zip(segs, names) if n not in gone)
+    text, dropped, _reduced = S.assemble(segs, _window_for(room))
+    assert "profile" in dropped and "summary" not in dropped, dropped
+    assert "Earlier in this chat" in text and "Owner profile" not in text
+
+
+def test_a_real_turn_that_loses_the_profile_says_which_block_went(tmp_path):
+    app, srv = make_app(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    now = datetime(2026, 12, 17, 9, 5, tzinfo=timezone(timedelta(hours=5,
+                                                                minutes=30)))
+    app._local_now = lambda ts=None: now
+    app.store.add_message("chat", "user", "hello")
+    app.store.kv_set("core_memory", "he prefers aisle seats and tea " * 40)
+    app.store.chat_summary_set("He talked about the roof for a while. " * 20,
+                               1)
+    app.store.memory_dump = lambda limit=40, now=None: [f"{LINE} ({i})"
+                                                        for i in range(20)]
+    app.store.recall_answer = lambda q: []
+    app.store.pinned_facts = lambda limit=40: []
+    app.store.instructions = lambda limit=20: [{"text": "be terse"}]
+    traced = []
+    real = app.trace
+    app.trace = lambda event, **kw: (traced.append((event, kw)),
+                                     real(event, **kw))[1]
+    # sweep the window until the trace names the profile; the box is fixed, so
+    # the answer is deterministic, and a run that never names it fails here
+    named = None
+    for window in range(4000, 14001, 250):
+        traced.clear()
+        app._context_info = lambda w=window: {"full_tokens": w,
+                                              "used_tokens": 0,
+                                              "source": "estimate"}
+        app._front_messages("what did i say")
+        for event, kw in traced:
+            if event == "system_prompt_reduced" and "profile" in \
+                    str(kw.get("dropped", "")):
+                named = (window, kw)
+    assert named, "no window in the sweep dropped the profile and said so"
+    window, kw = named
+    assert "summary" not in str(kw.get("dropped", "")), kw
+    assert int(kw.get("window") or 0) == window
+    srv.stop()
+
+
+def test_every_lane_that_builds_a_system_message_fits_it():
+    """A structural guard, and it is only that: three lanes build a system
+    message in agent.py (the front turn, a side chat, the quick lane) and each
+    one has to hand its segments to the fit. It cannot prove a lane fits
+    correctly - the tests above do that for the front - it proves a lane was
+    not forgotten, which is how the second and third were missed the first
+    time."""
+    import pathlib
+    src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
+    text = src.read_text(encoding="utf-8")
+    assert text.count("system = _sysp.Recorder()") == 3
+    assert text.count("_sysp.assemble(system.parts, _win)") == 3

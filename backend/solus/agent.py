@@ -13200,8 +13200,13 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         # behaviour rules + the capability block built from the registry
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (see solus/sysprompt.py): the same fit the
+        # front turn gets, because a lane that sends 30k at an 8k model is the
+        # same defect wherever it is built.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(text),
@@ -13228,6 +13233,14 @@ class Solus:
             rows = rows[-(self.cfg.history_messages + self.cfg.roll_every):]
         else:
             rows = st.history(sess, self.cfg.history_messages)
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         msgs += [{"role": r["role"], "content": r["content"]} for r in rows]
         msgs.append({"role": "user", "content": text})
@@ -15096,8 +15109,13 @@ class Solus:
             if f"- {m}" not in mem:
                 mem.append(f"- {m}")
         running = [r["title"][:60] for r in st.running_tasks()]
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (see solus/sysprompt.py): the same fit the
+        # front turn gets, because a lane that sends 30k at an 8k model is the
+        # same defect wherever it is built.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(t),
@@ -15119,6 +15137,14 @@ class Solus:
             "exactly DEFER.\n"
             "\nMemory you hold right now:\n"
             + ("\n".join(mem[:20]) or "(empty)") + "\n")
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         msgs += [{"role": r["role"], "content": r["content"]}
                  for r in st.history(CHAT_SESSION, 6)]
@@ -24428,19 +24454,12 @@ class Solus:
         system += ("\nMemory you hold right now:\n"
                    + (tools.neutralize_untrusted(
                        "\n".join(mem_lines[:20])) or "(empty)") + "\n")
-        # FIT IT TO THE MODEL IT IS GOING TO. His box measures 30325
-        # characters - about 7.5k tokens - before a single message or tool
-        # result, and free models run 8k to 32k windows, so a message that
-        # cannot fit loses blocks in a stated order rather than being sent to
-        # a model that cannot hold it. An unknown window drops nothing: a
-        # config that does not say is not a licence to guess.
+        # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
+        # nothing, and a reduced one is recorded rather than silent.
         _info = self._context_info() or {}
         _win = int(_info.get("full_tokens") or 0)
         system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
         if _reduced:
-            # NOT SILENTLY: a turn on a reduced message is a behaviour
-            # difference, so it is recorded even when it is not worth telling
-            # him. The names are the ones the order in sysprompt chose.
             self.trace("system_prompt_reduced", dropped=",".join(_dropped),
                        window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
