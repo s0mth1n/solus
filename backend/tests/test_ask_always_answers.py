@@ -86,8 +86,13 @@ def test_an_interrupted_task_with_a_checkpoint_is_picked_up_again(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     tid = app.store.task_create("Tidy up overview", "tidy the notes folder",
                                 origin_msg=8)
+    # the checkpoint as the worker writes it: a structure with fields. A bare
+    # tree is refused now - see test_resume_refuses_bad_checkpoint.py - so a
+    # sweep test that wants a resume has to hand over a real one.
+    from solus import checkpoint as _ckpt
     app.store.kv_set(f"task_ckpt_{tid}",
-                     json.dumps([{"role": "user", "content": "x"}]))
+                     json.dumps(_ckpt.build(tid, [{"role": "user",
+                                                   "content": "x"}])))
     _park(app.store, tid)
     started = []
     app._start_worker = lambda *a, **k: started.append(a)

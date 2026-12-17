@@ -184,6 +184,11 @@ REGISTRY = {
         "the same sweep speaks for the row in the next lines: the answer it "
         "holds, or 'finished without an answer' with the last step and a "
         "retry offer, or it resumes it from its checkpoint"),
+    "agent.py:_silence_sweep:task_finish:2": _c(
+        "the refusal branch speaks for the row in the same block: a "
+        "checkpoint that does not check out ends the task failed with the "
+        "refusal line, which is written to the record and said to him with "
+        "the retry offer, and nothing is resumed from it"),
     "agent.py:subagent_cancel:task_finish:1": _c(
         "his own stop: the cancel returns the status to the caller that "
         "asked for it"),

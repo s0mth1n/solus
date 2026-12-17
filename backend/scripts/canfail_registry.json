@@ -19,5 +19,54 @@
   "find": "    return out[:limit]",
   "replace": "    return out",
   "test": "tests/test_core.py::test_first_line_trims"
+ },
+ {
+  "name": "a checkpoint from another task is resumed anyway",
+  "file": "backend/solus/checkpoint.py",
+  "find": "    if int(task_id) != tid:",
+  "replace": "    if False:  # mutation: no task identity check",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_checkpoint_for_another_task_is_refused"
+ },
+ {
+  "name": "a tool result that answers no call in the tree is accepted",
+  "file": "backend/solus/checkpoint.py",
+  "find": "        if tcid not in calls:",
+  "replace": "        if False:  # mutation: orphan results accepted",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_tool_result_answering_a_call_that_is_not_there_is_refused"
+ },
+ {
+  "name": "the inflight field is not held to the tree it describes",
+  "file": "backend/solus/checkpoint.py",
+  "find": "    if declared != actual:",
+  "replace": "    if False:  # mutation: inflight may say anything",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_an_inflight_field_the_tree_does_not_support_is_refused"
+ },
+ {
+  "name": "a checkpoint version this build does not read is resumed",
+  "file": "backend/solus/checkpoint.py",
+  "find": "    if not _is_int(value.get(\"version\")) or value.get(\"version\") != VERSION:",
+  "replace": "    if False:  # mutation: any version is read",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_version_this_build_does_not_read_is_refused"
+ },
+ {
+  "name": "a bare tree is read as though it were a checkpoint",
+  "file": "backend/solus/agent.py",
+  "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
+  "replace": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:\n                    ckpt = {\"messages\": json.loads(ck), \"inflight\": []}\n                if ckpt is None:  # mutation: the old fallback",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_checkpoint_from_an_older_build_is_refused_not_resumed"
+ },
+ {
+  "name": "the silence sweep picks up a state nothing can check",
+  "file": "backend/solus/agent.py",
+  "find": "                    _ck, _why = self._ckpt_read(tid)\n                    if _ck is None:",
+  "replace": "                    _ck, _why = self._ckpt_read(tid)\n                    if False:  # mutation: sweep resumes regardless",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_the_sweep_refuses_it_instead_of_picking_it_up"
+ },
+ {
+  "name": "boot announces a resume it will refuse",
+  "file": "backend/solus/agent.py",
+  "find": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if _ck is None:",
+  "replace": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if False:  # mutation: boot resumes regardless",
+  "test": "tests/test_resume_refuses_bad_checkpoint.py::test_boot_does_not_announce_a_resume_it_will_refuse"
  }
 ]
