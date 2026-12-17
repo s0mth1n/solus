@@ -122,7 +122,10 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
         for m in page.get("messages") or []:
             if int(m.get("id") or 0) <= before:
                 continue
-            if m.get("role") == "assistant" and (m.get("text") or "").strip():
+            # the history table's own vocabulary: an agent-authored row is
+            # role "agent" (appapi.py emit -> app_history), not "assistant"
+            if m.get("role") in ("agent", "assistant") \
+                    and (m.get("text") or "").strip():
                 return 0, ("it answered a message posted through its own "
                            "inbound handler: msg_id %s answered by history id "
                            "%s after %.1fs, and nothing was sent to him"
