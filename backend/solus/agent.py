@@ -38243,6 +38243,20 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
     text = str(text or "")
     if stop_reason in _HARD_STOPS:
         return "failed", stop_reason, False
+    if stop_reason == "repeat":
+        # A REPEAT STOP IS BLOCKED, NOT FAILED (main 12-17). The worker did
+        # not error - it ran out of new things to try - and blocked is the
+        # word that tells him the run wants him. Measured before this: the
+        # run reached _forced_final, which returned blocked with "Could not
+        # finish: search kept repeating.", and the seal below rewrote it to
+        # failed, so the product's own sentence and its stored status
+        # disagreed. The sentence does not move - it names the repetition -
+        # and stall keeps its own reading, because a model that stopped
+        # answering is a different fact from one that kept asking the same
+        # thing. steps/time/errors seal exactly as they did.
+        hand_over = bool(produced) or (bool(text.strip())
+                                       and not text_is_stop_line)
+        return "blocked", stop_reason, hand_over
     if stop_reason in _SOFT_STOPS:
         # THE RUNNER'S STOP LINE IS NOT OUTPUT (main 12-17). For a cap or a
         # stall the sentence that reaches him is written by _forced_final, so

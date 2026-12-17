@@ -202,6 +202,12 @@ def test_identical_calls_hard_break_forces_final(tmp_path):
     assert len(worker_reqs) <= 4
     assert any("No more tool calls" in json.dumps(r) for r in srv.requests)
     assert app.store.tasks()[0]["status"] == "blocked"
+    # AND IT STILL SAYS WHY (main 12-17). The status alone is a half-fix: a
+    # blocked row with the generic blocked wording would lose the one fact
+    # he can act on - that the run kept asking the same thing.
+    _res = str(app.store.db.execute(
+        "SELECT result FROM tasks WHERE id=1").fetchone()["result"] or "")
+    assert "repeating" in _res.lower(), _res
     srv.stop()
 
 
