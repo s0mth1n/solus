@@ -68,6 +68,41 @@ def rows_of(text: str) -> list:
     return out
 
 
+def edit_row(text: str, row_id, new_cells: list) -> str:
+    """Replace one row's cells, carrying its claim comment through.
+
+    `cells` strips HTML comments, so rebuilding a row from `rows_of` output
+    silently deletes the row's `<!--claim: ... -->` marker and the marker guard
+    reds only afterwards. Every lane that edits a row needs the comment back,
+    so this is the one path to use: it re-attaches the comment and refuses if
+    the row's marker count would drop anyway.
+    """
+    row_id = str(row_id)
+    if len(new_cells) != COLS:
+        raise ValueError(f"row {row_id}: {len(new_cells)} cells, the table has {COLS}")
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        got = cells(line)
+        if len(got) != COLS or got[0] != row_id:
+            continue
+        # EVERY marker, not the first one: a row may carry two (row 34 says
+        # the resume never replays a call and that a checkpoint was validated),
+        # and carrying only the first silently dropped the second - which the
+        # guard then caught and refused the edit, so the row could not be
+        # edited by the one tool meant to edit it.
+        claims = [mm.group(0) for mm in _MARK.finditer(line)]
+        escaped = [str(c).replace("|", "\\|") for c in new_cells]
+        if claims:
+            escaped[-1] = escaped[-1] + " " + " ".join(claims)
+        new_line = "| " + " | ".join(escaped) + " |"
+        lost = [k for k in markers_of(line) if k not in markers_of(new_line)]
+        if lost:
+            raise ValueError(f"row {row_id}: this edit would drop a marker: {lost[0]}")
+        lines[i] = new_line
+        return "\n".join(lines)
+    raise ValueError(f"row {row_id}: no row with {COLS} cells and that id")
+
+
 def weight_of(fit: str):
     m = re.match(r"\s*(\d)", fit or "")
     return int(m.group(1)) if m else None
@@ -260,6 +295,9 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     backend = os.path.join(base, "backend")
     cwd = backend if path.startswith(backend) else base
     rel_path = os.path.relpath(path, cwd)
+    # a test file can take minutes and the pass says nothing until a window
+    # ends, which reads as a stall; one flushed line per file makes it observable
+    print(f"running {rel_path}", flush=True)
     try:
         got = subprocess.run(
             [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
@@ -367,7 +405,7 @@ def resolve_marker(m: dict, test_cache: dict,
     audit call a closed gap a gap, which understated the score and filled the
     gap list with work that was already done.
     """
-    bad, closed = [], []
+    bad, closed, inherited = [], [], []
     if "missing" in m:
         # a behind row names the token whose appearance would close the gap.
         # The claim is that it is NOT there: if it is, the row is out of date
@@ -376,7 +414,7 @@ def resolve_marker(m: dict, test_cache: dict,
             path, _, literal = spec.partition("::")
             if _literal_present(path, literal):
                 closed.append(f"{path} now has {literal!r}")
-        return bad, closed
+        return bad, closed, inherited
     # stub= and frozen= name the same file-and-literal shape as code=; the
     # difference is how the prover breaks it, not what the tree must contain.
     for spec in (m.get("code", []) + m.get("stub", []) + m.get("frozen", [])):
@@ -409,10 +447,15 @@ def resolve_marker(m: dict, test_cache: dict,
         if run_tests:
             ok, why = run_test_file(rel, test_cache)
             if not ok:
-                bad.append(why)
+                also_main = red_on_main(rel, test_cache)
+                if also_main:
+                    inherited.append(
+                        f"{rel} is red on main too: {also_main[:200]}")
+                else:
+                    bad.append(why)
         elif _repo_path(rel) is None:
             bad.append(f"{rel} does not exist")
-    return bad, closed
+    return bad, closed, inherited
 
 
 _PROOF_ROOT = None
@@ -435,6 +478,49 @@ def proof_root() -> str:
                             "*.egg-info"))
         _PROOF_ROOT = os.path.join(dst, "tree")
     return _PROOF_ROOT
+
+
+
+_MAIN_WT = None
+
+
+def main_worktree() -> str:
+    """A detached worktree of the tree main is on, or "".
+
+    A red on clean main is not evidence against a row. Measured 12-17:
+    tests/test_core.py carried five failures on main itself and the audit
+    silently moved rows 23 and 43 - two points - on a tree that caused none
+    of them, and the table read as diligence rather than as a wrong number.
+    """
+    global _MAIN_WT
+    if _MAIN_WT is not None:
+        return _MAIN_WT
+    sha = (_git(REPO, "rev-parse", "--verify", "origin/main").strip()
+           or _git(REPO, "rev-parse", "--verify", "main").strip())
+    if not sha:
+        _MAIN_WT = ""
+        return ""
+    path = os.path.join(tempfile.gettempdir(),
+                        "score-audit-main-" + sha[:10])
+    if not os.path.isdir(os.path.join(path, "backend")):
+        _git(REPO, "worktree", "add", "--detach", path, sha, timeout=300)
+    _MAIN_WT = path if os.path.isdir(os.path.join(path, "backend")) else ""
+    return _MAIN_WT
+
+
+def red_on_main(rel: str, cache: dict) -> str:
+    """("" or why) when the same file is red on clean main as well.
+
+    File-level, like the rest of this resolver: it can say the file is red
+    in both trees, not that the same test in it failed in both.
+    """
+    wt = main_worktree()
+    if not wt:
+        return ""
+    ok, why = run_test_file(rel, cache, root=wt)
+    if ok or "does not exist" in why:
+        return ""
+    return why
 
 
 def drop_proof_root() -> None:
@@ -920,12 +1006,15 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
         if not any(word in part.lower() for word in _PENDING))
     named = named_in(claim_text)
     missing = []
+    inherited = []
     marks = markers_of(line) if line else []
     closed = []
     for m in marks:
-        got_bad, got_closed = resolve_marker(m, test_cache, run_tests)
+        got_bad, got_closed, got_inherited = resolve_marker(
+            m, test_cache, run_tests)
         missing += got_bad
         closed += got_closed
+        inherited += got_inherited
     for f in named["files"]:
         if find_file(f) is None:
             missing.append(f"{f} is not in the tree (token absent, not capability absent)")
@@ -945,8 +1034,14 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     if run_tests:
         for rel, name in named["tests"]:
             ok, why = run_test_file(rel, test_cache)
-            tests.append({"file": rel, "test": name, "ok": ok, "why": why})
-            if not ok:
+            also_main = "" if ok else red_on_main(rel, test_cache)
+            tests.append({"file": rel, "test": name, "ok": ok, "why": why,
+                          "red_on_main": bool(also_main)})
+            if not ok and also_main:
+                # not this tree's red: the row is unproven, not missing, and
+                # moving it would charge this tree for somebody else's failure
+                inherited.append(f"{rel} is red on main too: {also_main[:200]}")
+            elif not ok:
                 missing.append(why)
     checkable = bool(marks or named["files"] or named["symbols"]
                      or named["routes"] or named["config"] or named["tests"])
@@ -967,7 +1062,8 @@ def audit_row(solus_cell: str, test_cache: dict, run_tests: bool,
     else:
         state = "unverified"
     return {"named": named, "missing": missing, "tests": tests,
-            "checkable": checkable, "closed": closed, "state": state}
+            "checkable": checkable, "closed": closed, "state": state,
+            "inherited": inherited}
 
 
 _ABSENCE = re.compile(
@@ -1831,6 +1927,14 @@ def main() -> int:
                       if absent else
                       "a file, symbol, route or test in the tree that "
                       "implements \"%s\"" % row[FEATURE][:60])})
+    inherited_rows = []
+    for k, v in audited.items():
+        if not v.get("inherited"):
+            continue
+        row = [r for r in rows if r[0] == k][0]
+        inherited_rows.append({"row": k, "w": weight_of(row[FIT]),
+                               "why": "; ".join(v["inherited"])[:300]})
+    inherited_rows.sort(key=lambda x: int(x["row"]))
     closed_rows = []
     for k, v in audited.items():
         if v["state"] != "out-of-date":
@@ -1841,7 +1945,7 @@ def main() -> int:
                             "why": "; ".join(v["closed"])[:200]})
     closed_rows.sort(key=lambda x: int(x["row"]))
     out = {"published": published, "audited": audited_score, "moved": moved,
-           "closed": closed_rows,
+           "closed": closed_rows, "inherited": inherited_rows,
            "proofs": proofs, "claimed": claimed, "named": named,
            "doubts": doubts(rows),
            "unverified": unverified,
@@ -1865,6 +1969,9 @@ def main() -> int:
         for m in moved:
             print(f"  row {m['row']} ({m['w']}): {m['published']} -> "
                   f"{m['audited']} - {m['why']}")
+        for r in inherited_rows:
+            print(f"  row {r['row']} ({r['w']}) kept its verdict: "
+                  f"{r['why']}")
     drop_proof_root()
     new_dirty = [f for f in tree_dirty() if f not in dirty_before]
     if new_dirty:

@@ -947,3 +947,86 @@ def test_a_row_whose_tests_skipped_is_never_called_proven():
     assert "proven" not in verdict
     # a row with no skips keeps the old verdict, whatever its reds
     assert sa._skip_cell(reds, 0, 15) is None
+
+
+def test_edit_row_keeps_the_claim_comment_that_cells_strips():
+    """Rebuilding a row from rows_of drops its marker; edit_row does not."""
+    import score_audit as A
+    text = open(A.DOC, encoding="utf-8").read()
+    line = next(l for l in text.splitlines()
+                if len(A.cells(l)) == A.COLS and A.cells(l)[0] == "39"
+                and "<!--claim: row_39" in l)
+    old = A.cells(line)
+    # the naive rebuild every lane reaches for first
+    naive = "| " + " | ".join(c.replace("|", "\\|") for c in old) + " |"
+    assert A.markers_of(naive) == [], "cells no longer strips the claim comment"
+    assert A.markers_of(line), "row 39 is supposed to carry a marker"
+
+    new = list(old)
+    new[7] = "rewritten evidence cell with no line numbers"
+    out = A.edit_row(text, "39", new)
+    fixed = next(l for l in out.splitlines()
+                 if len(A.cells(l)) == A.COLS and A.cells(l)[0] == "39"
+                 and "<!--claim: row_39" in l)
+    assert A.markers_of(fixed) == A.markers_of(line)
+    assert A.cells(fixed)[7] == "rewritten evidence cell with no line numbers"
+
+
+def test_edit_row_refuses_a_cell_count_that_is_not_the_table():
+    import score_audit as A
+    text = open(A.DOC, encoding="utf-8").read()
+    try:
+        A.edit_row(text, "39", ["39", "title"])
+    except ValueError as e:
+        assert "cells" in str(e)
+    else:
+        raise AssertionError("a short row was accepted")
+
+
+def _row_with_a_test():
+    return ("| 99 | Feature | the thing works | peer | Unknown | Tie | "
+            "2 useful. | gap | D <!--claim: row_99 | "
+            "test=tests/test_core.py --> |")
+
+
+def test_a_red_on_main_too_does_not_downgrade_the_row(monkeypatch):
+    """Measured 12-17: tests/test_core.py carried five failures on clean main
+    and the audit moved rows 23 and 43 - two points - on a tree that caused
+    none of them. A row whose proof file is red in both trees is unproven, not
+    missing, and moving it charges this tree for somebody else's red."""
+    import score_audit as A
+    monkeypatch.setattr(A, "main_worktree", lambda: "/tmp/score-audit-main-x")
+    monkeypatch.setattr(A, "run_test_file",
+                        lambda rel, cache, root=None, disk=True, counts=None:
+                        (False, f"{rel} fails here: 5 failed, 157 passed"))
+    got = A.audit_row("the thing works", {}, True, _row_with_a_test())
+    assert got["state"] != "missing", got
+    assert got["missing"] == [], got
+    assert got["inherited"], got
+
+
+def test_a_red_this_tree_caused_still_moves_the_row(monkeypatch):
+    """The other half: when the same file is green on main, the red is this
+    tree's and the row must move. Without this the fix would excuse every
+    red."""
+    import score_audit as A
+    monkeypatch.setattr(A, "main_worktree", lambda: "/tmp/score-audit-main-x")
+    monkeypatch.setattr(A, "run_test_file",
+                        lambda rel, cache, root=None, disk=True, counts=None:
+                        (root is not None, f"{rel} fails here: 1 failed"))
+    got = A.audit_row("the thing works", {}, True, _row_with_a_test())
+    assert got["state"] == "missing", got
+    assert not got["inherited"], got
+
+
+def test_edit_row_carries_every_marker_on_a_row(monkeypatch):
+    """Row 34 carries two markers and edit_row carried only the first, so the
+    guard refused every edit to that row and the row could not be edited by the
+    one tool meant to edit it."""
+    import score_audit as A
+    line = ("| 7 | F | solus/x.py | peer | Unknown | Tie | 2 useful. | gap | D "
+            "<!--claim: row_7 | code=solus/x.py::def f | test=tests/test_a.py --> "
+            "<!--claim: row_7 | code=solus/y.py::def g | test=tests/test_b.py --> |")
+    got = A.edit_row(line, "7", A.cells(line)[:8] + ["2 useful."])
+    assert len(A.markers_of(got)) == 2, A.markers_of(got)
+    assert len(A.cells(got)) == 9, A.cells(got)
