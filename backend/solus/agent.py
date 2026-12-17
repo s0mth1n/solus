@@ -1361,6 +1361,19 @@ def _offered_names(offered: list, keep: int = 20) -> list:
     return names[:keep] + names[-keep:]
 
 
+def _reports_ids(tg) -> bool:
+    """Whether this transport answers a send with a message id at all.
+
+    ONE PLACE FOR A TRANSPORT FACT (12-17). NullTG is app-only: no chat, and
+    the app mirror is the front door, so its send answers 0 - there is no id to
+    give - while the line really did reach him. Reading that 0 as "nothing
+    went" left every app-only reply with no row, no said row, and a turn stuck
+    at 'running' for the boot sweep to call abandoned. A transport that has no
+    ids says so once, on itself; everything else asks this.
+    """
+    return bool(getattr(tg, "has_message_ids", True))
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -24811,7 +24824,10 @@ class Solus:
             if sender is not None:
                 n = await sender(text, trace=self.trace, **kw)
                 self.trace("proactive_sent", chats=n, text=str(text or "")[:60])
-                if n:
+                # the same fact as above: a transport with no ids answers 0 for
+                # a notice the app did take, and a notice with no row is a
+                # notice nothing can answer for later
+                if n or not _reports_ids(self.tg):
                     self._record_said(text)
                 return n
         # the claim guard is one of outgoing's registered guards now, applied
@@ -24855,13 +24871,18 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - never lose the reply
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
-        if _went and _record:
-            self._record_said(text, card=bool(kw.get("buttons")), mid=_went)
+        # AN APP-ONLY SEND IS A SEND (12-17). `_went` stays the transport's own
+        # answer and stays the only thing a mid is ever read from; `_ok` says
+        # this turn answered, and it is true when the transport reports it has
+        # no ids at all - a line the app took, with no id to give for it.
+        _ok = bool(_went) or not _reports_ids(self.tg)
+        if _ok and _record:
+            self._record_said(text, card=bool(kw.get("buttons")),
+                              mid=(_went if _went else None))
         try:
             if _row:
-                self.store.turn_close(
-                    _row, "answered" if _went else "running")
-                if _went:
+                self.store.turn_close(_row, "answered" if _ok else "running")
+                if _ok:
                     self._turn_row = None
         except Exception as e:          # noqa: BLE001 - never lose the reply
             self.trace("turn_close_failed", err=str(e)[:120])
