@@ -2,9 +2,13 @@
 
     cd backend && python3 -m evals.parity
 
-docs/COMPARISON.md carries 31 PARITY ids - one line each saying what parity
-means for that row - and until now nothing ran them as a set. This runs the
-ones that have a check, prints a pass count over the WHOLE register, and
+The register below is this file's own: one line per behaviour the comparison
+says Solus has to match. docs/COMPARISON.md no longer cites these ids in its
+Instinct column, because they collided with the different ids in
+docs/BEHAVIOUR-FROM-INS-CHATS.md (the register's A4 is "a file he sends is
+read, not guessed"; that document's A4 is "options before the pick are
+numbered lists"), so each row now states its behaviour in words. This runs
+the checks that exist, prints a pass count over the WHOLE register, and
 names the ids that have no check yet. An uncovered id is reported as
 UNCOVERED, never as a pass: a count that can only go up is not worth
 printing.
