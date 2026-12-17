@@ -2535,7 +2535,7 @@ class Solus:
             try:
                 await self._deliver(_r)
                 spoke += 1
-                self.store.kv_set(f"delivery_sending:{row['id']}", "")
+                self.store.kv_del(f"delivery_sending:{row['id']}")
             except Exception as e:  # noqa: BLE001
                 # the claim stays: the line may have gone, and a second copy
                 # is worse than a result he can ask for again
@@ -2610,7 +2610,7 @@ class Solus:
         except Exception as e:      # noqa: BLE001
             self.trace("delivery_close_mark_failed", id=tid,
                        err=type(e).__name__)
-        self.store.kv_set(f"delivery_sending:{tid}", "")
+        self.store.kv_del(f"delivery_sending:{tid}")
         self.trace("delivery_claim_unconfirmed", id=tid,
                    chars=len(str(text or "")), delivery=did)
 
@@ -18587,17 +18587,20 @@ class Solus:
                 await self._say(head + "Nothing queued or sent through the "
                                 "delivery log yet.")
                 return True
-            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED"}
+            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED",
+                     "unconfirmed": "UNCONFIRMED"}
             lines = []
             for r in rows:
                 t = _owner_str(self.cfg, r["ts"], "%d %b %H:%M")
-                # A DEAD ROW SAYS WHY (row 12). "FAILED" alone reads as a
-                # transient hiccup that is still being retried; the reason is
-                # what tells him the address refused it and nothing will try
-                # again.
+                # A ROW IN DOUBT SAYS WHY TOO (12-17). "FAILED" alone reads as
+                # a transient hiccup that is still being retried, and a row
+                # that says only "unconfirmed" is a state without a sentence:
+                # the reason is what tells him whether it is worth asking for
+                # the message again, and it is the whole point of recording
+                # the doubt rather than guessing it away.
                 _why = str(r.get("error") or "").strip()
-                if r["state"] == "dead" and _why:
-                    lines.append(f"{t} {marks.get('dead')}: "
+                if r["state"] in ("dead", "unconfirmed") and _why:
+                    lines.append(f"{t} {marks[r['state']]}: "
                                  f"{r['summary'][:50]} - {_why[:70]}")
                     continue
                 lines.append(f"{t} {marks.get(r['state'], r['state'])}: "

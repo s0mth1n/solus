@@ -15,6 +15,7 @@ import asyncio
 import pytest
 
 from test_core import make_app, run
+from solus import telegram as T
 
 ASK = "research the best llm apis and compare them"
 ACK = "Researching that now. I'll send you the result when it's done."
@@ -302,6 +303,7 @@ def test_the_sweep_delivers_an_aged_undelivered_row(tmp_path):
         tid = run(go())
         assert _texts(app) == ["Anthropic leads on long context."], app.tg.sent
         assert app.store.task_get(tid)["delivered"] == 1
+        assert app.store.kv_get(f"delivery_sending:{tid}") is None
     finally:
         srv.stop()
 
@@ -354,6 +356,36 @@ def test_a_result_whose_delivery_raised_is_never_spoken_twice(tmp_path):
         # and the ledger says the one true thing about it: it may have landed
         states = [r["state"] for r in app.store.delivery_rows()]
         assert states == ["unconfirmed"], states
+        # the claim is removed, not left behind as a blank row per task
+        assert app.store.kv_get(f"delivery_sending:{tid}") is None
+    finally:
+        srv.stop()
+
+
+def test_deliveries_names_an_unconfirmed_row_and_its_reason(tmp_path):
+    """THE ROW THAT SAYS "unconfirmed" AND NOTHING ELSE (12-17).
+
+    /deliveries is where he looks when something may not have arrived. The
+    label map only named sent, pending and dead, so an unconfirmed row fell
+    through to the raw state, and the reason was gated on state == "dead":
+    the doubt was visible and its sentence was not. The reason is the whole
+    point - it says whether asking for the message again is worth it."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    said = []
+
+    async def say(text, **kw):
+        said.append(str(text))
+        return 1
+    app._say = say
+    try:
+        did = app.store.delivery_add("telegram", "task",
+                                      "Anthropic leads on long context.")
+        app.store.delivery_unconfirmed(
+            did, "the pass that spoke for it did not come back")
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        assert "unconfirmed" in said[-1].lower(), said[-1]
+        assert "did not come back" in said[-1], said[-1]
     finally:
         srv.stop()
 
