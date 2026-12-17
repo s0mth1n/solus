@@ -38523,6 +38523,18 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # produced counts.
         hand_over = bool(produced) or (bool(text.strip())
                                        and not text_is_stop_line)
+        # THE ANSWER WINS (main 12-18). A run that ended on the error streak
+        # but already had its answer is DONE: the status word answers one
+        # question - did he get what he asked for - and the refusals belong
+        # in the record, not in the word that tells him whether his request
+        # finished. Measured before this: three identical plan_update
+        # refusals after the answer was in hand sealed the row "partial",
+        # and a partial reads to him as "it did not finish". A streak with
+        # nothing to hand over is still failed, and cap/stall keep their own
+        # readings - those say the run was cut short, which is a different
+        # fact from a guard arguing with itself.
+        if stop_reason == "errors" and hand_over:
+            return "done", stop_reason, hand_over
         return ("partial" if hand_over else "failed", stop_reason, hand_over)
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
@@ -38532,6 +38544,18 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # closing STATUS line does not get to overrule the runner's record of
         # its own tool calls, which is the whole point of a framework-owned
         # terminal state.
+        #
+        # THE ANSWER WINS (main 12-18): a run that already had its answer and
+        # then hit a guard arguing with itself is DONE. The status word
+        # answers one question - did he get what he asked for - and the
+        # failed step belongs in the record, where task_events and the trace
+        # already keep it, not in the word that tells him whether his request
+        # finished. Measured before this: three identical plan_update
+        # refusals, the answer already in hand, sealed "partial", and a
+        # partial reads to him as "it did not finish". A run with no answer
+        # of its own is still partial: the runner's own stop line is not one.
+        if bool(text.strip()) and not text_is_stop_line:
+            return "done", "tool_failed", True
         return "partial", "tool_failed", True
     return status, stop_reason, status != "done"
 

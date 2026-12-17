@@ -1010,7 +1010,14 @@ def test_identical_refusals_do_not_kill_a_run_that_has_its_answer(tmp_path):
     assert any("5,499" in t for t in texts), texts
     # the run ended on the model's own report, not on the error streak
     assert not any("Stopped by" in t for t in texts), texts
+    # THE ANSWER WINS (main 12-18): he got his answer, so the run is done.
+    # Before this the three refusals sealed "partial", which reads to him as
+    # "it did not finish".
     assert app.store.tasks()[0]["status"] == "done"
+    # and the refusals are still on the record, where he can ask for them:
+    # the status word answers "did I get it", not "did anything complain"
+    _ev = app.store.task_events(app.store.tasks()[0]["id"], 40)
+    assert any("not done yet" in (e.get("detail") or "") for e in _ev), _ev
     srv.stop()
 
 
