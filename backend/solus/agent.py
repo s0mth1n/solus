@@ -4316,11 +4316,14 @@ class Solus:
                 "was sent")
         mins = max(1, int((float(g.get("expires_at") or 0) - time.time())
                           // 60))
-        await self._say(
+        _went = await self._say(
             f"One-time link to save {name} for {', '.join(g['hosts'])}:"
             f"\n{link}\nIt works once, and expires in {mins} min. Type it "
             "there rather than here and I will never see the value.")
-        self.trace("secret_link_sent", name=name, gate=g.get("id"))
+        # SAID ONLY IF IT WAS SAID (12-17): the link is the one thing he needs,
+        # so a refused send must not be traced as sent.
+        self.trace("secret_link_sent" if _went else "secret_link_not_sent",
+                   name=name, gate=g.get("id"))
         return link
 
     async def app_secret_saved(self, name: str) -> None:
@@ -7358,12 +7361,19 @@ class Solus:
         """Send the brief once, or nothing at all when there is nothing in it."""
         from . import brief as _brief
         lt = self._local_now(now)
-        self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
         text = _brief.build(self, now)
         if not text:
+            self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
             self.trace("brief_empty")
             return False        # nothing to say: say nothing
-        await self._say(text)
+        # THE DAY IS SPENT WHEN THE BRIEF ARRIVED (12-17). brief_last was
+        # stamped before the send, so a refused brief was not retried for the
+        # rest of the day and the trace still said it had been sent.
+        _went = await self._say(text)
+        if not _went:
+            self.trace("brief_not_sent", chars=len(text))
+            return False
+        self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
         self.trace("brief_sent", chars=len(text))
         return True
 
@@ -9073,10 +9083,14 @@ class Solus:
             if name:
                 line = _ambiguous_artifact_line(
                     name, bool(res.get("ambiguous_unreadable")))
-                await self._say(line, reply_to=origin)
-                self.store.add_message(CHAT_SESSION, "assistant", line)
+                # THE FUNNEL WRITES THE ROW (12-17). _say records the line
+                # when it goes out, so the add_message here was a second writer
+                # on success and a lie on failure; and the task was marked
+                # delivered either way, which closed it with nothing said.
+                _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                self.store.task_mark_delivered(tid, [])
+                if _went:
+                    self.store.task_mark_delivered(tid, [])
                 return False
             # one record of what he was told: if the run already said there
             # is nothing to give, no document goes out after it
@@ -9381,12 +9395,15 @@ class Solus:
                                  "found is above.")
                     if _note and _body and _body[-1] not in ".!?":
                         _body += "."
-                    await self._say(_body + _note, reply_to=origin)
+                    _went = await self._say(_body + _note, reply_to=origin)
                 else:
-                    await self._say(_clean_visible(
+                    _went = await self._say(_clean_visible(
                         _failed_line(reason), self._search), reply_to=origin)
                     self._react_pick(origin, reacts.FAILED, failure=True)
-            if tid:
+            # A TASK IS DELIVERED WHEN ITS ANSWER ARRIVED (12-17): marking it
+            # delivered after a refused send closed the task with nothing on
+            # the wire, and the silence sweep then had no task to speak for.
+            if tid and _went:
                 self.store.task_mark_delivered(tid, sent_files)
             return
         # a composed result is delivered as written: it was cut to its first
@@ -9459,11 +9476,13 @@ class Solus:
                 self.trace("empty_delivery_reason", id=tid,
                            chars=len(_why))
             line += " Say the word and I'll try another way."
-            self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self._say(line, reply_to=origin)
+            _went = await self._say(line, reply_to=origin)
             self._react_pick(origin, reacts.FAILED, failure=True)
-            self.trace("empty_delivery_told", id=tid)
-            if tid:
+            # SAID ONLY IF IT WAS SAID (12-17): the row is the funnel's to
+            # write, and the trace and the delivered mark follow the send.
+            self.trace("empty_delivery_told" if _went
+                       else "empty_delivery_not_told", id=tid)
+            if tid and _went:
                 # the message went out, so the row is delivered: without
                 # this the silence sweep spoke for the same task again
                 # twenty seconds later with a different cause (REG-265)
