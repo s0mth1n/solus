@@ -10982,9 +10982,17 @@ def _watch_stop(args, ctx, app):
              if w not in ("stop", "watching", "watch", "the", "drop",
                           "tracking", "for", "that", "and")]
     if not words:
-        # a bare "stop it" has nothing to match on, so the answer has to say
-        # where the handle is: the no-match branch below already names
-        # /watches, and this one used to refuse without saying anything
+        # ONE CANDIDATE MEANS THE PRONOUN HAS AN ANSWER (main 12-17). A bare
+        # "stop it" used to be refused with a pointer to /watches even when
+        # there was exactly one watch to mean - the same complaint he made
+        # about a bare "resume" with one parked task. With two or more there
+        # is a real choice, so the refusal stays and it names the list.
+        live = ctx.store.watch_list()
+        if len(live) == 1:
+            w = live[0]
+            ctx.store.watch_cancel(w["id"])
+            where = w["url"] or (w.get("topic") or "") or f"watch {w['id']}"
+            return f"watch stopped: {where[:60]}"
         return ("error: give a watch_id or words from the watch - /watches "
                 "lists them with their ids")
     # the topic counts too: "stop the solus topic watch" has to find a watch

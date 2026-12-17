@@ -168,14 +168,14 @@ def test_a_denied_card_leaves_no_watch_behind(tmp_path):
         srv.stop()
 
 
-def test_a_bare_pronoun_says_where_to_look(tmp_path):
+def test_a_bare_pronoun_stops_the_one_watch_he_has(tmp_path):
     """He set a watch from a card and says "stop it".
 
-    The row's claim is that a bare pronoun refuses AND says where to look.
-    Driven on main: the refusal was "error: give a watch_id or words from
-    the watch" with no pointer anywhere, while the no-match branch does name
-    /watches - so the one case with nothing to match on was the one that did
-    not say how to find the id he was given on the card.
+    ONE CANDIDATE MEANS THE PRONOUN HAS AN ANSWER (main 12-17). This used to
+    refuse with a pointer to /watches even when there was exactly one watch
+    to mean - the same complaint he made about a bare "resume" with one
+    parked task. It stops the only watch now; the refusal stays for two or
+    more, where there is a real choice, and that is the test below.
     """
     app, srv = _app(tmp_path)
     try:
@@ -186,9 +186,28 @@ def test_a_bare_pronoun_says_where_to_look(tmp_path):
                                "action": "run the task and tell him",
                                "every_minutes": 60}, ctx, app=app))
         out = run(run_tool("watch_stop", {"query": "stop it"}, ctx, app=app))
+        assert out.startswith("watch stopped"), out
+        assert "example.com/p?x=1" in out, out
+        assert app.store.watch_list() == [], app.store.watch_list()
+    finally:
+        srv.stop()
+
+
+def test_a_bare_pronoun_with_two_watches_says_where_to_look(tmp_path):
+    """Two candidates is a real choice, so the refusal and the pointer stay."""
+    app, srv = _app(tmp_path)
+    try:
+        _card_approved(app)
+        ctx = ToolContext(app.cfg, app.store)
+        for i in (1, 2):
+            run(run_tool("watch", {"url": f"https://example.com/p?x={i}",
+                                   "mode": "changed",
+                                   "action": "run the task and tell him",
+                                   "every_minutes": 60}, ctx, app=app))
+        out = run(run_tool("watch_stop", {"query": "stop it"}, ctx, app=app))
         assert out.startswith("error"), out
         assert "/watches" in out, out
-        # a refusal stops nothing: the watch he could not name is still there
-        assert len(app.store.watch_list()) == 1, app.store.watch_list()
+        # a refusal stops nothing
+        assert len(app.store.watch_list()) == 2, app.store.watch_list()
     finally:
         srv.stop()
