@@ -897,7 +897,13 @@ WORKER_TOOLS = [
         "evidence: never fill that in from memory.",
         {"question": {"type": "string"},
          "queries": {"type": "array", "items": {"type": "string"}},
-         "max_pages": {"type": "integer"}},
+         "max_pages": {"type": "integer"},
+         "claims": {"type": "array", "items": {"type": "string"},
+                    "description": "the sentences you are about to say, one "
+                                   "per item: each comes back carried by the "
+                                   "pages read, or refused, and a claim only "
+                                   "one page carries is marked as resting on "
+                                   "one source rather than as verified"}},
         ["question"]),
     _fn("slides",
         "Write a presentation FILE (.pptx) and hand it over: title, and content "
@@ -6748,8 +6754,22 @@ async def _web_research(args, ctx, app):
         except Exception:
             pass
     body = research_mod.render(brief)
+    # THE CLAIMS ARE CHECKED AGAINST WHAT WAS READ, NOT AGAINST MEMORY
+    # (row 65, main 12-17). Appended after the trim so the check is never the
+    # part that gets cut: it is the shortest block in the answer and the one a
+    # reader needs whole.
+    claims = args.get("claims") or []
+    if isinstance(claims, str):
+        claims = [claims]
+    claims = [str(c) for c in claims if str(c or "").strip()]
     budget = int(getattr(cfg, "research_chars_total", 12000) or 12000)
-    return _bounded_preview(body, budget + 3000, app, "research")
+    body = _bounded_preview(body, budget + 3000, app, "research")
+    if claims:
+        block = research_mod.render_claims(
+            research_mod.check(brief, claims))
+        if block:
+            body = body + "\n\n" + block
+    return body
 
 
 MEDIA_ASK = re.compile(
