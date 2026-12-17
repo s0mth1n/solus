@@ -159,3 +159,50 @@ def test_no_secret_means_no_endpoint(monkeypatch):
         def trace(self, *a, **k):
             pass
     assert hooks.register(App()) is None
+
+def test_the_dedupe_survives_a_restart():
+    """The claim is that a redelivery across a RESTART does not run twice, and
+    the test above never restarts anything - it redelivers to the same server
+    object. hook.py persists the seen ids through the store, so this builds a
+    second server over the same store, which is what a restart looks like."""
+    class Store:
+        def __init__(self):
+            self.kv = {}
+
+        def kv_get(self, key, default=""):
+            return self.kv.get(key, default)
+
+        def kv_set(self, key, value):
+            self.kv[key] = value
+
+    seen = []
+
+    async def on_event(turn):
+        seen.append(turn)
+
+    async def go():
+        st = Store()
+        body = _push_body()
+        hdrs = {"x-hook-signature": _sig(body), "x-github-event": "push"}
+        first_srv = HookServer(SECRET, on_event, store=st, host="127.0.0.1",
+                               port=0, path="/hook", names=("github",))
+        await first_srv.start()
+        try:
+            first = (await _post(first_srv.port, "/hook/github", body,
+                                 hdrs))[0]
+        finally:
+            await first_srv.close()
+        # the restart: a NEW server, same store
+        second_srv = HookServer(SECRET, on_event, store=st, host="127.0.0.1",
+                                port=0, path="/hook", names=("github",))
+        await second_srv.start()
+        try:
+            again = (await _post(second_srv.port, "/hook/github", body,
+                                 hdrs))[0]
+        finally:
+            await second_srv.close()
+        return first, again
+
+    first, again = asyncio.run(go())
+    assert first == 200 and again == 200
+    assert len(seen) == 1, "a delivery redelivered after a restart ran twice"
