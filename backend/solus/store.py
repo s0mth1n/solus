@@ -9748,11 +9748,19 @@ class Store:
 
     def tasks_undelivered(self, now: float) -> list:
         """Finished, never delivered, recent: a crash between done and
-        the send must not lose the result (boot sweep re-delivers)."""
+        the send must not lose the result (boot sweep re-delivers).
+
+        A PARTIAL IS A RESULT TOO (12-18). Live on the box, task 22 sat in
+        'partial' for hours: the worker had reported part of the work, the
+        result was in the row, delivered stayed 0, and nothing ever spoke for
+        it - 'partial' was in neither this list nor the stuck list, which
+        selects only 'running'. A task that reached a terminal state holding a
+        result and never delivered it is silence, whatever the state is
+        called."""
         return self.db.execute(
             "SELECT id, origin_msg, title, result, files, status, finished"
             " FROM tasks"
-            " WHERE status IN ('done', 'blocked') AND delivered=0"
+            " WHERE status IN ('done', 'blocked', 'partial') AND delivered=0"
             " AND finished > ?", (now - 86400,)).fetchall()
 
     def tasks_silent(self, now: float, window: float = 86400,
