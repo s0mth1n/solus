@@ -21798,7 +21798,13 @@ def test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run(
 
     out = run(tools._shell({"command": "rm -r /sdcard/DCIM/about"}, ctx, app))
     assert "can't touch that" not in out, out
-    out = run(tools._shell({"command": "ls /"}, ctx, app))
+    # A READ OUTSIDE THE WORKSPACE, NOT A CLAIM ABOUT THE HOST. `ls /` was the
+    # command here and it asserted "exit 0"; as an unprivileged user `ls /`
+    # exits 2 with "Permission denied" on the listing, so the test passed only
+    # on a machine running as root and failed alone on the box that wrote it
+    # (measured 12-17, red in 3.82s on 0aa67fb9). /usr is outside the root
+    # just the same and its exit code is the command's own.
+    out = run(tools._shell({"command": "ls /usr"}, ctx, app))
     assert "can't touch that" not in out, out
     assert "exit 0" in out, out
     out = run(tools._shell({"command": "cat /etc/os-release > o.txt"},
