@@ -148,9 +148,18 @@ def test_a_stopped_goal_speaks_for_its_child(tmp_path):
     parent was cancelled, the child was still running, and nothing was sent.
     No caller of cancel_run has a line to append to, so it speaks itself."""
     from solus import goals as goals_mod
+    from solus import quiet as quiet_mod
     from tests.test_core import make_app, run
     app, srv = make_app(tmp_path, {"worker": [{"content": "x"}] * 4,
                                    "front": []})
+    # A STOPPED GOAL'S LINE GOES THROUGH THE HOLD NOW (12-17), so this test
+    # must say which hour it means: run at 06:00 it saw nothing because the
+    # line was waiting for morning, and that is the product working, not the
+    # goal staying silent. Pinned to a waking hour so the line goes now, which
+    # is what this test is about.
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
+    real_hour = quiet_mod.local_hour
+    quiet_mod.local_hour = lambda _a: 12
     try:
         goals_mod.register(app)
         parent, child = _pair(app)
@@ -169,4 +178,5 @@ def test_a_stopped_goal_speaks_for_its_child(tmp_path):
         assert "child job" in said, "a stopped goal left its child unmentioned"
         assert "still running" in said
     finally:
+        quiet_mod.local_hour = real_hour
         srv.stop()
