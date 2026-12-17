@@ -138,3 +138,49 @@ def test_a_card_on_a_transport_that_cannot_report_is_not_said_twice():
     asyncio.run(Solus._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
     assert tg.edits == [(41, CARD_LINE, True)], tg.edits
     assert tg.raw == [], tg.raw
+
+
+def _sweep_owner(tg, tids=(3, 5, 9)):
+    a = object.__new__(Solus)
+    a.traces = []
+    a.trace = lambda *x, **k: a.traces.append((x, k))
+    a.pending_approvals = {t: {"mid": 100 + t, "expires": 1} for t in tids}
+    a._approval_expired = lambda pend: "This card expired at 10:00."
+    a._approval_close = lambda tid: a.pending_approvals.pop(tid, None)
+    a.tg = tg
+    return a
+
+
+class _SweepTg:
+    def __init__(self, landed):
+        self.landed = landed
+        self.edits, self.raw = [], []
+
+    async def edit_message(self, mid, line, verbatim=False):
+        self.edits.append(mid)
+        return self.landed
+
+    async def say_raw(self, text, reply_to=None):
+        self.raw.append(text)
+        return True
+
+
+def test_the_expiry_sweep_says_at_most_one_line():
+    """Forty open cards on a dead channel is forty sends in a loop that is
+    already failing. Every card records its own failure; one line is said."""
+    tg = _SweepTg(landed=False)
+    a = _sweep_owner(tg)
+    closed = asyncio.run(a._expire_cards())
+    assert closed == 3, closed
+    assert len(tg.edits) == 3, "every card is still attempted once"
+    assert len(tg.raw) == 1, tg.raw
+    assert "3 cards in all" in tg.raw[0], tg.raw[0]
+    unsaid = [t for t in a.traces if t[0] and t[0][0] == "approval_expired_unsaid"]
+    assert len(unsaid) == 3, a.traces
+
+
+def test_the_expiry_sweep_says_nothing_when_the_cards_close():
+    tg = _SweepTg(landed=True)
+    a = _sweep_owner(tg)
+    assert asyncio.run(a._expire_cards()) == 3
+    assert tg.raw == [], tg.raw

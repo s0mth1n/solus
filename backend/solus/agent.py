@@ -20128,8 +20128,16 @@ class Solus:
             await asyncio.sleep(20)
 
     async def _expire_cards(self) -> int:
-        """Close the cards whose window has passed, once each."""
+        """Close the cards whose window has passed, once each.
+
+        A SWEEP IS NOT A PERSON AND DOES NOT SPEAK (main 12-17). A card it
+        cannot edit is still on screen and still looks tappable, so the row
+        and the trace say so for each one - but the line itself is said at
+        most once, for the same card every time: a dead channel plus forty
+        open cards would otherwise be forty sends in a loop that is already
+        failing."""
         closed = 0
+        unsaid: list = []
         for tid, pend in list(self.pending_approvals.items()):
             if pend.get("answered") or pend.get("granted"):
                 continue
@@ -20137,14 +20145,30 @@ class Solus:
             if not line:
                 continue
             mid = pend.get("mid")
+            landed = True
             if mid:
                 try:
-                    await self.tg.edit_message(mid, line)
-                except Exception:
-                    pass
+                    landed = await self.tg.edit_message(mid, line)
+                except Exception as e:  # noqa: BLE001 - one card, not the sweep
+                    landed = False
+                    self.trace("approval_expiry_edit_failed", card=tid,
+                               err=type(e).__name__)
+            if landed is False:
+                self.trace("approval_expired_unsaid", card=tid)
+                unsaid.append((tid, line))
             self._approval_close(tid)
             self.trace("approval_expired", card=tid)
             closed += 1
+        if unsaid:
+            _tid, _line = min(unsaid, key=lambda x: x[0])
+            if len(unsaid) > 1:
+                _line = f"{_line} ({len(unsaid)} cards in all.)"
+            say = getattr(self.tg, "say_raw", None) or self.tg.send
+            try:
+                await say(_line)
+            except Exception as e:      # noqa: BLE001 - the sweep never stops
+                self.trace("approval_expiry_line_failed",
+                           err=type(e).__name__)
         return closed
 
     @staticmethod
