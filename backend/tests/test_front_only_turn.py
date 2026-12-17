@@ -57,6 +57,11 @@ FRONT_ONLY_TODAY = {
     # nothing to delegate. It answers in the turn he asked it, which is the
     # whole reason it is a tool and not a worker's errand.
     "maps",
+    # tool_search (12-18): a front turn that lacks a tool can search for it.
+    # The turn shape is a plain ask the front could answer with something it
+    # was not offered this turn; the alternative is a toolset hop on a plain
+    # ask, which is the delegation this list exists to prevent.
+    "tool_search",
 }
 
 
