@@ -1361,6 +1361,13 @@ def _offered_names(offered: list, keep: int = 20) -> list:
     return names[:keep] + names[-keep:]
 
 
+# How long a turn waits, at its end, for a fast answer before it sends the
+# start line itself (12-17). Measured: the resume shape answers ~40ms after the
+# turn ends, so this only has to outlast a fast task - it is not the armed delay
+# and must not grow into it.
+_ACK_FLUSH_GRACE_S = 1.5
+
+
 def _reports_ids(tg) -> bool:
     """Whether this transport answers a send with a message id at all.
 
@@ -1473,6 +1480,10 @@ class Solus:
         # sent, and _ack_timers holds the armed wait so it can be cancelled.
         self._ack_timers = {}
         self._ack_skip = set()
+        # the lines this turn armed, so a turn that ends without saying
+        # anything can send them instead of leaving him waiting on a timer
+        self._turn_acks = []
+        self._turn_said = 0
         self._turn_open = False
         # one browser, two users (the owner's turn and background workers):
         # the owner's page turn holds this for the whole turn, a worker
@@ -15251,6 +15262,8 @@ class Solus:
         self._front_tasks.add(asyncio.current_task())
         try:
             self._turn_open = True
+            self.__dict__["_turn_acks"] = []
+            self.__dict__["_turn_said"] = 0
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
@@ -15260,6 +15273,15 @@ class Solus:
             for _ev in list(_gates.values()):
                 _ev.set()
             _gates.clear()
+            # A TURN CANNOT END SILENTLY WITH A LINE ARMED (12-17). The start
+            # line is held so a task that answers quickly costs one message;
+            # the cost of holding it was a window where the turn was over and
+            # he had been told nothing. If this turn said nothing and no
+            # answer is in hand, the line goes now.
+            try:
+                self._flush_armed_acks()
+            except Exception as e:      # noqa: BLE001 - a turn still ends
+                self.trace("ack_flush_failed", err=type(e).__name__)
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
             if owner_turn:
@@ -24914,6 +24936,9 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - never lose the reply
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
+        if _went:
+            self.__dict__["_turn_said"] = int(
+                self.__dict__.get("_turn_said") or 0) + 1
         # AN APP-ONLY SEND IS A SEND (12-17). `_went` stays the transport's own
         # answer and stays the only thing a mid is ever read from; `_ok` says
         # this turn answered, and it is true when the transport reports it has
@@ -29434,8 +29459,66 @@ class Solus:
             if old is not None and not old.done():
                 old.cancel()
             timers[task_id] = asyncio.create_task(_later())
+            self.__dict__.setdefault("_turn_acks", []).append(
+                (task_id, origin, ask))
         except Exception as e:          # noqa: BLE001
             self.trace("task_ack_not_armed", id=task_id,
+                       err=type(e).__name__)
+
+    def _flush_armed_acks(self) -> None:
+        """A turn that ends with a line armed and nothing said re-arms it short.
+
+        The armed line exists so a task that answers in milliseconds costs one
+        message instead of two. That trade had a cost the design did not name:
+        between the turn ending and the line firing, he has been told nothing,
+        and only a timer was going to speak for it. So the turn end is where the
+        line is accounted for - either the answer is in hand and the line is
+        dropped, or the line goes out on the short grace below rather than on
+        the full armed delay.
+
+        It does not wait here: sleeping in the turn's own cleanup would hold the
+        turn open and let background work change state under a caller that has
+        already been told the turn is over.
+        """
+        armed = self.__dict__.pop("_turn_acks", None) or []
+        if not armed:
+            return
+        if self.__dict__.get("_turn_said"):
+            # the turn spoke for itself; an extra line would be the second
+            # message this whole mechanism exists to avoid
+            for task_id, _o, _a in armed:
+                self.trace("ack_flush_not_needed", id=task_id)
+            return
+        for task_id, origin, ask in armed:
+            if self._ack_dropped(task_id):
+                self.trace("ack_flush_skipped_answer_first", id=task_id)
+                continue
+            timers = self.__dict__.setdefault("_ack_timers", {})
+            old = timers.pop(task_id, None)
+            if old is not None and not old.done():
+                old.cancel()
+            try:
+                timers[task_id] = asyncio.create_task(
+                    self._flush_one_later(task_id, origin, ask))
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_not_armed", id=task_id,
+                           err=type(e).__name__)
+
+    async def _flush_one_later(self, task_id, origin, ask) -> None:
+        """The short grace: long enough for a fast answer to drop the line,
+        short enough that a turn never leaves him on a timer he cannot see."""
+        try:
+            await asyncio.sleep(_ACK_FLUSH_GRACE_S)
+        except asyncio.CancelledError:
+            raise
+        if self._ack_dropped(task_id):
+            self.trace("ack_flush_skipped_answer_first", id=task_id)
+            return
+        try:
+            if await self._ack_task(task_id, origin, ask):
+                self.trace("ack_flushed_at_turn_end", id=task_id)
+        except Exception as e:          # noqa: BLE001 - the turn still ends
+            self.trace("ack_flush_send_failed", id=task_id,
                        err=type(e).__name__)
 
     def _ack_dropped(self, task_id) -> bool:
