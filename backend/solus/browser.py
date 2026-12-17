@@ -18,13 +18,11 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
-import ipaddress
 import json
 import os
 import signal
 import re
 import shutil
-import socket
 import struct
 import urllib.parse
 
@@ -416,19 +414,16 @@ def check_url(url: str) -> str:
         raise BrowserError(why)
     if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         raise BrowserError("local addresses are blocked")
-    try:
-        ips = [ipaddress.ip_address(host)]
-    except ValueError:
-        ips = []
-        try:
-            for fam, _, _, _, sa in socket.getaddrinfo(host, None):
-                ips.append(ipaddress.ip_address(sa[0]))
-        except OSError:
-            pass  # unresolved here: Chromium will fail it itself
-    for ip in ips:
-        if (ip.is_loopback or ip.is_private or ip.is_link_local
-                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
-            raise BrowserError("local addresses are blocked")
+    # ONE PREDICATE FOR ADDRESSES, SHARED WITH THE FETCH PATH (12-17). This
+    # used to carry its own copy of the rule - literal, getaddrinfo, then four
+    # ipaddress flags - and two copies of an address rule is how the browser
+    # ended up stricter than the fetch path without anyone deciding that.
+    # solus/egress.py owns the rule now; the browser asks for it with no
+    # declaration, because a page the model opens never declares anything.
+    from . import egress as _egress
+    _answers, _why = _egress.resolve_addresses(host, False)
+    if _why:
+        raise BrowserError("local addresses are blocked: " + _why)
     return u.geturl()
 
 
