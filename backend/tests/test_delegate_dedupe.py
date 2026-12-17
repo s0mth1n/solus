@@ -838,13 +838,24 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     app.tg.sent.clear()
     run(app._plain_command("u know what to do", {"message_id": 2}))
     srv.stop()
-    out = app.tg.sent[-1][1]
+    texts = [t for k, t in app.tg.sent if k == "text"]
     # he handed over the decision: the obvious action is taken, and the
     # reply reports it instead of asking him what he wants. The line is
     # the app's ack for the task it started (main 12-16: one short line
-    # in our words, never his sentence handed back to him)
-    assert out.startswith("Working on ") and "gist" in out.lower()
-    assert "?" not in out
+    # in our words, never his sentence handed back to him).
+    #
+    # AND IT IS THE ONLY ONE (main 12-17). This used to read the LAST send
+    # and expect the delegate's start line, "Working on gist of the link he
+    # sent now..." - which passed while the product was already sending both
+    # lines, because the ack was awaited inside delegate() and so was always
+    # the last send at the moment the test read. The deferred ack moved the
+    # second line later and put the first one in view. The defect was the
+    # two lines, not the test's count: the route's own line is the promise
+    # and the task is marked told, so nothing else promises the same work.
+    assert texts, app.tg.sent
+    assert texts[0] == "Getting the gist of it - I'll report back.", texts
+    assert not any(t.startswith("Working on gist") for t in texts), texts
+    assert not any("?" in t for t in texts), texts
     rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
     assert any("gist" in (r["title"] or "").lower() for r in rows)
 
@@ -946,9 +957,17 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
     out = app.tg.sent[-1][1]
     # the ack promises attention, not a result (main 12-12, REG-701), in
     # the app's own words for the work (main 12-16); what this test pins
-    # is unchanged: an ack, no question, no menu
-    assert out == ("Checking that now. I'll send you the result when "
-                   "it's done.") and "?" not in out
+    # is unchanged: an ack, no question, no menu.
+    #
+    # THE SENTENCE IS THE ONE THAT LANDING CHOSE (main 12-17): the route
+    # sends its own line at agent.py:17528, "Checking which one is best.",
+    # and the comment there is the REG-701 ruling itself - the old line
+    # promised "one pick, coming up" and a run that found nothing left it
+    # standing as a broken promise. This test still asserted that replaced
+    # sentence, so it red on a product that was doing the right thing. The
+    # substance below - one named pick, Ollama out of scope, web_search
+    # allowed - is what the test exists for and is untouched.
+    assert out == "Checking which one is best." and "?" not in out
     assert "coming up" not in out
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     assert rows
@@ -3671,3 +3690,25 @@ def test_an_ack_that_never_went_out_leaves_no_row_and_is_not_marked(tmp_path):
         "SELECT content FROM messages WHERE role='assistant'").fetchall()]
     assert rows == [], rows
     assert not app.store.task_acked(tid), "the ack was marked although nothing went out"
+
+
+def test_a_refused_route_line_leaves_the_task_unacked(tmp_path):
+    """Marking a task told is a claim that he was told (main 12-17).
+
+    A route that speaks its own line and then delegates marks the task acked
+    so the delegate does not promise the same work twice. That mark must
+    follow the send, not the call: with the line refused, the task stays
+    unacked, and the silence sweep is still able to speak for it. Marking it
+    anyway would silence the only promise the ask ever had.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": [{"content": "x"}]})
+    try:
+        refused = run(app._delegate_after_own_line(
+            "check the news", "check the news for him", 7, spoke=False))
+        spoke = run(app._delegate_after_own_line(
+            "check the sport", "check the sport for him", 8, spoke=True))
+    finally:
+        srv.stop()
+    assert refused and not app.store.task_acked(refused), (
+        "a refused line marked the task told, so nothing promises it")
+    assert spoke and app.store.task_acked(spoke)

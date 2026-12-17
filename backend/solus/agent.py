@@ -17466,9 +17466,9 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "user", text)
                 line = "Getting the gist of it - I'll report back."
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self._send_and_record(line, reply_to=mid)
+                spoke = await self._send_and_record(line, reply_to=mid)
                 try:
-                    await self.delegate(
+                    await self._delegate_after_own_line(
                         "gist of the link he sent",
                         "He sent this link and then said 'u know what to "
                         "do' - that hands the decision over. Give him the "
@@ -17477,7 +17477,7 @@ class Solus:
                         + "\n\nUse web_fetch (for a video, fetch the page "
                         "and any transcript you can reach). Do not ask him "
                         "what he wants - report what you found.",
-                        origin=mid)
+                        origin=mid, spoke=spoke)
                     self.trace("link_followup_gist", url=url[:60])
                 except Exception as e:
                     self.trace("link_followup_failed", err=str(e)[:80])
@@ -17527,10 +17527,11 @@ class Solus:
             # message is now the answer to this line (REG-701)
             line = "Checking which one is best."
             self.store.add_message(CHAT_SESSION, "assistant", line)
-            await self._send_and_record(line, reply_to=mid)
+            spoke = await self._send_and_record(line, reply_to=mid)
             try:
-                await self.delegate(_clean_title(_title_from(text)), brief,
-                                    origin=mid)
+                await self._delegate_after_own_line(
+                    _clean_title(_title_from(text)), brief, origin=mid,
+                    spoke=spoke)
                 # same eyes as every other delegation: the work started
                 self._react_pick(mid, reacts.work_group(text))
                 self.trace("rec_ask_delegated", text=text[:60])
@@ -26971,6 +26972,33 @@ class Solus:
         self._start_worker(task_id, title, brief,
                             max_steps=max_steps, timeout=timeout)
         return task_id
+
+    async def _delegate_after_own_line(self, title, brief, origin, spoke,
+                                      **kw):
+        """Start a task for an ask this route has ALREADY spoken for.
+
+        Two promise lines for one ask is the same defect as two answers for
+        one question (main 12-17): a route that sends its own line before it
+        delegates - "Getting the gist of it - I'll report back.", "Checking
+        which one is best." - is the ack, and the delegate's start line is a
+        second one. The task is marked told so _ack_task stands down, whether
+        it was called inline or is still on its wait.
+
+        `spoke` is the route's own send result. Marking the task acked is a
+        claim that he was told, so it is made only when the line actually went
+        out: a refused send leaves the task unacked, and the silence sweep is
+        then still able to speak for it. A route that marks acked after a
+        failed send would silence the only promise there was."""
+        tid = await self.delegate(title, brief, origin=origin, **kw)
+        if tid and spoke:
+            try:
+                self.store.task_mark_acked(tid)
+                self.trace("route_line_is_the_ack", id=tid)
+            except Exception:          # noqa: BLE001 - the work still runs
+                pass
+        elif tid:
+            self.trace("route_line_refused_task_left_unacked", id=tid)
+        return tid
 
     @staticmethod
     def _sha(path: str) -> str:
