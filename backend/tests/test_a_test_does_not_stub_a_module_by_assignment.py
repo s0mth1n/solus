@@ -34,11 +34,7 @@ ALLOWED = {
     # these is the same defect as test_boot_notice_once's doctor stub, and
     # each is a separate fix. They are listed rather than ignored so the guard
     # names them instead of pretending the suite is clean.
-    ("test_fixes.py", "_T._page_text_get"):
-        "five sites assign it with no restore; to be fixed",
-    ("test_fixes.py", "_T._fetched_urls"):
-        "five sites assign it with no restore; to be fixed",
-                }
+                        }
 
 
 def _module_names(tree) -> set:
