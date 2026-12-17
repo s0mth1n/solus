@@ -581,6 +581,44 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
 POLL_AGE_LIMIT_S = 60.0
 
 
+def _poll_stamp_from_copy(datadir: str):
+    """The poll stamp read from a COPY of the store, or None.
+
+    The database, its -wal and its -shm are copied while the app is running:
+    a copy takes no lock and changes nothing on the live side, which is the
+    whole point (a read-write connection to a live store is what a diagnostic
+    must never take). A copy taken mid-write can be unreadable; that is an
+    unknown answer, and it is reported as one."""
+    import shutil
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="solus-pollcopy-")
+    try:
+        for suf in ("", "-wal", "-shm"):
+            src = os.path.join(datadir, "solus.db" + suf)
+            if os.path.exists(src):
+                try:
+                    shutil.copy2(src, os.path.join(tmp, "solus.db" + suf))
+                except OSError:
+                    return None
+        copy = os.path.join(tmp, "solus.db")
+        if not os.path.exists(copy):
+            return None
+        try:
+            conn = sqlite3.connect("file:" + copy + "?mode=ro", uri=True,
+                                   timeout=5)
+        except sqlite3.Error:
+            return None
+        try:
+            return conn.execute(
+                "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
+        except sqlite3.Error:
+            return None
+        finally:
+            conn.close()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _poll_stamp(datadir: str) -> float | None:
     """The app's own record of its last completed Telegram poll.
 
@@ -591,22 +629,32 @@ def _poll_stamp(datadir: str) -> float | None:
     path = os.path.join(datadir, "solus.db")
     if not os.path.exists(path):
         return None
+    # NEVER A SECOND WRITER ON THE LIVE STORE (main 12-17): this used to fall
+    # back to a plain read-write connection when the read-only URI could not
+    # read a WAL the app holds open, and that fallback is a write handle on
+    # his live database taken by a diagnostic. The harness runs in the same
+    # minute as the orphans we are still trying to name, and this was the only
+    # place in it that opened the store that way. A read-only connection is
+    # tried first; when it cannot read the live WAL, the three files are
+    # COPIED and the copy is read, which takes no lock and writes nothing;
+    # when even that fails the answer is unknown, not a second writer.
     row = None
-    for uri in ("file:" + path + "?mode=ro", path):
-        # the read-only URI cannot read a WAL database the app holds open, so
-        # the plain connection is the fallback and not the first choice
-        try:
-            conn = sqlite3.connect(uri, uri=uri.startswith("file:"), timeout=5)
-        except sqlite3.Error:
-            continue
+    try:
+        conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True,
+                               timeout=5)
+    except sqlite3.Error:
+        conn = None
+    if conn is not None:
         try:
             row = conn.execute(
                 "SELECT v FROM kv WHERE k='tg_last_poll'").fetchone()
-            break
         except sqlite3.Error:
             row = None
         finally:
             conn.close()
+    if row is None:
+        row = _poll_stamp_from_copy(datadir)
+
     try:
         return float(row[0]) if row and row[0] else None
     except (TypeError, ValueError):

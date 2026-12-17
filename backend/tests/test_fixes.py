@@ -22751,3 +22751,42 @@ def test_a_semantic_row_scores_on_its_cosine_share():
     # the strong lexical row leads, then the best semantic row, then the
     # weaker semantic row above the weak lexical one
     assert order == [1, 4, 3, 2], order
+
+def test_rehearsal_poll_stamp_never_writes_the_live_store(tmp_path, monkeypatch):
+    """The rehearsal's poll reader must not open the live store read-write.
+
+    THE SECOND WRITER IN THE HARNESS (main 12-17): this reader tried
+    mode=ro and then fell back to a plain connection, with a comment saying
+    the read-only URI cannot read a WAL the app holds open. That fallback is
+    a write handle on his live database taken by a diagnostic, and the
+    harness runs in the same minute as the orphans we still cannot name. The
+    read-only read is made to fail here on purpose, which is the case the
+    fallback existed for: the answer must then be a copy of the files, and
+    then unknown - never a second writer.
+    """
+    import sqlite3 as _sq
+    from solus import rehearsal
+    from solus.store import Store
+    data = tmp_path / "d"
+    live = Store(str(data))          # the app, holding its WAL open
+    live.kv_set("tg_last_poll", "1797000000")
+    live_path = str(data / "solus.db")
+
+    seen = []
+    real = rehearsal.sqlite3.connect
+
+    def spy(target, *a, **kw):
+        if live_path in str(target) and "mode=ro" in str(target):
+            seen.append((str(target), "ro-failed"))
+            raise _sq.OperationalError("unable to open database file")
+        seen.append((str(target), bool(kw.get("uri"))))
+        return real(target, *a, **kw)
+
+    monkeypatch.setattr(rehearsal.sqlite3, "connect", spy)
+    stamp = rehearsal._poll_stamp(str(data))
+    live.db.close()
+    assert stamp == 1797000000.0, stamp          # the copy still answers
+    for target, uri in seen:
+        assert not (live_path in target and uri is not True
+                    and "mode=ro" not in target), (
+            f"the live store was opened read-write: {target!r}")
