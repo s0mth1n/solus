@@ -543,30 +543,24 @@ def test_the_headline_agrees_with_the_table():
         f"headline says {head.group(4)} out of 100, the arithmetic gives "
         f"{want}")
 
-# the number of rows in docs/COMPARISON.md that carry a claim marker. A cell
-# rewrite that rebuilds a row drops the HTML comment at the end of its line
-# and nothing else notices: the score does not move, the row keeps its
-# verdict, and the row silently stops being claimed. Row 74 lost its marker
-# that way on 12-16 and only a hand count caught it. Adding a marker raises
-# this number on purpose, in the same commit that adds it. It went 40 to 38
-# on 12-16 when rows 8 and 108 stopped claiming a gap: their `missing=`
-# markers named a token that now exists on main, which is a marker going
-# stale rather than a claim to keep. It went 38 to 35 when rows 60,
-# 62, 72 and 76 lost their `missing=` markers on 12-16 for the same reason.
-# It went 38 to 39 on 12-17 when row 70 gained one on solus/row70-cell: the
-# marker names code that is on that branch and not yet in main, so the audit
-# resolves it against the tree it is run on and the row keeps its verdict.
-MARKER_COUNT = 53
-
-
-def test_no_row_lost_its_claim_marker():
+# THE MARKER COUNT IS DERIVED, NOT TYPED (12-17). It was a constant whose own
+# comment recorded its history - "went 40 to 38", "38 to 35", "38 to 39" - so
+# it caught a marker being dropped by being out of date, and it was out of date:
+# it said 53 while the file held 54, because the sentence that talks about
+# markers contains the literal and was being counted as one. The number in the
+# document is now the claim, and test_comparison_numbers.py compares it to the
+# rows that carry a marker. This keeps the shape check: one marker per row, no
+# marker on a row that does not exist.
+def test_every_marker_sits_on_a_matrix_row_and_one_per_row():
     path = os.path.join(os.path.dirname(__file__), "..", "..",
                         "docs", "COMPARISON.md")
     doc = open(path, encoding="utf-8").read()
-    got = doc.count("<!--claim:")
-    assert got == MARKER_COUNT, (
-        f"{got} claim markers in the document, {MARKER_COUNT} expected: a "
-        "rewrite dropped one, or one was added without updating this number")
+    n = A.document_numbers(doc)
+    assert n["markers"] == n["marker_rows"], (
+        f"{n['markers']} markers on {n['marker_rows']} rows: a row carries two, "
+        "or a marker sits on a line that is not a row")
+    assert n["markers"] > 0
+
 
 def test_no_row_number_appears_twice_in_the_matrix():
     """A row number is only an identifier if it is unique where it is used.
