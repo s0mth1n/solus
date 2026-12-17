@@ -121,3 +121,14 @@ projects; each module's docstring names the source file it came from.
 
 The places that are denied, the sentences a refusal says and the wiring into
 tools.run_tool are Solus's own code.
+
+Shell command resolution (solus/shellresolve.py, 2026-12-17): the mechanism is
+adapted from OpenHands' software-agent-sdk (OpenHands/software-agent-sdk, MIT
+License, Copyright (c) 2026 OpenHands contributors) -
+openhands-sdk/openhands/sdk/security/defense_in_depth/shell_semantics.py and
+openhands-sdk/openhands/sdk/security/_shell_ast.py: resolving a command name
+through quotes, concatenation and a path prefix to one basename, selecting a
+shell runner's script operand by POSIX argv option rules, and re-reading that
+script as a command. Their parser is tree-sitter-bash and is neither used nor
+vendored; the lexer walk is Solus's own, on solus/shelllex.py. No source code
+is copied.

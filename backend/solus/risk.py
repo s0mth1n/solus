@@ -12,6 +12,7 @@ high), off (only block still applies)."""
 import os
 import re
 
+from . import shellresolve
 from . import shellshape
 
 LOW, MEDIUM, HIGH, BLOCK = "low", "medium", "high", "block"
@@ -578,6 +579,29 @@ def _quotes_close(cmd: str) -> str:
     return ""
 
 
+def _script_of(toks: list, verb: str):
+    """The word a runner actually runs, or None.
+
+    WHICH WORD IS THE SCRIPT IS A POSIX OPTION QUESTION (row 48). `bash -cx
+    'x'` carries the script flag inside a combined group and `bash -o
+    pipefail -c 'x'` after an argument-taking option; a `"-c" in args` test
+    read both as no flag and never scanned the payload. The same test
+    descended into `bash -- -c 'x'` and `bash script.sh -c 'x'`, where the
+    shell runs a file called `-c` and never the word at all.
+
+    A shape the table does not name (a dynamic option word, an option it does
+    not know) falls back to the old any-`-c` read, so nothing this tree caught
+    before is lost: an uncertain option boundary is scanned, not skipped.
+    """
+    has, script, uncertain = shellresolve.script_operand(list(toks[1:]), verb)
+    if uncertain:
+        for i, t in enumerate(toks):
+            if t in ("-c", "-e", "-r", "-E") and i + 1 < len(toks):
+                return toks[i + 1]
+        return None
+    return script if has else None
+
+
 def _c_payloads(cmd: str) -> list:
     """The command strings handed to -c / -e, the next layer down."""
     out = []
@@ -588,10 +612,9 @@ def _c_payloads(cmd: str) -> list:
         if verb not in ("sh", "bash", "zsh", "dash", "ksh", "eval", "python",
                         "python3", "node", "perl", "ruby", "php"):
             continue
-        for i, t in enumerate(toks):
-            if t in ("-c", "-e", "-r", "-E") and i + 1 < len(toks):
-                out.append(toks[i + 1])
-                break
+        script = _script_of(toks, verb)
+        if script is not None:
+            out.append(script)
     return out
 
 
@@ -776,15 +799,15 @@ def deep_tier(cmd: str, depth: int = 0, data_dir: str = "./data") -> str:
         # bash -c "..." : judge the inner script too
         if verb in _INTERP or verb in ("su", "runuser"):
             pass
-        if (verb in _INTERP or verb in ("su", "runuser")) and "-c" in args:
-            i = args.index("-c")
-            if i + 1 < len(args):
+        if verb in _INTERP or verb in ("su", "runuser"):
+            _script = _script_of(toks, verb)
+            if _script is not None:
                 # WHAT THE INTERPRETER IS HANDED IS THE COMMAND (row 48). A
                 # literal substitution is resolved first, because the shell
                 # runs its output: `bash -c "$(echo 'rm -rf ~')"` and
                 # `bash -c "$(printf '\x72\x6d -rf ~')"` both scored MEDIUM
                 # and ran with no card while the inner text was a wipe.
-                inner = shellshape.resolve_literal_substitutions(args[i + 1])
+                inner = shellshape.resolve_literal_substitutions(_script)
                 if re.search(r"\b(curl|wget)\b", inner) and (
                         "|" in inner or "$(" in inner):
                     return HIGH
@@ -861,8 +884,10 @@ def _unknown_verb(cmd: str, depth: int = 0) -> bool:
             guard += 1
             v = os.path.basename(toks[0])
             if v in ("sh", "bash", "zsh", "dash", "ksh") and "-c" in toks:
-                i = toks.index("-c")
-                if i + 1 < len(toks) and _unknown_verb(toks[i + 1], depth + 1):
+                # the same option table as the scorer: `bash -cx` carries the
+                # flag in a group, `bash -- -c` does not run the word at all
+                script = _script_of(toks, v)
+                if script is not None and _unknown_verb(script, depth + 1):
                     return True
                 toks = []
                 break
@@ -958,9 +983,33 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
     # a refusal needs no parse; anything else we cannot afford to read is asked
     if _too_expensive_to_scan(c):
         return CONSENT
-    # backslash-split words (r\m -rf) are read as the word they spell
-    _w = _words(c) if "\\" in c else None
-    c_norm = " ".join(_w) if _w else c
+    tier = _score(c, high_patterns, data_dir)
+    if tier == BLOCK:
+        return BLOCK
+    # THE DENY RULES READ THE ARGV THE SHELL BUILDS (row 48). A verb split by
+    # quoting (`r"m"`), hidden behind a path (`/bin/rm`), spelled in escapes,
+    # or handed to a runner whose flags are combined (`bash -cx`) is one
+    # basename and one command once the shell has built it. shellresolve
+    # builds that view from our own bounded lexer; a stricter tier from it
+    # wins, and a looser one is ignored - resolution may add a refusal, never
+    # remove one.
+    resolved, _why = shellresolve.canonical(c)
+    if resolved.strip() and resolved.strip() != c.strip():
+        alt = _score(resolved, high_patterns, data_dir)
+        if alt == BLOCK:
+            return BLOCK
+        if alt == HIGH:
+            return HIGH
+    return tier
+
+
+def _score(c: str, high_patterns: list, data_dir: str) -> str:
+    """The tiers, over one reading of the command."""
+    # backslash-split words (r\m -rf) are read as the word they spell - and
+    # re-quoted, so the normalised text still says which characters the shell
+    # treated as literal: `"r\m"` names `r\m`, not `rm` (main 12-17)
+    c_norm = shellresolve.words_text(c) if "\\" in c else None
+    c_norm = c_norm if c_norm else c
     if c_norm != c and (_rm_blocked(c_norm)
                         or any(p.search(c_norm) for p in _BLOCK)):
         return BLOCK
