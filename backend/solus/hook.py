@@ -59,7 +59,7 @@ class HookServer:
 
     def __init__(self, secret: str, on_event, store=None,
                  host: str = "127.0.0.1", port: int = 0, path: str = "/hook",
-                 rate: int = HOOK_RATE, mappers=()):
+                 rate: int = HOOK_RATE, mappers=(), names=()):
         self.secret = secret
         self.on_event = on_event
         self.store = store
@@ -70,6 +70,11 @@ class HookServer:
         # (header name, mapper) pairs: a header names the event and a mapper
         # renders it as a turn, so a second source is a second pair (12-16)
         self.mappers = tuple(mappers)
+        # NAMED ROUTES (row 46): POST /hook/<name>, where <name> is one of
+        # these. One secret, one server, one rate limit - the name says which
+        # source it is, so a second sender is a second name rather than a
+        # second port. Empty keeps the old behaviour: one path, no name.
+        self.names = tuple(str(n) for n in names)
         self._server = None
         self._hits: deque = deque()
         self._seen: dict = self._load_seen()
@@ -153,7 +158,21 @@ class HookServer:
 
     async def _handle(self, reader) -> tuple:
         method, target, headers, rest = await self._read_head(reader)
-        if target.split("?", 1)[0].rstrip("/") != self.path.rstrip("/"):
+        _path = target.split("?", 1)[0].rstrip("/")
+        name = ""
+        if _path != self.path.rstrip("/"):
+            _base = self.path.rstrip("/")
+            if self.names and _path.startswith(_base + "/"):
+                _cand = _path[len(_base) + 1:]
+                if _cand in self.names:
+                    name = _cand
+            if not name:
+                return 404, b"not found"
+        elif self.names:
+            # A NAMED SERVER HAS NO UNNAMED ROUTE (row 46): /hook on its own
+            # would be a delivery with no source, and the name is what says
+            # which mapper to use. 404 is the honest answer; the alternative
+            # is a turn from "someone".
             return 404, b"not found"
         if method != "POST":
             return 405, b"method not allowed"
@@ -194,6 +213,8 @@ class HookServer:
             self.record(did)
             return 200, json.dumps({"status": "ignored",
                                     "delivery_id": did}).encode()
+        if turn is not None and name:
+            turn["hook"] = name
         try:
             await self.on_event(turn)
         except Refused:
