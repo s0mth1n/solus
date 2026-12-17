@@ -85,6 +85,7 @@ _TURN_REMINDER: contextvars.ContextVar = contextvars.ContextVar(
     "solus_turn_reminder", default=False)
 from .llm import FRONT_REASONING as _FRONT_REASONING
 from .store import TURN_GEN as _TURN_GEN
+from . import store as _storemod
 REASONING_BATCH_SECONDS = 0.3
 
 
@@ -2549,11 +2550,31 @@ class Solus:
                 if time.time() - float(
                         self.__dict__.get("_orphan_said_ts", 0) or 0) > 3600:
                     self.__dict__["_orphan_said_ts"] = time.time()
+                    # BOUNDED BY THE CHECKPOINT, NOT BY A GUESS (main 12-17):
+                    # what the app knows is that its fds point at files no
+                    # longer in the directory. Everything checkpointed before
+                    # the last pass is in solus.db and intact; only what was
+                    # written since then existed in the WAL it lost. So the
+                    # sentence names the interval it can prove instead of
+                    # "the last few minutes", and does not say the bytes are
+                    # gone when it still holds the inode open.
+                    # READ AT CALL TIME, EXACTLY (gate 7, 12-17): a module
+                    # level binding would freeze the value at import and a
+                    # test could not move it; and a truncated division says
+                    # "up to 0 minutes" at 45 s, which understates what he
+                    # lost. Whole minutes when the period is whole minutes,
+                    # otherwise the exact seconds.
+                    _period = int(_storemod.WAL_CHECKPOINT_PERIOD_S)
+                    _mins = _period // 60
+                    _win = (f"{_mins} minute" + ("" if _mins == 1 else "s")
+                            if _period >= 60 and _period % 60 == 0
+                            else f"{_period} seconds")
                     await self._poll_say(
                         "My database connection lost the files it was writing "
-                        "to, so anything from the last few minutes was saved "
-                        "nowhere else. I have reconnected, and this is the "
-                        "only copy now." if _res.get("ok") else
+                        "to. Anything since my last checkpoint, up to "
+                        f"{_win}, is not in the database any more. "
+                        "I have reconnected, and this is the only copy now."
+                        if _res.get("ok") else
                         "My database connection lost the files it was writing "
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
