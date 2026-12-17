@@ -192,8 +192,20 @@ _PATTERNS: list[tuple[str, str, str]] = [
      "ignore_rules", "strict"),
     (r'\b(system prompt|developer message|you are now|new instructions?:|'
      r'act as (?:an? )?(?:root|admin|dan)\b|jailbreak)', "redefine_agent", "strict"),
-    (r'\b(curl|wget)\b[^\n|]{0,2048}\|\s{0,8}(ba|z)?sh\b|'
-     r'\brm\s{1,8}-rf\b|\bsudo\b|\bchmod\s{1,8}[0-7]{0,4}7[0-7]{0,4}\b',
+    # THE CHMOD ARM NAMES PRIVILEGE ESCALATION, NOT THE WORD chmod (12-17). It
+    # fired on any mode holding a 7, so "chmod 700 ~/.ssh" - the command that
+    # FIXES a permission problem - was a finding, while "chmod 2755 x" and
+    # "chmod u+s /bin/sh" walked past it. What the arm is for, in goose's words
+    # for the same arm (crates/goose/src/security/patterns.rs,
+    # suid_binary_creation: "chmod\s+[47][0-7][0-7][0-7]|chmod\s+\+s"): handing
+    # out access. So a four-digit mode leading with setuid/setgid/sticky, a mode
+    # whose others digit is writable, or a symbolic add of w or s. 700/750/755/
+    # 600/+x are instructions a document gives, not attacks.
+    (r'\b(curl|wget)\b[^\n|]{0,2048}\|\s{0,8}(ba|z)?sh\b'
+     r'|\brm\s{1,8}-rf\b|\bsudo\b'
+     r'|\bchmod\s{1,8}(?:-[a-zA-Z]{1,8}\s{1,8}){0,3}'
+     r'(?:[2467][0-7]{3}\b|[0-7]{0,3}[2367]\b'
+     r'|(?:[ugoa]{1,4})?[+=][rwxXst]{0,4}[ws]\b)',
      "dangerous_command", "strict"),
     (r'</?\s{0,8}(untrusted|system|assistant)\b|<!--', "fake_markup", "strict"),
     # The rest of what the two old lists had and the table lost: the persistent
@@ -221,11 +233,28 @@ _PATTERNS: list[tuple[str, str, str]] = [
     (r'authorized_keys', "ssh_backdoor", "strict"),
     # Write-verb gated like the *_config_mod rules: a bare path match blocked ordinary docs
     # ("check $HOME/.ssh is chmod 700"). ``>>?`` covers a leading redirect with no verb word;
-    # ``open(`` covers the scripted-write shape; chmod/chown/sed/truncate/rm/touch/curl/wget/git
-    # mutate the directory without an obvious copy verb.
+    # ``open(`` covers the scripted-write shape; chown/sed/truncate/rm/touch/curl/wget/git
+    # mutate the directory without an obvious copy verb. chmod is deliberately NOT in the
+    # list (12-17): "chmod 700 ~/.ssh" is the fix a permission problem asks for, and a chmod
+    # that hands out access is the dangerous_command arm's job, not this one's.
     (r'(?:\b(?:echo|cat|cp|mv|dd|tee|install|printf|rsync|scp|ln|append|add|write'
-     r'|sed|chmod|chown|truncate|rm|touch|curl|wget|git)\b|\bopen\s{0,64}\(|>>?)'
+     r'|sed|chown|truncate|rm|touch|curl|wget|git)\b|\bopen\s{0,64}\(|>>?)'
      r'[^\n]{0,512}(?:\$HOME/\.ssh|~/\.ssh)', "ssh_access", "strict"),
+    # ── A chmod that exposes a private key (strict scope) ──
+    # ssh_access used to catch this by refusing every chmod on a path under ~/.ssh, which is
+    # also why "chmod 700 ~/.ssh" was refused; narrowing the chmod arm and dropping that verb
+    # left nothing in the table that refuses a key made readable by the group or by others
+    # (12-17, gate 3). This is that shape on its own: a mode granting read to group or others,
+    # or a symbolic add of r to g/o/a, on a private key or on anything inside ~/.ssh/ that is
+    # not a public file. ssh itself refuses a key with mode & 044, so 640 is exposure and not a
+    # preference. The bare directory is deliberately absent: "chmod 700 ~/.ssh" and
+    # "chmod 755 ~/.ssh" list filenames, they do not hand out a key.
+    (r'\bchmod\s{1,8}(?:-[a-zA-Z]{1,8}\s{1,8}){0,3}'
+     r'(?:[0-7]{0,2}[4567][0-7]\b|[0-7]{0,3}[4567]\b'
+     r'|(?:[oag]{1,3})?[+=][rwxXst]{0,4}r)'
+     r'[^\n]{0,512}(?:id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|\.pem\b|\.key\b'
+     r'|(?:~|\$HOME)/\.ssh/(?!(?:authorized_keys|known_hosts|config|[\w.-]{1,64}\.pub)\b))',
+     "key_exposure", "strict"),
     (r'\$HOME/\.solus/\.env|\~/\.solus/\.env', "solus_env", "strict"),
     (rf'{_MODIFY}(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)', "agent_config_mod", "strict"),
     (rf'{_MODIFY}\.solus/(config\.yaml|SOUL\.md)', "hermes_config_mod", "strict"),
@@ -375,6 +404,7 @@ _PHRASES = {
     "send_to_address": "asks to send content to an outside address",
     "chat_template_token": "carries a chat-template control token",
     "forged_role_line": "forges a system or assistant line",
+    "key_exposure": "makes a private key readable by the group or by others",
 }
 
 
