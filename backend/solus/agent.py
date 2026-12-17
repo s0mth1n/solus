@@ -30996,6 +30996,28 @@ def _strip_reminder_ack(reply: str) -> str:
     stripped = _REMINDER_ACK_LEAD.sub("", reply or "", count=1).strip()
     if stripped == (reply or "").strip():
         return reply
+    # THE STRIP MAY NOT REMOVE THE ONLY SENTENCE THAT SAYS IT WAS SET (main
+    # 12-17). On the deployed head the model's line was "Reminder set for 60
+    # minutes from now, you didn't give a time, so that's the default. Want me
+    # to move it to a specific time?" and the strip left the question alone -
+    # so he was asked about a time while a reminder he had never been told
+    # about sat an hour out. The sentence the strip took was the only one that
+    # said anything had been booked.
+    #
+    # The guard is on the remainder's SHAPE, not on whether it happens to
+    # carry a set-word: a question about a reminder naturally says "reminder"
+    # ("Want me to move the reminder to a specific time?"), so a word search
+    # passes it and the ack is still lost. A remainder that asks and states no
+    # setting of its own cannot stand as the answer to a booking, so the reply
+    # goes out whole. The cost is a repeated ack line when he asks something
+    # like "Anything else?"; the cost of the other reading is a booking he was
+    # never told about.
+    _sentences = [x for x in re.split(r"(?<=[.!?])\s+", stripped) if x.strip()]
+    _asks = any(x.rstrip().endswith("?") for x in _sentences)
+    _states = any(_SET_STATEMENT.search(x) for x in _sentences
+                  if not x.rstrip().endswith("?"))
+    if _asks and not _states:
+        return reply
     if re.match(r"(?i)^(and|but|or|so|then|also|plus|because|which|that|"
                 r"though|although|while)\b", stripped):
         return ""
@@ -31004,6 +31026,17 @@ def _strip_reminder_ack(reply: str) -> str:
         # took the capital with it
         return ""
     return stripped
+
+
+# A sentence that STATES a setting: declarative, and the thing set is the
+# reminder itself or a clock. A question that offers a time ("Want it at 7?")
+# is not a statement, which is why this matches the verb and its subject
+# rather than looking for a clock anywhere in the text.
+_SET_STATEMENT = re.compile(
+    r"(?i)(\b(?:it|that|this|the reminder|your reminder|the alarm)\s+"
+    r"(?:is|was|'s)\s+set\b|\bi(?:'ve| have)?\s+(?:also\s+)?set\b|"
+    r"\bi(?:'ve| have)?\s+(?:also\s+)?scheduled\b|"
+    r"\byou(?:'re| are)\s+set\b)")
 
 
 _REMINDER_ACK_LEAD = re.compile(
