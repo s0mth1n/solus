@@ -3,7 +3,8 @@
 The batch of 18 photo and vision files (150 tests, all green on 12-17) had no
 opinion about a refused send: none of them patches _say or fakes a transport
 refusal. So the lane could write a row claiming a line went out and stay green,
-which is what _say_photo_doc still does on main (see the map below).
+which is exactly what _say_photo_doc did until ef7a3366 and what _say_photo and
+_say_voice did until this branch: a picture reached him and left no record.
 
 The map, so the next person does not have to re-derive it:
 
@@ -13,7 +14,12 @@ The map, so the next person does not have to re-derive it:
                                                              it landed
   _photo_wait_note                  "Still reading it."      none
   _relay_worker_event kind=photo    the worker's picture     none
-  _say_photo                        transport wrapper        none
+  _say_photo                        transport wrapper        one sent_files row,
+                                                             kind=photo, when
+                                                             it landed
+  _say_voice                        transport wrapper        one sent_files row,
+                                                             kind=voice, when
+                                                             it landed
   _send_document                    the built document       none (a refused
                                                              file says a line)
 
@@ -35,7 +41,7 @@ must hold exactly one row for a delivered line and none for a refused one, and
 a site that starts writing its own row reds these tests instead of quietly
 doubling the record or claiming a refusal was delivered.
 
-This file pins the "none" column: each of the sites with no row of its own is
+This file pins both columns: each site with no row of its own is
 driven with a refused send AND with a delivered one, and the record must hold
 none in the first case and exactly one, written by the funnel, in the second.
 A site that grows a row of its own later reds here, which is the point - the
