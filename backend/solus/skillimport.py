@@ -152,7 +152,28 @@ async def _send(ip: str, host: str, path: str):
         raise _bad(f"could not fetch it ({type(e).__name__})", 502)
 
 
-async def fetch_text(url: str, resolve=resolve_public, send=_send) -> str:
+def decode_text(raw: bytes) -> str:
+    """The text of a fetched file, with the checks that make it one: UTF-8 (a
+    BOM is dropped) and not a web page dressed as a skill."""
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise _bad("that is not a text file")
+    head = text.lstrip()[:200].lower()
+    if head.startswith(("<!doctype", "<html")):
+        raise _bad("that is a web page, not a skill file")
+    return text
+
+
+async def fetch_bytes(url: str, resolve=resolve_public, send=_send,
+                      types=None) -> bytes:
+    """The BYTES at url, through the same checks fetch_text applies.
+
+    Separate from fetch_text because a hub index names a sha256 of the bytes
+    (NullClaw's verifyWebSkillDigest, src/skills.zig, read 12-17), and hashing
+    re-encoded text is not the same file: a CRLF line ending or a BOM changes
+    the bytes and not the text.
+    """
     cur = url
     for _hop in range(MAX_REDIRECTS + 1):
         host, path = check_url(cur)
@@ -172,17 +193,15 @@ async def fetch_text(url: str, resolve=resolve_public, send=_send) -> str:
             continue
         if status != 200:
             raise _bad(f"the host answered {status}", 502)
-        if ctype not in _TEXT_TYPES:
+        if ctype not in (types or _TEXT_TYPES):
             raise _bad("that is not a text file")
-        try:
-            text = body.decode("utf-8-sig")          # drops a BOM
-        except UnicodeDecodeError:
-            raise _bad("that is not a text file")
-        head = text.lstrip()[:200].lower()
-        if head.startswith(("<!doctype", "<html")):
-            raise _bad("that is a web page, not a skill file")
-        return text
+        return body
     raise _bad("too many redirects")
+
+
+async def fetch_text(url: str, resolve=resolve_public, send=_send) -> str:
+    """The text at url. The checks live in fetch_bytes and decode_text."""
+    return decode_text(await fetch_bytes(url, resolve, send))
 
 
 def _validate(text: str, name: str = ""):
@@ -257,9 +276,22 @@ async def import_skill(data_dir: str, url: str, name: str = "",
     """Fetch, validate, and save a draft. Returns the draft's summary."""
     text = await _fetch(url, resolve, send)
     sname, desc, body, foreign = _validate(text, name)
-    dd = curator.drafts_dir(data_dir)
     host, path = check_url(url)
     origin = f"{host}{urlsplit(url).path}"[:200]
+    return save_draft(data_dir, sname, desc, body, foreign, origin)
+
+
+def save_draft(data_dir: str, sname: str, desc: str, body: str,
+               foreign: list, origin: str) -> dict:
+    """The one write an import or a hub install performs: a DRAFT under the
+    curator's lock, refused when the name is taken, when the drafts are full,
+    or when the same guide is already here under another name.
+
+    THE ONE WRITE PATH (12-17): the hub calls this too, so a pack that arrives
+    from a catalogue goes through exactly the checks and the same lock as one
+    that arrives from a URL - the only difference is where the URL came from.
+    """
+    dd = curator.drafts_dir(data_dir)
     # the checks and the write are one hold: two imports of the same pack
     # both passed the checks before either wrote, and the loser still said
     # "draft ready" for a file the winner had replaced
