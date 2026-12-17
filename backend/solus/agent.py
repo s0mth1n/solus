@@ -10718,6 +10718,27 @@ class Solus:
                     "the edit against the prior version.")
         return f"I've attached the {subject}."
 
+    def _scrub_failed_line(self) -> str:
+        """The boot-notice sentence for a log scrub that could not run.
+
+        "The log is ours" is the reasoning that leaves a secret on disk, so
+        this is said once, in the line he already reads at boot, and cleared
+        when it is carried.
+        """
+        try:
+            fail = self.store.kv_get("log_scrub_failed") or ""
+        except Exception:                  # noqa: BLE001
+            return ""
+        if not fail:
+            return ""
+        try:
+            self.store.kv_set("log_scrub_failed", "")
+        except Exception:                  # noqa: BLE001
+            pass
+        return ("\nOne thing I could not finish: my log file may still hold "
+                "something it should not (" + str(fail)[:120]
+                + "). I will try again on the next start.")
+
     def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
