@@ -12724,7 +12724,12 @@ class Solus:
                 self._react_pick(msg_id, reacts.UNCLEAR)
                 return True
             return False
-        words = _words(text)
+        # the cue is not a subject (12-17): "resume" on its own left the
+        # word "resume" in the matching set, no parked title contains it, and
+        # the only parked job was never resumed - the message went to the
+        # model, which had nothing to resume with, and he read "I didn't get
+        # a usable answer out of that one" with his task still parked.
+        words = _words(text) - {"resume", "unpark", "it", "that"}
         best = None
         for p in reversed(parked):      # newest park first
             if not words or words & _words(p["title"]):

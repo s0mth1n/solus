@@ -4368,6 +4368,27 @@ def test_resume_with_nothing_parked_is_honest(tmp_path):
     assert any(t == "Nothing is parked right now." for t, _ in sent)
 
 
+def test_bare_resume_resumes_the_only_parked_task(tmp_path):
+    """One parked job and a bare "resume" resumes it, with no model call.
+
+    The cue word stayed in the subject set, no parked title contains
+    "resume", so the only parked job never matched and the message went to
+    the model - which had nothing to resume with - and he read "I didn't get
+    a usable answer out of that one" with his task still parked.
+    """
+    app, srv = make_app(tmp_path, [])
+    app.store.kv_set("parked_tasks", json.dumps(
+        [{"title": "Deserts table", "brief": "make a deserts table",
+          "origin": 1, "ts": 1.0}]))
+    sent = _capture(app)
+    run(app.handle({"text": "resume", "message_id": 5}))
+    srv.stop()
+    assert json.loads(app.store.kv_get("parked_tasks", "[]")) == []
+    assert [t["status"] for t in app.store.tasks()] == ["running"], \
+        app.store.tasks()
+    assert any("deserts table" in t.lower() for t, _ in sent), sent
+
+
 def test_file_ask_brief_without_a_file_fails_honestly(tmp_path):
     # brief asks for a text file; worker ends with a bare done, twice:
     # retry once, then failed with a plain reason and no fake delivery
