@@ -7668,6 +7668,15 @@ class Solus:
                 if reply_to in getattr(self, "_voice_in", set()) else "")
         lang = lang or _tts.detect_language(text)
         want = dict(getattr(self, "_voice_want", {}) or {})
+        # AN ASK THAT ARRIVED AS TEXT COUNTS TOO (12-17): _voice_want is set
+        # only by the voice-note handler, so a typed "reply in a male voice,
+        # a bit slower" reached synthesis with no want and the default voice.
+        # Only this turn's own words - a voice he asked for days ago is not a
+        # standing instruction - and only the keys it names, so "make it
+        # slower" cannot drop the voice he chose earlier in the session.
+        asked = _tts.asks_for(_TURN_TEXT.get() or "")
+        if asked:
+            want.update(asked)
         return lang, want, _tts.voice_plan(self.cfg, lang, want)
 
     async def _voice_backstop(self, reply: str, reply_to) -> str:

@@ -151,3 +151,36 @@ def test_a_voice_ask_with_no_named_voice_invents_none(tmp_path, monkeypatch):
     assert "sent as a voice note" in res, res
     assert calls[-1]["want"] == {}, calls[-1]
     assert calls[-1]["voice"] == "", calls[-1]
+
+
+def test_a_typed_ask_is_honoured(tmp_path, monkeypatch):
+    """_voice_want is set only by the voice-note handler, so a typed ask was
+    dropped: he typed "reply in a male voice, a bit slower" and the backstop
+    spoke in the default voice (12-17)."""
+    app, srv, calls, voices = _app(
+        tmp_path, "Your flight is at six. I will call you at 7:40.", monkeypatch)
+    try:
+        _go(app, {"text": "reply in a male voice, a bit slower",
+                  "message_id": 57})
+    finally:
+        srv.stop()
+    assert calls, "nothing was synthesized"
+    assert calls[0]["want"] == {"gender": "male", "speed": 0.8}, calls[0]
+    assert calls[0]["voice"] == "en-IN-PrabhatNeural", calls[0]
+
+
+def test_a_partial_typed_ask_keeps_the_voice_he_chose(tmp_path, monkeypatch):
+    """It changes only what it names: "make it slower" is not a request for
+    a different voice, and the male voice he asked for earlier stands."""
+    app, srv, calls, voices = _app(
+        tmp_path, "Your flight is at six. I will call you at 7:40.", monkeypatch)
+    app._voice_lang = "en"
+    app._voice_want = {"gender": "male"}
+    try:
+        _go(app, {"text": "reply as a voice note, make it slower",
+                  "message_id": 58})
+    finally:
+        srv.stop()
+    assert calls, "nothing was synthesized"
+    assert calls[0]["want"] == {"gender": "male", "speed": 0.8}, calls[0]
+    assert calls[0]["voice"] == "en-IN-PrabhatNeural", calls[0]
