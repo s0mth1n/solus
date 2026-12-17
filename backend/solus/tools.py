@@ -1832,7 +1832,13 @@ def _not_offered(name: str, ctx) -> str:
 
 
 def filter_tools(tools_list: list, ctx) -> list:
-    """The schema list a task's model actually sees this turn."""
+    """The schema list a task's model actually sees this turn.
+
+    The deny list is read HERE, through tool_offered -> tool_allowed ->
+    deny_reason, and not a second time: the schema and the door read one
+    predicate, which is what row 61 was about. Measured 12-18 - a second
+    deny check inside this function changes nothing (13 tests pass with it
+    removed), so it is not here to rot into a rule that disagrees."""
     return [t for t in tools_list
             if tool_offered(t["function"]["name"], ctx)]
 
