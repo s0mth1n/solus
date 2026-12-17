@@ -755,7 +755,12 @@ CREATE TABLE IF NOT EXISTS todos (
   created REAL NOT NULL,
   done_at REAL,
   task_id INTEGER,                -- set when it was promoted into a task
-  project_id INTEGER              -- reserved for projects; unused today
+  project_id INTEGER,             -- reserved for projects; unused today
+  -- low | med | high, defaulting to med (COMPARISON row 121, ported from
+  -- Iva agent/tools/tasks.ts: their Task carries priority and every add
+  -- without one gets "med"). Our todos ordered by what is due; a line he
+  -- said was urgent had no way to say so.
+  priority TEXT NOT NULL DEFAULT 'med'
 );
 
 -- A name with todos filed under it. todos.project_id was reserved from the
@@ -9678,29 +9683,36 @@ class Store:
 
     # ---- todos: a line to check off, which can become work ----
 
-    def todo_add(self, text: str, project_id: int | None = None) -> int:
+    TODO_PRIORITIES = ("low", "med", "high")
+
+    def todo_add(self, text: str, project_id: int | None = None,
+                 priority: str = "med") -> int:
         text = " ".join(str(text or "").split())
         if not text:
             raise ValueError("a todo needs words")
+        pr = str(priority or "med").strip().lower()
+        if pr not in self.TODO_PRIORITIES:
+            pr = "med"
         cur = self.db.execute(
-            "INSERT INTO todos(text, created, project_id) VALUES (?,?,?)",
+            "INSERT INTO todos(text, created, project_id, priority) "
+            "VALUES (?,?,?,?)",
             (text[:500], time.time(),
-             int(project_id) if project_id else None))
+             int(project_id) if project_id else None, pr))
         self.db.commit()
         return int(cur.lastrowid)
 
     def todo_get(self, tid: int):
         return self.db.execute(
-            "SELECT id, text, done, created, done_at, task_id, project_id"
-            " FROM todos WHERE id=?", (int(tid),)).fetchone()
+            "SELECT id, text, done, created, done_at, task_id, project_id,"
+            " priority FROM todos WHERE id=?", (int(tid),)).fetchone()
 
     def todo_list(self, include_done: bool = False, limit: int = 50,
                   project_id: int | None = None) -> list:
         """Open todos only by default. A promoted todo is not open: it is a
         task now, and showing it in both places is the failure promotion
         invites. A project_id narrows the list to one project."""
-        sql = ("SELECT id, text, done, created, done_at, task_id, project_id"
-               " FROM todos")
+        sql = ("SELECT id, text, done, created, done_at, task_id, project_id,"
+               " priority FROM todos")
         where, args = [], []
         if not include_done:
             where.append("done=0 AND task_id IS NULL")
@@ -9709,8 +9721,14 @@ class Store:
             args.append(int(project_id))
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY done, id DESC LIMIT ?" if include_done \
-            else " ORDER BY id LIMIT ?"
+        # high first, then med, then low; newest first inside a band, so a
+        # line he just added is not buried under older ones of the same
+        # weight (row 121: the peer's tasks carry priority, ours ordered by
+        # what was due and had nowhere to put "this one matters")
+        band = ("CASE priority WHEN 'high' THEN 0 WHEN 'med' THEN 1 "
+                "ELSE 2 END")
+        sql += (f" ORDER BY done, {band}, id DESC LIMIT ?" if include_done
+                else f" ORDER BY {band}, id DESC LIMIT ?")
         args.append(int(limit))
         return self.db.execute(sql, tuple(args)).fetchall()
 
