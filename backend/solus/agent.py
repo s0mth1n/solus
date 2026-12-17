@@ -12029,6 +12029,10 @@ class Solus:
             await self._say(_nv, reply_to=reply_to)
             return
         except AllProvidersDown as e:
+            if getattr(e, "kind", "") == "empty":
+                self.trace("queued_empty_answer", attempt=attempt)
+                await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
+                return
             if attempt >= 10:
                 self._react_pick(reply_to, reacts.FAILED, failure=True)
                 # name the model and the wait, never a generic error
@@ -12900,8 +12904,10 @@ class Solus:
                     break
                 except AllProvidersDown as e:
                     # free models rate-limit in bursts: one patient retry
-                    # beats losing the fact (chat is never blocked by this)
-                    if attempt:
+                    # beats losing the fact (chat is never blocked by this).
+                    # An empty answer is not a burst and never frees up by
+                    # waiting, so it takes no retry (12-17).
+                    if attempt or getattr(e, "kind", "") == "empty":
                         raise
                     await asyncio.sleep(finite_wait(
                         min(float(e.retry_after) + 1, 25)))
@@ -23229,6 +23235,13 @@ class Solus:
                 await self._say(_nv, reply_to=reply_to)
                 return
             except AllProvidersDown as e:
+                if getattr(e, "kind", "") == "empty":
+                    # NOT A RATE LIMIT, AND SAYING SO SENDS HIM LOOKING AT
+                    # QUOTAS THAT ARE FINE (12-17)
+                    self.trace("turn_empty_answer",
+                               provider=e.provider, model=e.model)
+                    await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
+                    return
                 if getattr(e, "permanent", False):
                     # nothing frees up: name what was rejected, promise no
                     # time, and do not park the turn on a retry that cannot
@@ -27130,6 +27143,10 @@ class Solus:
                 # names the wait instead of sitting silent. With one
                 # provider nothing is ever benched, so this is the only way
                 # a long 429 still reaches the park path (SB-4b, 12-16).
+                if getattr(e, "kind", "") == "empty":
+                    # not a wait: the turn's own handler says the model
+                    # answered nothing (12-17)
+                    raise
                 if e.retry_after > 30:
                     # the turn parks, so say the wait before it does: the
                     # park's own retries run for minutes, and the rule is
@@ -30176,6 +30193,28 @@ class Solus:
                     except BudgetPaused:
                         raise           # no waiting, no retry: see below
                     except AllProvidersDown as e:
+                        if getattr(e, "kind", "") == "empty":
+                            # AN EMPTY ANSWER IS NOT A WAIT (12-17): the
+                            # ladder already stopped walking the chain
+                            # because the next model would most likely do
+                            # the same, so sleeping here buys nothing and
+                            # parks a run that had nothing to say - measured
+                            # at twelve 5s parks for one quiet model. Ask
+                            # once for the report, then stop; this is the
+                            # path the nudge below was written for and could
+                            # not reach while an empty arrived as a raise.
+                            if not empty_nudged:
+                                empty_nudged = True
+                                self.trace("worker_empty_nudge", id=task_id,
+                                           source="empty_answer")
+                                msgs.append({"role": "user", "content":
+                                             "Write the final report now: "
+                                             "what you found or made, with "
+                                             "the names and numbers asked "
+                                             "for, in plain sentences."})
+                                continue
+                            force_reason = "steps"
+                            break
                         # waiting on a rate limit is not a step
                         down_waits += 1
                         self.trace("worker_provider_wait", id=task_id,
@@ -39599,6 +39638,11 @@ _LEAD = re.compile(
 
 _NO_CALL_NOTE = ("You answered without calling any tool. If this ask needs "
                  "one, call it now: do not describe the outcome instead.")
+# WHAT AN EMPTY ANSWER SOUNDS LIKE (12-17). It is not a rate limit: nothing
+# is cooling off, and the honest line names what happened instead of sending
+# him to look at quotas that are fine.
+_EMPTY_ANSWER_LINE = ("The model answered nothing that time, so there is "
+                      "nothing to show you. Say it again and I'll run it.")
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 
