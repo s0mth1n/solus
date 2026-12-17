@@ -778,3 +778,105 @@ def test_the_guard_reads_the_clock_the_way_the_setter_does(tmp_path):
         srv.stop()
         assert not out.startswith("error"), (ask, out)
         assert app.store.reminders_upcoming(5), (ask, out)
+
+
+def test_midnight_is_a_clock_the_resolver_reads(tmp_path):
+    """THE WORD HE WOULD SAY (main 12-17). "at midnight" returned None from
+    _parse_when, so a reminder he asked for at midnight could not be read as a
+    time at all - and since the offset-versus-clock guard asks the resolver, it
+    was blind in the same place. Midnight is now read from the table noon
+    already comes from, not from a list beside it.
+
+    Read at the resolver, because that is where the gap was: a bare "when"
+    with no offset becomes a one-off SCHEDULE, and its quiet-hours rule would
+    move a midnight fire whatever the clock said.
+    """
+    from solus import agent as ag
+    from datetime import datetime as _dt
+    from zoneinfo import ZoneInfo as _ZI
+    tz = "Asia/Calcutta"
+    now = _dt(2026, 12, 17, 6, 30, tzinfo=_ZI(tz)).timestamp()
+    for phrase, want in (("at midnight", "00:00"), ("at noon", "12:00"),
+                         ("midnight", "00:00")):
+        got = ag._parse_when(phrase, tz, now=now)
+        assert got, (phrase, got)
+        hm = _dt.fromtimestamp(got[1], _ZI(tz)).strftime("%H:%M")
+        assert hm == want, (phrase, hm)
+        assert sorted(ag._clock_candidates(f"remind me in 1 day {phrase} to x",
+                                           tz, now)) == [want], phrase
+    # AND THE GUARD SEES IT: an offset that disagrees with midnight refuses.
+    app, srv = make_app(tmp_path / "both", [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me in 1 day at midnight to check the box")
+    try:
+        out2 = run(tools.run_tool(
+            "set_reminder", {"text": "check the box", "minutes": 1440,
+                             "when": "at midnight"},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out2.startswith("error") and "00:00" in out2, out2
+    assert app.store.reminders_upcoming(5) == [], "a row was written"
+
+
+
+def test_the_resolver_reads_a_clock_said_in_words(tmp_path):
+    """THE SETTER LEARNS THE WORDS, AND THE GUARD INHERITS THEM (gate 3,
+    12-17). _parse_when read digits only, so "at nine" was not a time to it at
+    all - which made the guard that asks it blind in the same place, and let
+    "remind me in 1 day at nine" set with the offset winning silently. The
+    words are taught to the RESOLVER, not to a second list beside it.
+
+    Every word form is a refusal case against a disagreeing offset, so this
+    file can never again be green while a word form sets silently.
+    """
+    from solus import agent as ag
+    forms = {
+        "remind me in 1 day at nine to call the bank": "09:00",
+        "remind me in 1 day at nine pm to call the bank": "21:00",
+        "remind me in 1 day at nine in the morning to call the bank": "09:00",
+        "remind me in 1 day at half nine to call the bank": "09:30",
+        "remind me in 1 day at quarter past nine to call the bank": "09:15",
+        "remind me in 1 day at quarter to nine to call the bank": "08:45",
+        "remind me in 1 day at nine thirty to call the bank": "09:30",
+        "remind me in 1 day at noon to call the bank": "12:00",
+        "remind me in 1 day at midnight to call the bank": "00:00",
+    }
+    for i, (ask, want) in enumerate(forms.items()):
+        app, srv = make_app(tmp_path / f"w{i}", [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool(
+                "set_reminder", {"text": "call the bank", "minutes": 1440},
+                ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        assert out.startswith("error"), (ask, out)
+        assert want in out, (ask, want, out)
+        assert "1440" in out, (ask, out)
+        assert app.store.reminders_upcoming(5) == [], (ask, "a row was written")
+    # ONE AGREEMENT CASE: the offset lands on the same minute the words name,
+    # so there is nothing to ask about and the reminder is set.
+    from datetime import timedelta
+    app, srv = make_app(tmp_path / "agree", [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    now = app._local_now()
+    target = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    if target <= now:
+        target = target + timedelta(days=1)
+    # CEIL, not floor: the guard compares the offset's HH:MM, and flooring
+    # would land on 08:59 whenever the seconds are non-zero.
+    import math
+    mins = int(math.ceil((target - now).total_seconds() / 60.0))
+    tok = ag._TURN_TEXT.set(f"remind me in {mins} minutes at nine to call")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "call", "minutes": mins}, ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert not out.startswith("error"), out
+    assert app.store.reminders_upcoming(5), out
