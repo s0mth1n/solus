@@ -350,9 +350,12 @@ def register(app) -> Goals:
     async def send(text):
         # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this called
         # app.tg.send directly, so a goal speaking skipped every guard and
-        # left no delivery row. proactive=True is the funnel's door for a
-        # line nobody asked for, which is what a goal wrapping up is.
-        await app._say(text, proactive=True)
+        # left no delivery row. _say(proactive=True) was the next version, and
+        # it still skipped the quiet window: a goal finishing at 03:00 pinged
+        # him while a pass's own progress line was held (measured 12-17). The
+        # delivery window is the app's, for every line a goal speaks, so this
+        # goes through _autonomous_say, which holds and hands back at morning.
+        await app._autonomous_say(text)
         api = getattr(app, "appapi", None)
         if api is not None:
             api.emit("proactive", text=text)

@@ -619,3 +619,35 @@ def test_the_goals_window_cannot_hold_a_line_on_its_own(tmp_path):
         srv.stop()
     assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
     assert app.store.held_all() == [], app.store.held_all()
+
+
+def test_a_goal_wrapping_up_in_his_night_is_held_not_sent(tmp_path):
+    """The goals window decides whether a pass starts; the APP window decides
+    whether its line goes out now. goals.send is the funnel for a goal's own
+    line, and on main 12-17 it went through _say(proactive=True), which sends:
+    a goal finishing at 03:00 pinged him while a pass's progress line was held.
+    The delivery window is the app's, for every line a goal speaks."""
+    import asyncio as aio
+    from test_core import make_app
+    from solus import quiet as quiet_mod
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "x"}] * 2,
+                                  "worker": [{"content": "done"}] * 2})
+    app.goals.quiet_start, app.goals.quiet_end = 0, 0     # goals: window open
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7        # app: his night
+    real = quiet_mod.local_hour
+    quiet_mod.local_hour = lambda _a: 3
+    try:
+        run(app.goals.send("Finished: chapter 1 of the book is mapped"))
+        assert [b for k, b in app.tg.sent if k == "text"] == [], app.tg.sent
+        held = app.store.held_all()
+        assert held, "the line was neither sent nor held"
+        assert any("chapter 1" in str(h.get("text", "")) for h in held), held
+        quiet_mod.local_hour = lambda _a: 8
+        run(app._flush_held())
+    finally:
+        quiet_mod.local_hour = real
+        srv.stop()
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert texts, app.tg.sent
+    assert any("chapter 1" in t for t in texts), texts
