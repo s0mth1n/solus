@@ -299,6 +299,39 @@ def test_a_column_that_cannot_be_added_is_named_at_boot(tmp_path, monkeypatch):
     assert "tasks.depth" in str(caught.value), caught.value
 
 
+def _trace_lines(app) -> list:
+    try:
+        with open(app._log_path, encoding="utf-8") as f:
+            return f.read().splitlines()
+    except OSError:
+        return []
+
+
+def _assert_the_fast_delegate_acked_him(app) -> None:
+    """The ack the product gives on a fast delegate, named by its emitter.
+
+    `assert app.tg.reacts` is not enough: a reaction from any other path
+    satisfies it, and gate 3 showed that removing the two reaction sites the
+    fast-delegate path *looked* like it used left the list populated (8-26).
+    So this names the path and the emitter: the trace holds fast_delegate for
+    this turn, and a work_started reaction was traced with
+    site="_front_turn_body" - the line one above the delegate trace at
+    agent.py:21180, which is where the ack for this turn actually comes from.
+    Proximity was not enough either; the site is what identifies it.
+    """
+    lines = _trace_lines(app)
+    delegate = [ln for ln in lines if '"fast_delegate"' in ln]
+    assert delegate, "the turn did not take the fast-delegate path: " + \
+        str([ln[:80] for ln in lines[-6:]])
+    acked = [ln for ln in lines
+             if '"reaction"' in ln and "work_started" in ln
+             and '"_front_turn_body"' in ln]
+    assert acked, (
+        "no work_started reaction from _front_turn_body was traced: the "
+        "delegate's ack is missing")
+    assert app.tg.reacts, "the trace says acked and nothing was sent"
+
+
 def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
     """The live failure end to end: the store his box has, and a front turn
     that delegates - the path that died in task_create with "table tasks has
@@ -328,7 +361,17 @@ def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
     assert rows, "no task row: the delegate path did not complete"
     got = app.store.task_get(rows[0]["id"])
     assert got["depth"] == 1, dict(got)
-    assert said, "the turn answered nothing"
+    # THE ACK IS THE REACTION, NOT A TEXT LINE (5bcaafa4, 12-09). This used to
+    # assert `said` - a scripted "On it." from the model - and it passed until
+    # the front learned to fast-delegate a clear work request in code:
+    # agent.py:21103 says the reaction is the instant ack and a filler line on
+    # top would be a second one. So the turn here never reaches the model, the
+    # scripted reply is never consumed, and `said` is empty by design. Driven
+    # by hand on a store at this shape the trace reads: turn_start -> delegate
+    # -> task_origin id=1 -> reaction work_started -> fast_delegate ->
+    # turn_end, tasks [1] with depth 1, tg.sent empty. He is not left
+    # unanswered; the reaction is the answer. Do not put the "On it." back.
+    _assert_the_fast_delegate_acked_him(app)
 
 
 # ---------------------------------------------------------------------------
@@ -392,7 +435,10 @@ def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
         srv.stop()
     assert rows, "no task row: the delegate path did not complete"
     assert app.store.task_get(rows[0]["id"])["depth"] == 1
-    assert said, "the turn answered nothing"
+    # the ack is the reaction, not a text line - see the longer note in
+    # test_a_turn_completes_on_a_store_that_predates_the_column, and
+    # agent.py:21103 for why (5bcaafa4, 12-09)
+    _assert_the_fast_delegate_acked_him(app)
 
 
 def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
