@@ -31161,6 +31161,15 @@ def _clock_candidates(turn: str, tz: str, now: float):
                 continue
             try:
                 parsed = _parse_when(phrase, tz, now=now)
+            except _WhenError:
+                # A WINDOW THE RESOLVER READ AND COULD NOT USE IS NOT A CLOCK
+                # (main 12-17): "12 is midnight or noon" raises, and a guard
+                # that let that escape would turn a question about his time
+                # into a traceback. Named, not swallowed by a bare except:
+                # tests/test_past_today_reason.py requires every caller of
+                # _parse_when to handle the reason, and a bare Exception hides
+                # which one it handled.
+                continue
             except Exception:      # noqa: BLE001 - not a clock, try the next
                 continue
             if parsed and parsed[1]:
