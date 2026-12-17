@@ -33,6 +33,13 @@ from . import checkpoints, slidewrite
 
 OPS = ("append_slide",)
 
+# SAID WHEN A DECK IS REBUILT (main 12-17): a rebuild carries the text and
+# drops everything that is not text - charts, images, speaker notes, layout.
+# He is told before he opens it rather than after.
+REBUILT_NOTE = ("the words are yours; the formatting and anything that is not "
+                "text - charts, images, notes - are mine, because they cannot "
+                "be carried across")
+
 _OURS = ("[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml",
          "ppt/_rels/presentation.xml.rels")
 
@@ -178,5 +185,8 @@ def edit_document(path: str, operation: str = "", content: str = "",
             checkpoints.record_writes(data_dir, [path])
         except OSError:
             pass
-    return {"ok": True, "path": path, "operation": op,
-            "bytes": os.path.getsize(path), "rebuilt": rebuilt}
+    out = {"ok": True, "path": path, "operation": op,
+           "bytes": os.path.getsize(path), "rebuilt": rebuilt}
+    if rebuilt:
+        out["note"] = REBUILT_NOTE
+    return out

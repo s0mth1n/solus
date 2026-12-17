@@ -8260,8 +8260,8 @@ def _edit_document(args, ctx, app):
         return got.get("error") or "the deck was not changed"
     if got.get("rebuilt"):
         return (f"Written: {os.path.basename(p)}. That deck was not written "
-                f"here, so its slides were rebuilt in my layout with the new "
-                f"one added: the words are yours, the formatting is mine.")
+                f"here, so it was rebuilt from its own slides with the new one "
+                f"added: {got.get('note') or 'the formatting is mine'}.")
     return f"Written: {os.path.basename(p)}. The new slide is on the end."
 
 

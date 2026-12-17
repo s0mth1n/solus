@@ -166,3 +166,15 @@ def test_both_tools_are_registered_and_kept_off_a_read_only_ask():
     assert "slides" in tools._IMPLS and "edit_document" in tools._IMPLS
     assert "edit_document" in tools.READ_ONLY_OFF
     assert "slides" in tools.READ_ONLY_OFF
+
+
+def test_a_rebuild_says_what_it_could_not_carry(tmp_path):
+    """A rebuild carries the text and drops the rest. He is told before he
+    opens it, not after: charts, images and notes are named."""
+    path = _their_deck(tmp_path)
+    got = docedit.edit_document(str(path), "append_slide", "Risks")
+    assert got["ok"] is True and got["rebuilt"] is True, got
+    note = got.get("note") or ""
+    assert "not" in note and "text" in note, note
+    for word in ("charts", "images", "notes"):
+        assert word in note, note
