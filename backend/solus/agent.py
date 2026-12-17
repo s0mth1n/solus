@@ -10875,14 +10875,24 @@ class Solus:
                 _went = 0
                 for part, part_name in parts:
                     try:
-                        await self._send_document(part, part_name)
-                        sent.append(part)
-                        _went += 1
+                        _ok = await self._send_document(part, part_name)
                     except Exception as e:  # noqa: BLE001
                         _all_sent = False
                         self.trace("attach_error", error=str(e)[:200])
                         await self._say(_attach_failed_line(part_name, e),
                                         reply_to=reply_to)
+                        continue
+                    if not _ok:
+                        # A REFUSED PART IS NOT A SENT PART (12-17). A falsy
+                        # answer is the transport saying it did not take this
+                        # one - False when it queued the part, None from a
+                        # channel that took nothing - so it is neither counted
+                        # below nor joined by the line that follows.
+                        _all_sent = False
+                        self.trace("attach_error", error="part refused")
+                        continue
+                    sent.append(part)
+                    _went += 1
                 if _all_sent:
                     await self._say(
                         f"Sent in {len(parts)} parts: join them with "
@@ -10892,7 +10902,9 @@ class Solus:
                     # ONLY WHAT WENT OUT IS COUNTED (main 12-17). The sentence
                     # said "Sent in 2 parts" after one part had failed: the
                     # number was parts made, not parts sent, and the join line
-                    # it handed him would have built a truncated file.
+                    # it handed him would have built a truncated file. A part
+                    # the transport refused and queued counts as not sent here
+                    # too, not only one that raised.
                     await self._say(
                         f"{_went} of {len(parts)} parts went out, so {name} "
                         "is not on your side yet. Ask me again and I'll send "
@@ -10920,22 +10932,33 @@ class Solus:
                 # reached the owner as the text "null" on every delivered
                 # file (live 12-09), and the name he reads is the readable
                 # one, not the worker's scratch name (12-16)
-                await self._send_document(path, name, guard_key=reply_to)
-                # A SCRIPT SAYS WHETHER IT WAS RUN (solus/codecheck.py): the
-                # line file_done stored travels with the file, so "here is
-                # your script" never reads as "and it works" when it was
-                # never run.
-                try:
-                    from . import codecheck as _cc
-                    if _cc.is_script(str(path)):
-                        _note = self.store.kv_get(
-                            "script_note:" + os.path.abspath(str(path)), "")
-                        if _note:
-                            await self._say(_note, reply_to=reply_to)
-                except Exception:            # noqa: BLE001 - never blocks a send
-                    pass
-                sent.append(path)
-                self.trace("deliver_step", step="attached", name=name[:40])
+                _ok = await self._send_document(path, name,
+                                                guard_key=reply_to)
+                if not _ok:
+                    # A REFUSED FILE IS NOT A SENT FILE (12-17). A falsy answer
+                    # is the transport saying it did not take this one, whether
+                    # it queued the file (False) or answered nothing (None), so
+                    # it is not in `sent` - and `sent` is what tells the task
+                    # its answer arrived.
+                    self.trace("deliver_step", step="attach_refused",
+                               name=name[:40])
+                else:
+                    # A SCRIPT SAYS WHETHER IT WAS RUN (solus/codecheck.py): the
+                    # line file_done stored travels with the file, so "here is
+                    # your script" never reads as "and it works" when it was
+                    # never run.
+                    try:
+                        from . import codecheck as _cc
+                        if _cc.is_script(str(path)):
+                            _note = self.store.kv_get(
+                                "script_note:" + os.path.abspath(str(path)), "")
+                            if _note:
+                                await self._say(_note, reply_to=reply_to)
+                    except Exception:        # noqa: BLE001 - never blocks a send
+                        pass
+                    sent.append(path)
+                    self.trace("deliver_step", step="attached",
+                               name=name[:40])
             except FileNotFoundError:
                 # deleted between the size check and the open: a real race
                 # on a worker's scratch, and silence here lost the file
