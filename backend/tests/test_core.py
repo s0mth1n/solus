@@ -207,6 +207,7 @@ class FakeTG:
         # the owner as "null" on every delivered file (live 12-09)
         self.captions = getattr(self, "captions", [])
         self.captions.append(caption)
+        return True
 
     async def send_photo(self, path, caption="", reply_to=None):
         self.sent.append(("photo", path))

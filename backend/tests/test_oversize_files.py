@@ -218,6 +218,10 @@ def test_the_parts_are_gone_once_they_have_all_gone_out(tmp_path):
 
     async def doc(p, caption=""):
         calls.append(p)
+        # the real send_document answers True when the channel took it; a
+        # double that answers None is a transport saying nothing went, and the
+        # parts are then kept on purpose
+        return True
 
     app.tg.send_document = doc
     try:

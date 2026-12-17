@@ -99,3 +99,68 @@ def test_a_refused_line_and_a_refused_file_leave_the_task_open(tmp_path):
         assert not app.store.task_get(tid)["delivered"]
     finally:
         srv.stop()
+
+
+def _queue_files(app):
+    """The transport's other answer: it did not take the file and queued it for
+    retry, which send_document reports as False (Telegram.send_document: "False
+    means there was no chat to send to"). Queued is not gone."""
+    async def refuse(t, *a, **k):
+        return None
+
+    async def queued(*a, **k):
+        return False
+
+    app.tg.send = refuse
+    for name in ("send_document", "send_photo", "send_voice", "send_album"):
+        if hasattr(app.tg, name):
+            setattr(app.tg, name, queued)
+
+
+def test_a_queued_file_beside_a_refused_line_keeps_the_task_open(tmp_path):
+    """A FALSE FROM THE FILE SEND IS NOT A DELIVERY (12-17). The transport says
+    it did not take the file and queued it, so nothing is on the wire: counting
+    that file in `sent_files` would tell the task it is done while he has
+    neither the line nor the file."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid, p = _task_with_a_file(app, tmp_path)
+    _queue_files(app)
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(
+            {"task_id": tid, "ok": False, "text": "", "files": [p]}), 30))
+        assert not _files_sent(app), app.tg.sent
+        assert not app.store.task_get(tid)["delivered"], (
+            "a queued file was counted as a delivery")
+    finally:
+        srv.stop()
+
+
+def _refuse_quietly(app):
+    """The falsy shape gate 3 reproduced (12-17): every sender answers None -
+    nothing on the wire, no exception, no False. The task came back delivered
+    with app.tg.sent empty, so the silence sweep stood down for a run he never
+    got."""
+    async def refuse(t, *a, **k):
+        return None
+
+    app.tg.send = refuse
+    for name in ("send_document", "send_photo", "send_voice", "send_album"):
+        if hasattr(app.tg, name):
+            setattr(app.tg, name, refuse)
+
+
+def test_a_falsy_file_send_beside_a_refused_line_keeps_the_task_open(tmp_path):
+    """ONLY A TRUTHY SEND IS A SEND (12-17). A transport that answers None has
+    taken nothing, so a file it never took cannot be the reason the task is
+    called delivered."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid, p = _task_with_a_file(app, tmp_path)
+    _refuse_quietly(app)
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(
+            {"task_id": tid, "ok": False, "text": "", "files": [p]}), 30))
+        assert not app.tg.sent, app.tg.sent
+        assert not app.store.task_get(tid)["delivered"], (
+            "nothing was on the wire and the task was closed")
+    finally:
+        srv.stop()
