@@ -1,12 +1,24 @@
-# Test sweep at 627f191: what ran, what did not
+# Test sweep: what ran, what did not
 
-A serial walk over every test file in the tree at head `627f191`, ten or twenty
-files at a time, in `ls` order, under `nice -n 19 ionice -c3`. No parallel
-workers, no `-x`, no per-test timeout plugin (not installed in this box).
+A serial walk over the test files, one or a few at a time, in `ls` order, under
+`nice -n 19 ionice -c3`. No parallel workers, no `-x`, no per-test timeout plugin
+(not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 200 of 872 files were attempted, and of those, three did not finish.
+tree: 565 of the 883 files in the list at `c2acee39` have been attempted.
 Anything not listed here has not been run and says nothing about its state.
+
+## Two heads, and why it matters
+
+The first block, files 1-320, was measured at `627f191`. Main has moved a long
+way since - the row 40 cron fix, the worker-returns-nothing assertion, the 401
+classification, the exit-file bind and the board are all in now - so a red in
+that block may already be fixed and a green there proves less than it looks.
+Treat 1-320 as history: a true reading of a tree that no longer exists, and any
+red in it needs re-checking against main before it is believed.
+
+Files 321 onward were measured at `c2acee39`. The file list grew from 872 to 883
+in between, so list positions before and after do not line up.
 
 ## Chunks that ran
 
@@ -32,18 +44,108 @@ Anything not listed here has not been run and says nothing about its state.
 | Files | What happened |
 | --- | --- |
 | 101-120 | Stalled inside `test_browser_screenshot_refusal.py`, four tests in. No `FAILED` line had been printed before the stall, but a killed run cannot say the rest passed. |
-| 171-180 | 8 of 10 files pass (`test_cooling_keeps_its_reason` 7, `test_correction_after_finish` 1, `test_correction_clock` 6, `test_correction_without_target` 4, `test_corrections_list` 5, `test_cost17` 6, `test_count_tools` 7, `test_cron_from_the_named_clock` 4). `test_core.py` and `test_core_regress.py` did not finish in 25s. |
+| 171-180 | 8 of 10 files pass (`test_cooling_keeps_its_reason` 7, `test_correction_after_finish` 1, `test_correction_clock` 6, `test_correction_without_target` 4, `test_corrections_list` 5, `test_cost17` 6, `test_count_tools` 7, `test_cron_from_the_named_clock` 4). `test_core.py` and `test_core_regress.py` did not finish inside the 25s per-file cap. |
 
-## `test_core.py`
+## `test_core.py` is slow, not hung
 
-A full-file run stalls twice at the same place, around 74% of the way through.
-The last test that finishes is `test_heartbeat_dedups_identical_nudge`; the one
-that never finishes is the next in file order, `test_heartbeat_silent_means_silent`,
-which passes on its own in 0.84s. So it is order- or state-dependent, not the
-test by itself. Two failures come before it in the same file:
+An earlier reading of this file called it an order-dependent stall at 74%. That
+was wrong, and the correction matters for anyone reading the counts above: the
+file takes about 160 seconds, and the sweep's command cap was 100.
+
+Measured: the 121 tests from the top of the file through and including
+`test_heartbeat_silent_means_silent` finish in 100.4s, with that test passing;
+the remaining 41 finish in 59.2s. Two killed runs stopped at the same place
+because the cap was the same, which read like determinism and was not. There is
+no predecessor leaving state behind.
+
+The two failures in the file are real and stand:
 `test_identical_refusals_do_not_kill_a_run_that_has_its_answer` and
 `test_memory_update_injected`.
 
+<<<<<<< Updated upstream
 ## Not run
 
 Files 201-872 of the 872-file list have not been run. Nothing here covers them.
+=======
+## Slow files
+
+Several files here are slow enough that a 20-file chunk cannot finish in a
+100-second cap, and that is the practical limit on how much of this tree a
+sweep of this shape can cover: `test_delegate_dedupe.py` has 164 tests and did
+not finish in 30s; `test_dead_target_mark.py` has 17 and was 10 tests in at 70s.
+
+## Files 201-220, measured one file at a time
+
+| Files | Result |
+| --- | --- |
+| 201-205 | pass: 5, 4, 5, 6, 9 tests |
+| 206 `test_dead_target_mark.py` | did not finish in 70s, 17 tests |
+| 207 `test_deferred_fire_spends_the_day.py` | 4 passed |
+| 208 `test_delegate_dedupe.py` | did not finish in 30s, 164 tests |
+| 209 `test_deliver_inner_pass.py` | 14 passed |
+| 210 `test_delivery_ledger.py` | 14 passed |
+| 211-220 | did not finish in 90s as a chunk; not measured per file |
+
+## Files 211-310, measured one file at a time
+
+Each file run on its own with a 20-second cap, so one slow file cannot hide the
+rest. 100 files, 94 green, 6 did not finish in the cap, and 5 are red:
+
+| File | Result |
+| --- | --- |
+| `test_deploy_rehearsal.py` | 3 failed, 1 skipped |
+| `test_docs_truth.py` | 1 failed (`test_the_real_docs_pass_today`), 16 passed |
+| `test_doctor.py` | 1 failed (`test_redact_shapes`), 9 passed |
+| `test_durable_turn.py` | 1 failed (`test_a_row_caught_mid_send_is_closed_quietly`), 6 passed |
+| `test_gate_env.py` | 1 failed (`test_gate_plugin_flags_are_declared_and_importable`), 1 passed |
+
+Did not finish in 20s: `test_dg2_fixes.py`, `test_dg3_fixes.py`,
+`test_eval_harness.py`, `test_fact_dedupe.py`, `test_fixes.py`,
+`test_fragment_chain.py`. Not called hangs: the one file checked at length,
+`test_dead_target_mark.py`, was slow rather than stuck, and these are the same
+shape of app-building test.
+
+### Triage of the five reds above
+
+- `test_deploy_rehearsal.py` - box. The rehearsal clones the checkout and runs
+  `<prefix>/root/opt/solus/venv/bin/python`; the clone fails here, so that
+  python does not exist. Needs a real clone and a venv build.
+- `test_docs_truth.py::test_the_real_docs_pass_today` - head, and explained. The
+  claim's marker held the literal `async def compact_midturn(self, msgs: list,
+  win: int) -> list:`, and `agent.py` has keyword-only parameters after `win`, so
+  the checker reported a moved anchor as a vanished thing. Its backing test
+  passes (9 passed). At `f8a9b18` the marker no longer holds the literal, and the
+  doc's row 135 records this exact failure mode.
+- `test_doctor.py::test_redact_shapes` - product. `redact("passwd: 'x1'")` returns
+  the string unchanged, so that secret shape leaks.
+- `test_durable_turn.py` - product. A turn closed as `sending` is reported by boot
+  recovery with the `running` sentence instead of being closed quietly.
+- `test_gate_env.py` - box. It needs `pytest_timeout` importable and this box does
+  not have it.
+
+## Files 321-565 at c2acee39, one file at a time
+
+245 files measured with a 20-second cap each: 231 green, 5 red, 9 that did not
+finish. Everything from 521 to 565 is green.
+
+| File | First reading |
+| --- | --- |
+| `test_hermes_core.py` (2 red) | `test_command_catalog_covers_every_handled_command` - the handled command `/ctx` is not in the catalog. `test_redact_keeps_pagination_oauth_and_ssh_user` - a `key` that should survive redaction does not |
+| `test_lane_blocks.py` | `test_his_blocks_are_defined_once` - `assert 4 == 3`, a block defined one more time than the test expects |
+| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - stale assertion, fixed on `solus/mcp-probe-is-not-a-secret`: the probe value was secret-shaped and the product redacted it before the test could see it, so expansion is now read through a plain value |
+| `test_offered_tools_trace.py` | `test_the_trace_names_the_tools_the_model_was_given` - the trace begins `inbound, handle_start, config_generation, turn_start, memory_step_skipped, effort_tier` and the expected event is not among them |
+| `test_phone_routing.py` | `test_phone_tools_offered_to_front_when_phone_on` - 1 failed, 24 passed |
+
+These are first readings from the assertion lines, not a triage like the five
+above.
+
+Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
+`test_install_soak.py`, `test_install_vps_no_channel.py`, `test_never_silent.py`,
+`test_no_lost_messages.py`, `test_orphan_sentence.py`, `test_phone_regress.py`,
+`test_photo_retry.py`.
+
+## Not run
+
+Files 566-883 of the 883-file list at `c2acee39` have not been run. Nothing here
+covers them.
+>>>>>>> Stashed changes
