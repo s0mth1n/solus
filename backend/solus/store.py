@@ -8042,6 +8042,90 @@ class Store:
             return False
         return True
 
+    #: the two files whose replacement orphans this connection
+    _DB_SIDES = ("-wal", "-shm")
+
+    def orphaned(self) -> dict:
+        """Is this connection still writing to the files that are on disk?
+
+        A second process that opens this database READ-WRITE and closes it can
+        make SQLite run its last-close checkpoint and unlink the -wal and -shm
+        that this process is holding. Live 12-17 on his box: /proc/<pid>/fd
+        showed solus.db-wal (deleted), 362 KB and still being committed to
+        every 20 s, while the file on disk was a new, empty one created 3
+        minutes earlier. Every write this process made from then on SUCCEEDED
+        and was invisible to every other process - health, the doctor, the box
+        report - and was lost when the process exited. Nothing raised, so
+        nothing said anything, and health reported the alive loop and the poll
+        loop as stopped.
+
+        The test is this process's own file descriptors, not a guess about who
+        did it: an fd that resolves to "<this store>... (deleted)" is the
+        fault, and it names itself. Returns {} when the files are the ones on
+        disk, or {"path": ..., "targets": [...]} when they are not.
+        """
+        want = os.path.join(self.data_dir, "solus.db")
+        hits = []
+        try:
+            fds = os.listdir("/proc/self/fd")
+        except OSError:
+            return {}
+        for fd in fds:
+            try:
+                tgt = os.readlink(os.path.join("/proc/self/fd", fd))
+            except OSError:
+                continue
+            if not tgt.endswith(" (deleted)"):
+                continue
+            base = tgt[:-len(" (deleted)")]
+            if base == want or base.startswith(want + "-"):
+                hits.append(base)
+        if not hits:
+            return {}
+        return {"path": want, "targets": sorted(set(hits))}
+
+    def reopen(self, why: str = "") -> dict:
+        """Close this connection and open the files that are actually there.
+
+        The old handle is on an inode nobody else can see, so its writes are
+        invisible and will be lost; there is no repair except reconnecting by
+        path. Says so in the log with what was orphaned, every time, so the
+        next occurrence is named rather than inferred (main 12-17: a silent
+        reconnect would still cost a night).
+        """
+        path = os.path.join(self.data_dir, "solus.db")
+        out = {"ok": False, "why": str(why)[:120]}
+        old = getattr(self, "db", None)
+        try:
+            if old is not None:
+                old.commit()
+        except Exception:           # noqa: BLE001 - a dead handle still closes
+            pass
+        try:
+            if old is not None:
+                old.close()
+        except Exception:           # noqa: BLE001
+            pass
+        try:
+            raw = sqlite3.connect(path, check_same_thread=False)
+            raw.row_factory = sqlite3.Row
+            try:
+                raw.execute("PRAGMA journal_mode=WAL")
+                raw.execute("PRAGMA busy_timeout=3000")
+                raw.execute(
+                    f"PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES}")
+            except sqlite3.Error:
+                pass
+            self.db = _GuardedDB(raw, self)
+            out["ok"] = True
+        except sqlite3.Error as e:
+            # the old handle is left in place: a broken store is better than
+            # no store, and the caller has the error to say out loud
+            out["err"] = f"{type(e).__name__}: {e}"[:160]
+        self._log_line("store_reopened", ok=out["ok"], why=out["why"],
+                       **({"err": out["err"]} if out.get("err") else {}))
+        return out
+
     def search_cache_get(self, qkey: str, ttl: float) -> str:
         r = self.db.execute("SELECT ts, body FROM search_cache"
                             " WHERE qkey=?", (qkey,)).fetchone()
