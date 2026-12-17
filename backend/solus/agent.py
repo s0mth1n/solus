@@ -9396,6 +9396,12 @@ class Solus:
                         "came out of it." + _why, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 sent_files = await self._deliver_files(partial, origin)
+                # A FILE THAT WENT IS A DELIVERY (12-17): the capture
+                # above records the line, and a refused line beside a
+                # file that did reach him left the task open for the
+                # silence sweep to speak for a run he had already been
+                # handed.
+                _went = _went or bool(sent_files)
             else:
                 # what the run's own text amounts to, before any of it is
                 # quoted: a claim sentence is never a finding
