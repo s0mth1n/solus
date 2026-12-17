@@ -1,6 +1,8 @@
 # The rows without a check
 
-Read at main 10f6a326 on 2026-12-17, before the cells corrected that evening; the table itself is unchanged.
+Read at main ace82e40 on 2026-12-17; the table itself is unchanged by the corrections made that evening.
+
+Area G (rows 82, 85, 86, 88, 89 and 90) is marked on branch solus/g-rows-marked 8ff674de, which is not an ancestor of main at that commit. When it lands the count is 54 of 106 unmarked rather than 60, and area G's six lines come off this list.
 
 **46 of the 106 scored rows carry a claim marker. 60 do not, and those 60 carry 120 of the table's 224 weight.** All 60 are Ties.
 
