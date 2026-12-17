@@ -30577,9 +30577,17 @@ def _recurrence_from_turn(turn: str):
         head = t[:m.start()]
         clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", head) \
             or re.search(rf"\b({_bare})\s*(am|pm)\b", head)
-    if not clock:
-        return None
     word = " ".join(m.group(1).split())
+    if not clock:
+        # A CLOCK SAID IN WORDS (main 12-17). "remind me every day at nine to
+        # stretch" returned no cadence at all, so the reminder lane answered a
+        # cadence he plainly stated with "his message gives no time and no
+        # cadence". The clock comes from the resolver, which reads the words,
+        # and it is zone-free here: only the hour and minute are wanted.
+        hm = _clock_to_hm(rest) or _clock_to_hm(t[:m.start()])
+        if not hm:
+            return None
+        return f"{word} at {hm[0]:02d}:{hm[1]:02d}"
     return f"{word} at {clock.group(1)}{clock.group(2) or ''}"
 
 

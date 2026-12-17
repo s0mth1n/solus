@@ -1043,3 +1043,43 @@ def test_a_time_he_said_reaches_the_tool_without_the_model(tmp_path):
         assert "midnight or noon" in str(e), str(e)
     else:
         raise AssertionError("tomorrow 12 did not ask")
+
+
+def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
+    """THE CADENCE GUARD HAD TWO HOLES, AND BOTH WERE LIVE (main 12-17).
+
+    One refused a cadence he stated: "remind me every day at nine to stretch"
+    came back "his message gives no time and no cadence", because the
+    recurrence reader knew "at 9" and not "at nine" - the word-clock hole
+    again, one layer up.
+
+    The other let an invented cadence through: "remind me tomorrow at nine"
+    set the model's "daily at 9" as a DAILY cron. He asked for tomorrow and got
+    every day, through the door built for a different case.
+
+    A cadence in his own words is the only thing that makes a cadence his.
+    """
+    from solus import agent as ag
+    cases = (("remind me every day at nine to stretch", "daily at 9", True),
+             ("remind me every day at 9am to stretch", "daily at 9", True),
+             ("remind me every day at half past nine to stretch",
+              "daily at 9", True),
+             ("remind me tomorrow at nine to stretch", "daily at 9", False),
+             ("remind me at nine to stretch", "daily at 9", False),
+             ("remind me at 9 to stretch", "daily at 9", False))
+    for i, (ask, when, ok) in enumerate(cases):
+        app, srv = make_app(tmp_path / f"c{i}", [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool("set_reminder",
+                                     {"text": "stretch", "when": when},
+                                     ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        if ok:
+            assert not out.startswith("error"), (ask, out)
+        else:
+            assert out.startswith("error"), (ask, out)
+            assert "no cadence" in out, (ask, out)

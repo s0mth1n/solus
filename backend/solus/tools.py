@@ -9623,12 +9623,16 @@ async def _set_reminder(args, ctx, app):
         _cad_offered = bool(when) and bool(re.search(
             r"(?i)\b(every|daily|each|weekly|monthly|weekdays)\b",
             str(when)))
-        if _cad_offered and _turn \
-                and not _ag._recurrence_from_turn(_turn) \
-                and not _ag._CLOCK_IN_TEXT.search(_turn) \
-                and not _DAY_WORDS.search(_turn):
-            return ("error: his message gives no time and no cadence. Ask "
-                    "him when, in one short line, and never say it is set.")
+        # A CADENCE IS HIS OR IT IS NOT SET (main 12-17). The clock and day
+        # escape hatches below let "remind me tomorrow at nine" set the
+        # model's "daily at 9" as a DAILY cron: he asked for tomorrow and got
+        # every day, which is the invention this guard exists to stop, arriving
+        # through the door built for a different case. A cadence in his words
+        # is the only thing that makes a cadence his; anything else is a
+        # question.
+        if _cad_offered and _turn and not _ag._recurrence_from_turn(_turn):
+            return ("error: his message gives no cadence. Ask him when, in "
+                    "one short line, and never say it is set.")
         if _turn and _ag._TIME_ASK.search(_turn) \
                 and not _ag._turn_has_a_time(
                     _turn, app.cfg.timezone,
