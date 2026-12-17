@@ -105,8 +105,11 @@ def test_queued_notice_fires_when_the_wait_outlasts_the_timer(tmp_path):
     message and the running job. Before 12-15 it went out at +5s, the
     instant the lock was found held."""
     app, srv = make_app(tmp_path, {
-        "front": [{"delay": 14, "content": "essay done"},
-                  {"content": "on it, weather task started"}],
+        # keyed: the essay answer trips the claim retry, so its turn makes two
+        # calls and message 2's turn keeps its own answer (12-17)
+        "front": {1: [{"delay": 14, "content": "essay done"},
+                     {"content": "essay done"}],
+                  2: [{"content": "on it, weather task started"}]},
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -134,6 +137,10 @@ def test_queued_notice_fires_when_the_wait_outlasts_the_timer(tmp_path):
     assert notice.startswith(
         "Queued: check the weather in pune and save it to weather.txt"), notice
     assert "Running: explain the history of rivers" in notice, notice
+    # no call count here on purpose: this test stops waiting the moment the
+    # notice appears (+9s) while the essay turn runs to +14s, so what it can
+    # see is a turn still in flight. The count belongs to the test that waits
+    # for the answer (12-17)
 
 
 def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
@@ -144,8 +151,9 @@ def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
     notice is cancelled, so no "Queued:" line reaches the owner. Before
     12-15 the notice went out the instant the lock was found held."""
     app, srv = make_app(tmp_path, {
-        "front": [{"delay": 12, "content": "essay done"},
-                  {"content": "on it"}],
+        "front": {1: [{"delay": 12, "content": "essay done"},
+                     {"content": "essay done"}],
+                  2: [{"content": "on it"}]},
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -172,3 +180,4 @@ def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
     srv.stop()
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any(t.startswith("Queued") for t in texts), texts
+    assert turns_called(srv) == {1: 2, 2: 1}, turns_called(srv)
