@@ -16549,8 +16549,8 @@ class Solus:
             # never reaches a trace, and the reply says so instead of
             # quietly keeping half his sentence.
             self._day_decline = (
-                "I won't store that - it has a card number in it. Keep it "
-                "out of chat and I'll treat it as unsaid.")
+                "I won't store that - it has " + tools.secret_kind(q)
+                + " in it. Keep it out of chat and I'll treat it as unsaid.")
             self.trace("day_fact_not_stored", why="secret", text="[redacted]")
             return None
         if self._day_fact_refuse(q):
@@ -16820,8 +16820,8 @@ class Solus:
         self._day_decline = ""
         if tools.looks_secret(q):
             self._day_decline = (
-                "I won't store that - it has a card number in it. Keep it "
-                "out of chat and I'll treat it as unsaid.")
+                "I won't store that - it has " + tools.secret_kind(q)
+                + " in it. Keep it out of chat and I'll treat it as unsaid.")
             self.trace("time_fact_refused", why="secret", text="[redacted]")
             return None
         if self._day_fact_refuse(q):
