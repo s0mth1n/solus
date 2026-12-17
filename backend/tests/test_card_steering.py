@@ -71,6 +71,8 @@ def test_correction_to_pending_card_amends_it(tmp_path):
     app, srv = make_app(tmp_path, {"front": [_answers_by_content()],
                                    "worker": [lambda body: {"content": "done"}]})
 
+    state = {}
+
     async def go():
         # handle() awaits the turn, and the turn parks on the card:
         # production wraps it in a task (_route), the test does the same
@@ -114,6 +116,10 @@ def test_correction_to_pending_card_amends_it(tmp_path):
             await asyncio.sleep(0.05)
         assert rid1 not in app.pending_approvals
         assert rid2 in app.pending_approvals
+        # THE COUNT BEFORE THE TAP: what comes after it is what he gets for
+        # approving, and the property is ONE message - the ack - not the ack
+        # plus the model's paraphrase (main 12-17).
+        state["before"] = len([b for k, b in app.tg.sent if k == "text"])
         await app.handle({"callback_id": "cb1", "data": f"ap:{rid2}",
                           "message_id": 99})
         # POLL FOR THE ROW, DO NOT SLEEP A FIXED TIME (12-11). The approval
@@ -149,6 +155,16 @@ def test_correction_to_pending_card_amends_it(tmp_path):
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert any("Reminder set for" in t and "10:00 PM" in t
                for t in texts), texts
+    # ONE MESSAGE FOR THE APPROVAL, AND IT IS THE ACK. The front script answers
+    # the post-approval model call with "moved it to 10pm", so a paraphrase
+    # that reached him would be a second line here - and it would be the second
+    # line that reads best, which is how the two-message shape keeps coming
+    # back. The model is told the line has been said; this is what makes that
+    # directive fail a test instead of a person.
+    after = texts[state["before"]:]
+    assert len(after) == 1, after
+    assert "Reminder set for" in after[0], after
+    assert "moved it to" not in after[0], after
     # AND THE CORRECTION IS NOT TOLD IT WAS "ANYTHING ELSE": the message that
     # raised the second card WAS the correction, so the line about other
     # messages being handled is false about it.

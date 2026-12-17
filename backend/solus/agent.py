@@ -7814,6 +7814,7 @@ class Solus:
                             reply_to=getattr(self, "_current_msg_id", None))
                         self.trace("approved_schedule_acked",
                                    id=int(_sid.group(1)), clock=_clock)
+                        self._approval_ack_said = True
                         _said = True
                     except Exception as e:   # noqa: BLE001
                         self.trace("approved_schedule_ack_failed",
@@ -21725,6 +21726,16 @@ class Solus:
                 # empty and the ask filed as a memory fact that can never
                 # fire. A reminder he is told about must exist.
                 await self._reminder_backstop(text, reply)
+            if getattr(self, "_approval_ack_said", False) and reply:
+                # ONE MESSAGE FOR THE APPROVAL (main 12-17): the ack has
+                # already gone out, composed from the row. A model line after
+                # it is a paraphrase of a fact he already has, and in the
+                # two-message shape it is the paraphrase that reads best - so
+                # the tool's directive is not the only thing standing between
+                # him and two messages.
+                self.trace("approval_ack_reply_dropped", text=reply[:60])
+                reply = ""
+                self._approval_ack_said = False
             if getattr(self, "_reminder_acked", False) and reply:
                 # the tool sent "Reminder set ..." at schedule time: strip
                 # the late copy from the reply. Only the ack SENTENCE
