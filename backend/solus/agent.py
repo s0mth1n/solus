@@ -3772,6 +3772,13 @@ class Solus:
                     or self.store.kv_get("weekly_digest") == day:
                 return
             self.store.kv_set("weekly_digest", day)
+            # the stale-thread review rides the same Sunday gate, with its
+            # own kv key so a digest that already ran cannot swallow it
+            try:
+                from . import threads as _threads
+                await _threads.weekly_review(self)
+            except Exception as e:      # noqa: BLE001
+                self.trace("threads_review_failed", err=type(e).__name__)
             text = _usage.weekly_digest(self.store)
             if text:
                 self.trace("weekly_digest")
