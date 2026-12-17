@@ -16,13 +16,20 @@ from solus import tts as TTS
 ASK = "reply to me as a voice note please"
 RAW = "Task #42 is done. The project scores 52 out of 100."
 
-def _engine(monkeypatch, name="edge"):
-    """A host with a speech engine installed.
 
-    Without one the backstop stops at `_tts.engine(cfg)` and the words go out
-    as text (voice_backstop_no_engine), so nothing is ever synthesized: these
-    four measured that gate, not the guard they name. `engines` is patched as
-    well because voice_plan reads it, not engine().
+def _engine(monkeypatch, name="edge"):
+    """A host with a speech engine, declared rather than discovered.
+
+    These tests used to rely on whatever the box had. tts.engines() appends
+    "edge" whenever `import edge_tts` succeeds, so on a host with that package
+    the backstop reached the guard and the tests measured it, and on a host
+    without it the backstop stopped at `_tts.engine(cfg)` and nothing was
+    synthesized at all (voice_backstop_no_engine). The reds in the sweep were
+    the second kind. Declaring the engine here makes the test measure the guard
+    on every host instead of measuring the host - which is why this helper must
+    not be deleted as redundant on a box that happens to have edge_tts.
+    `engines` is patched as well as `engine`, because voice_plan reads engines,
+    not engine().
     """
     monkeypatch.setattr(TTS, "engines", lambda cfg: [name])
     monkeypatch.setattr(TTS, "engine", lambda cfg: name)
