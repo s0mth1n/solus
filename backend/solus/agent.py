@@ -21759,7 +21759,24 @@ class Solus:
                              "are pages, and what they say."},
                  {"role": "user",
                   "content": vision.parts(kept, photo_pdf.PROMPT)}],
-                max_tokens=2000, needs_vision=True)
+                # 8192, NOT 2000, AND STILL NOT ENOUGH FOR TWO DENSE PAGES
+                # (12-17, measured on nim-vision). A photographed page of
+                # small text is the picture this lane exists for, and at 2000
+                # the model spent the whole budget in reasoning and returned
+                # nothing: HTTP 200, content null, finish_reason "length",
+                # completion 2000 of which 2000 was reasoning. Nothing raises
+                # on that, which is why it was silent.
+                #
+                # Measured at temperature 0, one call per cell:
+                #   one dense page   cap 4096: reason 2146, completion 3858,
+                #                    content 3167 chars - 94% of the cap
+                #   one dense page   cap 8192: reason 2128, completion 3837
+                #   TWO dense pages  cap 8192: reason 8192, completion 8192,
+                #                    content 0, finish "length"
+                # So this raise fixes one page and does not fix an album: the
+                # next change here is one call per page, as photo_doc already
+                # does, rather than a larger number.
+                max_tokens=8192, needs_vision=True)
         except NoVisionProvider:
             await self._answer_without_front_turn(
                 "I can't read images on this setup, so I can't scan that "
@@ -21963,7 +21980,14 @@ class Solus:
                                  "photograph and return JSON only."},
                      {"role": "user",
                       "content": vision.parts([_img], photo_doc.PROMPT)}],
-                    max_tokens=2000, needs_vision=True)
+                    # one page per call, and one dense page needs 3837
+                    # completion tokens with 2128 of them reasoning - so the
+                    # 2000 this used to pass truncated the exact picture this
+                    # lane is for, silently (12-17, measured: content null,
+                    # finish_reason "length", HTTP 200). 8192 here; the front
+                    # photo turn stays at the provider default 4096, which is
+                    # 94% of one dense page and marginal.
+                    max_tokens=8192, needs_vision=True)
             except NoVisionProvider:
                 # nothing on this setup can see: say that, and ask for the
                 # text - the sibling lane's phrasing, not a wait
