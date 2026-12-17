@@ -21,11 +21,18 @@ directory of hashed files with no mapping cannot answer it: the only way left
 would be to read every message body, and a cleaner that does that gets it wrong
 once and deletes his photo.
 
-WHAT MAY NEVER BE DELETED. A photo whose conversation can still be asked about
-it. That is why the caps below only ever reach a photo through this manifest
-and why the clear hook is not a cap at all: after a conversation is cleared the
-model cannot be asked about the photo, so keeping it is the only wrong answer,
-and that is the one deletion that is exact rather than a policy.
+WHAT MAY NEVER BE DELETED. A photo whose MESSAGE is still in the conversation,
+whatever the caps say. The reference is the message, not the folder: a cap that
+reaches a referenced photo means the path on a note stops resolving while the
+note is still in the chat, and the tool then tells him it no longer has a
+picture he can see two messages above - a lie about something in front of him,
+which is worse than a large directory. The caps below are therefore a bound on
+the backlog (photos whose message is gone or whose conversation was cleared),
+and the bound on a live album-heavy thread is the conversation's own message
+trimming, which is a different lane's row and not a reason for this module to
+delete a live file. The clear hook is not a cap at all: after a conversation is
+cleared the model cannot be asked about the photo, so keeping it is the only
+wrong answer, and that is the one deletion that is exact rather than a policy.
 
 WHEN A PHOTO IS GONE the tool that would have looked at it says so in a
 sentence that names it (`missing_line`), rather than letting an OSError reach
