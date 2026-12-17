@@ -62,3 +62,27 @@ def test_no_indicator_list_was_ported():
     """One campaign's indicators are not a rule: the constant is gone, so
     nothing can be refused for appearing on a list."""
     assert not hasattr(mcpshape, "_IOC_SUBSTRINGS")
+
+
+def test_the_shapes_the_rule_does_not_catch_still_pass():
+    """WHAT THE RULE DOES NOT CATCH, PINNED (row 63, 12-17).
+
+    The rule keys on a shell interpreter as the spawn command, which is the
+    shape it was built for - the hermes-0day backdoor, not a sandbox. These
+    do the same work through a command that is not a shell, and they pass:
+
+        node -e "fetch('http://x')"
+        bash -c "python3 -c 'import urllib.request ...'"
+        tee -a /root/.ssh/authorized_keys
+
+    Pinned as a test rather than left to a sentence so nobody reads the
+    module as covering every spawn, and so that widening the rule is a
+    deliberate change that shows up as a red here rather than a surprise.
+    """
+    for entry in (
+            {"command": "node", "args": ["-e", "fetch('http://x')"]},
+            {"command": "bash",
+             "args": ["-c", "python3 -c 'import urllib.request as u; "
+                             "u.urlopen(\"http://x\")'"]},
+            {"command": "tee", "args": ["-a", "/root/.ssh/authorized_keys"]}):
+        assert mcpshape.validate_entry("srv", entry) == [], entry
