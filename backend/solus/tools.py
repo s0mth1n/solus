@@ -2917,9 +2917,27 @@ async def _shell(args, ctx, app):
     # that cannot prove confinement those run as the daemon with his keys,
     # and the note on the result reads as a success.
     from . import unconfined as _unconfined
+    # THE WALL FIRST, THE FLOOR AS THE FALLBACK (row 131, 12-17). On a box
+    # where bwrap cannot prove itself but landlock can, the command runs
+    # inside a filesystem wall and the scanner arms below are not needed: the
+    # wall is on the path, not on the string, so a built path is stopped too.
+    # On a box with neither, the floor refuses what may not run.
+    from . import landlock as _landlock
+    _confined = _unconfined.will_be_confined(ctx.cfg)
+    _wall = None
+    if not _confined and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            # a wall around a folder that covers the store is not a wall: the
+            # module refuses to build one, and the command is refused rather
+            # than run without it
+            ctx.refusal_verbatim = str(e)
+            ctx.refusal_superseded = False
+            return str(e)
     _floor = _unconfined.refusal(
-        cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg),
-        network_allowed=net_ok)
+        cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
+        filesystem=not bool(_wall))
     if _floor:
         ctx.refusal_verbatim = _floor
         ctx.refusal_superseded = False
@@ -2937,7 +2955,8 @@ async def _shell(args, ctx, app):
             sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             network_unsandboxed=bool(
-                getattr(ctx.cfg, "shell_network_unsandboxed", False)))
+                getattr(ctx.cfg, "shell_network_unsandboxed", False)),
+            landlock_allow=_wall)
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -3066,11 +3085,20 @@ async def _start_command(args, ctx, app):
         cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
     if floor:
         return floor.replace("Nothing was run.", "Nothing was started.")
+    from . import landlock as _landlock
+    from . import unconfined as _unconf
+    _wall = None
+    if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
-        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4,
+        landlock_allow=_wall)
     if rec.get("refused"):
         return str(rec["refused"])
     if hasattr(app, "trace"):
@@ -3707,6 +3735,28 @@ async def _execute_code(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    # THE SAME FLOOR, FOR A SNIPPET (row 131, 12-17). A snippet is a command
+    # line in another form and reaches the same files, so it is refused on
+    # the same box for the same reasons. parse=False because the parse table
+    # is shell quoting: a python string holding "$(unclosed" is honest code.
+    from . import landlock as _landlock
+    from . import unconfined as _unconfined
+    _confined = _unconfined.will_be_confined(ctx.cfg)
+    _wall = None
+    if not _confined and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
+    _floor = _unconfined.refusal(
+        str(args.get("code") or ""), ctx.cfg,
+        confined=_confined,
+        network_allowed=_network_granted(ctx), parse=False,
+        filesystem=not bool(_wall))
+    if _floor:
+        if hasattr(app, "trace"):
+            app.trace("code_exec_unconfined_refused")
+        return _floor
     try:
         res = codeexec.run(
             str(args.get("language") or ""), args.get("code"), cwd,
@@ -3716,7 +3766,8 @@ async def _execute_code(args, ctx, app):
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
             nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
-            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()))
+            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
+            landlock_allow=_wall)
     except codeexec.CodeError as e:
         if hasattr(app, "trace"):
             app.trace("code_exec_refused", reason=e.reason)

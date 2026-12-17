@@ -227,6 +227,11 @@ def test_the_default_alone_refuses_at_the_shell_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
                                  "reason": "launcher_missing", "launcher": ""})
+    # NO WALL EITHER (12-17): on a box with landlock the command runs inside
+    # a filesystem wall and the floor's path arms stand down by design, so
+    # this test is about the box that has neither - the floor alone.
+    from solus import landlock
+    monkeypatch.setattr(landlock, "abi", lambda: 0)
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(tmp_path), shell_timeout=10)
     assert cfg.unconfined_refuse is True
@@ -265,3 +270,47 @@ def test_a_detached_job_is_refused_by_the_same_floor(tmp_path, monkeypatch):
         {"command": 'echo "$(unclosed'}, ctx, None))
     assert "I didn't run that" in str(out), out
     assert "Nothing was started" in str(out), out
+
+
+def test_a_snippet_is_refused_by_the_same_floor(tmp_path, monkeypatch):
+    """execute_code reaches the same files as a command, so it gets the same
+    floor (12-17). It was named in the gap list as unwired."""
+    import asyncio
+
+    from solus import shellrun, tools
+    from solus.config import Config
+    from solus.store import Store
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "failed",
+                                 "reason": "launcher_missing", "launcher": ""})
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(tmp_path), shell_timeout=10)
+    (tmp_path / "out").mkdir(exist_ok=True)
+    ctx = tools.ToolContext(cfg, Store(str(tmp_path)))
+    out = asyncio.run(tools._IMPLS["execute_code"](
+        {"language": "python",
+         "code": "print(open('/proc/1/environ').read())"},
+        ctx, None))
+    assert "I didn't run that" in str(out), out
+
+
+def test_honest_code_is_not_refused_for_its_quoting(tmp_path, monkeypatch):
+    """The parse table is shell quoting. `print("$(unclosed")` is a python
+    string, and a floor that refuses it teaches people to route around it."""
+    import asyncio
+
+    from solus import shellrun, tools
+    from solus.config import Config
+    from solus.store import Store
+
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "failed",
+                                 "reason": "launcher_missing", "launcher": ""})
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(tmp_path), shell_timeout=20)
+    (tmp_path / "out").mkdir(exist_ok=True)
+    ctx = tools.ToolContext(cfg, Store(str(tmp_path)))
+    out = asyncio.run(tools._IMPLS["execute_code"](
+        {"language": "python", "code": 'print("$(unclosed")'}, ctx, None))
+    assert "I didn't run that" not in str(out), out
