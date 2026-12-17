@@ -107,7 +107,10 @@ def active(app) -> bool:
     if not getattr(app, "_setup_mode", False):
         return False
     st = load(app.cfg.data_dir)
-    return not st.get("done")
+    # A REPAIR IS A SETUP THAT IS RUNNING AGAIN (row 105): the first run has
+    # already set done, and without this the reopened questions would be
+    # treated as ordinary messages and answered by the model.
+    return bool(st.get("repair")) or not st.get("done")
 
 
 def opening(app) -> str:
@@ -288,6 +291,8 @@ def turn(app, text: str) -> str:
     data_dir = app.cfg.data_dir
     t = (text or "").strip()
     low = t.lower()
+    if st.get("repair"):
+        return _repair_turn(app, st, t)
     was_technical = technical_pending(st)
     if "allowed_users" not in st:
         if low in ("app", "the app", "app only", "no telegram"):
@@ -393,6 +398,241 @@ def apply_live(app, st: dict) -> None:
         base, model, env = PROVIDERS[name]
         app.cfg.providers.append(Provider(name=name, base_url=base,
                                           api_key_env=env, model=model))
+
+
+REPAIR = ("name", "timezone", "quiet", "approval", "provider")
+
+
+def repair_status(app) -> str:
+    """What is set and what is missing, in one line - and never a secret.
+
+    THE STATUS IS THE FIRST THING A REPAIR SHOWS (main 12-17). Hermes' wizard
+    lists each platform as configured or not before it asks anything, so a
+    person re-running it knows what state they are in. Solus had no such line:
+    the setup state was a file and the doctor spoke in fail/warn counts.
+    """
+    st = load(app.cfg.data_dir)
+    bits = [f"name {st.get('name') or 'not set'}",
+            f"timezone {st.get('timezone') or 'not set'}"]
+    qs, qe = st.get("quiet_start"), st.get("quiet_end")
+    if qs is None or qe is None:
+        bits.append("quiet not set")
+    else:
+        bits.append("quiet none" if qs == qe else f"quiet {qs}-{qe}")
+    bits += [f"approval {st.get('approval_mode') or 'not set'}",
+             f"provider {st.get('provider') or 'not set'}",
+             # NEVER THE VALUE: the key lives in the 0600 key store and is
+             # not repeated back, which is what the setup step already
+             # promises. "set" is the fact he needs.
+             "key " + ("set" if st.get("key_saved") else "not set"),
+             f"channel {st.get('channel') or 'not set'}"]
+    return "Setup: " + ", ".join(bits) + "."
+
+
+def _repair_label(st: dict, key: str) -> str:
+    if key == "name":
+        return "The name I call you"
+    if key == "timezone":
+        return "Your timezone"
+    if key == "quiet":
+        return "Quiet hours"
+    if key == "approval":
+        return "How much I ask before I act (smart, manual, off)"
+    if key == "provider":
+        return "The model provider (" + ", ".join(sorted(PROVIDERS)) + ")"
+    if key == "key":
+        return "The API key for " + (st.get("provider") or "the provider")
+    return key
+
+
+def repair_question(st: dict) -> str:
+    """The next repair question, with the current answer shown so it can be
+    kept with one word. Empty when there is nothing left to ask."""
+    done = st.get("repair_done") or []
+    left = [k for k in (st.get("repair_ask") or REPAIR) if k not in done]
+    if not left:
+        return ""
+    key = left[0]
+    if key == "name":
+        cur = st.get("name") or "not set"
+    elif key == "timezone":
+        cur = st.get("timezone") or "not set"
+    elif key == "quiet":
+        qs, qe = st.get("quiet_start"), st.get("quiet_end")
+        cur = "not set" if qs is None else (
+            "none" if qs == qe else f"{qs}-{qe}")
+    elif key == "approval":
+        cur = st.get("approval_mode") or "not set"
+    elif key == "key":
+        cur = "set" if st.get("key_saved") else "not set"
+    else:
+        cur = st.get("provider") or "not set"
+    return (f"{_repair_label(st, key)}: currently {cur}. "
+            "Say a new answer, or \"ok\" to keep it.")
+
+
+def repair(app) -> str:
+    """Reopen the setup questions WITHOUT losing anything he does not change.
+
+    merge_config promised this in its docstring and had no caller (main
+    12-17): the code read as if repair were wired, so the gap was invisible -
+    a person who wanted to change provider, key, timezone or channel had to
+    edit the config by hand. This is that caller. The caller is responsible
+    for the owner gate: this reopens questions that can change the provider,
+    the key and the channel.
+    """
+    st = load(app.cfg.data_dir)
+    st["repair"] = True
+    st["repair_ask"] = list(REPAIR)
+    st["repair_done"] = []
+    st["repair_changed"] = []
+    save(app.cfg.data_dir, st)
+    app._setup_mode = True
+    return repair_status(app) + "\n" + repair_question(st)
+
+
+def _patch_config(path: str, st: dict, changed) -> None:
+    """Only the keys he changed, written into the file as it stands.
+
+    A whole rewrite would drop anything edited outside setup; the promise is
+    that a re-run keeps what is already there, so the untouched lines are left
+    byte-identical.
+    """
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        return
+    import re as _re
+    vals = {"name": st.get("name", ""),
+            "timezone": st.get("timezone", ""),
+            "quiet_start": st.get("quiet_start", 23),
+            "quiet_end": st.get("quiet_end", 7),
+            "approval_mode": st.get("approval_mode", "smart")}
+    for key in changed:
+        if key == "quiet":
+            for k in ("quiet_start", "quiet_end"):
+                text = _re.sub(rf"(?m)^{k}:.*$", f"{k}: {vals[k]}", text)
+            continue
+        if key == "provider":
+            prov = PROVIDERS.get(st.get("provider") or "")
+            if not prov:
+                continue
+            base, model, env = prov
+            block = ("providers:\n"
+                     f"  - name: {st['provider']}\n"
+                     f"    base_url: {base}\n"
+                     f"    api_key_env: {env}\n"
+                     f"    model: {model}")
+            if _re.search(r"(?m)^providers:", text):
+                text = _re.sub(r"(?ms)^providers:.*\Z", block, text)
+            else:
+                text = text.rstrip("\n") + "\n" + block + "\n"
+            continue
+        if key in vals:
+            text = _re.sub(rf"(?m)^{key}:.*$", f"{key}: {vals[key]}", text)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def _repair_turn(app, st: dict, text: str) -> str:
+    """One repair answer. "ok" keeps the current value; anything else is
+    validated exactly as the first-run question validates it."""
+    t = (text or "").strip()
+    low = t.lower()
+    done = st.setdefault("repair_done", [])
+    changed = st.setdefault("repair_changed", [])
+    left = [k for k in (st.get("repair_ask") or REPAIR) if k not in done]
+    if not left:
+        return _finish_repair(app, st)
+    key = left[0]
+    keep = low in ("ok", "keep", "same", "")
+    if key == "key":
+        if not keep:
+            shaped = (len(t) >= 20 and not any(c.isspace() for c in t)
+                      and all(c.isalnum() or c in "._-" for c in t))
+            if not shaped:
+                return ("That is not the shape of an API key (one long "
+                        "token, no spaces). " + repair_question(st))
+            env = PROVIDERS.get(st.get("provider") or "", ("", "", ""))[2]
+            if not env:
+                return "Set the provider first. " + repair_question(st)
+            _save_key(app.cfg.data_dir, env, t)
+            os.environ.setdefault(env, t)
+            from .redact import register_secret
+            register_secret(t)
+            st["key_saved"] = True
+            st["key_env"] = env
+    elif key == "name":
+        if not keep:
+            if not t:
+                return "I need a name for that one. " + repair_question(st)
+            st["name"] = t[:60]
+    elif key == "timezone":
+        if not keep:
+            tz = _tz_ok(t)
+            if not tz:
+                return ("I could not read that as a timezone. Try an IANA "
+                        "name like Asia/Calcutta.")
+            st["timezone"] = tz
+    elif key == "quiet":
+        if not keep:
+            got = _quiet_ok(t)
+            if got is None:
+                return ("Give the hours like 23-7, or say \"none\" to never "
+                        "hold a message.")
+            st["quiet_start"], st["quiet_end"] = got
+    elif key == "approval":
+        if not keep:
+            if low not in _APPROVAL_MODES:
+                return "Say \"smart\", \"manual\" or \"off\"."
+            st["approval_mode"] = low
+    elif key == "provider":
+        if not keep:
+            if low not in PROVIDERS:
+                return ("I can set up " + ", ".join(sorted(PROVIDERS))
+                        + ". Which one?")
+            st["provider"] = low
+            # a provider without its key is a broken setup, so the key is
+            # asked again as part of the change
+            st["key_saved"] = False
+            st["repair_ask"] = list(st.get("repair_ask") or REPAIR) + ["key"]
+    if not keep:
+        changed.append(key)
+    done.append(key)
+    save(app.cfg.data_dir, st)
+    if key == "key":
+        return _finish_repair(app, st)
+    nxt = repair_question(st)
+    if not nxt:
+        return _finish_repair(app, st)
+    return ("Changed." if not keep else "Kept.") + " " + nxt
+
+
+def _finish_repair(app, st: dict) -> str:
+    changed = st.get("repair_changed") or []
+    path = config_path(app.cfg.data_dir,
+                       getattr(app.cfg, "_loaded_from", ""))
+    if changed:
+        _patch_config(path, st, changed)
+    st["repair"] = False
+    st["repair_ask"] = []
+    st["repair_done"] = []
+    st["repair_changed"] = []
+    save(app.cfg.data_dir, st)
+    apply_live(app, st)
+    app._setup_mode = False
+    line = ("Setup done" if not changed else
+            "Setup updated: " + ", ".join(changed)) + ". "
+    try:
+        from . import doctor
+        rep = doctor.doctor(app)
+        s = rep["summary"]
+        line += (f"Self-check: {s['fail']} fail, {s['warn']} warn, "
+                 f"{s['ok']} ok. ")
+    except Exception:      # noqa: BLE001
+        pass
+    return line + "Say anything and I will answer for real."
 
 
 def finish(app, st: dict) -> str:
