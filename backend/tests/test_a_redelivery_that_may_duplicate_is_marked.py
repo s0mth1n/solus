@@ -93,3 +93,31 @@ def test_the_unconfirmed_state_is_still_never_retried(tmp_path, monkeypatch):
         assert rows[0]["dup_risk"] == 0, rows
     finally:
         srv.stop()
+
+
+def test_a_store_from_before_the_mark_gains_the_column(tmp_path):
+    """His box already has a delivery table. The mark must not be the thing
+    that only works on a store created after this commit: the column is
+    adopted on open, like every other column that arrived without a version
+    moving (store._migrate), so the mark still lands on a real database."""
+    from solus.store import Store
+    app, srv = make_app(tmp_path, {})
+    srv.stop()
+    db = str(tmp_path / "solus.db")
+    import sqlite3
+    con = sqlite3.connect(db)
+    con.execute("ALTER TABLE delivery DROP COLUMN dup_risk")
+    con.commit()
+    cols = [r[1] for r in con.execute("PRAGMA table_info(delivery)")]
+    con.close()
+    assert "dup_risk" not in cols, cols
+    again = Store(str(tmp_path))
+    try:
+        cols = [r[1] for r in again.db.execute("PRAGMA table_info(delivery)")]
+        assert "dup_risk" in cols, cols
+        did = again.delivery_add("telegram", "text", "the words")
+        again.delivery_dup_risk(did, "read timed out")
+        row = [r for r in again.delivery_rows(None, limit=5)][0]
+        assert row["dup_risk"] == 1, row
+    finally:
+        again.close()

@@ -132,6 +132,16 @@ def syntax_error(path: str, text: str) -> str:
     return ""
 
 
+def _remember(keep: str, path: str, root: str = "") -> None:
+    """Record what the file holds after our write. Never raises: a ledger
+    that could not be written must not undo an edit that landed."""
+    try:
+        from . import checkpoints
+        checkpoints.record_write(keep, path, root=root or keep)
+    except Exception:                     # noqa: BLE001 - see the docstring
+        pass
+
+
 def _write(path: str, text: str) -> None:
     """Write beside the file and swap it in: a half-written file is worse
     than no edit."""
@@ -160,9 +170,17 @@ def apply(path: str, old: str, new: str, keep: str = "",
         from . import checkpoints
         kept = checkpoints.snapshot(keep, path, root=root or keep)
     _write(path, got["after"])
+    # THE LEDGER, AFTER THE WRITE (row 76, 12-17). A kept version is the
+    # content the write replaced, so the store alone cannot say whether what
+    # is on disk now is what this edit left. That is the one question a
+    # put-back has to answer, and this is the record of it.
+    if keep:
+        _remember(keep, path, root)
     err = syntax_error(path, got["after"])
     if err:
         _write(path, got["before"])
+        if keep:
+            _remember(keep, path, root)
         return {"ok": False, "diff": got["diff"], "reverted": True,
                 "why": "that would have left %s not parsing (%s), so I put "
                        "the file back as it was"
