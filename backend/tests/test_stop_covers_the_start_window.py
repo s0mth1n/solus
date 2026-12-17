@@ -103,3 +103,44 @@ def test_the_worker_above_it_ends_instead_of_running_on(tmp_path):
     assert not any("WORKER RESULT" in b for k, b in app.tg.sent
                    if k == "text")
     srv.stop()
+
+
+def test_the_sweep_itself_announces_the_stop(tmp_path, monkeypatch):
+    """The PRODUCER side: the sweep is kill_running, not a hand-set counter.
+
+    The test above drives the consumer by setting _STOP_GEN itself, so a sweep
+    that stopped announcing a stop would pass it - measured on main 06f71c0d:
+    removing `_STOP_GEN += 1` from kill_running left both tests green. This one
+    calls the real sweep in the same window (the process exists, run() has not
+    registered it yet) and asserts the command dies anyway.
+    """
+    work = tmp_path / "work"
+    data = tmp_path / "data"
+    work.mkdir(exist_ok=True)
+    data.mkdir(exist_ok=True)
+    pid_file = work / "pid"
+    out = open(work / "out", "w+")
+    real_popen = shellrun.subprocess.Popen
+    seen = {}
+
+    def popen_then_sweep(argv, **kw):
+        p = real_popen(argv, **kw)
+        seen["pid"] = p.pid
+        # the owner's /stop lands here: the real sweep, in the real window.
+        # Nothing is registered yet, so it kills nothing and must still make
+        # the command that is starting kill itself.
+        seen["stopped"] = shellrun.kill_running()
+        return p
+
+    monkeypatch.setattr(shellrun.subprocess, "Popen", popen_then_sweep)
+    t0 = time.time()
+    rc, note = shellrun.run(f"echo $$ > {pid_file}; sleep 30", str(work), 60,
+                            out, net=False, sandbox=False, data_dir=str(data))
+    took = time.time() - t0
+    assert seen.get("stopped") == 0, seen          # nothing to kill yet
+    assert rc == 130, (rc, note)
+    assert "stopped as it started" in note, note
+    assert took < 5, f"took {took:.1f}s, so the sweep did not announce itself"
+    pid = seen.get("pid")
+    assert pid and not _alive(pid), f"{pid} is still running"
+    assert shellrun.running() == [], shellrun.running()
