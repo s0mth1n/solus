@@ -745,6 +745,7 @@ from . import rollup as _rollup  # noqa: E402
 from . import usage as _usage  # noqa: E402
 from . import protect  # noqa: E402
 from . import compact as _compact  # noqa: E402
+from . import checkpoint as _ckptmod  # noqa: E402
 
 
 # a recorded value is either whole or it says it was cut, and how much. A
@@ -2357,6 +2358,21 @@ class Solus:
                 ck = self.store.kv_get(f"task_ckpt_{tid}")
                 if ck and not self.store.kv_get(f"silence_resumed:{tid}"):
                     self.store.kv_set(f"silence_resumed:{tid}", "1")
+                    _ck, _why = self._ckpt_read(tid)
+                    if _ck is None:
+                        # the same refusal as the resume itself: a sweep
+                        # that said "I've picked it up again" and then
+                        # stopped the task would be two answers to one row
+                        _txt = _ckptmod.refused_text(title)
+                        self.trace("task_resume_refused", id=tid,
+                                   where="silence", why=_why[:200])
+                        self.store.task_finish(tid, "failed", _txt, [])
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               _txt)
+                        await self._say(_txt, reply_to=row["origin_msg"])
+                        self.store.task_mark_delivered(tid)
+                        spoke += 1
+                        continue
                     self._task_reopen(tid)
                     self._start_worker(
                         tid, row["title"] or title,
@@ -4981,6 +4997,21 @@ class Solus:
         for t in lost:
             ck = self.store.kv_get(f"task_ckpt_{t['id']}")
             if ck:
+                # a saved state that does not check out is not resumed, and
+                # is not announced as picked up either: saying "picked up"
+                # and then failing would be the sentence standing in for the
+                # fact this row exists to remove
+                _ck, _why = self._ckpt_read(t["id"])
+                if _ck is None:
+                    _txt = _ckptmod.refused_text(t["title"])
+                    self.trace("task_resume_refused", id=t["id"],
+                               where="boot", why=_why[:200])
+                    self.store.task_finish(int(t["id"]), "failed", _txt, [])
+                    try:
+                        await self._say(_txt)
+                    except Exception:
+                        pass            # a note never blocks boot
+                    continue
                 # benchmark 1: a checkpointed task is resumed from its
                 # saved tree instead of parked, with a one-line note
                 self._task_reopen(t["id"])
@@ -26961,7 +26992,7 @@ class Solus:
             "UPDATE tasks SET status='running' WHERE id=?", (task_id,))
         self.store.db.commit()
 
-    CKPT_MSG_CAP = 4000      # per-message chars in a saved tree
+    CKPT_MSG_CAP = _ckptmod.MAX_CONTENT   # per-message chars in a saved tree
 
     # TOOLS WHOSE CALL REACHES SOMEONE ELSE OR COMMITS SOMETHING. A
     # checkpoint can be written between issuing one of these and hearing its
@@ -26970,43 +27001,66 @@ class Solus:
     # message to a real person, and the doc's handoff-compaction row states
     # this rule as the safety property ("never replay external actions after
     # a crash") which nothing here stated before.
-    OUTBOUND_TOOLS = frozenset({"mail_send", "send_person", "speak",
-                                "schedule_task", "set_reminder",
-                                "manage_schedule"})
+    OUTBOUND_TOOLS = _ckptmod.OUTBOUND_TOOLS
 
     @staticmethod
     def _inflight_outbound(msgs: list) -> list:
         """Outbound calls a checkpoint carries with no result."""
-        answered = {m.get("tool_call_id") for m in msgs
-                    if isinstance(m, dict) and m.get("role") == "tool"}
-        out = []
-        for m in msgs:
-            if not isinstance(m, dict) or m.get("role") != "assistant":
-                continue
-            for c in m.get("tool_calls") or []:
-                name = ((c.get("function") or {}).get("name") or "")
-                if c.get("id") not in answered \
-                        and name in Solus.OUTBOUND_TOOLS:
-                    out.append(name)
-        return out
+        return _ckptmod.inflight_of(msgs)
 
-    def _ckpt_save(self, task_id: int, msgs: list) -> None:
+    def _ckpt_save(self, task_id: int, msgs: list, step: int = 0) -> None:
         """Benchmark 1: persist the worker's message tree so a kill
         resumes from here. Called at each 4-step checkpoint and after a
         step's tool results. Best-effort: a save failure never breaks a
-        run."""
+        run.
+
+        What is written is a checkpoint with fields, not a bare tree: the
+        version, the task it belongs to, the step it reached, when it was
+        written, and the outbound calls that were in flight. A tree on its
+        own cannot be told apart from a tree that was tampered with, and the
+        resume is the one place where that matters.
+        """
         try:
-            slim = []
-            for m in msgs:
-                m2 = dict(m)
-                if isinstance(m2.get("content"), str) \
-                        and len(m2["content"]) > self.CKPT_MSG_CAP:
-                    m2["content"] = m2["content"][:self.CKPT_MSG_CAP]
-                slim.append(m2)
-            self.store.kv_set(f"task_ckpt_{task_id}", json.dumps(slim))
+            self.store.kv_set(
+                f"task_ckpt_{task_id}",
+                json.dumps(_ckptmod.build(task_id, msgs, step)))
         except Exception as e:
             self.trace("ckpt_save_failed", id=task_id,
                        err=type(e).__name__)
+
+    def _ckpt_read(self, task_id: int) -> tuple:
+        """The checkpoint this task would resume from, or why it cannot.
+
+        (checkpoint, "") when it checks out; (None, reason) when it does
+        not; (None, "") when the task has no checkpoint at all."""
+        try:
+            raw = self.store.kv_get(f"task_ckpt_{task_id}")
+        except Exception:
+            return None, "the saved state could not be read"
+        if not raw:
+            return None, ""
+        return _ckptmod.check(raw, task_id)
+
+    async def _resume_refused(self, task_id: int, title: str,
+                              why: str) -> tuple:
+        """A checkpoint that does not check out stops the task.
+
+        troublemaker's rule, ported: a malformed checkpoint fails the run
+        explicitly instead of continuing on a half-known state. Resuming
+        with a note would put the model in front of state nobody can account
+        for and rely on the note to save it, and the one thing this path
+        exists to prevent is replaying an external action that may already
+        have happened. So the task ends, nothing is replayed, and the owner
+        is told he can run it again.
+        """
+        text = _ckptmod.refused_text(title)
+        self.trace("task_resume_refused", id=task_id, why=why[:200])
+        self.store.task_finish(task_id, "failed", text, [])
+        self.trace("task_finish", id=task_id, status="failed")
+        await self._handoff_result({"task_id": task_id, "ok": False,
+                                    "text": text, "files": [],
+                                    "caveat": ""}, src="worker")
+        return "failed", text
 
     def _result_surfaced(self, tid: int) -> bool:
         """A finished task only blocks a repeat when its answer really
@@ -28024,39 +28078,44 @@ class Solus:
             # resumes from the tree it had, on a FRESH system prompt
             ck = self.store.kv_get(f"task_ckpt_{task_id}")
             if ck:
-                try:
-                    saved = json.loads(ck)
-                    from .llm import _sanitize_tool_pairs
-                    saved = [m for m in saved
-                             if m.get("role") != "system"]
-                    if saved:
-                        # read before sanitising: _sanitize_tool_pairs drops
-                        # an unanswered call, which is exactly the one that
-                        # may have reached someone
-                        inflight = self._inflight_outbound(saved)
-                        msgs = [msgs[0]] + _sanitize_tool_pairs(saved)
-                        note = ("[resumed after a restart] Pick up "
-                                "from exactly where this stopped: "
-                                "steps already done are done, never "
-                                "redo them; continue with what "
-                                "remains.")
-                        if inflight:
-                            note += (" These were in flight when the run "
-                                     "was cut and may already have "
-                                     "happened: "
-                                     + ", ".join(sorted(set(inflight)))
-                                     + ". Never repeat one: check the "
-                                     "record first (mail_read, list_tasks, "
-                                     "the schedules) and only then decide "
-                                     "what is left.")
-                            self.trace("task_resume_inflight",
-                                       id=task_id,
-                                       tools=",".join(sorted(set(inflight))))
-                        msgs.append({"role": "user", "content": note})
-                        self.trace("task_resumed_ckpt", id=task_id,
-                                   msgs=len(saved))
-                except (ValueError, TypeError):
-                    pass
+                ckpt, why = self._ckpt_read(task_id)
+                if ckpt is None:
+                    # a saved state that does not check out is not resumed on
+                    # a guess: the task stops and says why. This is the one
+                    # place where a wrong guess sends a second message to a
+                    # real person, so it fails closed.
+                    return await self._resume_refused(task_id, title, why)
+                from .llm import _sanitize_tool_pairs
+                saved = [m for m in ckpt["messages"]
+                         if m.get("role") != "system"]
+                if saved:
+                    # the field, not a sentence rebuilt here: it was written
+                    # beside the tree and checked against it, because
+                    # _sanitize_tool_pairs drops an unanswered call and the
+                    # dropped one is exactly the call that may have reached
+                    # someone
+                    inflight = ckpt["inflight"]
+                    msgs = [msgs[0]] + _sanitize_tool_pairs(saved)
+                    note = ("[resumed after a restart] Pick up "
+                            "from exactly where this stopped: "
+                            "steps already done are done, never "
+                            "redo them; continue with what "
+                            "remains.")
+                    if inflight:
+                        note += (" These were in flight when the run "
+                                 "was cut and may already have "
+                                 "happened: "
+                                 + ", ".join(inflight)
+                                 + ". Never repeat one: check the "
+                                 "record first (mail_read, list_tasks, "
+                                 "the schedules) and only then decide "
+                                 "what is left.")
+                        self.trace("task_resume_inflight",
+                                   id=task_id,
+                                   tools=",".join(inflight))
+                    msgs.append({"role": "user", "content": note})
+                    self.trace("task_resumed_ckpt", id=task_id,
+                               msgs=len(saved))
             status, text = "failed", "unknown error"
             work_guard = RepeatGuard()
             seen_calls: dict[str, int] = {}
@@ -28207,7 +28266,7 @@ class Solus:
                                      "keep working."})
                         self.trace("plan_checkpoint", id=task_id,
                                    step=steps)
-                        self._ckpt_save(task_id, msgs)
+                        self._ckpt_save(task_id, msgs, steps)
                     self.trace("worker_step_rss", id=task_id, step=steps,
                                rss_mb=_rss_mb(), msgs=len(msgs))
                     try:
@@ -28566,7 +28625,7 @@ class Solus:
                             delivered_now = True
                     # benchmark 1: the tree after real tool results is the
                     # resume point a kill can fall back to
-                    self._ckpt_save(task_id, msgs)
+                    self._ckpt_save(task_id, msgs, step_n)
                     if delivered_now and not force_reason \
                             and _single_deliverable(title, brief):
                         # the file is handed over: the turn ends here, in
@@ -28708,7 +28767,7 @@ class Solus:
                                prior=status)
                     # a bounce resumes from the tree this run built, never
                     # from scratch: save it first (latency)
-                    self._ckpt_save(task_id, msgs)
+                    self._ckpt_save(task_id, msgs, step_n)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nYour last attempt ended without a "
@@ -28739,7 +28798,7 @@ class Solus:
                     self.trace("worker_no_file_retry", id=task_id)
                     # a bounce resumes from the tree this run built, never
                     # from scratch: save it first (latency)
-                    self._ckpt_save(task_id, msgs)
+                    self._ckpt_save(task_id, msgs, step_n)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nYour last attempt ended without the "
@@ -28859,7 +28918,7 @@ class Solus:
                                n=len(gaps), figures=gaps[:8])
                     # a bounce resumes from the tree this run built, never
                     # from scratch: save it first (latency)
-                    self._ckpt_save(task_id, msgs)
+                    self._ckpt_save(task_id, msgs, step_n)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nGrounding check: these figures in "
@@ -28894,7 +28953,7 @@ class Solus:
                     self.trace("final_check_bounce", id=task_id)
                     # a bounce resumes from the tree this run built, never
                     # from scratch: save it first (latency)
-                    self._ckpt_save(task_id, msgs)
+                    self._ckpt_save(task_id, msgs, step_n)
                     return await self._worker_run(
                         task_id, title,
                         brief + "\n\nFinal check on your last attempt: "

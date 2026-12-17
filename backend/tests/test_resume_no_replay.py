@@ -18,15 +18,24 @@ def run(c):
     return asyncio.run(c)
 
 
-def _ckpt_with_inflight(tid, tool="mail_send"):
-    return json.dumps([
+def _tree(tid, tool="mail_send"):
+    return [
         {"role": "user", "content": "Task #%d: write to Priya" % tid},
         {"role": "assistant", "content": "",
          "tool_calls": [{"id": "c1", "type": "function",
                          "function": {"name": tool,
                                       "arguments": json.dumps(
                                           {"to": "priya", "text": "hi"})}}]},
-    ])
+    ]
+
+
+def _ckpt_with_inflight(tid, tool="mail_send", msgs=None):
+    """The checkpoint as the worker now writes it: a structure with fields,
+    which is what the resume reads (a bare tree is refused - see
+    test_resume_refuses_bad_checkpoint.py)."""
+    from solus import checkpoint
+    return json.dumps(checkpoint.build(tid, _tree(tid, tool)
+                                       if msgs is None else msgs))
 
 
 def test_the_resume_note_names_the_call_that_may_have_happened(tmp_path):
@@ -54,10 +63,11 @@ def test_a_finished_call_is_not_named(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
         tid = app.store.task_create("Write to Priya", "say hi to priya")
-        msgs = json.loads(_ckpt_with_inflight(tid))
+        msgs = _tree(tid)
         msgs.append({"role": "tool", "tool_call_id": "c1",
                      "content": "sent"})
-        app.store.kv_set(f"task_ckpt_{tid}", json.dumps(msgs))
+        app.store.kv_set(f"task_ckpt_{tid}", _ckpt_with_inflight(tid,
+                                                                 msgs=msgs))
         seen = []
 
         async def scripted(m, **kw):
@@ -76,5 +86,4 @@ def test_an_internal_call_in_flight_is_not_called_outbound():
     """A cut between issuing a read and hearing back is not a replay risk:
     naming it would teach the model to distrust steps that are safe."""
     from solus.agent import Solus
-    msgs = json.loads(_ckpt_with_inflight(1, tool="web_search"))
-    assert Solus._inflight_outbound(msgs) == []
+    assert Solus._inflight_outbound(_tree(1, tool="web_search")) == []
