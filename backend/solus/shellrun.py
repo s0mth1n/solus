@@ -321,27 +321,61 @@ def running() -> list:
     return sorted(_LIVE)
 
 
+#: pids the last kill_running could not confirm stopped (12-18)
+_UNSTOPPED: list = []
+
+
+def last_unstopped() -> list:
+    """The pids the last stop could not confirm dead, so a caller can say so
+    instead of reporting a count that includes them."""
+    return list(_UNSTOPPED)
+
+
 def kill_running() -> int:
     """Stop every command that is running now. The owner said stop.
 
     One process group each (the child calls setsid), TERM then KILL, the same
-    ladder the timeout uses. Returns how many were running."""
-    n = 0
+    ladder the timeout uses. Returns how many commands ACTUALLY STOPPED.
+
+    THE NUMBER IS WHAT STOPPED, NOT WHAT WAS LOOKED AT (12-18): this counted
+    each pid before the kill landed, so a command whose process group was
+    already gone - or one the kernel refused - was reported to the owner as
+    stopped. That is the one lie an emergency stop cannot afford: it is the
+    same count the port's own docstring forbids. A command is counted only
+    once its process is confirmed gone, and one that could not be confirmed
+    is left out of the count and named by last_unstopped() instead."""
+    global _UNSTOPPED
+    stopped = 0
+    unstopped = []
     for pid, p in list(_LIVE.items()):
         if p.poll() is not None:
             continue
-        n += 1
+        gone = False
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try:
                 os.killpg(pid, sig)
             except (ProcessLookupError, PermissionError):
+                # the group is already gone, or it is not ours to signal:
+                # the process itself is the only evidence left, so ask it
+                # rather than assuming the kill worked
+                try:
+                    p.wait(timeout=2)
+                    gone = True
+                except subprocess.TimeoutExpired:
+                    gone = False
                 break
             try:
                 p.wait(timeout=2)
+                gone = True
                 break
             except subprocess.TimeoutExpired:
                 continue
-    return n
+        if gone or p.poll() is not None:
+            stopped += 1
+        else:
+            unstopped.append(pid)
+    _UNSTOPPED = unstopped
+    return stopped
 
 
 _STATE: dict = {}

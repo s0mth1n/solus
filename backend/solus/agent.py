@@ -19650,9 +19650,12 @@ class Solus:
             names = [_clip(t["title"], 50)
                      for t in self.store.running_tasks()]
             n = await self.stop_all()
+            _left = int(getattr(self, "_stop_unstopped", 0) or 0)
+            _tail = (f" {_left} command(s) would not stop." if _left else "")
             await self._say(
-                "Stopped: " + "; ".join(names) + "." if n and names
-                else f"Stopped {n} task(s)." if n else "Nothing is running.")
+                ("Stopped: " + "; ".join(names) + "." if n and names
+                 else f"Stopped {n} task(s)." if n
+                 else "Nothing is running.") + _tail)
             return True
         if cmd == "/ps":
             from . import procs as _procs
@@ -21643,12 +21646,20 @@ class Solus:
         # means to the person who said it. OFF THE LOOP (stop_chat_processes):
         # each kill waits out its own grace period, and doing that on the
         # loop would freeze the app he is watching while he waits for it.
+        self._stop_unstopped = 0
         try:
             from . import shellrun as _sr_stop
             _killed = await asyncio.to_thread(_sr_stop.kill_running)
             if _killed:
                 n += int(_killed)
                 self.trace("stop_killed_commands", n=_killed)
+            # A COMMAND THE KILL COULD NOT CONFIRM IS NOT COUNTED (12-18):
+            # the owner hears about it rather than seeing it in the number
+            # that says how much stopped
+            _left = _sr_stop.last_unstopped()
+            if _left:
+                self._stop_unstopped = len(_left)
+                self.trace("stop_unstopped", n=len(_left))
         except Exception as e:          # noqa: BLE001 - never block a stop
             self.trace("stop_kill_failed", err=str(e)[:120])
         for t in front:

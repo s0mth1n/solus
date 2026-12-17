@@ -385,6 +385,13 @@
   "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
  },
  {
+  "name": "the stop counts a command it never confirmed dead",
+  "file": "backend/solus/shellrun.py",
+  "find": "        if gone or p.poll() is not None:\n            stopped += 1\n        else:\n            unstopped.append(pid)",
+  "replace": "        stopped += 1          # counts before it knows\n        if not gone:\n            unstopped.append(pid)",
+  "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
+ },
+ {
   "name": "the stop path never asks the bot for offline",
   "file": "backend/solus/agent.py",
   "find": "        _off = getattr(self.tg, \"status_offline\", None)",
