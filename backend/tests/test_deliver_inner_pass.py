@@ -153,6 +153,9 @@ def test_an_answer_that_landed_is_recorded_once_and_closes_the_task(tmp_path):
         srv.stop()
 
 
+# ------------------------------------------------- the four failure branches
+# that wrote a row, a line and a delivered mark in one breath
+
 SHRUG = ('I do not know what "deploy check 8b996b40" refers to. '
          "Say the word and I'll try again.")
 REPORT = ("I was unable to complete this task. Here's what I found and what "
@@ -160,6 +163,91 @@ REPORT = ("I was unable to complete this task. Here's what I found and what "
           + "The deploy log shows three runs; the second failed at the "
             "migration step and the third was cancelled. " * 8
           + "\n" + SHRUG)
+
+
+def test_a_refused_say_as_is_line_does_not_close_the_task(tmp_path):
+    """A line composed where the worker's absence was already known. Refused,
+    the task used to close anyway."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("read the library page", "b", origin_msg=3)
+    seen = _traced(app)
+    _refuse(app)
+    try:
+        _run_branch(app, tid, ok=False, say_as_is=True,
+                    text="The library page would not open, so nothing was "
+                         "checked.")
+        assert not _delivered(app, tid)
+        assert _said_any(app, "library page") == []
+        assert "say_as_is_not_said" in [e for e, _f in seen]
+    finally:
+        srv.stop()
+
+
+def test_a_refused_kept_report_does_not_close_the_task(tmp_path):
+    """The shrug's report is the content, and the question follows it. Refused,
+    neither the row nor the mark may stand."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("deploy check", "b", origin_msg=3)
+    seen = _traced(app)
+    _refuse(app)
+    try:
+        _run_branch(app, tid, ok=False, text=REPORT)
+        assert not _delivered(app, tid)
+        assert _said_any(app, "unable to complete") == []
+        kept = [f for e, f in seen if e == "referent_shrug_kept_report"]
+        assert kept and kept[-1]["said"] is False, kept
+    finally:
+        srv.stop()
+
+
+def test_a_refused_referent_question_does_not_close_the_task(tmp_path):
+    """A bare shrug is only the question. Refused, the task stays open."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("deploy check", "b", origin_msg=3)
+    seen = _traced(app)
+    _refuse(app)
+    try:
+        _run_branch(app, tid, ok=False, text=SHRUG)
+        assert not _delivered(app, tid)
+        assert _said_any(app, "do not know what") == []
+        asked = [f for e, f in seen if e == "referent_shrug_asked"]
+        assert asked and asked[-1]["said"] is False, asked
+    finally:
+        srv.stop()
+
+
+def test_a_refused_blocked_report_does_not_close_the_task(tmp_path):
+    """A blocked report is the full message. Refused, the task used to be
+    closed with the report still only in the row."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("fetch the folder", "b", origin_msg=3)
+    app.store.task_finish(tid, "blocked",
+                          "Blocked: I need access to that folder.", [])
+    seen = _traced(app)
+    _refuse(app)
+    try:
+        _run_branch(app, tid, ok=False,
+                    text="Blocked: I need access to that folder.")
+        assert not _delivered(app, tid)
+        assert _said_any(app, "need access to that folder") == []
+        assert "blocked_report_not_said" in [e for e, _f in seen]
+    finally:
+        srv.stop()
+
+
+def test_a_blocked_report_that_landed_closes_the_task_once(tmp_path):
+    """The other half: delivered, the report is one row and the task closes."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("fetch the folder", "b", origin_msg=3)
+    app.store.task_finish(tid, "blocked",
+                          "Blocked: I need access to that folder.", [])
+    try:
+        _run_branch(app, tid, ok=False,
+                    text="Blocked: I need access to that folder.")
+        assert _delivered(app, tid)
+        assert len(_said_any(app, "need access to that folder")) == 1
+    finally:
+        srv.stop()
 
 
 def test_a_report_kept_beside_its_shrug_survives_being_flattened():

@@ -9161,12 +9161,17 @@ class Solus:
                 # was already known: sent as written, never wrapped as a
                 # generic failure (REG-177)
                 _line = _clean_visible(str(res["text"]).strip(), self._search)
-                self.store.add_message(CHAT_SESSION, "assistant", _line)
-                await self._say(_line, reply_to=origin)
+                # SAID ONLY IF IT WAS SAID (12-17): the row is the funnel's to
+                # write (_say records a line when it goes out), so the
+                # add_message here was a second writer on success and a lie on
+                # failure; and the task was closed either way, which left the
+                # delivery sweep nothing to retry.
+                _went = await self._say(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
-                self.trace("say_as_is", id=tid, chars=len(_line))
+                self.trace("say_as_is" if _went else "say_as_is_not_said",
+                           id=tid, chars=len(_line))
                 return
             _shrug = _referent_shrug(str(res.get("text") or ""))
             if _shrug is not None:
@@ -9185,20 +9190,23 @@ class Solus:
                     # asked for, so it goes out and the question follows it.
                     _line = _clean_visible(
                         (_kept.rstrip() + "\n\n" + _q).strip(), self._search)
-                    self.trace("referent_shrug_kept_report", id=tid,
-                               ref=_shrug[:40], kept=len(_kept))
-                    self.store.add_message(CHAT_SESSION, "assistant", _line)
-                    await self._say(_line, reply_to=origin)
+                    _went = await self._say(_line, reply_to=origin)
                     self._react_pick(origin, reacts.UNCLEAR)
-                    if tid:
+                    if tid and _went:
                         self.store.task_mark_delivered(tid, [])
+                    # the trace moves after the send so it can say which
+                    # happened: it records that the report was kept, which is
+                    # decided above, and whether the words went, which is not
+                    self.trace("referent_shrug_kept_report", id=tid,
+                               ref=_shrug[:40], kept=len(_kept),
+                               said=bool(_went))
                     return
-                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
-                self.store.add_message(CHAT_SESSION, "assistant", _q)
-                await self._say(_q, reply_to=origin)
+                _went = await self._say(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
+                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40],
+                           said=bool(_went))
                 return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
@@ -9225,10 +9233,14 @@ class Solus:
                             line, "I have partial drafts. Ask for the partial file by name: "
                             + ", ".join(names))
                     self.trace("blocked_files_held", id=tid, n=len(drafts))
-                self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self._say(line, reply_to=origin)
+                # the drafts above are held, not sent: this branch sends the
+                # report and nothing else, so the mark follows that send
+                _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                self.store.task_mark_delivered(tid, [])
+                if _went:
+                    self.store.task_mark_delivered(tid, [])
+                self.trace("blocked_report" if _went
+                           else "blocked_report_not_said", id=tid)
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
                 # one ask, one message: this ask has already been answered,
