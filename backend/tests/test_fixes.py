@@ -23148,6 +23148,13 @@ def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
     (datadir / "solus.pid").write_text(str(proc.pid))
+    for _ in range(100):               # the fake has to be really running
+        if rehearsal._is_solus(proc.pid):
+            break
+        import time as _t
+        _t.sleep(0.02)
+    assert rehearsal._is_solus(proc.pid), (
+        "the stand-in process never started, so this test proves nothing")
     rehearsal._note_started(str(datadir))
     monkeypatch.setattr(rehearsal, "_stop_pid", lambda *a, **k: None)
     try:
