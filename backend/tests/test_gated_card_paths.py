@@ -34,6 +34,9 @@ def _gated_app(tmp_path, monkeypatch):
     monkeypatch.setattr(sf, "_PATH",
                         [str(app.cfg.data_dir) + "/second_factor.seed"])
     sf.enrol()
+    # a gated card needs the page that asks for the code, or _factor_for
+    # refuses before the card (a box with no public_base_url)
+    consent.configure(str(app.cfg.data_dir), "https://solus.test", 900)
     return app, srv
 
 
