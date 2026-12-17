@@ -217,6 +217,13 @@ class Telegram:
         # and the ones the last process died holding: they are the same doubt,
         # found at the only moment that can still find them (main 12-17)
         self._sweep_in_flight()
+        # A DOUBT OUTLIVES THE PROCESS THAT FELT IT (main 12-17). The row is in
+        # the store and the sentence was in memory, so a restart after an
+        # ambiguous failure forgot to tell him at all - the record knew and he
+        # never heard. Every untold doubt is loaded here; the sentence is said
+        # by the next send that WORKS (see _report_unconfirmed), never at boot,
+        # because at boot the channel is exactly what is in doubt.
+        self._load_untold_doubts()
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -1248,12 +1255,30 @@ class Telegram:
                     r["id"], "in flight when the box stopped")
             except Exception:      # noqa: BLE001
                 continue
-            self._unconfirmed.append({
-                "text": str(r.get("summary") or "")[:60],
-                "why": "in flight when the box stopped",
-                "id": r["id"], "ts": time.time(), "told": False})
             print(f"[send] a send was in flight when the box stopped: "
                   f"{r.get('summary')!r}", flush=True)
+
+    def _load_untold_doubts(self) -> None:
+        """Doubt rows nobody has been told about, into the list that says them.
+
+        Read from the store, not remembered: 'said once' has to mean once
+        across restarts. A row leaves this list by being told (told_at), not by
+        the process ending."""
+        if not self._store:
+            return
+        try:
+            rows = self._store.delivery_untold()
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            self._unconfirmed.append({
+                "text": str(r.get("summary") or "")[:60],
+                "why": str(r.get("error") or "")[:200],
+                "id": r["id"], "ts": float(r.get("ts") or 0.0),
+                "told": False})
+        if rows:
+            print(f"[send] {len(rows)} doubt(s) from before this start, "
+                  "said on the next send that works", flush=True)
 
     def _sweep_stale(self) -> None:
         """Abandon the stale rows that are never coming back.
@@ -1458,6 +1483,12 @@ class Telegram:
                   "twice", flush=True)
         for u in due:
             u["told"] = True
+            did = u.get("id")
+            if did and self._store:
+                try:
+                    self._store.delivery_told(did)
+                except Exception:      # noqa: BLE001 - never block a reply
+                    pass
         print(f"[telegram] said the doubt about {len(due)} send(s)", flush=True)
 
     def _note_unconfirmed(self, text: str, why: str):

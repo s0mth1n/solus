@@ -290,7 +290,12 @@ CREATE TABLE IF NOT EXISTS delivery (
   error_kind TEXT NOT NULL DEFAULT '',
   wait_s REAL,
   last_try REAL,
-  done_ts REAL
+  done_ts REAL,
+  -- when he was told the doubt about this row. A doubt is said once, and
+  -- "once" has to mean once across restarts, not once per process: the
+  -- sentence lives in his chat, and a second copy of it is worse than a
+  -- slightly late one (main 12-17).
+  told_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
 
@@ -8041,6 +8046,23 @@ class Store:
             "UPDATE delivery SET state='unconfirmed', error=?, next_at=NULL"
             " WHERE id=?", (str(error or "")[:300], did))
         self.db.commit()
+
+    def delivery_told(self, did: int) -> None:
+        """The doubt about this row has been said. Recorded, not remembered:
+        a restart must not say it again (main 12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET told_at=? WHERE id=?", (time.time(), did))
+        self.db.commit()
+
+    def delivery_untold(self, limit: int = 200) -> list:
+        """Doubts he has not been told about yet, oldest first.
+
+        A row in 'unconfirmed' says it left and nothing said it landed. If
+        told_at is empty, nobody has said so out loud, and a restart is
+        exactly when that is most likely to be forgotten."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM delivery WHERE state='unconfirmed'"
+            " AND told_at IS NULL ORDER BY id LIMIT ?", (int(limit),))]
 
     def delivery_ack(self, did: int) -> None:
         """He has seen that this one never arrived. The record stays; the
