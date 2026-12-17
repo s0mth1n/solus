@@ -23327,6 +23327,49 @@ class Solus:
                 if one != reply:
                     self.trace("clarify_trimmed_to_one", before=len(reply))
                     reply = one
+            if reply and not delegated:
+                # A TOOL CALL WRITTEN AS TEXT IS NOT AN ANSWER (COMPARISON copy
+                # candidates: mika detect_prose_style_tool_call, PR #680 for
+                # #569). Shown as prose, `search_memory({"query": ...})` reads
+                # to the owner as a broken sentence and to the record as a
+                # reply. Gated on the tools this turn offered, so a code
+                # example in an explanation is untouched.
+                try:
+                    from . import leakguard as _leak
+                    # the tools this turn actually offered, kept by the
+                    # turn itself: the gate is only worth having if it is
+                    # the real set, and an empty set would make this check
+                    # unable to fire (the trap this file has bitten three
+                    # times tonight)
+                    _names = set(getattr(self, "_schema_names", None) or ())
+                    _hit = _leak.looks_leaked(reply, _names)
+                    if _hit:
+                        self.trace("tool_call_leak_suppressed", what=_hit,
+                                   n=len(reply))
+                        _asked = False
+                        try:
+                            _again = await self.llm.chat(
+                                [{"role": "user", "content":
+                                  _leak.CORRECTION.format(what=_hit)},
+                                 {"role": "assistant", "content": reply[:2000]},
+                                 {"role": "user", "content":
+                                  _TURN_TEXT.get() or "Answer again."}],
+                                max_tokens=600, task="front")
+                            _txt = ((_again or {}).get("content") or "").strip()
+                            if _txt and not _leak.looks_leaked(_txt, _names):
+                                reply = _txt
+                                _asked = True
+                        except Exception as e:         # noqa: BLE001
+                            self.trace("tool_call_leak_retry_failed",
+                                       err=type(e).__name__)
+                        if not _asked:
+                            reply = ("That answer came back malformed and I "
+                                     "am not going to show it to you. Ask me "
+                                     "again and I will redo it.")
+                        self.trace("tool_call_leak_handled", retried=_asked)
+                except Exception as e:             # noqa: BLE001
+                    self.trace("tool_call_leak_check_failed",
+                               err=type(e).__name__)
             if reply and not reply.strip(" ?.!\u2026"):
                 # a lone "?" is not an answer (dogfood 12-09: silence)
                 self.trace("void_reply_dropped", text=reply[:20])
