@@ -12634,6 +12634,27 @@ class Solus:
         await self._say(line, reply_to=msg_id)
         self.trace("task_parked", id=tid)
 
+    def _names_a_paused_schedule(self, words: set) -> bool:
+        """Does he name a job that is paused, which the model resumes?
+
+        A paused job is not parked work: the model puts it back with its
+        schedule tool, so a resume that names one has to reach the model.
+        A resume that names nothing paused has no work behind it at all.
+        """
+        try:
+            rows = self.store.schedules_all()
+        except Exception:       # noqa: BLE001 - no store, no paused job
+            return False
+        for row in rows or []:
+            try:
+                if int(row["active"]):
+                    continue
+                if words & _words(str(row["text"] or "")):
+                    return True
+            except Exception:   # noqa: BLE001 - a bad row is not a job
+                continue
+        return False
+
     async def _resume(self, text: str, msg_id) -> bool:
         """'resume the deserts table': restart the parked task from its
         original brief."""
@@ -12646,7 +12667,17 @@ class Solus:
                 # "resume" (or "resume it") is about parked work; "resume
                 # the water filter one" is about a schedule and must reach
                 # the model, which manages it with a tool (12-16)
-                if _words(text) - {"resume", "unpark", "it", "that"}:
+                #
+                # BUT ONLY IF THERE IS A PAUSED JOB TO RESUME (12-17). The
+                # subject alone used to send every one of these to the
+                # model, so "resume the deserts table" with nothing parked
+                # and no paused job burned a model call and came back as
+                # "I didn't get a usable answer out of that one" - a
+                # failure line for a question the product can answer
+                # itself. A named subject reaches the model only when it
+                # names a job that is actually paused.
+                words = _words(text) - {"resume", "unpark", "it", "that"}
+                if words and self._names_a_paused_schedule(words):
                     return False
                 await self._say("Nothing is parked right now.",
                                    reply_to=msg_id)
