@@ -1,8 +1,22 @@
 """Devanagari in, Latin out: the turn gets words its parsers can use, and he
-still sees what was actually said."""
+still sees what was actually said.
+
+THESE NEED indic_transliteration, and a machine without it reports five reds
+that are not defects: to_latin returns its input unchanged, so every
+assertion about Latin words fails while the product is fine. A missing
+optional dependency is stated here as a skip with its reason, so an
+environment red cannot hide a real one - the reason is what a reader sees in
+the summary, and the module still degrades honestly without it.
+"""
 import pytest
 
 from solus import translit
+
+pytest.importorskip(
+    "indic_transliteration.sanscript",
+    reason="transliteration needs the indic_transliteration package; "
+           "without it to_latin returns the Devanagari unchanged and these "
+           "tests measure the environment, not the product")
 
 # the real transcript of the Indian-English fixture (docs/ASR-ACCENT.md)
 HEARD = ("कल दोपहर तीन बजे प्रिया को पूने के ओफिस में मिलना है, "

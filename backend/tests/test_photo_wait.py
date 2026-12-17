@@ -17,6 +17,12 @@ from solus import agent as agent_mod
 from solus.agent import Solus
 from solus.config import Config, Provider
 from solus.llm import LLM
+# THE KEY THIS FILE NAMES (12-17): the provider below reads NIM_KEY, so
+# the test passed or failed by whatever the machine had set.
+import os
+
+os.environ.setdefault("NIM_KEY", "vision-test-key")
+
 from solus.store import Store
 from test_core import FakeTG
 
