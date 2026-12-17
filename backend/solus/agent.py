@@ -22126,6 +22126,7 @@ class Solus:
                 _went = True
                 if not await self._speak_reply(reply, reply_to):
                     _went = bool(await self._say(reply, reply_to=reply_to))
+                self.__dict__["_turn_sent_ok"] = bool(_went)
                 if not _went:
                     # A REFUSED SEND IS NOT AN ANSWER (12-17). _say returns
                     # what the transport said - the id it went out with, or
@@ -22174,6 +22175,9 @@ class Solus:
             # "never an offer" half of the criterion)
             _ask_reacted = self._record_ask(reply, reply_to, "front",
                                             asked=asked)
+            # the ask is recorded here and the send happened above, so this is
+            # the first place that knows both: say what happened to it
+            self._note_ask_outcome(self.__dict__.pop("_turn_sent_ok", False))
             if _ask_reacted:
                 self._react_pick(reply_to, reacts.UNCLEAR)
             elif not delegated and reply_to and reply_to not in getattr(
@@ -24079,13 +24083,16 @@ class Solus:
         at each branch, because a branch added later would otherwise be
         silent again (main 12-10).
         """
+        _asks = "?" in str(text or "")
         try:
-            if "?" in str(text or ""):
+            if _asks:
                 self._record_ask(text, reply_to, path, asked=False,
                                  reacted=False)
         except Exception:
             pass
-        return await self._say(text, reply_to=reply_to, **kw)
+        _went = await self._say(text, reply_to=reply_to, **kw)
+        self._note_ask_outcome(_went)
+        return _went
 
     def _document_gone_line(self, name: str, path: str) -> str:
         """Why the rest of a document cannot be read: cleaned up on a date if
@@ -24848,7 +24855,26 @@ class Solus:
         self.trace("ask_marker", msg=reply_to, found=found,
                    question=question, asks=asks, offer=offer,
                    reacted=bool(reacted), path=path)
+        if asks:
+            # A COMPOSED QUESTION IS NOT AN ASKED ONE (12-17): remember that
+            # this turn composed one, so whichever send ends the turn can say
+            # what happened to it.
+            self.__dict__["_asked_this_turn"] = path
         return bool(reacted)
+
+    def _note_ask_outcome(self, went) -> None:
+        """Say what happened to the question this turn composed.
+
+        The compose-time event says the product wrote a question; it never said
+        the question reached him, so a refused send left "he was asked" and "we
+        composed a question that never went" indistinguishable - the same lie
+        as a row written before the send. One event per ask, written wherever
+        the send ends, so every path that can ask is covered by the same pair.
+        """
+        path = self.__dict__.pop("_asked_this_turn", None)
+        if path is None:
+            return
+        self.trace("ask_delivered" if went else "ask_lost", path=path)
 
     async def _front_loop_raw(self, user_content, needs_vision: bool) -> str:
         self._front_ask = str(user_content or "")
