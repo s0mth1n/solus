@@ -4969,6 +4969,22 @@ class Solus:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
         stale 👀 on the origin message flips to 😐."""
+        # A CONFIG THAT HAD TO BE PUT BACK IS SAID TO HIM, ONCE (main 12-17).
+        # The preflight restored it and printed to the journal, which he does
+        # not read; this is the line that reaches him, and it names the file
+        # he edited so he can look at what broke it.
+        note = getattr(self, "_config_note", None)
+        if note:
+            self._config_note = None
+            try:
+                from . import configguard as _cg
+                _went = await self._say(_cg.line(note), proactive=True)
+                if self._went_ok(_went):
+                    self.trace("config_restored_said",
+                               rejected=os.path.basename(
+                                   str(note.get("rejected") or "")))
+            except Exception as e:  # noqa: BLE001 - boot never dies on a line
+                self.trace("config_restored_not_said", err=type(e).__name__)
         # AN ALARM FROM THE LAST PROCESS IS HISTORY, NOT A RECOVERY (main
         # 12-16): a stall flag left behind by the process that died would make
         # the first beat of this one narrate "is moving again" for an alarm
