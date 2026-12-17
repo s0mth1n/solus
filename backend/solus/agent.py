@@ -7849,6 +7849,10 @@ class Solus:
                             reply_to=getattr(self, "_current_msg_id", None))
                         self.trace("approved_schedule_acked",
                                    id=int(_sid.group(1)), clock=_clock)
+                        _mids = self.__dict__.setdefault(
+                            "_approval_acked_mids", set())
+                        _mids.add(int(getattr(self, "_current_msg_id", 0)
+                                      or 0))
                         _said = True
                     except Exception as e:   # noqa: BLE001
                         self.trace("approved_schedule_ack_failed",
@@ -21768,6 +21772,16 @@ class Solus:
                 # empty and the ask filed as a memory fact that can never
                 # fire. A reminder he is told about must exist.
                 await self._reminder_backstop(text, reply)
+            _acked = self.__dict__.get("_approval_acked_mids") or set()
+            if int(reply_to or 0) in _acked and reply:
+                # ONE MESSAGE FOR THE APPROVAL (main 12-17): the ack has
+                # already gone out, composed from the row. A model line after
+                # it is a paraphrase of a fact he already has, and in the
+                # two-message shape it is the paraphrase that reads best - so
+                # the tool's directive is not the only thing standing between
+                # him and two messages.
+                self.trace("approval_ack_reply_dropped", text=reply[:60])
+                reply = ""
             if getattr(self, "_reminder_acked", False) and reply:
                 # the tool sent "Reminder set ..." at schedule time: strip
                 # the late copy from the reply. Only the ack SENTENCE
@@ -21850,7 +21864,9 @@ class Solus:
                 self.trace("milestone_echo_dropped", text=reply[:60])
                 reply = ""
             if (not reply or not reply.strip(" ?.!\u2026")) and not delegated \
-                    and not getattr(self, "_reminder_acked", False):
+                    and not getattr(self, "_reminder_acked", False) \
+                    and int(reply_to or 0) not in (
+                        self.__dict__.get("_approval_acked_mids") or set()):
                 # never leave the owner on read: empty completions happen
                 if isinstance(text, str) and not photo_id \
                         and len(text.split()) >= 4 \
@@ -28629,6 +28645,16 @@ class Solus:
         instead of sending a second one (main 12-16).
         """
         if not task_id or origin is None:
+            return False
+        if int(origin or 0) in (self.__dict__.get("_approval_acked_mids")
+                                or set()):
+            # A TURN THAT ALREADY SPOKE ITS ACK IS ANSWERED (main 12-17). The
+            # approval resume speaks the reminder ack from the row; the
+            # delegated-task start line is the same news in other words, and
+            # two messages for one approval is the shape this branch removes.
+            # Gate 6 measured it: dropping the model's line left the resume
+            # with no reply and the no-reply path spoke "Building that now".
+            self.trace("task_ack_skipped_approval_ack", id=task_id)
             return False
         try:
             if self.store.task_acked(task_id):
