@@ -85,11 +85,30 @@ def test_this_weekday_counts_today_and_next_never_does():
     assert _next_weekday_on("monday", monday) == "21 Dec 2026"
 
 
-def test_the_parity_register_check_c9_passes():
-    from evals import parity
-    out = parity.run(only="C9")
-    line = [r for r in out if r["id"] == "C9"][0]
-    assert line["status"] == "PASS", line
+def test_a_day_and_an_hour_survive_the_front_door():
+    """The whole claim in one message: the day he named, the hour he said,
+    the calendar's date, and the same sentence back to him.
+
+    This used to assert the PARITY register's aggregate state instead
+    (parity.run(only="C9") coming back PASS). That is a proof artefact keyed
+    to a commit: it only reads PASS after a --prove run recorded one, and it
+    goes UNPROVEN the moment the tree moves, so the test put a red on main
+    that said "no proof recorded" and nothing about the product.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the shoot is next monday at 5pm")
+            after = _today()
+            day, text = _stored_date(d)
+            assert day.weekday() == 0, text
+            assert day in (_next_monday(before), _next_monday(after)), text
+            assert text.endswith("at 5pm"), text
+            said = d.last()
+            assert day.strftime("%-d %b %Y") in said and "at 5pm" in said, said
+
+    asyncio.run(go())
 
 def test_tomorrow_is_stored_as_the_date_it_names():
     async def go():

@@ -16324,7 +16324,13 @@ class Solus:
         # friday" composed "the shoot at 5pm is on Friday", a subject no later
         # correction of "the shoot" could ever match (12-17)
         subject = _CLOCK_TAIL.sub("", subject).strip(" .,'")
-        _clk = _clock_in(q)
+        # THE CLOCK IS READ FROM THE CLAUSE THE DAY SITS IN (12-17): "the
+        # shoot is on friday, sam arrives at 6pm" attached 6pm to the shoot -
+        # a stolen hour looks complete and is wrong, which is worse than a
+        # dropped one. A comma (or "and"/"but"/"then") is a stronger signal
+        # than a word count, and a boundary followed only by a preposition is
+        # not a boundary: "the shoot is on friday, at 5pm" is one clause.
+        _clk = _clock_in(_clause_around(q, m.start(2)))
         _at = f" at {_clk}" if _clk else ""
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
@@ -41988,6 +41994,33 @@ def _first_token(text: str) -> str:
     tok = re.sub(r"n'?t$", "", tok)
     tok = re.sub(r"'?(?:s|m|re|ve|ll|d)$", "", tok)
     return tok
+
+
+_CLAUSE_END = re.compile(r"(?i)\s*(?:[,;]|\s+(?:and|but|then)\s+)\s*")
+_CLAUSE_CONT = re.compile(r"(?i)^(?:at|by|around|about|from|till|until|on|in)\b")
+
+
+def _clause_around(text: str, pos: int) -> str:
+    """The clause the day phrase at `pos` sits in.
+
+    A comma, a semicolon or "and"/"but"/"then" ends it, unless what follows
+    is only a preposition - "the shoot is on friday, at 5pm" is one clause and
+    keeps its hour, while "the shoot is on friday, sam arrives at 6pm" is two
+    and the second one's clock is not the shoot's."""
+    t = text or ""
+    cuts = []
+    for m in _CLAUSE_END.finditer(t):
+        if _CLAUSE_CONT.match(t[m.end():]):
+            continue
+        cuts.append((m.start(), m.end()))
+    start, end = 0, len(t)
+    for a, b in cuts:
+        if b <= pos:
+            start = b
+            continue
+        end = a
+        break
+    return t[start:end]
 
 
 def _clock_in(text: str) -> str:

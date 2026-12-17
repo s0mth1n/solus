@@ -138,3 +138,31 @@ def test_a_reminder_that_names_a_day_is_not_a_fact():
             assert made >= 1, "the reminder was never set"
 
     asyncio.run(go())
+
+def test_a_clock_in_a_second_clause_is_not_the_days_clock():
+    """A stolen hour is worse than a dropped one: it looks complete."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday, sam arrives at 6pm")
+            rows = _rows(d)
+            assert len(rows) == 1, rows
+            assert "6pm" not in rows[0], rows[0]
+            assert re.search(r"is on \w+day \d{1,2} \w{3} \d{4}$",
+                             rows[0]), rows[0]
+
+    asyncio.run(go())
+
+
+def test_a_comma_before_a_preposition_keeps_the_hour():
+    """"the shoot is on friday, at 5pm" is one clause and keeps its hour;
+    the boundary is the clause, not the punctuation."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday, at 5pm")
+            rows = _rows(d)
+            assert len(rows) == 1, rows
+            assert rows[0].endswith("at 5pm"), rows[0]
+
+    asyncio.run(go())
