@@ -2212,7 +2212,27 @@ class Store:
         Used to decide whether the corrupt-store branch may run at all. A
         DatabaseError is not evidence of a damaged file - a schema error is
         one too - so the branch asks the file directly instead of inferring
-        corruption from whatever raised."""
+        corruption from whatever raised.
+
+        A FILE THIS PROCESS MAY NOT OPEN IS NOT A FILE SQLITE CONDEMNED
+        (12-17). sqlite answers "unable to open database file" for a
+        permission problem too, and that string is not "ok", so the branch
+        below would rename a healthy store aside and come up on an empty one -
+        the same shape as the backup check that called a root-owned copy
+        broken. The read is tried here first; a file this account cannot read
+        returns "" ("not judged"), and the caller refuses to treat it as
+        corruption. Renaming his data is only ever allowed on a verdict about
+        the data.
+        """
+        try:
+            with open(path, "rb") as fh:
+                fh.read(16)
+        except PermissionError:
+            # not judged: this account may not read the file, and the caller
+            # must not rename data on a permission
+            return ""
+        except OSError:
+            return ""
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
                                   timeout=2.0)

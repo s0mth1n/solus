@@ -1041,9 +1041,28 @@ def doctor(app, cfg_path: str = "") -> dict:
                     "back.", "Restore the newest backup (data/backups); the "
                     "doctor does not edit a store.")
         except Exception as e:      # noqa: BLE001
-            add("store", "fail", "The database will not open: "
-                + _words(e) + ".", "Restore the newest backup "
-                "(data/backups); the doctor does not edit a store.")
+            # A PERMISSION IS NOT A VERDICT ON HIS DATA (12-17). sqlite says
+            # "unable to open database file" for a file this account may not
+            # read, and the same words were used for a damaged one. The
+            # remedy differs, so the sentence names which it is.
+            try:
+                _st = os.stat(db)
+                _readable = os.access(db, os.R_OK)
+            except OSError:
+                _st, _readable = None, False
+            if _st is not None and not _readable:
+                add("store", "fail",
+                    "The database cannot be read by the account this check "
+                    f"runs as (owned by uid {_st.st_uid}, mode "
+                    f"{oct(_st.st_mode & 0o777)}). That is a permission, not "
+                    "damage: give it to the account the app runs as, or run "
+                    "this check as that account.",
+                    "chown the file to the app's user; the doctor does not "
+                    "edit a store.")
+            else:
+                add("store", "fail", "The database will not open: "
+                    + _words(e) + ".", "Restore the newest backup "
+                    "(data/backups); the doctor does not edit a store.")
     # the audit trail is readable and well formed (this build keeps no hash
     # chain, and the check says so instead of passing)
     try:
