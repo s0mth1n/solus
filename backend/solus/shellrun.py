@@ -101,18 +101,23 @@ def wants_network(cmd: str) -> bool:
     """True when a command word is a known network tool. Everything else
     runs with the network unshared where bubblewrap is available.
 
-    THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on an old box it is
-    the ONLY line. It reads the words of a command, so anything that reaches
-    the network without looking like a network command gets past it - a
-    python one-liner opening a socket, a host built at run time, a git
-    subcommand hidden behind an option this rule does not know. On a box with
-    landlock at ABI 4 or above the wall catches all of those: an unapproved
-    command's TCP connect is refused by the kernel whatever the words said.
-    On a box with no landlock, nothing does. Two shapes are known to get
-    through this rule today - `git -c x=1 push` was one until 12-17 and
-    `git --shallow-file /tmp/x push` was another - and the lesson is that the
-    list will always lag git, which is why the option lists are tested
-    against the binary rather than trusted.
+    THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on some boxes it is
+    the only line. It reads the words of a command, so anything that reaches
+    the network without looking like a network command gets past it - a python
+    one-liner opening a socket, a host built at run time, a git subcommand
+    hidden behind an option this rule does not know.
+
+    What catches what the words hide depends on which layer is up, and that is
+    not the same question as which binary is installed: it is bubblewrap when
+    the sandbox runs, and landlock's TCP rule only when it does not (the wall
+    is the unconfined branch's, shellrun.py's `wall = None` above the run).
+    Where neither is available the floor is the only layer, and these two
+    shapes get through it today: `git -c x=1 push` until 12-17, and
+    `git --shallow-file /tmp/x push` until the option list learned that git
+    takes its argument with a space. That history is why the option lists are
+    tested against the binary rather than trusted - a hand-written list of
+    another program's flags is a list of the flags that existed when it was
+    written.
     """
     for seg in re.split(r"[;&|\n]+|&&|\|\|", cmd or ""):
         try:
