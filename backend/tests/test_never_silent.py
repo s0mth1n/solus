@@ -1,9 +1,19 @@
 """A delegated ask always answers.
 
-The loop he actually experiences: he asks for work, one short line tells him
-it started, and a result or a plain failure line ends it. Silence is never an
-outcome, and the line he gets at the start is our words for the work, never
-his own sentence handed back to him (main 12-16).
+THE PROMISE IS TWO-SIDED (main 12-17). He asks for work and silence is never
+an outcome. What he reads depends on which finishes first:
+  - a FAST task, one whose answer beats the ack's hold, says ONE line and it
+    is the answer: the armed ack is dropped when the result comes into hand,
+    so a five-second job does not cost two messages (5cb4a761);
+  - a SLOW task says the ack, then the answer, and never the ack after the
+    answer.
+
+This file used to say "one short line tells him it started, and a result or a
+plain failure line ends it" - true on 12-16, replaced by the defer-and-drop
+change, and every test here went red holding the old promise. The ack line is
+our words for the work and never his own sentence handed back; that rule is
+pinned once, in test_the_ack_names_the_work_and_never_echoes_his_sentence,
+rather than in every behaviour test below.
 
 Every test here drives the real front door (`app.handle`) with a scripted
 model and a fake Telegram, the way the app's other behaviour tests do, and
@@ -76,13 +86,11 @@ def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        # the ack is our words for the work: not his sentence handed back,
-        # and never a bare "on it"
-        assert texts[0] == ACK
-        assert ASK not in texts[0]
-        # the result is the worker's answer, as it stands
-        assert texts[-1] == "Anthropic leads on long context; OpenAI on " \
-                            "tooling."
+        # FAST: the answer beats the ack's hold, so there is exactly one
+        # line and it is the answer. The armed ack was dropped, not lost.
+        assert texts == ["Anthropic leads on long context; OpenAI on "
+                         "tooling."], texts
+        assert ACK not in texts, texts
         # and the line he already has is NOT closed with a state word: the
         # answer below it is what resolves it, and "<line> - done." on top of
         # the answer is the second state word main ruled out on 12-13. This
@@ -108,8 +116,9 @@ def test_the_result_arrives_even_with_no_delivery_loop(tmp_path):
     try:
         _drive(app, ASK, delivery=False)
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == "Anthropic, OpenAI and Google lead."
+        # FAST, and with nothing draining the queue: the result still
+        # reaches him, as one line
+        assert texts == ["Anthropic, OpenAI and Google lead."], texts
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -130,11 +139,12 @@ def test_a_delegated_ask_that_fails_says_what_went_wrong(tmp_path):
     try:
         _drive(app, ask)
         texts = _texts(app)
-        assert texts[0] == (
-            "Comparing that now. I'll send you the result when it's done.")
-        assert texts[-1] == ("That one failed: no pdf was produced. Say the "
-                             "word and I'll try it again.")
-        assert _edits(app)[-1] == "Comparing that now - stopped."
+        # FAST: the failure line is the one line, and there is no ack line
+        # to close with a state word - the answer IS what resolves it
+        assert texts == [("That one failed: no pdf was produced. Say the "
+                          "word and I'll try it again.")], texts
+        assert not [e for e in _edits(app) if e.rstrip().endswith(
+            "- stopped.")], _edits(app)
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -152,7 +162,11 @@ def test_a_worker_that_dies_still_tells_him(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
+        # FAST: the failure line is the only line
+        assert texts == [(
+            '"Best llm apis and compare them" stopped before it could '
+            'answer: it stopped on an error (kaboom). Say retry and '
+            "I'll run it again.")], texts
         # THE WORKER'S OWN WORDS, NOT THE TYPE (main 12-16, 7f2a4937): the
         # class name is for the log, and a man reading "an error
         # (RuntimeError)" is reading a crash. The exception's message is what
@@ -176,10 +190,10 @@ def test_a_worker_that_answers_with_nothing_still_tells_him(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == ("Couldn't finish: the work came back with no "
-                             "answer and no file. Say the word and I'll try "
-                             "another way.")
+        # FAST: one line, and it is the plain reason
+        assert texts == [("Couldn't finish: the work came back with no "
+                          "answer and no file. Say the word and I'll try "
+                          "another way.")], texts
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -249,11 +263,10 @@ def test_a_delegated_middle_of_a_thought_still_acks_and_answers(tmp_path):
     try:
         run(asyncio.wait_for(go(), timeout=90))
         texts = _texts(app)
-        assert "Comparing what?" in texts
-        # the delegated fragment is acked in our words and answered
-        assert texts[1] == (
-            "Comparing that now. I'll send you the result when it's done.")
-        assert texts[-1] == "A three-line comparison."
+        # the opener is answered, then the delegated fragment is answered:
+        # FAST, so the fragment's armed ack was dropped and no line of ours
+        # stands between the question and the answer
+        assert texts == ["Comparing what?", "A three-line comparison."], texts
     finally:
         srv.stop()
 
@@ -333,11 +346,11 @@ def test_a_cancelled_worker_still_ends_in_a_line(tmp_path):
     try:
         run(asyncio.wait_for(go(), timeout=60))
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == (
+        # FAST: the sweep speaks once, and the line is the reason
+        assert texts == [(
             '"Best llm apis and compare them" stopped before it could '
-            "answer: it was stopped before it answered. Say retry and "
-            "I'll run it again."), app.tg.sent
+            'answer: it was stopped before it answered. Say retry and '
+            "I'll run it again.")], app.tg.sent
     finally:
         srv.stop()
 
@@ -368,7 +381,7 @@ def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
+        assert len(texts) == 1, texts
         assert "login" not in texts[-1].lower(), texts[-1]
         # a type with nothing to say behind it gets a plain sentence, never
         # its own name (7f2a4937): "an error (RuntimeError)" is the crash the
@@ -378,5 +391,41 @@ def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
             "answer: it stopped on an error (it did not say why). Say retry "
             "and I'll run it again."), texts[-1]
         assert "RuntimeError" not in texts[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_slow_task_acks_then_answers_and_never_acks_after(tmp_path):
+    """THE OTHER HALF OF THE PROMISE (main 12-17).
+
+    The eight tests above are all fast tasks: the answer beats the armed ack
+    and the line he gets is the answer. This is the case they no longer cover,
+    and the one the drop exists to protect: when the work takes longer than the
+    ack's hold, the ack goes out first, the answer follows, and the ack never
+    arrives after an answer he has already read.
+
+    The hold is cfg.ack_delay_s, so this sets it short and makes the worker
+    slower than it, rather than sleeping four seconds in the suite.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Slow answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = 0.2
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1.0)      # past the ack's hold, not past the test
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts[0] == ACK, texts
+        assert texts[-1] == "Slow answer.", texts
+        assert texts.count(ACK) == 1, texts
+        # and never after the answer
+        assert ACK not in texts[1:], texts
+        assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
