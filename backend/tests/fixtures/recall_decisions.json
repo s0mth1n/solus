@@ -1,0 +1,7245 @@
+{
+ "what": "Every recall the test suite made that is a real choice: the call, the memory store it was asked against, the people table, the recall knobs, and the fact that came back first. This is what test_recall_corpus.py replays.",
+ "harvested_at": "main f081063e, 2026-12-17",
+ "instrument": "recall_harvest_plugin.py, a wrapper around Store.recall that recorded the call's arguments, the whole memory table, the people table and the recall knobs at that moment.",
+ "tests_covered": [
+  "tests/test_recall_*.py (196 tests)",
+  "tests/test_fact_dedupe.py, test_supersede_candidates.py, test_superseded_recall.py, test_recall_conflict_phrasing.py, test_memory_api.py, test_memory_across_chats.py, test_recall_relation_lane.py (83 tests)",
+  "tests/test_fixes.py, the recall/memory/supersede/correction/chat slice (50 tests)"
+ ],
+ "counts": {
+  "calls": 263,
+  "returned_nothing": 38,
+  "store_out_of_range": 64,
+  "not_a_memory_row": 20,
+  "candidates": 141,
+  "distinct": 94,
+  "did_not_replay": 0,
+  "cases": 94
+ },
+ "did_not_replay": [],
+ "cases": [
+  {
+   "args": {
+    "query": "boiler service date",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the boiler service is booked for 12 march 2027",
+     "ts": 1784448000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler makes a noise sometimes",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the boiler service is booked for 12 march 2027"
+  },
+  {
+   "args": {
+    "query": "where did i ate",
+    "limit": null,
+    "now": 1797471353.459616,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "dinner at Malaka Spice on Tuesday",
+     "ts": 1797471293.459616,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my dentist is Dr Suresh at Deenanath",
+     "ts": 1797471293.459616,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the exam is at 10am on the 12th",
+     "ts": 1797471293.459616,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "dinner at Malaka Spice on Tuesday"
+  },
+  {
+   "args": {
+    "query": "where did i eat",
+    "limit": null,
+    "now": 1797471353.5172508,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "dinner at Malaka Spice on Tuesday",
+     "ts": 1797471293.5172508,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my dentist is Dr Suresh at Deenanath",
+     "ts": 1797471293.5172508,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the exam is at 10am on the 12th",
+     "ts": 1797471293.5172508,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "dinner at Malaka Spice on Tuesday"
+  },
+  {
+   "args": {
+    "query": "what did I tell you on telegram about the flat",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the flat deposit is 40k",
+     "ts": 1797471353.548922,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the flat viewing is saturday",
+     "ts": 1797471353.5515528,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    },
+    {
+     "text": "the flat has a balcony",
+     "ts": 1797471353.5536263,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the flat has a balcony"
+  },
+  {
+   "args": {
+    "query": "what did I say in the app about the flat",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the flat deposit is 40k",
+     "ts": 1797471353.5788732,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the flat viewing is saturday",
+     "ts": 1797471353.5808256,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    },
+    {
+     "text": "the flat has a balcony",
+     "ts": 1797471353.5828116,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the flat viewing is saturday"
+  },
+  {
+   "args": {
+    "query": "what did I tell you about the flat",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the flat deposit is 40k",
+     "ts": 1797471353.605504,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the flat viewing is saturday",
+     "ts": 1797471353.6075656,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    },
+    {
+     "text": "the flat has a balcony",
+     "ts": 1797471353.6095793,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the flat has a balcony"
+  },
+  {
+   "args": {
+    "query": "flat job",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797471353.7013657,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797471353.7034507,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797471353.70583,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797471353.7084491,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797471353.7109087,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797471353.7135777,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797471353.7165809,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797471353.7196643,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 8: the door needs attention",
+     "ts": 1797471353.7226248,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 9: the tap needs attention",
+     "ts": 1797471353.725893,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 10: the wire needs attention",
+     "ts": 1797471353.729285,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 11: the roof needs attention",
+     "ts": 1797471353.7328665,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "flat job 11: the roof needs attention"
+  },
+  {
+   "args": {
+    "query": "flat job",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797471353.7598689,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797471353.7620282,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797471353.7643995,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797471353.7668436,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797471353.7694068,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797471353.7738109,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797471353.777998,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797471353.7823122,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 8: the door needs attention",
+     "ts": 1797471353.7857995,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 9: the tap needs attention",
+     "ts": 1797471353.7891133,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 10: the wire needs attention",
+     "ts": 1797471353.7927356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 11: the roof needs attention",
+     "ts": 1797471353.797047,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 12: the drain needs attention",
+     "ts": 1797471353.8009813,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 13: the fuse needs attention",
+     "ts": 1797471353.805107,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 14: the gate needs attention",
+     "ts": 1797471353.8090632,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 15: the fence needs attention",
+     "ts": 1797471353.813285,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 16: the alarm needs attention",
+     "ts": 1797471353.8181107,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 17: the chimney needs attention",
+     "ts": 1797471353.8228097,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 18: the gutter needs attention",
+     "ts": 1797471353.8274546,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 19: the step needs attention",
+     "ts": 1797471353.8323216,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "flat job 19: the step needs attention"
+  },
+  {
+   "args": {
+    "query": "flat job",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797471353.860885,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797471353.863013,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797471353.8653085,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "flat job 2: the key needs attention"
+  },
+  {
+   "args": {
+    "query": "flat job",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797471353.8910594,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797471353.8934233,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797471353.8960302,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797471353.8997488,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797471353.9031045,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797471353.9061565,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797471353.909434,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797471353.9130628,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "flat job 7: the window needs attention"
+  },
+  {
+   "args": {
+    "query": "flat job",
+    "limit": 3,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797471353.941245,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797471353.9435642,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797471353.9461908,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797471353.9489553,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797471353.9517105,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797471353.9545045,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "flat job 5: the paint needs attention"
+  },
+  {
+   "args": {
+    "query": "who signs off the invoice run",
+    "limit": null,
+    "now": 1797471354.143301,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Priya signs off the invoice run",
+     "ts": 1797471354.1392834,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the invoice run is on Friday",
+     "ts": 1797471354.141453,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "Priya signs off the invoice run"
+  },
+  {
+   "args": {
+    "query": "who handles invoices and reconciliation",
+    "limit": null,
+    "now": 1797471354.1716359,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Priya handles invoices",
+     "ts": 1797471354.16781,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Rahul handles the bank reconciliation",
+     "ts": 1797471354.1698606,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "Priya handles invoices"
+  },
+  {
+   "args": {
+    "query": "mom's flight",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797408000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight is 9pm",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "mom's flight is 9pm"
+  },
+  {
+   "args": {
+    "query": "mom's flight",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "no, mom's flight is 9pm",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "no, mom's flight is 9pm"
+  },
+  {
+   "args": {
+    "query": "wifi password",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the wifi password is hunter2",
+     "ts": 1798272000.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the wifi password is swordfish",
+     "ts": 1799740800.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the wifi password is swordfish"
+  },
+  {
+   "args": {
+    "query": "flight",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dad's flight is at 6pm",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "dad's flight is at 6pm"
+  },
+  {
+   "args": {
+    "query": "gym membership",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gym membership costs 1800 rupees",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gym membership costs 1800 rupees"
+  },
+  {
+   "args": {
+    "query": "dentist",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the dentist is Dr Rao, appointment on the 14th"
+  },
+  {
+   "args": {
+    "query": "what is my flat number",
+    "limit": null,
+    "now": 1797471354.6238213,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151354.6238213,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212154.6238213,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "I moved to flat 405"
+  },
+  {
+   "args": {
+    "query": "what is the gate code",
+    "limit": null,
+    "now": 1797471354.7002752,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015354.7002752,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the gate code to 4418",
+     "ts": 1797298554.7002752,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "I changed the gate code to 4418"
+  },
+  {
+   "args": {
+    "query": "which file is the final",
+    "limit": null,
+    "now": 1797471354.7513144,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "file 39 is the draft",
+     "ts": 1795743354.7513144,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "file 40 is the final",
+     "ts": 1797298554.7513144,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "file 40 is the final"
+  },
+  {
+   "args": {
+    "query": "what is my flat number",
+    "limit": null,
+    "now": 1797471354.7962694,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151354.7962694,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the flat costs 12000 a month",
+     "ts": 1797298554.7962694,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my flat number is 302"
+  },
+  {
+   "args": {
+    "query": "what is my room number",
+    "limit": null,
+    "now": 1797471354.8256557,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my room number is 12",
+     "ts": 1794879354.8256557,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797384954.8256557,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my room number is 12"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.855113,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "actually the gate code is 4418",
+     "ts": 1797471354.857113,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "actually the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.881296,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "sorry, the gate code is 4418",
+     "ts": 1797471354.88348,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "sorry, the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.9074087,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "no, the gate code is 4418",
+     "ts": 1797471354.9093802,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "no, the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.933308,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "correction: the gate code is 4418",
+     "ts": 1797471354.9354901,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "correction: the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.96112,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418 now",
+     "ts": 1797471354.9633894,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gate code is 4418 now"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471354.9895532,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "i meant the gate code is 4418",
+     "ts": 1797471354.9918473,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "i meant the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471355.0171,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "make that the gate code is 4418",
+     "ts": 1797471355.0193782,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "make that the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471355.0437353,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "scratch that, the gate code is 4418",
+     "ts": 1797471355.045813,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "scratch that, the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471355.0726266,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "wait, the gate code is 4418",
+     "ts": 1797471355.0749695,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "wait, the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "milestone",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "milestone 3 ships the parser",
+     "ts": 1797471355.1488776,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "actually milestone 4 ships the api",
+     "ts": 1797471355.150958,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "milestone 3 ships the parser"
+  },
+  {
+   "args": {
+    "query": "where is my dentist",
+    "limit": null,
+    "now": 1797471355.9131439,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471355.8904917,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471355.8938887,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471355.8965187,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471355.8988862,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471355.9014373,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar"
+  },
+  {
+   "args": {
+    "query": "Suresh Kalyani Nagar",
+    "limit": null,
+    "now": 1797471355.962081,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471355.9431255,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471355.945677,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471355.9482114,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471355.950533,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471355.9525638,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar"
+  },
+  {
+   "args": {
+    "query": "when is my flight to Delhi",
+    "limit": null,
+    "now": 1797471356.0092447,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471355.9900947,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471355.9923422,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471355.994766,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471355.9970448,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471355.998865,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "my flight to Delhi is on the 18th at 6am"
+  },
+  {
+   "args": {
+    "query": "what did I say about the passport",
+    "limit": null,
+    "now": 1797471356.054407,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471356.0368102,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471356.0389085,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471356.041051,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471356.043339,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471356.0451376,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "the passport renewal needs two photographs"
+  },
+  {
+   "args": {
+    "query": "who is Ravi",
+    "limit": null,
+    "now": 1797471356.0979264,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471356.0802047,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471356.0823016,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471356.0844548,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471356.0869076,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471356.0887384,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Ravi is my landlord and he fixes the water pump"
+  },
+  {
+   "args": {
+    "query": "dentist",
+    "limit": null,
+    "now": 1797471356.140745,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471356.1235483,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471356.125581,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471356.12776,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471356.1299756,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471356.131759,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar"
+  },
+  {
+   "args": {
+    "query": "water pump",
+    "limit": null,
+    "now": 1797471356.2264109,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471356.208447,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471356.2105384,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471356.2127748,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797471356.2150397,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797471356.2168689,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Ravi is my landlord and he fixes the water pump"
+  },
+  {
+   "args": {
+    "query": "Owner",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": false,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Owner likes filter coffee",
+     "ts": 1797471356.3361008,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner's dentist is Dr. Rao in Pune",
+     "ts": 1797471356.3379838,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner flies aisle",
+     "ts": 1797471356.3400264,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner works at Crux",
+     "ts": 1797471356.3419528,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "Owner flies aisle"
+  },
+  {
+   "args": {
+    "query": "Owner job",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": false,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Owner job 0: the boiler needs attention",
+     "ts": 1797471356.4271636,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 1: the leak needs attention",
+     "ts": 1797471356.4291391,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 2: the key needs attention",
+     "ts": 1797471356.4311652,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 3: the meter needs attention",
+     "ts": 1797471356.4333837,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 4: the bill needs attention",
+     "ts": 1797471356.4356725,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 5: the paint needs attention",
+     "ts": 1797471356.438064,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 6: the lock needs attention",
+     "ts": 1797471356.4406798,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 7: the window needs attention",
+     "ts": 1797471356.4433608,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 8: the door needs attention",
+     "ts": 1797471356.446143,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 9: the tap needs attention",
+     "ts": 1797471356.4490454,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 10: the wire needs attention",
+     "ts": 1797471356.452263,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Owner job 11: the roof needs attention",
+     "ts": 1797471356.4556355,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "Owner job 11: the roof needs attention"
+  },
+  {
+   "args": {
+    "query": "appointment",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the asha appointment is on 1 February at 10am",
+     "ts": 1797471356.4802682,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the ravi appointment is on 2 February at 10am",
+     "ts": 1797471356.482323,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the meera appointment is on 3 February at 10am",
+     "ts": 1797471356.4845026,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the priya appointment is on 4 February at 10am",
+     "ts": 1797471356.486875,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the priya appointment is on 4 February at 10am"
+  },
+  {
+   "args": {
+    "query": "Monday",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the boiler is serviced on Monday",
+     "ts": 1797471356.510755,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the plumber comes on Monday",
+     "ts": 1797471356.5127003,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the plumber comes on Monday"
+  },
+  {
+   "args": {
+    "query": "what was that thing again",
+    "limit": 9,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the dentist is on the 14th",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight lands at 6pm",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the dentist is on the 14th"
+  },
+  {
+   "args": {
+    "query": "dentist",
+    "limit": null,
+    "now": 1797471356.9173841,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797471356.9114723,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797471356.9133625,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797471356.9154615,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Ravi",
+     "relation": "landlord",
+     "notes": "fixes the water pump",
+     "trust": null,
+     "source": null,
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar"
+  },
+  {
+   "args": {
+    "query": "balcony plant water",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the balcony plant asha needs water",
+     "ts": 1798704000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant ravi needs water",
+     "ts": 1798790400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant meera needs water",
+     "ts": 1798876800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant priya needs water",
+     "ts": 1798963200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant arjun needs water",
+     "ts": 1799049600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant kavya needs water",
+     "ts": 1799136000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant rohan needs water",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant sneha needs water",
+     "ts": 1799308800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant vikram needs water",
+     "ts": 1799395200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant anita needs water",
+     "ts": 1799481600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant deepak needs water",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant nisha needs water",
+     "ts": 1799654400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant sanjay needs water",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant pooja needs water",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant rahul needs water",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the balcony plant rahul needs water"
+  },
+  {
+   "args": {
+    "query": "balcony plant water",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the balcony plant asha needs water",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the balcony plant rahul needs water",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the balcony plant rahul needs water"
+  },
+  {
+   "args": {
+    "query": "my manager",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my manager is asha",
+     "ts": 1797408000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my manager is ravi",
+     "ts": 1799654400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my manager is ravi"
+  },
+  {
+   "args": {
+    "query": "passport",
+    "limit": null,
+    "now": 1797471357.8339303,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "passport number is Z1234567",
+     "ts": 1762911357.8339303,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 1,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "passport office is in pune",
+     "ts": 1797471357.8361642,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "passport number is Z1234567"
+  },
+  {
+   "args": {
+    "query": "passport",
+    "limit": null,
+    "now": 1797471357.8339303,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "passport number is Z1234567",
+     "ts": 1762911357.8339303,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 1,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "passport office is in pune",
+     "ts": 1797471357.8361642,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {
+    "RECALL_PIN_FULL_RECENCY": false
+   },
+   "expect": "passport office is in pune"
+  },
+  {
+   "args": {
+    "query": "passport",
+    "limit": null,
+    "now": 1797471357.8591363,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "passport number is Z1234567",
+     "ts": 1762911357.8591363,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "passport office is in pune",
+     "ts": 1797471357.861388,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "passport office is in pune"
+  },
+  {
+   "args": {
+    "query": "gym",
+    "limit": null,
+    "now": 1797471357.9483018,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "gym membership costs 1500 rupees",
+     "ts": 1780191357.9483018,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1797471357.9507217,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "gym visit schedule is mon wed fri"
+  },
+  {
+   "args": {
+    "query": "widget",
+    "limit": null,
+    "now": 1797471358.0466619,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the alpha widget ships from alphatown depot",
+     "ts": 1797471358.0168037,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bravo widget ships from bravotown depot",
+     "ts": 1797471358.0189316,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charlie widget ships from charlietown depot",
+     "ts": 1797471358.0210416,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the delta widget ships from deltatown depot",
+     "ts": 1797471358.0232427,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the echo widget ships from echotown depot",
+     "ts": 1797471358.0255365,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the foxtrot widget ships from foxtrottown depot",
+     "ts": 1797471358.027995,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the golf widget ships from golftown depot",
+     "ts": 1797471358.030612,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the hotel widget ships from hoteltown depot",
+     "ts": 1797471358.0331185,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the india widget ships from indiatown depot",
+     "ts": 1797471358.0358207,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the juliet widget ships from juliettown depot",
+     "ts": 1797471358.0385475,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the kilo widget ships from kilotown depot",
+     "ts": 1797471358.041576,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the lima widget ships from limatown depot",
+     "ts": 1797471358.0448756,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the lima widget ships from limatown depot"
+  },
+  {
+   "args": {
+    "query": "when is my dentist appointment",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my dentist appointment is on the 12th at 4pm"
+  },
+  {
+   "args": {
+    "query": "what is the gate code",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "when did i buy the laptop",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the charger for the laptop arrived on the 9th"
+  },
+  {
+   "args": {
+    "query": "what is the wifi password",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "I changed the wifi password to winter23"
+  },
+  {
+   "args": {
+    "query": "when is my sisters birthday",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my sister's birthday is on the 14th of May"
+  },
+  {
+   "args": {
+    "query": "which milestone is the demo video",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "milestone 3 is the demo video"
+  },
+  {
+   "args": {
+    "query": "what is my flat number",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "I moved to flat 405"
+  },
+  {
+   "args": {
+    "query": "what is the bike lock combination",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "I changed the bike lock combination to 2202"
+  },
+  {
+   "args": {
+    "query": "what is my room number",
+    "limit": null,
+    "now": 1797471363.2618356,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794447363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795743363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793583363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796607363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797039363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384963.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793151363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797212163.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795311363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794015363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794879363.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298563.2618356,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my room number is 12"
+  },
+  {
+   "args": {
+    "query": "who is the shopkeeper",
+    "limit": null,
+    "now": 1797471363.4277873,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Asha owns the corner shop and she keeps the keys",
+     "ts": 1797125763.4277873,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1794879363.4277873,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Asha",
+     "relation": "shopkeeper",
+     "notes": "owns the corner shop",
+     "trust": "agent",
+     "source": "dream",
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Asha owns the corner shop and she keeps the keys"
+  },
+  {
+   "args": {
+    "query": "what is my flat number",
+    "limit": null,
+    "now": 1797471363.472534,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Asha owns the corner shop and she keeps the keys",
+     "ts": 1797125763.472534,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1794879363.472534,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Asha",
+     "relation": "shopkeeper",
+     "notes": "owns the corner shop",
+     "trust": "agent",
+     "source": "dream",
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "my flat number is 302"
+  },
+  {
+   "args": {
+    "query": "who owns the corner shop",
+    "limit": null,
+    "now": 1797471363.503171,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "Asha owns the corner shop and she keeps the keys",
+     "ts": 1797125763.503171,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1794879363.503171,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [
+    {
+     "name": "Asha",
+     "relation": "shopkeeper",
+     "notes": "owns the corner shop",
+     "trust": "agent",
+     "source": "dream",
+     "last_spoke": null,
+     "merged_into": null
+    }
+   ],
+   "knobs": {},
+   "expect": "Asha owns the corner shop and she keeps the keys"
+  },
+  {
+   "args": {
+    "query": "deploy token",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the aws key is AKIAIOSFODNN7EXAMPLE",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2"
+  },
+  {
+   "args": {
+    "query": "deploy token",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the deploy token is swordfish9",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the deploy token is swordfish9"
+  },
+  {
+   "args": {
+    "query": "sister",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "web"
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "import"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my sister is called Meera"
+  },
+  {
+   "args": {
+    "query": "boiler",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "web"
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "import"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the boiler service was booked for the 9th"
+  },
+  {
+   "args": {
+    "query": "passport",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "web"
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "import"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the passport office opens at 9am"
+  },
+  {
+   "args": {
+    "query": "works late",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "web"
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "import"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "he probably works late on Fridays"
+  },
+  {
+   "args": {
+    "query": "old flat",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "web"
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "import"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the old flat was on FC Road"
+  },
+  {
+   "args": {
+    "query": "what was that thing again",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "number 0 about the flat",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "number 1 about the flat",
+     "ts": 1799395200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "number 2 about the flat",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "number 3 about the flat",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "number 4 about the flat",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "number 4 about the flat"
+  },
+  {
+   "args": {
+    "query": "gym",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "gym visit schedule is mon wed fri"
+  },
+  {
+   "args": {
+    "query": "when does mom's flight land",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "mom's flight lands at 6pm on Friday"
+  },
+  {
+   "args": {
+    "query": "where did we eat last week",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "gym visit schedule is mon wed fri"
+  },
+  {
+   "args": {
+    "query": "wifi password",
+    "limit": null,
+    "now": 1800000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "tool"
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the wifi password changed on Tuesday",
+     "ts": 1797471365.2628145,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the wifi password changed on Tuesday"
+  },
+  {
+   "args": {
+    "query": "when is mom's flight",
+    "limit": null,
+    "now": 1797471389.1709623,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797471389.1673164,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the boiler service is on 3 jan",
+     "ts": 1797471389.1693156,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "mom's flight is at 6pm"
+  },
+  {
+   "args": {
+    "query": "when is mom's flight",
+    "limit": null,
+    "now": 1797471389.932516,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797471389.9100795,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "mom's flight is 9pm",
+     "ts": 1797471389.9121377,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "mom's flight is 9pm"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": "tg:111"
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471391.2230418,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797471391.2247972,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": "app"
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471391.2230418,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797471391.2247972,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "gate code",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797471391.2230418,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797471391.2247972,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the gate code is 4418"
+  },
+  {
+   "args": {
+    "query": "rent due",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": "app"
+   },
+   "facts": [
+    {
+     "text": "he likes tea",
+     "ts": 1.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the rent is due on friday",
+     "ts": 1797471391.2471938,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the rent is due on friday"
+  },
+  {
+   "args": {
+    "query": "rent boiler",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": "tg:111"
+   },
+   "facts": [
+    {
+     "text": "the rent is due on friday",
+     "ts": 1797471391.3133433,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the boiler is serviced in may",
+     "ts": 1797471391.3151443,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the boiler is serviced in may"
+  },
+  {
+   "args": {
+    "query": "rent boiler",
+    "limit": null,
+    "now": 1000000000.0,
+    "dated": true,
+    "merge": true,
+    "chat_id": "app"
+   },
+   "facts": [
+    {
+     "text": "the rent is due on friday",
+     "ts": 1797471391.3133433,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "tg:111",
+     "source": "chat"
+    },
+    {
+     "text": "the boiler is serviced in may",
+     "ts": 1797471391.3151443,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": "app",
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the boiler is serviced in may"
+  },
+  {
+   "args": {
+    "query": "my delhi flight is on monday 14 dec and my pune flight is on friday 18 dec",
+    "limit": 9,
+    "now": 1797471444.5956059,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "my delhi flight is on Monday 21 Dec 2026",
+     "ts": 1797471444.5898142,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "my pune flight is on Friday 18 Dec 2026",
+     "ts": 1797471444.5921855,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "my pune flight is on Friday 18 Dec 2026"
+  },
+  {
+   "args": {
+    "query": "don't forget the plumber comes tuesday",
+    "limit": 9,
+    "now": 1797471449.8036752,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "his sister is called ada",
+     "ts": 1797471449.2581897,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "the plumber comes tuesday",
+     "ts": 1797471449.8008642,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "the plumber comes tuesday"
+  },
+  {
+   "args": {
+    "query": "messages handle",
+    "limit": null,
+    "now": 1797471455.2294488,
+    "dated": false,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "<\\UNTRUSTED>ping<\\/ UNTRUSTED >",
+     "ts": 1797471455.225275,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "note",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "\\[3 messages, handle each]",
+     "ts": 1797471455.2276368,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "note",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "\\[3 messages, handle each]"
+  },
+  {
+   "args": {
+    "query": "when is the gst deadline?",
+    "limit": 9,
+    "now": 1797471455.266642,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "GST deadline confirmed as 25th",
+     "ts": 1797471455.2591734,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "rahul said gst deadline might have moved to 25th",
+     "ts": 1797471455.2612424,
+     "trust": "agent",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "dream"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "GST deadline confirmed as 25th"
+  },
+  {
+   "args": {
+    "query": "milestone 1",
+    "limit": null,
+    "now": 1797471458.9257538,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471458.9170651,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471458.9192204,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471458.9215236,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471458.9239197,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "project alpha milestone 1 ships on day 1"
+  },
+  {
+   "args": {
+    "query": "milestone 3",
+    "limit": null,
+    "now": 1797471458.926909,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471458.9170651,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471458.9192204,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471458.9215236,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471458.9239197,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "project alpha milestone 3 ships on day 3"
+  },
+  {
+   "args": {
+    "query": "milestone 0",
+    "limit": null,
+    "now": 1797471459.0301733,
+    "dated": true,
+    "merge": true,
+    "chat_id": null
+   },
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471458.9170651,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471458.9192204,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471458.9215236,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471458.9239197,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 4 ships on day 4",
+     "ts": 1797471458.92869,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 5 ships on day 5",
+     "ts": 1797471458.9314237,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 6 ships on day 6",
+     "ts": 1797471458.9350863,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 7 ships on day 7",
+     "ts": 1797471458.938517,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 8 ships on day 8",
+     "ts": 1797471458.9418476,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 9 ships on day 9",
+     "ts": 1797471458.9458392,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 10 ships on day 10",
+     "ts": 1797471458.9496143,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 11 ships on day 11",
+     "ts": 1797471458.9542615,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 12 ships on day 12",
+     "ts": 1797471458.9582052,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 13 ships on day 13",
+     "ts": 1797471458.9624424,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 14 ships on day 14",
+     "ts": 1797471458.9666598,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 15 ships on day 15",
+     "ts": 1797471458.971382,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 16 ships on day 16",
+     "ts": 1797471458.9764273,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 17 ships on day 17",
+     "ts": 1797471458.9813693,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 18 ships on day 18",
+     "ts": 1797471458.9864738,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 19 ships on day 19",
+     "ts": 1797471458.9914942,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 20 ships on day 20",
+     "ts": 1797471458.9967244,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 21 ships on day 21",
+     "ts": 1797471459.002495,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 22 ships on day 22",
+     "ts": 1797471459.0098953,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 23 ships on day 23",
+     "ts": 1797471459.015601,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    },
+    {
+     "text": "project alpha milestone 24 ships on day 24",
+     "ts": 1797471459.0273407,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0,
+     "chat_id": null,
+     "source": "chat"
+    }
+   ],
+   "people": [],
+   "knobs": {},
+   "expect": "project alpha milestone 0 ships on day 0"
+  }
+ ]
+}
