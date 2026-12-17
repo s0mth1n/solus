@@ -118,6 +118,24 @@ double-answer.
     sudo git -C /opt/solus log --oneline -5                          # what is there
     sudo git -C /opt/solus reset --hard <older sha> && sudo systemctl restart solus
 
+**It waits two minutes before it says done, and that is not a hang.** The last
+step starts the agent, asks it to answer, waits `SOLUS_SOAK_SECONDS` (120 by
+default), and asks again: a service that answers once and then wedges is not a
+finished install. A re-run spends the same two minutes. Do not kill it because
+it looks stuck - killing it is what leaves a half-finished install, and a re-run
+is what finishes one:
+
+- an install killed part-way leaves `install-manifest.txt` reading
+  `# incomplete: this install stopped before its last step`, the previous
+  revision still running, and `data/.previous-version` naming the build that was
+  being replaced;
+- running the same command again continues from there. It keeps the code, the
+  venv and the data, and it will not restart a healthy service it finds already
+  current.
+
+`SOLUS_SOAK_SECONDS=0` skips the soak on a rehearsal box where there is no real
+service to soak.
+
 ## The old doc
 
 `docs/DEPLOY-VPS.md` is the long-form version of this (per-step commands, the
