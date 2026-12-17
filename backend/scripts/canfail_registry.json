@@ -189,6 +189,13 @@
   "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
  },
  {
+  "name": "the clock in a day statement is dropped again",
+  "file": "backend/solus/agent.py",
+  "find": "    m = _CLOCK_IN.search(text or \"\")",
+  "replace": "    m = None  # mutation: the clock is dropped again",
+  "test": "tests/test_day_fact_keeps_the_clock.py::test_a_day_and_a_clock_are_both_stored"
+ },
+ {
   "name": "the compaction prompt stops asking for preferences and conditions",
   "file": "backend/solus/compact.py",
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
