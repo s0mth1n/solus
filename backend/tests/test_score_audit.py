@@ -761,8 +761,11 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     assert len(rows) == 131, (
         f"the matrix parses {len(rows)} rows, 130 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
-    assert out["weight"] == 227, (
-        f"the matrix carries weight {out['weight']}, 227 expected")
+    # 227 -> 224 on 12-17: row 62 (tool count and breadth) went to weight 0 by
+    # the owner's ruling, so a weight-3 row left the denominator. A re-score,
+    # not a silent edit, so it is dated here and in the weight distribution.
+    assert out["weight"] == 224, (
+        f"the matrix carries weight {out['weight']}, 224 expected")
 
 
 def test_every_row_in_the_gap_list_is_a_matrix_row():
