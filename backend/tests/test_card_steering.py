@@ -3,6 +3,7 @@ live card supersedes the card and gets its own turn; the corrected card
 alone can schedule. A parked card never holds the handle lock, never
 leaks pending_msgs, and a stale approve can never fire."""
 import asyncio
+import re
 import json
 import time
 
@@ -359,7 +360,11 @@ def test_stall_notice_fires_even_after_a_dripped_delta(tmp_path):
         await app.handle({"text": "ping", "message_id": 8})
     run(asyncio.wait_for(go(), timeout=20))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Still on it" in t for t in texts), texts
+    # THE SENTENCE (12-17): "Still on it" alone passes for any wording
+    # after three words. Every word of the stall line is pinned; the task
+    # name is the only part the product fills in.
+    assert any(re.fullmatch(r"Still on it - .+ is taking longer than usual\.", t)
+               for t in texts), texts
     assert any("took way too long" in t for t in texts), texts
     srv.stop()
 
@@ -381,7 +386,11 @@ def test_stalled_turn_says_it_is_alive(tmp_path):
         await app.handle({"text": "ping", "message_id": 5})
     run(asyncio.wait_for(go(), timeout=20))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Still on it" in t for t in texts), texts
+    # THE SENTENCE (12-17): "Still on it" alone passes for any wording
+    # after three words. Every word of the stall line is pinned; the task
+    # name is the only part the product fills in.
+    assert any(re.fullmatch(r"Still on it - .+ is taking longer than usual\.", t)
+               for t in texts), texts
     assert any("took way too long" in t for t in texts), texts
     assert sum(1 for t in texts if "Still on it" in t) == 1
     srv.stop()
