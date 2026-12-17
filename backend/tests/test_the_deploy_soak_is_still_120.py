@@ -41,6 +41,20 @@ def test_the_deploy_soak_can_be_set_and_is_read_from_the_environment():
 
 
 def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
+    """THE REHEARSAL HALF OF THIS IS A SOURCE CHECK, and here is why.
+
+    The two rehearsal runners build their child environment inline, inside
+    functions that install five or six times and take minutes; there is no
+    function to call that returns the environment without also running the
+    rehearsal. So this half reads the source: the runners take soak=5, they
+    pass SOLUS_SOAK_SECONDS through, and the transcript carries the sentence
+    that says a deploy waits the longer number. A comment could satisfy that,
+    which is the weakness - the behavioural half is the slow test
+    (test_the_deploy_still_answers_after_the_real_soak) and the deploy half
+    above, which run install.sh's own line rather than reading it. When the
+    environment block is factored out of the runners, this half should be
+    driven instead of read.
+    """
     src = open(INSTALL, encoding="utf-8").read()
     assert src.count("SOLUS_SOAK_SECONDS:-") == 1, "a second default appeared"
     # a rehearsal may pay less, and it has to say so in the transcript
