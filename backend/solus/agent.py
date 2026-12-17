@@ -8325,6 +8325,13 @@ class Solus:
                            err=f"{type(e).__name__}: {e}"[:200],
                            tb=traceback.format_exc()[-400:])
                 print(f"[deliver] {e}", flush=True)
+                # THE ANSWER NEVER LANDED, SO THE LINE IT REPLACED IS DUE
+                # (main 12-17): _drop_ack runs when the result is in hand,
+                # before the send, so a send that raises leaves him with
+                # neither the answer nor the start line - silence, which is
+                # the one outcome this mechanism must not produce
+                await self._ack_after_failed_delivery(
+                    (res or {}).get("task_id"))
 
     def _trace_queue(self, ev: str, res, **extra) -> None:
         """One summary of a queue hand-off, identical on both sides, so the
@@ -8365,6 +8372,10 @@ class Solus:
             self.trace("direct_deliver_failed",
                        id=(res or {}).get("task_id"),
                        err=type(e).__name__)
+            # the same rule on this route: a result that never reached him
+            # does not get to cancel the line that said the work had started
+            await self._ack_after_failed_delivery(
+                (res or {}).get("task_id"))
 
     # THE APP'S INSTRUCTIONS RIDE THEIR OWN CHANNEL (12-17). A directive the
     # product needs the model to follow - "reply with exactly NOTHING" for a
@@ -29745,6 +29756,46 @@ class Solus:
                 self.trace("task_ack_dropped", id=task_id)
         except Exception:               # noqa: BLE001
             pass
+
+    async def _ack_after_failed_delivery(self, task_id) -> None:
+        """A result that did not reach him puts the start line back.
+
+        The line is dropped the moment a result is in hand, so that a task
+        answering in milliseconds costs one message instead of two. A send
+        that then fails takes the answer away and the line with it: he is
+        told nothing, and a fast ask that failed looks exactly like a message
+        he never sent. So the drop is undone and the line goes - once, in the
+        same words a slow task gets, and never under an answer that arrived
+        (the drop stands when the send worked).
+        """
+        if task_id is None:
+            return
+        try:
+            skip = self.__dict__.get("_ack_skip")
+            if skip is not None:
+                skip.discard(task_id)
+        except Exception:               # noqa: BLE001
+            pass
+        try:
+            if self.store.task_acked(task_id):
+                # he was already told this one started; saying it twice is
+                # the other thing this line must never do
+                self.trace("ack_after_failed_delivery_already", id=task_id)
+                return
+            row = self.store.task_get(task_id)
+            origin = row["origin_msg"] if row is not None else None
+        except Exception as e:          # noqa: BLE001
+            self.trace("ack_after_failed_delivery_lookup", id=task_id,
+                       err=type(e).__name__)
+            return
+        if origin is None:
+            return
+        try:
+            if await self._ack_task(task_id, origin):
+                self.trace("ack_after_failed_delivery", id=task_id)
+        except Exception as e:          # noqa: BLE001 - a line never breaks
+            self.trace("ack_after_failed_delivery_failed", id=task_id,
+                       err=type(e).__name__)
 
     async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
         """He is told the work started, in one short line of our own

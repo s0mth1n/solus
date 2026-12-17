@@ -159,5 +159,12 @@
   "find": "        if not idx:\n            return None\n        n = int(ask.get(\"n\") or 0)",
   "replace": "        if not idx:\n            await self._ask_again(ask, mid)\n            return True\n        n = int(ask.get(\"n\") or 0)",
   "test": "tests/test_ask_answers.py::test_a_new_instruction_is_not_swallowed_by_the_question"
+ },
+ {
+  "name": "a failed delivery takes the start line with it",
+  "file": "backend/solus/agent.py",
+  "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
+  "replace": "",
+  "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  }
 ]
