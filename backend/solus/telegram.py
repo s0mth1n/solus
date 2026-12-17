@@ -896,12 +896,13 @@ class Telegram:
             return last_id
         last_id = None
         _landed = None          # the last chunk that did reach him
+        _failed_at = None       # the chunk a definite failure stopped at
         _unconfirmed = False    # already recorded in the ledger, once
         # Split the scrubbed source once (fence-aware, length-capped), then
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         pairs, overflow = _rendered_split(text)
-        for chunk, plain_text in pairs:
+        for _ci, (chunk, plain_text) in enumerate(pairs):
             payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
@@ -925,6 +926,14 @@ class Telegram:
                 if res is None and self._last_ambiguous:
                     self._note_unconfirmed(text, self._last_error)
                     _unconfirmed = True
+                    break
+                if res is None:
+                    # A FAILURE THAT PROVES NOTHING LEFT (12-17). The pieces
+                    # after this one are not attempted: what is owed is the
+                    # tail from HERE, and sending a later piece before the
+                    # queue decides would put the message back out of order.
+                    _failed_at = _ci
+                    last_id = None
                     break
             last_id = res.get("message_id") if res else None
             if last_id:
@@ -955,6 +964,27 @@ class Telegram:
                 # whole message again.
                 if not _unconfirmed:
                     self._note_unconfirmed(text, self._last_error)
+                return _landed
+            if _landed:
+                # PART OF IT WENT, SO THE WHOLE OF IT IS NOT OWED (12-17):
+                # queueing the text here sent the pieces that had landed to
+                # him a second time. The tail is queued, and the ledger says
+                # both halves - a sent row for what reached him and a pending
+                # row for the rest - so nothing later decides the first piece
+                # was never said.
+                _tail = "\n\n".join(p[1] for p in pairs[_failed_at or 0:])
+                try:
+                    _did = self._store.delivery_add(
+                        "telegram", "text",
+                        str(pairs[0][1] or "").strip().split("\n")[0][:120])
+                    self._store.delivery_sent(_did)
+                except Exception:      # noqa: BLE001 - the ledger never blocks
+                    pass
+                if _tail.strip():
+                    self._queue(_tail)
+                self._outbox_note = True
+                print(f"[send] kept the tail for a later retry: "
+                      f"{len(_tail)} of {len(text)} chars", flush=True)
                 return _landed
             # every attempt failed: the words are kept, not swallowed, and
             # they go out with a line saying so as soon as a send works
