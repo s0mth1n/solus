@@ -24663,6 +24663,29 @@ class Solus:
         self.trace("injected_text_stripped", n=len(sents) - len(kept))
         return " ".join(kept).strip()
 
+    def _tool_block_chars(self) -> int:
+        """The schema block the front is offered, in characters.
+
+        Charged against the window with the system message, because the
+        request carries both and a budget that measures one of them is how a
+        fitted message still went out with 13,035 characters of schema beside
+        it. Serialised once per config: it is the same list every turn.
+        """
+        try:
+            view = prompts._front_view(self.cfg)
+        except Exception:
+            return 0
+        key = (id(self.cfg), len(view or ()))
+        hit = getattr(self, "_tool_chars_cache", None)
+        if hit and hit[0] == key:
+            return hit[1]
+        try:
+            n = len(json.dumps(view))
+        except Exception:
+            n = 0
+        self._tool_chars_cache = (key, n)
+        return n
+
     def _system_parts(self, text, *, lane="front", sess=None, note="",
                       summ=None):
         """ONE BUILDER FOR EVERY LANE (main 12-17).
@@ -24861,10 +24884,20 @@ class Solus:
         # nothing, and a reduced one is recorded rather than silent.
         _info = self._context_info() or {}
         _win = int(_info.get("full_tokens") or 0)
-        text_out, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        _tools = self._tool_block_chars()
+        text_out, _dropped, _reduced = _sysp.assemble(system.parts, _win,
+                                                      _tools)
         if _reduced:
             self.trace("system_prompt_reduced", dropped=",".join(_dropped),
-                       window=_win, chars=len(text_out))
+                       window=_win, chars=len(text_out), tools=_tools)
+        _room = _sysp.budget_chars(_win, _tools)
+        if _room is not None and len(text_out) > _room:
+            # nothing droppable is left and the request still does not fit:
+            # the typed rules and the schemas are the only things that can
+            # give, and neither is this function's to cut. Say it rather than
+            # send a request the route cannot hold.
+            self.trace("system_prompt_over_window", window=_win,
+                       chars=len(text_out), room=_room, tools=_tools)
         return text_out
 
     def _his_blocks(self) -> dict:
