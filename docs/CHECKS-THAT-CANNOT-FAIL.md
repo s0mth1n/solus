@@ -279,3 +279,14 @@ it at 0.0 and leaves it green at 0.05, which is the same file passing on a
 broken tree. So: mutate the product, run the test at the constant the suite
 actually uses, and only then call it a pin. If the pin needs a different value
 to bite, that value is part of the claim and has to be the one that runs.
+
+**4. A sha is not a description of its contents, and a handoff says which one it is.** Three lanes lost a round of messages to this in one night, and the person handing the sha was one of them. The shape: a feature branch was handed over with the note that it carried a fix which had actually landed on main after that branch was cut. The lane grepped, did not find the fix, and correctly reported a missing landing. Nothing was missing; the branch was exactly what it should have been, and the only false statement was the description of what it contained.
+
+So when you hand someone a tree, say what it IS - "a feature branch cut from X", "main's head at this moment" - and never what you believe it contains. The first can be checked in one command by the person receiving it; the second cannot be checked at all without doing the work the handoff existed to save. If the fix matters to the receiver, it belongs on main or in the branch they are being given, not in a sentence about the branch.
+
+And from the receiver's side, which is what actually happened: check the tree
+you were handed before you trust a sentence about it, and if you find a fix
+missing from a branch, the first question is which tree you are on. A lane that
+greps a feature branch, finds a later fix absent, and reports a missing landing
+has read its branch correctly - the rule is not only for the person handing
+over.
