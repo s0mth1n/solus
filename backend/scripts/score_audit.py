@@ -714,29 +714,23 @@ def _stub(source: str, literal: str) -> str | None:
     ImportError at collection rather than a behaviour change (12-17). A stub
     keeps the signature and makes the function lie, which is the only mutation
     that tests behaviour.
+
+    A SIGNATURE IS NOT A LINE (12-18): the raise used to be written on the line
+    after the def, and for a signature that spans lines that line is a
+    continuation of the signature, so the module stopped parsing and every named
+    test failed at collection. The row was reported uncollectable rather than
+    red and the board read lower than the truth; row 18's _rank_recall is that
+    shape. The span now comes from _statement_span and the raise goes in at body
+    indent, through the same statement-aware path _neuter uses.
     """
     i = source.find(literal)
     if i < 0:
         return None
-    line_start = source.rfind("\n", 0, i) + 1
-    line_end = source.find("\n", i)
-    if line_end < 0:
+    start, end = _statement_span(source, i)
+    if not re.match(r"(async\s+def|def)\s", source[start:end].strip()):
         return None
-    indent = len(source[line_start:i]) - len(source[line_start:i].lstrip())
-    head = source[:line_end + 1]
-    rest = source[line_end + 1:].split("\n")
-    keep = 0
-    for ln in rest:
-        if not ln.strip():
-            keep += 1
-            continue
-        cur = len(ln) - len(ln.lstrip())
-        if cur <= indent:
-            break
-        keep += 1
-    tail = "\n".join(rest[keep:])
-    body = " " * (indent + 4) + 'raise AssertionError("mutated")\n'
-    return head + body + tail
+    got, _why = _neuter(source, literal)
+    return got
 
 
 def _statement_span(source: str, i: int):
@@ -919,6 +913,16 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
     tests = [t for m in marks for t in m.get("test", [])]
     if not tests:
         return None
+    known = {"code", "frozen", "stub", "test", "file", "config", "row",
+             "missing", "route", "unverified"}
+    unknown = sorted({k for m in marks for k in m} - known)
+    if unknown:
+        return {"tests": tests, "literals": [], "result": "unproven",
+                "detail": ("the row uses a marker kind this prover does not "
+                           "read: " + ", ".join(unknown) + ". The accepted "
+                           "words are code=, frozen=, stub=, test=, file=, "
+                           "config=, row=, missing=, route= and unverified=; "
+                           "the value mode is frozen=, not freeze=.")}
     lits = []
     for m in marks:
         for spec in m.get("code", []):

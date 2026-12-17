@@ -1079,3 +1079,43 @@ def test_a_peers_path_is_not_a_claim_about_this_tree():
     # and a path of ours is never dropped for its folder
     n = A.named_in("solus/threatscan.py holds the pattern table")
     assert "threatscan.py" in n["files"], n
+
+
+def test_a_stub_keeps_a_wrapped_signature_and_replaces_only_the_body():
+    """A signature that spans lines is not a line to replace (12-18).
+
+    _stub wrote its raise on the signature's continuation line, so the module
+    stopped parsing and every named test failed at collection: the row was
+    reported uncollectable rather than red, and the board understated itself.
+    Row 18's _rank_recall is that shape.
+    """
+    src = ("def outer():\n"
+           "    return 1\n"
+           "\n"
+           "\n"
+           "class K:\n"
+           "    def f(self, a: int,\n"
+           "          b: int,\n"
+           "          c: int) -> int:\n"
+           "        return a + b + c\n")
+    got = A._stub(src, "def f(self, a: int,")
+    assert got is not None
+    compile(got, "<mutated>", "exec")
+    assert "def f(self, a: int,\n" in got
+    assert "          c: int) -> int:" in got
+    assert 'raise AssertionError("mutated")' in got
+
+
+def test_a_marker_kind_the_prover_does_not_know_is_refused():
+    """One word for the value mode, and a wrong one fails loudly (12-18).
+
+    The prover reads frozen= and docs_truth accepts frozen=; a marker written
+    freeze= was silently ignored by the prover, which then proved the row from
+    whichever other literals it did understand. A kind nobody reads must be an
+    error, not a quiet subtraction.
+    """
+    marks = [{"freeze": ["solus/store.py::RECALL_LANE_SHARE = True"],
+              "test": ["tests/test_recall_rank.py"]}]
+    rec = A.prove_row(marks, {})
+    assert rec["result"] == "unproven", rec
+    assert "freeze" in rec["detail"] and "frozen" in rec["detail"], rec
