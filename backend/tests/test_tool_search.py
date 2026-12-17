@@ -112,14 +112,19 @@ def test_the_stemmer_is_not_imported_until_a_search_runs():
     """Measured: importing snowballstemmer costs 0.067 s on this box, and every
     turn imports the tools module. The import is inside the stemmer factory, so
     a turn that never searches never pays it."""
+    import pathlib
     import subprocess
     import sys
+    # THE ROOT COMES FROM THIS FILE, NOT FROM ONE MACHINE'S PATH (main 12-18):
+    # a hardcoded /workspace/solus/backend passed only in the clone it was
+    # written in, so the test was green for its author and red everywhere else.
+    root = str(pathlib.Path(__file__).resolve().parents[1])
     code = ("import sys; sys.path.insert(0, %r);"
             "from solus import toolsearch;"
             "print('snowballstemmer' in sys.modules);"
             "toolsearch._tokenize('list the tools');"
             "print('snowballstemmer' in sys.modules)"
-            % ("/workspace/solus/backend",))
+            % (root,))
     out = subprocess.run([sys.executable, "-c", code], capture_output=True,
                          text=True, timeout=120).stdout.split()
     assert out == ["False", "True"], out
