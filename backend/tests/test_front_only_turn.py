@@ -109,10 +109,39 @@ def test_every_morning_summarise_does_not_delegate(tmp_path):
 
 
 def test_a_reminder_ask_does_not_delegate(tmp_path):
-    names = _offered(
-        tmp_path, "set a daily reminder at 12:30 am to check the box")
-    assert "set_reminder" in names, names
-    assert "delegate_task" not in names, names
+    """A reminder ask that names a time is resolved by the product's own
+    parser, so it does not reach the model at all (12-17).
+
+    This used to assert that set_reminder was OFFERED, which pinned the older
+    shape where the model chose the tool: on main the ask is answered in code -
+    schedule_owner_asked, schedule_gated_out, the row, the ack composed from it
+    - and the model is never called, so the offered set was empty and the test
+    could not pass. The first rewrite of it then asserted two memberships in
+    that empty set (delegate_task not offered, no tasks), which can never fail
+    and read as coverage while holding nothing.
+
+    What is real: no model call is made at all - so no tool can be chosen and
+    nothing can be delegated - and the reminder exists with the cron the ask
+    named. Both assertions can fail, and each reds on the change it names.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}], "worker": []})
+    app.cfg.timezone = "Asia/Calcutta"
+    app._local_now = lambda ts=None: NOW
+
+    async def say(t, reply_to=None, **kw):
+        return True
+    app._say = say
+    try:
+        asyncio.run(asyncio.wait_for(app.handle(
+            {"text": "set a daily reminder at 12:30 am to check the box",
+             "message_id": 1}), 30))
+    finally:
+        srv.stop()
+    assert srv.requests == [], (
+        "the reminder ask reached the model, so a tool could be chosen and "
+        "the work could be delegated: " + repr(srv.requests)[:400])
+    rows = app.store.db.execute("SELECT cron FROM schedules").fetchall()
+    assert [r["cron"] for r in rows] == ["30 0 * * *"], [dict(r) for r in rows]
 
 
 def test_a_phone_ask_does_not_delegate(tmp_path):
