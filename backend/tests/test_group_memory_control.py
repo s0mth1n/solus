@@ -3,6 +3,7 @@ when, one entry or the lot, no derived copy left behind, and a stranger
 still creating nothing.
 """
 import asyncio
+import re
 import time
 
 from solus import groups, tools
@@ -12,6 +13,16 @@ from test_core import make_app
 OWNER, RAHUL, STRANGER = 42, 77, 99
 CHAT = -1001234
 TITLE = "Badminton"
+
+
+def _body(text):
+    """What the block says, without the envelope: group chatter is handed to
+    the model wrapped as untrusted data (row 132, 12-17), and these tests are
+    about the words in it."""
+    m = re.search(r'<untrusted\b[^>]*>\n(.*)\n</untrusted>\s*$', str(text),
+                  re.S)
+    return m.group(1) if m else str(text)
+
 
 
 def _run(coro):
@@ -53,7 +64,7 @@ def test_he_can_see_what_was_kept_with_who_and_when(tmp_path):
     app, srv = _app(tmp_path)
     _note(app, "court 3 is ours on sundays", ago=3600)
     _note(app, "bring the net next time", mid=2, ago=60)
-    got = _tool(app, op="list", name="Badminton")
+    got = _body(_tool(app, op="list", name="Badminton"))
     assert got.startswith(f"Kept from {TITLE}:")
     assert "court 3 is ours on sundays" in got
     assert "- Rahul, " in got
@@ -104,7 +115,7 @@ def test_forgetting_everything_from_a_group_leaves_nothing_to_rebuild(tmp_path):
     assert app.store.group_log_since(CHAT, 0) == []
     Store(str(tmp_path))                       # the reindex on start
     assert app.store.group_memory_all(CHAT) == []
-    assert _tool(app, op="list", name="Badminton") == \
+    assert _body(_tool(app, op="list", name="Badminton")) == \
         f"Nothing is kept from {TITLE}."
     srv.stop()
 
