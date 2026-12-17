@@ -2531,12 +2531,30 @@ class Solus:
             _r = {"task_id": row["id"],
                   "ok": row["status"] == "done", "text": text,
                   "files": files, "caveat": "", "verbatim": False}
+            # THE PASS THAT SPOKE AND NEVER CAME BACK (12-17). _deliver sends
+            # the text and then the files, so a raise in the second half
+            # leaves the words out and the row still undelivered: the next
+            # pass read the same row and said the same result again, a
+            # duplicate to a real person with no crash involved. The claim is
+            # written before _deliver speaks and read before it, so a row a
+            # dead pass was inside is closed as unconfirmed instead of
+            # spoken twice. A normal return releases it: whatever was said,
+            # the row is not mid-send any more and the next pass may decide.
+            if self.store.kv_get(f"delivery_sending:{row['id']}"):
+                self._delivery_close_unconfirmed(
+                    row["id"], text,
+                    "the pass that spoke for it did not come back")
+                continue
+            self.store.kv_set(f"delivery_sending:{row['id']}", str(now))
             self.trace("delivery_sweep", id=row["id"],
                        status=row["status"])
             try:
                 await self._deliver(_r)
                 spoke += 1
+                self.store.kv_del(f"delivery_sending:{row['id']}")
             except Exception as e:  # noqa: BLE001
+                # the claim stays: the line may have gone, and a second copy
+                # is worse than a result he can ask for again
                 self.trace("delivery_sweep_error", id=row["id"],
                            err=type(e).__name__)
         # A ROW STILL RUNNING WITH NO WORKER LEFT IS SILENCE (verifier
@@ -2583,6 +2601,34 @@ class Solus:
                 self.trace("ack_sweep_error", id=row["id"],
                            err=type(e).__name__)
         return spoke
+
+    def _delivery_close_unconfirmed(self, tid: int, text: str,
+                                    why: str) -> None:
+        """A row whose speaking pass died: closed, and never spoken again.
+
+        The line may have gone and nothing can say whether it did, so the one
+        true record is the ledger's own word for it - unconfirmed, "it left
+        and nothing said it landed" - and the row is marked delivered so
+        neither sweep speaks for it a second time. Marking it delivered is not
+        the same lie the silence sweep tells: that one marks a row delivered
+        when nothing was said and nothing recorded the doubt, and this one
+        records the doubt in the place /deliveries reads."""
+        first = str(text or "").strip().split("\n")[0][:60]
+        did = None
+        try:
+            did = self.store.delivery_add("telegram", "task", first)
+            self.store.delivery_unconfirmed(did, why)
+        except Exception as e:      # noqa: BLE001 - never lose the close
+            self.trace("delivery_unconfirmed_row_failed", id=tid,
+                       err=type(e).__name__)
+        try:
+            self.store.task_mark_delivered(tid)
+        except Exception as e:      # noqa: BLE001
+            self.trace("delivery_close_mark_failed", id=tid,
+                       err=type(e).__name__)
+        self.store.kv_del(f"delivery_sending:{tid}")
+        self.trace("delivery_claim_unconfirmed", id=tid,
+                   chars=len(str(text or "")), delivery=did)
 
     async def _silence_loop(self) -> None:
         """The sweep's clock: a task can be parked by a process that never
@@ -18557,17 +18603,20 @@ class Solus:
                 await self._say(head + "Nothing queued or sent through the "
                                 "delivery log yet.")
                 return True
-            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED"}
+            marks = {"sent": "sent", "pending": "pending", "dead": "FAILED",
+                     "unconfirmed": "UNCONFIRMED"}
             lines = []
             for r in rows:
                 t = _owner_str(self.cfg, r["ts"], "%d %b %H:%M")
-                # A DEAD ROW SAYS WHY (row 12). "FAILED" alone reads as a
-                # transient hiccup that is still being retried; the reason is
-                # what tells him the address refused it and nothing will try
-                # again.
+                # A ROW IN DOUBT SAYS WHY TOO (12-17). "FAILED" alone reads as
+                # a transient hiccup that is still being retried, and a row
+                # that says only "unconfirmed" is a state without a sentence:
+                # the reason is what tells him whether it is worth asking for
+                # the message again, and it is the whole point of recording
+                # the doubt rather than guessing it away.
                 _why = str(r.get("error") or "").strip()
-                if r["state"] == "dead" and _why:
-                    lines.append(f"{t} {marks.get('dead')}: "
+                if r["state"] in ("dead", "unconfirmed") and _why:
+                    lines.append(f"{t} {marks[r['state']]}: "
                                  f"{r['summary'][:50]} - {_why[:70]}")
                     continue
                 lines.append(f"{t} {marks.get(r['state'], r['state'])}: "
