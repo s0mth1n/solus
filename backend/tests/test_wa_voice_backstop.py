@@ -21,7 +21,7 @@ ASK = "reply to me as a voice note please"
 
 def _drive(tmp_path, monkeypatch, front_text):
     async def fake(text, cfg, trace=None):
-        return b"AUDIO"
+        return (b"AUDIO", "ogg")
 
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv = make_app(tmp_path, {"front": [{"content": front_text}] * 6,

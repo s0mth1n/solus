@@ -42,7 +42,7 @@ def _drive(app, text=ASK):
 
 def test_a_voice_ask_is_answered_by_voice_once(tmp_path, monkeypatch):
     async def fake(text, cfg, trace=None):
-        return b"AUDIO"
+        return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
     try:
@@ -56,7 +56,7 @@ def test_a_voice_ask_is_answered_by_voice_once(tmp_path, monkeypatch):
 
 def test_a_turn_that_already_spoke_is_not_spoken_again(tmp_path, monkeypatch):
     async def fake(text, cfg, trace=None):
-        return b"AUDIO"
+        return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
     app._spoke_this_turn = True
@@ -69,7 +69,7 @@ def test_a_turn_that_already_spoke_is_not_spoken_again(tmp_path, monkeypatch):
 
 def test_an_empty_reply_is_not_spoken(tmp_path, monkeypatch):
     async def fake(text, cfg, trace=None):
-        return b"AUDIO"
+        return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path, answer="")
     try:
@@ -122,3 +122,26 @@ def test_a_synthesis_that_raises_traces_and_still_sends_the_text(
     assert spoken == [], spoken
     assert "voice_backstop_failed" in traced, traced
     assert [t for t in texts if "MODEL ANSWER" in t], texts
+
+
+def test_the_notes_extension_is_the_engines_not_a_hardcoded_ogg(
+        tmp_path, monkeypatch):
+    """synthesize returns (bytes, ext). The backstop passed that tuple to the
+    transport with a hardcoded "ogg", so against the real engine the upload
+    was refused and the note never arrived - the fakes returning bare bytes
+    are what hid it (12-17)."""
+    async def fake(text, cfg, trace=None):
+        return (b"AUDIO", "mp3")
+    monkeypatch.setattr(TTS, "synthesize", fake)
+    app, srv, spoken, texts = _app(tmp_path)
+    calls = []
+
+    async def voice(audio, ext="ogg", caption="", reply_to=None):
+        calls.append((audio, ext))
+        return True
+    app.tg.send_voice = voice
+    try:
+        _drive(app)
+    finally:
+        srv.stop()
+    assert calls == [(b"AUDIO", "mp3")], calls
