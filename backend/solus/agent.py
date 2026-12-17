@@ -9168,6 +9168,36 @@ class Solus:
         return fixed
 
     async def _deliver(self, res: dict) -> None:
+        """The answer path claims before it speaks (12-18).
+
+        The sweep always did: it writes delivery_sending:{id} before calling
+        here and closes a row whose claim outlived its pass as unconfirmed
+        instead of saying the same result again. The loop's own pass wrote no
+        claim, so a process that died inside the send left a row that looked
+        untouched, and the next boot said the answer a second time. The claim
+        belongs where the line leaves, so it is taken here on every path and
+        released only when this pass came back.
+        """
+        tid = res.get("task_id") if isinstance(res, dict) else None
+        if tid:
+            try:
+                self.store.kv_set(f"delivery_sending:{tid}", str(time.time()))
+            except Exception:      # noqa: BLE001 - a claim we cannot write
+                pass
+        try:
+            await self._deliver_body(res)
+        except BaseException:
+            # the claim stays: the line may have gone, and a second copy is
+            # worse than a result he can ask for again
+            raise
+        else:
+            if tid:
+                try:
+                    self.store.kv_del(f"delivery_sending:{tid}")
+                except Exception:      # noqa: BLE001
+                    pass
+
+    async def _deliver_body(self, res: dict) -> None:
         # the row is the record of what he has been told: a second
         # route to the same finished task (the queue after a direct
         # delivery, a sweep after a redelivery) says nothing
