@@ -1,10 +1,12 @@
 """The supersede decisions the suite actually makes, as data.
 
-Harvested (main 12-17) by wrapping Store._remember while the suite ran - see
-/workspace/solus-work/harvest_plugin.py - and keeping every pair the comparison
-loop retired: test_fact_dedupe, test_supersede_candidates,
-test_superseded_recall, test_recall_conflict_phrasing and the recall and
-correction slice of test_fixes. Each pair is replayed here in a store that
+Harvested (main 12-17) by wrapping Store._remember while the suite ran and
+keeping every pair the comparison loop retired: test_fact_dedupe,
+test_supersede_candidates, test_superseded_recall,
+test_recall_conflict_phrasing and the recall and correction slice of
+test_fixes. The harvest itself is in the tree next to this file, as data -
+tests/fixtures/supersede_decisions.json, all 41 decisions - so the reduction below
+can be re-derived by anyone rather than taken on trust. Each pair is replayed here in a store that
 holds only the older row, through the same chat path, so a change to
 _value_swap or to any rule in the loop has to face all 27 of them rather than
 the two or three a hand-written test happens to cover.
@@ -26,6 +28,10 @@ makes. So a change that removes ONE rule can pass this corpus because another
 rule covers the same pair - which is the right thing for a corpus of outcomes
 to say, and the wrong thing to mistake for per-rule coverage.
 """
+import collections
+import json
+import pathlib
+
 import pytest
 
 from solus.store import Store
@@ -110,3 +116,49 @@ def test_the_corpus_is_the_whole_harvest_and_has_no_duplicates():
     assert len(DECISIONS) == 27, len(DECISIONS)
     assert len(set(DECISIONS)) == 27, "a pair appears twice"
     assert all(new != old for new, old in DECISIONS)
+
+
+#: the harvest the 27 above were reduced from: 41 loop decisions, raw, in the
+#: order the suite produced them. In the tree so the reduction is checkable.
+HARVEST = (pathlib.Path(__file__).parent / "fixtures"
+           / "supersede_decisions.json")
+
+
+def _folded(pair):
+    """Case and whitespace folded - the loosest key anyone would dedupe on."""
+    return (" ".join(pair[0].split()).lower(),
+            " ".join(pair[1].split()).lower())
+
+
+def _harvested():
+    return [tuple(p) for p in json.loads(HARVEST.read_text())["decisions"]]
+
+
+def test_the_corpus_is_exactly_the_harvest_it_was_reduced_from():
+    """41 decisions reduce to the 27 cases above, and nothing else."""
+    got = _harvested()
+    assert len(got) == 41, len(got)
+    assert len(set(got)) == 27, len(set(got))
+    assert set(got) == set(DECISIONS), (
+        "the corpus and the harvest disagree: "
+        f"{sorted(set(got) ^ set(DECISIONS))}")
+    assert len(DECISIONS) == 27
+
+
+def test_the_14_repeats_are_the_same_pair_twice_not_two_pairs_that_read_alike():
+    """A corpus that lost a decision to deduping would show a tidier number.
+
+    The 14 dropped entries have to be literal repeats. Checked on the raw
+    text and again on the case-and-whitespace-folded text, so a pair that
+    only collapsed because two DIFFERENT decisions normalised the same way
+    fails here instead of quietly shrinking the corpus.
+    """
+    got = _harvested()
+    assert sum(n - 1 for n in collections.Counter(got).values()) == 14
+    folded = collections.Counter(_folded(p) for p in got)
+    assert len(folded) == 27, [k for k, n in folded.items() if n > 1]
+    for key, n in folded.items():
+        same = {p for p in got if _folded(p) == key}
+        assert len(same) == 1, (
+            f"{n} harvested decisions fold onto one key but are not one pair: "
+            f"{sorted(same)}")

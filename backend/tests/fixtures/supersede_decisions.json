@@ -1,0 +1,182 @@
+{
+ "what": "Every pair the supersede comparison loop retired while the test suite ran, in the order the suite produced it. This is the harvest test_supersede_corpus.py was reduced from.",
+ "harvested_at": "main 10f8f84d, 2026-12-17",
+ "instrument": "PYTHONPATH=<work>/ python3 -m pytest ... -p harvest_plugin, a wrapper around Store._remember/Store.supersede that recorded (new text, old text, path) for every row it retired; verified transparent (same slice 119 passed with and without it).",
+ "tests_covered": [
+  "tests/test_fact_dedupe.py",
+  "tests/test_supersede_candidates.py",
+  "tests/test_superseded_recall.py",
+  "tests/test_recall_conflict_phrasing.py",
+  "tests/test_fixes.py (recall and correction slice)"
+ ],
+ "paths": {
+  "remember": "the comparison loop inside Store._remember - the code this corpus protects",
+  "supersede": "an explicit by-id supersede() the writer makes; not harvested here, see the docstring"
+ },
+ "decisions": [
+  [
+   "the gate code is 4417 for the main door",
+   "the gate code is 4417"
+  ],
+  [
+   "meeting with Sam at 5pm was cancelled",
+   "meeting with Sam at 5pm"
+  ],
+  [
+   "Sam lives in Pune near the college",
+   "Sam lives in Pune"
+  ],
+  [
+   "flight leaves at 7:40 pm, moved to gate 9",
+   "flight leaves at 7:40 pm"
+  ],
+  [
+   "plumber 1800",
+   "the plumber costs 1800"
+  ],
+  [
+   "rajesh dentist appointment friday",
+   "rajesh dentist"
+  ],
+  [
+   "mom's flight is at 8pm",
+   "mom's flight lands at 6pm"
+  ],
+  [
+   "standup moved to 7",
+   "standup is at 6"
+  ],
+  [
+   "mom's flight at 6pm friday",
+   "mom's flight is at 8pm"
+  ],
+  [
+   "mom's flight is at 8pm",
+   "mom's flight lands at 6pm"
+  ],
+  [
+   "Mom's flight lands at 7pm on Sunday, Indigo",
+   "Mom's flight lands at 6pm on Sunday, Indigo"
+  ],
+  [
+   "Mom's flight moved to 8pm on Sunday, Indigo",
+   "Mom's flight lands at 7pm on Sunday, Indigo"
+  ],
+  [
+   "the plumber costs 1800",
+   "plumber 1800"
+  ],
+  [
+   "the plumber costs 1800 for the bathroom",
+   "the plumber costs 1800"
+  ],
+  [
+   "never put calls before 11am, i am useless in the morning",
+   "never put calls before 11am"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "actually the plumber costs 2200",
+   "the plumber costs 1800"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is now 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "no, mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "actually mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "make that 9pm for mom's flight",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "sorry, mom's flight is 9pm instead",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight moved to 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "no, mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "no, mom's flight is 9pm",
+   "mom's flight is at 6pm"
+  ],
+  [
+   "I changed the gate code to 4418",
+   "the gate code is 4417"
+  ],
+  [
+   "I changed the gate code to 4418",
+   "the gate code is 4417"
+  ],
+  [
+   "the electrician is coming at 5pm on Saturday 19 Dec 2026",
+   "the electrician is coming at 4pm on Saturday 19 Dec 2026"
+  ],
+  [
+   "my delhi flight is on Tuesday 22 Dec 2026",
+   "my delhi flight is on Tuesday 15 Dec 2026"
+  ],
+  [
+   "my delhi flight is on Tuesday 22 Dec 2026",
+   "my delhi flight is on Tuesday 15 Dec 2026"
+  ],
+  [
+   "my delhi flight is on Tuesday 22 Dec 2026",
+   "my delhi flight is on Tuesday 15 Dec 2026"
+  ],
+  [
+   "the electrician is coming is at 5pm",
+   "the electrician is coming is at 4pm"
+  ],
+  [
+   "mom's flight lands 8pm",
+   "mom's flight lands 6pm"
+  ]
+ ]
+}
