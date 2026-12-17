@@ -49,6 +49,13 @@
   "test": "tests/test_a_summary_survives_the_digest.py::test_a_fact_from_the_middle_reaches_the_model_after_a_compaction"
  },
  {
+  "name": "a compaction test loses its window and goes vacuous",
+  "file": "backend/tests/test_worker_compaction_crosses_the_trigger.py",
+  "find": "        p.context = WINDOW",
+  "replace": "        p.context = 0  # mutation: no window",
+  "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
+ },
+ {
   "name": "a failed delivery takes the start line with it",
   "file": "backend/solus/agent.py",
   "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
@@ -229,5 +236,19 @@
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
   "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
   "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "the worker compacts and summarises nothing",
+  "file": "backend/solus/agent.py",
+  "find": "                            msgs, did = await _compact.compact(\n                                msgs, win, self._summarize_light)",
+  "replace": "                            msgs, did = await _compact.compact(\n                                msgs, win, lambda _p: _empty_summary())",
+  "test": "tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises"
+ },
+ {
+  "name": "a compaction test loses its window and goes vacuous",
+  "file": "backend/tests/test_worker_compaction_crosses_the_trigger.py",
+  "find": "        p.context = WINDOW",
+  "replace": "        p.context = 0  # mutation: no window",
+  "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
  }
 ]
