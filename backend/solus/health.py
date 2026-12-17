@@ -140,28 +140,35 @@ def _fd_identity(data_dir: str, pid: int | None) -> dict:
     return out
 
 
-def _proc_age_s(pid: int | None) -> float | None:
-    """How long this process has been running, from the kernel, not from kv.
+def _proc_start_wall(pid: int | None) -> float | None:
+    """When this process started, in the wall clock the pulse is written in.
 
-    A pulse in the store can belong to the process before this one: on the last
-    deploy the unit was active while the app was still booting, and health
-    reported alive 173 s, which was the previous process's last write. A number
-    that can belong to a predecessor must not be presented as this process's
-    age, and the process's own start time is the only reading that settles it.
-    None when it cannot be read, which is not the same as zero.
+    /proc/uptime minus starttime from /proc/<pid>/stat is two clocks that do
+    not have to agree. Inside a container carrying a time namespace they do
+    not: measured on his VPS (12-17) the subtraction came out negative, the
+    clamp in _proc_age_s turned it into 0.0, every process read as "up 0s" -
+    and then every fresh pulse looked like a predecessor's, so health took the
+    degraded path on a box that was writing pulses every 20 s. The
+    /proc/<pid> directory carries the process's start in wall clock, which is
+    the clock time.time() and alive_ts are in.
     """
     if not pid:
         return None
     try:
-        with open("/proc/uptime", encoding="utf-8") as fh:
-            up = float(fh.read().split()[0])
-        with open(f"/proc/{pid}/stat", "rb") as fh:
-            rest = fh.read().rsplit(b")", 1)[1].split()
-        start_ticks = float(rest[19])          # field 22: starttime
-        hz = float(os.sysconf("SC_CLK_TCK") or 100)
-        return max(0.0, up - start_ticks / hz)
-    except (OSError, ValueError, IndexError, AttributeError, TypeError):
+        return float(os.stat("/proc/%d" % int(pid)).st_ctime)
+    except (OSError, ValueError, TypeError):
         return None
+
+
+def _proc_age_s(pid: int | None) -> float | None:
+    """How long this process has been up, from that same wall clock.
+
+    None when it cannot be read, which is not the same as zero.
+    """
+    start = _proc_start_wall(pid)
+    if start is None:
+        return None
+    return max(0.0, time.time() - start)
 
 
 def _pulse(data_dir: str, pid: int | None = None) -> dict:
@@ -177,7 +184,9 @@ def _pulse(data_dir: str, pid: int | None = None) -> dict:
            "targets": [], "checked": False, "process_age_s": None,
            "pulse_predates_process": False}
     _pid_here = pid if pid is not None else _pid(data_dir)
-    out["process_age_s"] = _proc_age_s(_pid_here)
+    start_wall = _proc_start_wall(_pid_here)
+    out["process_age_s"] = (None if start_wall is None
+                            else round(max(0.0, time.time() - start_wall), 1))
     alive = _kv_float(data_dir, "alive_ts")
     if alive:
         out["alive_age_s"] = round(max(0.0, time.time() - alive), 1)
@@ -185,9 +194,12 @@ def _pulse(data_dir: str, pid: int | None = None) -> dict:
     # the one the process before this left behind, and reporting it as "alive
     # Ns" says a fresh process has been idle for its predecessor's uptime.
     # The age is dropped rather than shown, and the fact is named.
-    if out["alive_age_s"] is not None \
-            and out["process_age_s"] is not None \
-            and out["alive_age_s"] > out["process_age_s"] + 5:
+    # THE COMPARISON IS BETWEEN TWO TIMESTAMPS (main 12-17): the pulse must be
+    # newer than the moment this process started. Comparing ages with a
+    # tolerance was the same question asked with a number that a wrong process
+    # age could bend either way, and on a box whose age read 0 s it bent every
+    # pulse into "the predecessor's".
+    if alive and start_wall is not None and alive < start_wall:
         out["pulse_predates_process"] = True
         out["alive_age_s"] = None
     try:

@@ -210,3 +210,30 @@ def test_a_rehearsal_install_with_a_rejected_token_still_finishes(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "Unauthorized" in out, out
+
+
+def test_a_degraded_status_with_a_reachable_channel_is_not_called_unreachable(
+        tmp_path):
+    """THE CLOSING SENTENCE MUST NOT CONTRADICT A LINE ABOVE IT (main 12-17).
+
+    A box printed "channel:   reachable (telegram getMe answered)" and then,
+    two lines later, "no channel can reach it yet", because the closing
+    sentence was chosen by the status rather than by the channel line. The
+    status here is degraded for a different reason (the pulse bug), which is
+    exactly the case that produced the contradiction.
+    """
+    repo = _repo(tmp_path, with_package=True, health="degraded",
+                 channel="reachable (telegram getMe answered)",
+                 problem="the agent has been up 0s and has not written a "
+                         "pulse yet")
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _rehearsal_env(tmp_path, repo, bin_dir)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "its channel answers" in out, out
+    assert "no channel can" not in out, out
+    assert "has not written a pulse yet" in out, out

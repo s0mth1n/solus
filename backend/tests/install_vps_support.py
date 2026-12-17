@@ -92,7 +92,8 @@ def _venv_shim(bin_dir):
     """))
 
 
-def _repo(tmp_path, with_package=False, health="degraded", problem=""):
+def _repo(tmp_path, with_package=False, health="degraded", problem="",
+          channel=""):
     src = tmp_path / "src"
     (src / "backend").mkdir(parents=True)
     (src / "deploy").mkdir()
@@ -126,10 +127,14 @@ def _repo(tmp_path, with_package=False, health="degraded", problem=""):
         # the default is what a healthy process with an unreachable channel
         # reports, because that is the case the install must finish on. The
         # FAILED case - process down, store will not open - is its own test.
+        # THE DEGRADED STATUS CARRIES THE PROBLEM THAT MADE IT DEGRADED (12-17):
+        # the real renderer builds this line out of the problems it found, so a
+        # fixture that always says "no channel can reach it" cannot show the
+        # case where the channel answers and something else is wrong.
         _status = ("ok" if health == "ok" else
                    "FAILED" if health == "FAILED" else
-                   "degraded (the agent is up and its store opens; no channel "
-                   "can reach it)")
+                   "degraded (the agent is up and its store opens; "
+                   + (problem or "no channel can reach it") + ")")
         (pkg / "__main__.py").write_text(
             "import sys\n"
             "if '--check' in sys.argv:\n"
@@ -139,6 +144,7 @@ def _repo(tmp_path, with_package=False, health="degraded", problem=""):
             "    print('process:   up')\n"
             "    print('store:     opens')\n"
             f"    print('status:    {_status}')\n"
+            + (f"    print('channel:   {channel}')\n" if channel else "")
             + (f"    print('problem:   {problem}')\n" if problem else "")
             + "if len(sys.argv) > 1 and sys.argv[1].endswith('.yaml'):\n"
             "    # the rehearsal path starts the app itself and waits for this\n"
