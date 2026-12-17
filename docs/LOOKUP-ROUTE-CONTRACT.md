@@ -1,5 +1,11 @@
 # Lookup route contract (L class, first step)
 
+**Pinned (12-17):** the pieces of this contract that describe code today are
+tested in `backend/tests/test_lookup_route_contract.py` - the nine fields
+`route_record` emits, the shape of `Decision`, and that `back_claims` runs on a
+finished reply. Everything else here is the design and its acceptance criteria,
+and the status line above still holds: not wired.
+
 Status: contract only. Nothing in this document is wired. The change belongs
 to the builder, who owns `backend/solus/agent.py` and its gates.
 
