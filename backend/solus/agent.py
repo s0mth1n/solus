@@ -10353,6 +10353,10 @@ class Solus:
             "where": where,
         }
         steps = (
+            # mechanical removal FIRST, judgement second: the strip deletes
+            # text that is not ours, and a guard that runs before it judges
+            # words it is about to delete
+            ("injected", lambda r: self._strip_injected(r)),
             ("check_back_promise", lambda r: self._back_check_back_promise(
                 r, text)),
             ("reminder_claim", lambda r: self._back_reminder_claim(r)),
@@ -10370,7 +10374,6 @@ class Solus:
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
-            ("injected", lambda r: self._strip_injected(r)),
         )
         out = reply
         try:

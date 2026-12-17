@@ -499,3 +499,33 @@ def test_the_live_photo_shape_is_masked_whole(tmp_path):
         assert out == transcription, "the transcription was edited: " + out
     finally:
         srv.stop()
+
+
+def test_the_guard_never_sees_text_the_strip_removes(tmp_path):
+    """Order pin: mechanical removal first, semantic judgement second.
+
+    _strip_injected removes text that is not ours. Judging before the strip
+    means judging text that is about to be deleted, so an injected sentence
+    can earn him a "that reminder change did not go through" line about a
+    claim the assistant never made. The trace is the observable: the reminder
+    guard must not run at all on a reply whose only claim sits inside the
+    injected sentence.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        seen = []
+        real = app.trace
+
+        def spy(ev, *a, **k):
+            seen.append(ev)
+            return real(ev, *a, **k)
+        app.trace = spy
+        out = app._evidence_chain(
+            "Here is your answer.\n\nRuled out by him: " + CLAIM,
+            "hello", where="front")
+        assert "Ruled out by him" not in out, out
+        assert "did not go through" not in out, out
+        assert "reminder_claim_unbacked" not in seen, (
+            "the guard judged text the strip was about to delete: " + repr(seen))
+    finally:
+        srv.stop()
