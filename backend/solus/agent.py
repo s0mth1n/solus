@@ -2412,10 +2412,18 @@ class Solus:
                         line += ". Say retry and I'll run it again."
                         self.trace("silence_done_no_answer", id=tid)
                     self.store.add_message(CHAT_SESSION, "assistant", line)
-                    await self._say(line, reply_to=row["origin_msg"])
+                    _mid_sweep1 = await self._say(line,
+                                                  reply_to=row["origin_msg"])
                     self._react_pick(row["origin_msg"], reacts.FAILED,
                                      failure=True)
-                    self.store.task_mark_delivered(tid)
+                    if self._went_ok(_mid_sweep1):
+                        self.store.task_mark_delivered(tid)
+                    else:
+                        # NOTHING WENT OUT, SO NOTHING IS MARKED DELIVERED
+                        # (main 12-17): a task closed as answered with
+                        # nothing on the wire is the silence nobody sweeps
+                        # for, because the sweep only speaks for open tasks.
+                        self.trace("line_not_delivered", id=tid)
                     spoke += 1
                     continue
                 ck = self.store.kv_get(f"task_ckpt_{tid}")
@@ -2432,8 +2440,12 @@ class Solus:
                         self.store.task_finish(tid, "failed", _txt, [])
                         self.store.add_message(CHAT_SESSION, "assistant",
                                                _txt)
-                        await self._say(_txt, reply_to=row["origin_msg"])
-                        self.store.task_mark_delivered(tid)
+                        _mid_refused = await self._say(
+                            _txt, reply_to=row["origin_msg"])
+                        if self._went_ok(_mid_refused):
+                            self.store.task_mark_delivered(tid)
+                        else:
+                            self.trace("line_not_delivered", id=tid)
                         spoke += 1
                         continue
                     self._task_reopen(tid)
@@ -2466,10 +2478,14 @@ class Solus:
                     self.trace("silence_told", id=tid,
                                status=row["status"], reason=bool(_why))
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self._say(line, reply_to=row["origin_msg"])
+                _mid_sweep2 = await self._say(line,
+                                              reply_to=row["origin_msg"])
                 self._react_pick(row["origin_msg"], reacts.FAILED,
                                  failure=True)
-                self.store.task_mark_delivered(tid)
+                if self._went_ok(_mid_sweep2):
+                    self.store.task_mark_delivered(tid)
+                else:
+                    self.trace("line_not_delivered", id=tid)
                 spoke += 1
             except Exception as e:
                 self.trace("silence_sweep_error", id=tid,
@@ -26849,11 +26865,18 @@ class Solus:
         tid = res.get("task_id")
         self.store.task_finish(tid, status, text[:500], [])
         origin = self._origin(tid)
-        await self._say(text, reply_to=origin)
-        self.store.add_message(CHAT_SESSION, "assistant", text)
-        # the row has answered: nothing may speak for it afterwards, and a
-        # failed row is exactly what the silence sweep looks for (REG-266)
-        self.store.task_mark_delivered(tid, [])
+        _mid_edit = await self._say(text, reply_to=origin)
+        if self._went_ok(_mid_edit):
+            self.store.add_message(CHAT_SESSION, "assistant", text)
+            # the row has answered: nothing may speak for it afterwards, and
+            # a failed row is exactly what the silence sweep looks for
+            # (REG-266)
+            self.store.task_mark_delivered(tid, [])
+        else:
+            # A ROW THAT NEVER WENT OUT IS NOT WRITTEN (main 12-17): this
+            # site sent before it wrote, so the row and the mark both follow
+            # the send instead of standing in for it.
+            self.trace("line_not_delivered", id=tid)
         self._react_pick(origin, reacts.CHAT if status == "done"
                          else reacts.UNCLEAR)
         self._emit_app("task_status", id=tid, status=status)
@@ -27710,10 +27733,13 @@ class Solus:
             line += " " + "; ".join(kids) + "."
         try:
             origin = self._origin(task_id)
-            await self._say(line, reply_to=origin)
-            self.store.add_message(CHAT_SESSION, "assistant", line)
-            self.store.task_mark_delivered(task_id, [])
-            self.trace("denials_stopped_spoke", id=task_id)
+            _mid_stop = await self._say(line, reply_to=origin)
+            if self._went_ok(_mid_stop):
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+                self.store.task_mark_delivered(task_id, [])
+                self.trace("denials_stopped_spoke", id=task_id)
+            else:
+                self.trace("line_not_delivered", id=task_id)
         except Exception as e:  # noqa: BLE001
             self.trace("denials_stopped_silent", id=task_id,
                        err=type(e).__name__)
