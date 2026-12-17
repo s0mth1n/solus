@@ -300,3 +300,33 @@ def test_a_late_failure_reaches_him(tmp_path):
     assert "store is locked" in line, said
     late = [f for e, f in app.events if e == "handback_failed" and f.get("late")]
     assert late, app.events[-8:]
+
+
+def test_a_piece_that_exits_nonzero_is_not_handed_over_as_a_result(tmp_path):
+    """A failed command whose text does not start with "error" is a failure.
+
+    The hand-back decided success by the first six characters of the tool's
+    own prose, so `exit 3` came back as "exit 3 (no network)" appended to the
+    delivery - a failure described as a result, which is how he comes to
+    believe a thing ran when it did not (main 12-17).
+    """
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    app.__dict__["_handbacks"] = {"7": [
+        {"name": "shell", "args": {"command": "exit 3"}}]}
+    res = asyncio.run(app._run_handbacks(7, {"task_id": 7, "text": "Done."}))
+    text = str(res.get("text") or "")
+    assert "did not go through" in text, text
+    assert "exit 3" in text, text
+    srv.stop()
+
+
+def test_a_piece_that_exits_zero_is_still_a_result(tmp_path):
+    """The other half: a command that worked is not called a failure."""
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    app.__dict__["_handbacks"] = {"8": [
+        {"name": "shell", "args": {"command": "echo fine"}}]}
+    res = asyncio.run(app._run_handbacks(8, {"task_id": 8, "text": "Done."}))
+    text = str(res.get("text") or "")
+    assert "did not go through" not in text, text
+    assert "fine" in text, text
+    srv.stop()

@@ -8772,7 +8772,7 @@ class Solus:
                 out = f.result()
             except BaseException as e:  # noqa: BLE001 - traced, never raised
                 out = f"error: {type(e).__name__}: {e}"
-            ok = not str(out).startswith("error")
+            ok = not _piece_failed(out)
             self.trace("handback_done" if ok else "handback_failed",
                        id=tid, tool=name, out=str(out)[:120], late=True)
             # A LATE PIECE STILL TELLS HIM (12-17): the delivery moved on
@@ -8839,7 +8839,7 @@ class Solus:
                 continue
             except Exception as e:     # noqa: BLE001 - a failed piece is said
                 out = f"error: {type(e).__name__}: {e}"
-            ok = not str(out).startswith("error")
+            ok = not _piece_failed(out)
             self.trace("handback_done" if ok else "handback_failed",
                        id=tid, tool=name, out=str(out)[:120])
             if ok and str(out).strip():
@@ -30964,6 +30964,27 @@ _LIGHT_SCHEDULED = re.compile(
 _LIGHT_SAVED = re.compile(
     r"(?i)^\s*(?:saved|stored|noted|logged|remembered)\s*[.!]*\s*$"
     r"|\b(?:saved|stored|noted|logged)\s+(?:it|that|them)\b")
+
+
+_PIECE_EXIT = re.compile(r"^\s*exit\s+(\d+)\b", re.I)
+
+
+def _piece_failed(out) -> bool:
+    """Whether a hand-back piece's own text says it failed.
+
+    THE SNIFF IS NOT ENOUGH ON ITS OWN (main 12-17): `startswith("error")`
+    decided success by the first six characters of a tool's prose, so a shell
+    command that exited 3 handed him "exit 3 (no network)" as though it were a
+    result. The shell reports its status in its own text, and a non-zero one
+    is a failure whatever the rest of the line says. A structured outcome on
+    the tool result would be better than reading prose at all; until there is
+    one, this reads the two conventions the tools actually use.
+    """
+    t = str(out or "")
+    if t.startswith("error"):
+        return True
+    m = _PIECE_EXIT.match(t)
+    return bool(m and int(m.group(1)) != 0)
 
 
 def _light_claim(text: str) -> bool:
