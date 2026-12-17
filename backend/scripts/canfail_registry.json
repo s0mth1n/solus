@@ -70,10 +70,66 @@
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_boot_does_not_announce_a_resume_it_will_refuse"
  },
  {
-  "name": "the tree after a step's tool results is never checkpointed",
+  "name": "a card never expires",
   "file": "backend/solus/agent.py",
-  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
-  "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
-  "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+  "find": "        if not exp or time.time() < exp:\n            return \"\"",
+  "replace": "        if True:\n            return \"\"",
+  "test": "tests/test_approval_flow.py::test_a_card_expires_and_nothing_happens"
+ },
+ {
+  "name": "a private key block leaves the device",
+  "file": "backend/solus/redact.py",
+  "find": "_PEM_BEGIN = re.compile(r\"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----\")",
+  "replace": "_PEM_BEGIN = re.compile(r\"(?!)\")",
+  "test": "tests/test_redact_wide.py::test_a_private_key_block_never_leaves_the_device"
+ },
+ {
+  "name": "the log redactor stops redacting",
+  "file": "backend/solus/redact.py",
+  "find": "def redact(text: str) -> str:\n    if not text:\n        return text",
+  "replace": "def redact(text: str) -> str:\n    return text",
+  "test": "tests/test_redact_breadth.py::test_every_class_is_redacted_in_a_log_line"
+ },
+ {
+  "name": "a refused brief spends the day",
+  "file": "backend/solus/agent.py",
+  "find": "        if not self._went_ok(_went):\n            self.trace(\"brief_not_sent\"",
+  "replace": "        if False:\n            self.trace(\"brief_not_sent\"",
+  "test": "tests/test_a_send_that_failed_is_not_recorded_as_sent.py::test_a_refused_brief_does_not_spend_the_day"
+ },
+ {
+  "name": "quiet hours never hold a watch fire",
+  "file": "backend/solus/quiet.py",
+  "find": "    if not in_window(hour, win):\n        return \"send\"",
+  "replace": "    if True:\n        return \"send\"",
+  "test": "tests/test_quiet_hours.py::test_a_watch_fire_at_three_am_is_held_then_batched_at_seven"
+ },
+ {
+  "name": "a reminder he set is held by quiet hours",
+  "file": "backend/solus/quiet.py",
+  "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
+  "replace": "NEVER_HELD = frozenset()",
+  "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+ },
+ {
+  "name": "an untrusted wrapper reaches him as prose",
+  "file": "backend/solus/outgoing.py",
+  "find": "    out = _UNTRUSTED_TAGS.sub(\"\", text or \"\")",
+  "replace": "    out = text or \"\"",
+  "test": "tests/test_outgoing_untrusted_tags.py::test_a_worker_report_carrying_a_wrapper_reaches_him_without_it"
+ },
+ {
+  "name": "the start line is not dropped when the answer came first",
+  "file": "backend/solus/agent.py",
+  "find": "the line never will.\"\"\"\n        if task_id is None:",
+  "replace": "the line never will.\"\"\"\n        return\n        if task_id is None:",
+  "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
+ },
+ {
+  "name": "a turn ends armed and silent",
+  "file": "backend/solus/agent.py",
+  "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
+  "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
+  "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
  }
 ]
