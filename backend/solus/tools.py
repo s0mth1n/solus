@@ -1525,6 +1525,33 @@ READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "image_generate",
 WORKER_ONLY = {"need_access"}
 SCREEN_OFF = {"phone_launch", "phone_tree", "phone_read_list", "phone_mcp"}
 
+# THE NAMES THE FRONT ANSWERS WITHOUT OFFERING (row 61, 12-17). The front's
+# own dispatcher (agent._front_tool_inner) answers these two before run_tool
+# is reached, and a front schema does not carry either by design:
+# delegate_group is an admin tool the gate keeps out, and delegate_task is
+# taken off the list on a page turn and on a front-only turn. A model still
+# names them - the prompt tells it to delegate - so a door that judged them
+# by the schema alone refused a call the product answers: the worker never
+# started and the turn never finished
+# (test_phone_regress.py::test_worker_silent_after_last_tool_is_forced_to_finish).
+#
+# The phone_, browser_ and mcp__ families are answered above that door too,
+# but their names are built per turn (phone_mod.tools(), self.browser_tools,
+# self.mcp.tools()) and sit in the schema on every turn that offers them, so
+# the schema already decides those; a prefix here would let a name the turn
+# deliberately hid (SCREEN_OFF) back through.
+#
+# The list is checked against the code, not kept by hand:
+# test_the_door_matches_the_offer.py reads the dispatcher's own branches and
+# fails if a name it answers is missing here.
+FRONT_DISPATCH_NAMES = frozenset({"delegate_task", "delegate_group"})
+
+
+def front_door_names(schema_names) -> set:
+    """The catalogue the front's door judges a model's call against: what
+    this turn was given, plus the names the dispatcher answers itself."""
+    return set(schema_names or ()) | FRONT_DISPATCH_NAMES
+
 
 def tool_offered(name: str, ctx) -> bool:
     """Whether this turn's schema carries this tool: the ONE predicate the

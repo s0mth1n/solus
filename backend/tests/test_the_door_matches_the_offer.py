@@ -12,6 +12,8 @@ Both directions are asserted: every hidden name is refused, and a tool that
 was offered still runs, so the gate cannot be satisfied by refusing
 everything.
 """
+import ast
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -20,12 +22,23 @@ from solus import tools
 from solus.tools import run_tool
 from test_core import make_app, run
 
-#: The fifteen measured on main 12-17: hidden from the front's schema,
-#: still runnable through run_tool.
-HIDDEN = ["commitment", "constraint", "delegate_group", "device_status",
-          "history_search", "list_schedules", "memory_age", "memory_export",
-          "memory_file", "memory_refresh", "memory_timeline", "memory_update",
-          "need_access", "recall_why", "skills_admin"]
+#: The names the rules must still hide on the front turn: the admin gate,
+#: the worker-only list, and the fan-out tool kept off the block for its
+#: bytes. The full hidden set is derived, not frozen: main moves names on and
+#: off this block (history_search came back on 12-17, row 1), and a list of
+#: fifteen names measured once keeps asserting a rule that has changed.
+ANCHORS = ["commitment", "skills_admin", "need_access", "delegate_group"]
+
+
+def hidden_by_the_rules(c) -> set:
+    """What this turn's rules take off the list although the tool's own group
+    is on: the admin gate, a read-only ask, no screen, the shell switch, the
+    worker-only list. A name whose group is off is a different refusal (the
+    toolset sentence), so it is not in here."""
+    offered = {t["function"]["name"]
+               for t in tools.filter_tools(tools.FRONT_TOOLS, c)}
+    return {n for n in (t["function"]["name"] for t in tools.FRONT_TOOLS)
+            if n not in offered and tools.tool_allowed(n, c)}
 
 
 def front_ctx(app):
@@ -42,13 +55,13 @@ def front_ctx(app):
 
 
 def test_the_hidden_tools_run_tool_owns_are_refused(tmp_path):
-    """delegate_group is the fifteenth and it is not run_tool's: the front's
-    own dispatcher answers it before run_tool is reached, so it needs the
-    same predicate on that door - named here rather than left silent."""
+    """Every name the rules hide is refused by the door run_tool owns."""
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
-    for name in [n for n in HIDDEN if n in tools._IMPLS]:
+    hidden = hidden_by_the_rules(c)
+    assert set(ANCHORS) <= hidden, sorted(hidden)
+    for name in [n for n in sorted(hidden) if n in tools._IMPLS]:
         out = run(run_tool(name, {}, c, app))
         assert out.startswith("error: %s is not one of the tools this turn "
                               "was given" % name), (name, out)
@@ -114,9 +127,11 @@ def test_the_offer_and_the_door_are_one_predicate():
                           no_screen=False)
     offered = {t["function"]["name"]
                for t in tools.filter_tools(tools.FRONT_TOOLS, ctx)}
+    hidden = hidden_by_the_rules(ctx)
+    assert set(ANCHORS) <= hidden, sorted(hidden)
     for name in offered:
         assert tools.tool_offered(name, ctx) is True, name
-    for name in HIDDEN:
+    for name in hidden:
         assert name not in offered
         assert tools.tool_offered(name, ctx) is False, name
 
@@ -136,18 +151,110 @@ def test_an_internal_call_is_allowed_where_a_model_call_is_refused(tmp_path):
 
 
 def test_the_front_door_judges_the_model_and_not_our_own_code(tmp_path):
-    """delegate_group is answered by the front's own dispatcher, before
-    run_tool: the same predicate runs there, on the origin, so a model's call
-    for a name the turn never offered is refused and our own call is not."""
+    """The front's own dispatcher answers before run_tool, and the same
+    predicate runs there on the origin: a model's call for a name the turn
+    never offered is refused, and our own call is not."""
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
     app._front_ctx = c
-    app._schema_names = {"use_toolsets"}      # delegate_group was not given
-    call = {"function": {"name": "delegate_group", "arguments": "{}"}}
+    app._schema_names = {"use_toolsets"}      # stop_task was not given
+    call = {"function": {"name": "stop_task", "arguments": "{}"}}
 
     model = run(app._front_tool_inner(call, "model"))
     assert "not one of the tools this turn was given" in str(model), model
     ours = run(app._front_tool_inner(call, "internal"))
     assert "not one of the tools this turn was given" not in str(ours), ours
     srv.stop()
+
+
+def test_a_name_the_dispatcher_answers_is_not_refused(tmp_path):
+    """THE DOOR REFUSED A CALL THE PRODUCT ANSWERS (row 61, 12-17).
+
+    delegate_task and delegate_group are answered by the front's dispatcher
+    two lines below the door, and no front schema carries them: the admin
+    gate keeps delegate_group out, and a page turn or a front-only turn takes
+    delegate_task off the list. A door reading the schema alone refused them,
+    the worker never started, and the turn never finished
+    (test_phone_regress.py::test_worker_silent_after_last_tool_is_forced_to_finish).
+    The catalogue is the schema plus the names the dispatcher answers."""
+    app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
+                                        "worker": [{"content": "x"}]})
+    c = front_ctx(app)
+    app._front_ctx = c
+    app._schema_names = {"use_toolsets"}      # neither name was given
+    assert tools.front_door_names(app._schema_names) >= {
+        "use_toolsets", "delegate_task", "delegate_group"}
+    call = {"function": {"name": "delegate_group", "arguments": "{}"}}
+    for origin in ("model", "internal"):
+        out = run(app._front_tool_inner(call, origin))
+        assert "not one of the tools this turn was given" not in str(out), (
+            origin, out)
+    srv.stop()
+
+
+def _dispatcher():
+    """The front's dispatcher, from the source: the function whose branches
+    decide what a model's call for a name does."""
+    path = os.path.join(os.path.dirname(__file__), os.pardir, "solus",
+                        "agent.py")
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.AsyncFunctionDef) \
+                and node.name == "_front_tool_inner":
+            return node
+    raise AssertionError("_front_tool_inner is gone: the front's dispatcher "
+                         "moved, and this check has to move with it")
+
+
+def _names_the_dispatcher_answers(fn) -> set:
+    """Every exact name the dispatcher answers itself: a branch on `name`
+    that returns instead of falling through to run_tool. Compared by line
+    number with the run_tool call, so a branch added above it counts and a
+    branch below it (a post-processing hook) does not."""
+    fall = [n.lineno for n in ast.walk(fn)
+            if isinstance(n, ast.Call)
+            and getattr(n.func, "attr", None) == "run_tool"]
+    assert fall, "the dispatcher no longer falls through to run_tool"
+    fall = min(fall)
+    answered = set()
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.If) or node.lineno >= fall:
+            continue
+        if not any(isinstance(s, ast.Return) for s in node.body):
+            continue          # sets a flag, then falls through to run_tool
+        test = node.test
+        if not (isinstance(test, ast.Compare)
+                and isinstance(test.left, ast.Name)
+                and test.left.id == "name"):
+            continue          # a prefix family: named by the module, not here
+        for op, comp in zip(test.ops, test.comparators):
+            if not isinstance(op, (ast.Eq, ast.In)):
+                continue
+            vals = comp.elts if isinstance(comp, (ast.Tuple, ast.List,
+                                                 ast.Set)) else [comp]
+            answered |= {v.value for v in vals
+                         if isinstance(v, ast.Constant)
+                         and isinstance(v.value, str)}
+    return answered
+
+
+def test_every_name_the_dispatcher_answers_is_declared():
+    """THE LIST IN THE CODE IS THE COMPLETE ONE (row 61, 12-17).
+
+    The door's catalogue needs the names the dispatcher answers and no schema
+    carries. That list is a constant, so it can drift from the code it
+    describes; this reads the dispatcher's own branches and fails on a name
+    answered there and missing from it. The other direction too: a declared
+    name the dispatcher does not answer is a claim about code that is not
+    there."""
+    answered = _names_the_dispatcher_answers(_dispatcher())
+    offered = {t["function"]["name"] for t in tools.FRONT_TOOLS}
+    missing = answered - offered - set(tools.FRONT_DISPATCH_NAMES)
+    assert not missing, (
+        "the dispatcher answers these and no schema carries them, so the "
+        f"door needs them in FRONT_DISPATCH_NAMES: {sorted(missing)}")
+    assert set(tools.FRONT_DISPATCH_NAMES) <= answered, (
+        "FRONT_DISPATCH_NAMES declares a name the dispatcher does not answer: "
+        f"{sorted(set(tools.FRONT_DISPATCH_NAMES) - answered)}")

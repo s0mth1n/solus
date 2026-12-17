@@ -11753,6 +11753,7 @@ class Solus:
         the pending recovery note and any per-turn context scratch."""
         self._recovery_pending = False
         self._front_ctx = types.SimpleNamespace()
+        self._schema_names = None       # the door's catalogue, per turn
 
     async def _queued_retry(self, text, photo_id, reply_to,
                             attempt: int = 1) -> None:
@@ -24562,6 +24563,13 @@ class Solus:
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
+        # THE DOOR'S CATALOGUE BELONGS TO ONE TURN (row 61, 12-17). It is
+        # assigned where a turn builds its schema, and cleared here, so a
+        # model-origin call that arrives before that assignment judges
+        # nothing rather than the previous turn's names. A stale set is worse
+        # than none: it would let last turn's names through and refuse this
+        # turn's.
+        self._schema_names = None
         user_content = await self._prefetch_url(user_content)
         # a rate-limit retry the turn sits out says so (main 12-16): only
         # the front turn speaks, so the hook is set for its duration
@@ -26924,13 +26932,19 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
-        # THE DOOR ON THIS SIDE TOO (row 61, 12-17). The families below
-        # (phone_, browser_, mcp__, delegate_group) are answered here, before
-        # run_tool is reached, so the offer/door predicate has to run here or
-        # a tool the turn was never given still runs through this path. Only
-        # a MODEL's call is judged: our own code says so with origin.
+        # THE DOOR ON THIS SIDE TOO (row 61, 12-17). delegate_task and
+        # delegate_group are answered here, before run_tool is reached, so
+        # the offer/door predicate has to run here or a name the turn was
+        # never given still runs through this path. It judges the turn's
+        # schema PLUS the names the dispatcher answers itself
+        # (tools.FRONT_DISPATCH_NAMES): a schema never carries those two, so
+        # a door reading the schema alone refused delegate_task on a turn
+        # that had taken it off the list, the worker never started, and the
+        # turn never finished. Only a MODEL's call is judged: our own code
+        # says so with origin.
         _names = getattr(self, "_schema_names", None)
-        if origin == "model" and _names is not None and name not in _names:
+        if origin == "model" and _names is not None \
+                and name not in tools.front_door_names(_names):
             self.trace("tool_not_offered", tool=name)
             return tools._not_offered(name, getattr(self, "_front_ctx", None))
         if name in ("mail_send", "calendar_manage"):

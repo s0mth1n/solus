@@ -5,3 +5,8 @@ __pycache__/
 *.pyc
 .env
 solus/BUILD
+
+# a runtime store, not a source file: solus/consent.py keeps it under
+# data/ (already ignored above), and a test or a run with its data dir
+# pointed at the tree leaves one behind
+consent.db
