@@ -817,6 +817,70 @@ class LLM:
             self.pin_fell_back = False
         return out
 
+    def _window_note(self, event: str, **fields) -> None:
+        """Say a chain choice once, not every turn.
+
+        A record repeated every turn is a record nobody reads. The note is
+        emitted when the choice or the shortfall changes, which is exactly
+        when someone needs to know."""
+        key = (event,) + tuple(sorted((k, str(v)) for k, v in fields.items()))
+        if getattr(self, "_window_note_last", None) == key:
+            return
+        self._window_note_last = key
+        cb = getattr(self, "on_event", None)
+        if cb:
+            try:
+                cb(event, **fields)
+            except Exception:
+                pass
+
+    def _window_filter(self, providers: list) -> list:
+        """A provider whose window cannot hold the floor is not a candidate.
+
+        THE FLOOR IS NOT NEGOTIABLE (main 12-17). The typed rules are
+        behaviour and the tool schemas are the tools, so a route too small for
+        them is not a route. Picking it and refusing every turn is worse than
+        not offering it, and refusing without saying which entry was too small
+        blames the message for the chain's problem.
+
+        Three cases, and the awkward ones are deliberate:
+        - a context of 0 is UNKNOWN, not small: kept, because dropping every
+          entry that does not declare a window would break the ones that work
+          today;
+        - a pinned entry under the floor is kept and named. The pin is his
+          choice, so the turn does not quietly go to another model; the record
+          says the pin is the problem and the refusal sentence can say it too;
+        - every entry under the floor: the largest is used and the shortfall
+          is recorded, because a chain that cannot hold the floor should still
+          say what it is short of rather than fail with no number."""
+        need = int(self.__dict__.get("min_context", 0) or 0)
+        if need <= 0 or not providers:
+            return providers
+        big = max(providers, key=lambda p: int(getattr(p, "context", 0) or 0))
+        keep, small = [], []
+        for p in providers:
+            c = int(getattr(p, "context", 0) or 0)
+            (small if (c and c < need) else keep).append(p)
+        if not small:
+            return providers
+        if self._pin is not None and any(p.name == self._pin for p in small):
+            c = int(getattr(big, "context", 0) or 0)
+            self._window_note("chain_pin_under_floor", pinned=self._pin,
+                              need=need, short=need - c)
+            return providers
+        if keep:
+            self._window_note("chain_skipped_under_floor",
+                              chosen=keep[0].name,
+                              skipped=",".join(p.name for p in small),
+                              need=need)
+            return keep
+        self._window_note("chain_all_under_floor", chosen=big.name,
+                          need=need,
+                          short=need - int(getattr(big, "context", 0) or 0),
+                          skipped=",".join(p.name for p in small
+                                           if p.name != big.name))
+        return [big]
+
     @staticmethod
     def _same_slot_pair(a: Provider, b: Provider) -> bool:
         """Two entries that serve the same model on the same endpoint.
@@ -1248,6 +1312,9 @@ class LLM:
         cap0 = max_tokens          # each provider starts at this cap
         for _round in (0, 1):
             providers = self._available(light=light, background=background)
+            # before the hedge, before the cooldown ladder: an entry that
+            # cannot hold the floor is not a candidate to race
+            providers = self._window_filter(providers)
             # THE FILTER BELOW IS THE ONLY PLACE THAT ASKS ABOUT VISION
             # (main 12-16): the diagnostic further down used to call
             # _sees_images itself, which made a second door onto the same

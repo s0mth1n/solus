@@ -69,3 +69,17 @@ def test_min_window_is_the_smallest_window_that_holds_the_floor():
     assert w < 16000          # the floor the ruling sets is comfortably above
     assert sysprompt.min_window(0, tools) is None
     assert sysprompt.min_window(None, tools) is None
+
+
+def test_the_front_turn_tells_the_chain_the_floor():
+    """The pick happens before the request: the turn hands the chain the
+    smallest window that would hold it, so a provider under it is not a
+    candidate at all."""
+    app, srv = _app(16000)
+    try:
+        text = app._front_messages("what did i say")[0]["content"]
+        want = sysprompt.min_window(len(text), app._tool_block_chars())
+        assert app.llm.min_context == want, (app.llm.min_context, want)
+        assert want and want <= 16000
+    finally:
+        srv.stop()

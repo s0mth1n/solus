@@ -24917,6 +24917,14 @@ class Solus:
             self.trace("system_prompt_reduced", dropped=",".join(_dropped),
                        window=_win, chars=len(text_out), tools=_tools)
         _room = _sysp.budget_chars(_win, _tools)
+        # THE CHAIN IS TOLD THE FLOOR TOO (main 12-17): a provider that cannot
+        # hold it is not a candidate, so the pick happens before the request
+        # rather than after the refusal. Cleared by the turn's finally, so a
+        # worker or a background job is never held to the front's floor.
+        try:
+            self.llm.min_context = _sysp.min_window(len(text_out), _tools) or 0
+        except Exception:
+            pass
         if _room is not None and len(text_out) > _room:
             # NOTHING DROPPABLE IS LEFT AND THE REQUEST STILL DOES NOT FIT
             # (main 12-17). The typed rules and the schemas are the only
@@ -25133,6 +25141,7 @@ class Solus:
             return _nf.say()
         finally:
             self.llm.on_wait = None
+            self.llm.min_context = 0     # the floor is the front turn's only
         # a reply that answers for a task reads that task's rows: this is the
         # one place the front turn's text is finalised, so no path that
         # composes its own message can answer around the row set
