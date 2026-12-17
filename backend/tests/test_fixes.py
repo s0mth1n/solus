@@ -4391,13 +4391,54 @@ def test_bare_resume_resumes_the_only_parked_task(tmp_path):
     app.store.kv_set("parked_tasks", json.dumps(
         [{"title": "Deserts table", "brief": "make a deserts table",
           "origin": 1, "ts": 1.0}]))
+    app.cfg.ack_delay_s = 0.05
+    # the work keeps running: this is the case where the start line is the only
+    # thing he gets until the task finishes
+    app._start_worker = lambda *a, **k: None
     sent = _capture(app)
-    run(app.handle({"text": "resume", "message_id": 5}))
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 5})
+        # THE START LINE IS ARMED NOW, NOT SENT INSIDE THE TURN (12-17). It
+        # waits a moment so a task that answers in milliseconds costs one
+        # message instead of two, so the wait belongs inside the loop:
+        # asyncio.run() closes the loop when handle() returns, and an armed
+        # line that never got to fire looks exactly like silence.
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
     srv.stop()
     assert json.loads(app.store.kv_get("parked_tasks", "[]")) == []
     assert [t["status"] for t in app.store.tasks()] == ["running"], \
         app.store.tasks()
     assert any("deserts table" in t.lower() for t, _ in sent), sent
+
+
+def test_a_resumed_task_that_answers_first_never_sends_the_start_line(tmp_path):
+    """The other half of the deferred line: the answer arrived, so the start
+    line is dropped rather than queued behind it - one message, not two."""
+    app, srv = make_app(tmp_path, [])
+    app.store.kv_set("parked_tasks", json.dumps(
+        [{"title": "Deserts table", "brief": "make a deserts table",
+          "origin": 1, "ts": 1.0}]))
+    sent = _capture(app)
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 6})
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    _tid = app.store.tasks()[0]["id"]
+    assert _tid in (app.__dict__.get("_ack_skip") or set()), (
+        "the answer came first and the start line was not dropped", _tid)
+    assert len(sent) == 1, sent
 
 
 def test_file_ask_brief_without_a_file_fails_honestly(tmp_path):
