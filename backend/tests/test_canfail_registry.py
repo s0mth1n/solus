@@ -103,3 +103,115 @@ def test_the_two_cases_from_tonight_are_in_the_registry():
     names = " ".join(e.get("name", "") for e in entries())
     assert "/new" in names, "the five-copy /new case is not registered"
     assert "first line" in names, "the test_core bound is not registered"
+
+
+# ---- the interpreter the wrapper runs (12-17) ----
+#
+# The wrapper used to call bare python3. On a box where that python has no
+# pytest, every registered test "does not pass on a clean tree", so the summary
+# read "N entries, N could not be failed" - a verdict about the interpreter
+# wearing the registry's clothes. Both layers now refuse instead.
+
+import subprocess  # noqa: E402
+import pathlib  # noqa: E402
+import pytest  # noqa: E402
+
+WRAPPER = pathlib.Path(ROOT) / "backend" / "scripts" / "canfail-check.sh"
+MODULE = pathlib.Path(ROOT) / "backend" / "scripts" / "canfail.py"
+
+
+def _python_without_pytest(tmp_path) -> str:
+    """A real interpreter with an empty site-packages, built here.
+
+    A shell shim will not do: it execs the real python, so sys.executable
+    inside the module is the one that HAS pytest and the guard passes. `-S`
+    will not do either: the guard probes sys.executable without the flag, so
+    the probe finds pytest while the run itself cannot.
+
+    A venv without pip is a real interpreter whose sys.executable is itself and
+    whose site-packages is empty, on any box, whatever the outer python has.
+    Building it is asserted, not skipped: a test that skips when the
+    environment is inconvenient is always-green on the box where it is
+    convenient, which is the family this night was spent removing.
+    """
+    where = tmp_path / "no-pytest-venv"
+    made = subprocess.run([sys.executable, "-m", "venv", "--without-pip",
+                           str(where)], capture_output=True, text=True)
+    assert made.returncode == 0, ("cannot build a venv for the fixture: "
+                                  + made.stderr[-400:])
+    bare = str(where / "bin" / "python")
+    # the fixture's own claim, checked by asking that interpreter, not by a
+    # marker this test set: a real subprocess import attempt must fail
+    probe = subprocess.run([bare, "-c", "import pytest"],
+                           capture_output=True, text=True)
+    assert probe.returncode != 0, (
+        "the fixture venv can import pytest, so it cannot test the refusal: "
+        + probe.stdout[-200:])
+    assert "pytest" in probe.stderr, probe.stderr[-200:]
+    return bare
+
+
+def test_the_wrapper_refuses_instead_of_calling_the_registry_stale(tmp_path):
+    bare = _python_without_pytest(tmp_path)
+    out = subprocess.run([str(WRAPPER)], capture_output=True, text=True,
+                         env=dict(os.environ, CANFAIL_PYTHON=bare,
+                                  PATH="/usr/bin:/bin"), cwd=str(ROOT))
+    assert out.returncode == 2, (out.returncode, out.stdout, out.stderr)
+    assert "could not be failed" not in out.stdout, out.stdout
+    assert "refusing to run" in out.stderr, out.stderr
+
+
+def test_the_module_refuses_without_pytest(tmp_path):
+    bare = _python_without_pytest(tmp_path)
+    out = subprocess.run([bare, str(MODULE), "--only", entries()[0]["name"]],
+                         capture_output=True, text=True, cwd=str(ROOT))
+    assert out.returncode == 2, (out.returncode, out.stdout, out.stderr)
+    assert "could not be failed" not in out.stdout, out.stdout
+    assert "cannot import pytest" in out.stderr, out.stderr
+
+
+def test_the_wrapper_and_the_module_agree():
+    name = entries()[0]["name"]
+    env = dict(os.environ, CANFAIL_PYTHON=sys.executable)
+    wrapper = subprocess.run([str(WRAPPER), "--only", name],
+                             capture_output=True, text=True, env=env,
+                             cwd=str(ROOT))
+    module = subprocess.run([sys.executable, str(MODULE), "--only", name],
+                            capture_output=True, text=True, cwd=str(ROOT))
+    assert wrapper.returncode == 0, (wrapper.stdout, wrapper.stderr)
+    assert module.returncode == 0, (module.stdout, module.stderr)
+    assert (wrapper.stdout.strip().splitlines()[-1]
+            == module.stdout.strip().splitlines()[-1]), (
+        wrapper.stdout, module.stdout)
+
+
+def test_an_override_that_cannot_run_is_not_a_suggestion(tmp_path):
+    """CANFAIL_PYTHON set to a python without pytest refuses, even when
+    another interpreter on PATH has it.
+
+    The override used to be only the first candidate in the loop: its probe
+    failed and the loop fell through to python3, so on a box where that python
+    has pytest the wrapper ran anyway and the refusal path was unreachable -
+    the green depended on the environment, which is the family this night was
+    spent removing. The good python here is put FIRST on PATH, which is the
+    gate's own arrangement.
+    """
+    bare = _python_without_pytest(tmp_path)
+    good_dir = tmp_path / "good-bin"
+    good_dir.mkdir()
+    # a script, not a symlink: a symlinked venv python resolves its prefix
+    # from the link's own directory and loses its site-packages, so it would
+    # not be a good python at all and the test would pass for the wrong reason
+    good = good_dir / "python3"
+    good.write_text('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+    good.chmod(0o755)
+    probe = subprocess.run([str(good), "-c", "import pytest"],
+                           capture_output=True)
+    assert probe.returncode == 0, "the good python on PATH has no pytest"
+    env = dict(os.environ, CANFAIL_PYTHON=bare,
+               PATH=str(good_dir) + ":/usr/bin:/bin")
+    out = subprocess.run([str(WRAPPER)], capture_output=True, text=True,
+                         env=env, cwd=str(ROOT))
+    assert out.returncode == 2, (out.returncode, out.stdout, out.stderr)
+    assert "could not be failed" not in out.stdout, out.stdout
+    assert "CANFAIL_PYTHON" in out.stderr, out.stderr
