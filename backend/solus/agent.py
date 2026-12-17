@@ -26707,6 +26707,33 @@ class Solus:
 
     CKPT_MSG_CAP = 4000      # per-message chars in a saved tree
 
+    # TOOLS WHOSE CALL REACHES SOMEONE ELSE OR COMMITS SOMETHING. A
+    # checkpoint can be written between issuing one of these and hearing its
+    # result, so a resumed run must be told the call may already have
+    # happened rather than replaying it: a second mail_send is a second
+    # message to a real person, and the doc's handoff-compaction row states
+    # this rule as the safety property ("never replay external actions after
+    # a crash") which nothing here stated before.
+    OUTBOUND_TOOLS = frozenset({"mail_send", "send_person", "speak",
+                                "schedule_task", "set_reminder",
+                                "manage_schedule"})
+
+    @staticmethod
+    def _inflight_outbound(msgs: list) -> list:
+        """Outbound calls a checkpoint carries with no result."""
+        answered = {m.get("tool_call_id") for m in msgs
+                    if isinstance(m, dict) and m.get("role") == "tool"}
+        out = []
+        for m in msgs:
+            if not isinstance(m, dict) or m.get("role") != "assistant":
+                continue
+            for c in m.get("tool_calls") or []:
+                name = ((c.get("function") or {}).get("name") or "")
+                if c.get("id") not in answered \
+                        and name in Solus.OUTBOUND_TOOLS:
+                    out.append(name)
+        return out
+
     def _ckpt_save(self, task_id: int, msgs: list) -> None:
         """Benchmark 1: persist the worker's message tree so a kill
         resumes from here. Called at each 4-step checkpoint and after a
@@ -27747,13 +27774,29 @@ class Solus:
                     saved = [m for m in saved
                              if m.get("role") != "system"]
                     if saved:
+                        # read before sanitising: _sanitize_tool_pairs drops
+                        # an unanswered call, which is exactly the one that
+                        # may have reached someone
+                        inflight = self._inflight_outbound(saved)
                         msgs = [msgs[0]] + _sanitize_tool_pairs(saved)
-                        msgs.append({"role": "user", "content":
-                                     "[resumed after a restart] Pick up "
-                                     "from exactly where this stopped: "
-                                     "steps already done are done, never "
-                                     "redo them; continue with what "
-                                     "remains."})
+                        note = ("[resumed after a restart] Pick up "
+                                "from exactly where this stopped: "
+                                "steps already done are done, never "
+                                "redo them; continue with what "
+                                "remains.")
+                        if inflight:
+                            note += (" These were in flight when the run "
+                                     "was cut and may already have "
+                                     "happened: "
+                                     + ", ".join(sorted(set(inflight)))
+                                     + ". Never repeat one: check the "
+                                     "record first (mail_read, list_tasks, "
+                                     "the schedules) and only then decide "
+                                     "what is left.")
+                            self.trace("task_resume_inflight",
+                                       id=task_id,
+                                       tools=",".join(sorted(set(inflight))))
+                        msgs.append({"role": "user", "content": note})
                         self.trace("task_resumed_ckpt", id=task_id,
                                    msgs=len(saved))
                 except (ValueError, TypeError):
