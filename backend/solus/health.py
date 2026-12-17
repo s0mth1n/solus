@@ -516,8 +516,10 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             "see: its descriptor points at "
             + ", ".join(pulse["targets"]) + " and not at the file on disk, so "
             "anything it saves now is invisible here and will be lost when it "
-            "restarts. Restart it, and look for a second process opening the "
-            "store read-write (solus --health, a backup, a copy)")
+            "restarts. Restart it. Its -wal and -shm were removed by name "
+            "while it was running, and who removes them is not yet named: "
+            "a second process opening the store read-write was measured "
+            "on 12-17 and does not do this")
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:

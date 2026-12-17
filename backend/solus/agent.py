@@ -4564,10 +4564,11 @@ class Solus:
             stamp = time.strftime("%Y%m%d-%H%M%S")
             dst = os.path.join(d, f"solus-{stamp}.db")
             # READ-ONLY SOURCE (main 12-17): a read-write connection from a
-            # second process that closes can unlink the live -wal/-shm under
-            # the running agent, which leaves it writing into a deleted inode.
-            # The backup API reads a read-only source just as well, and a
-            # read-only connection cannot unlink anything.
+            # live -wal/-shm have been unlinked under the running agent, which
+            # leaves it writing into a deleted inode nobody else can see. Who
+            # does that is not named (store.orphaned records what was ruled
+            # out). The backup API reads a read-only source just as well, and a
+            # read-only connection cannot unlink anything, whatever the cause.
             src = sqlite3.connect(
                 "file:%s?mode=ro" % os.path.join(self.cfg.data_dir,
                                                  "solus.db"), uri=True)
