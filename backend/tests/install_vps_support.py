@@ -114,6 +114,12 @@ def _repo(tmp_path, with_package=False, health="degraded", problem=""):
         pkg = src / "backend" / "solus"
         pkg.mkdir()
         (pkg / "__init__.py").write_text("")
+        # AN UPDATE-PATH CASE NEEDS solus.releases AT THE FIRST COMMIT (main
+        # 12-17). install.sh records the version being replaced BEFORE it checks
+        # out the new revision, so a fixture that only adds that module in its
+        # second commit dies at "recorded the version being replaced" and never
+        # reaches the step under test. Two people lost runs to that tonight. Add
+        # it here, or in a commit made before the first install.
         # importable only when the working directory is backend/: the whole
         # point of the preflight fix
         # A WORKING AGENT WITH NO CHANNEL IS DEGRADED, NOT FAILED (main 12-16):

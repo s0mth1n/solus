@@ -43,6 +43,7 @@ path shows up here as a number as well as a failure.
 """
 import os
 import re
+import sqlite3
 import subprocess
 import textwrap
 
@@ -747,3 +748,179 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_the_heal(tmp_path):
     assert "left .git/index.lock behind: removing it" in out, out
     assert not lock.exists(), "the stale lock is still there"
     assert "restored:" in out, out
+
+
+def test_a_lock_that_cannot_be_removed_stops_the_run_and_says_so(tmp_path):
+    """The other side of removing it: when the lock cannot go, the run must stop
+    with that, not go on to a checkout that fails with git's own words about
+    another process running. A directory where the lock should be is a lock rm
+    cannot remove, which is the arm worth holding."""
+    env, prefix = _installed_root(tmp_path)
+    lock = prefix / ".git/index.lock"
+    lock.mkdir()
+    (lock / "held").write_text("x")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "could not be removed" in out, out
+    assert "Nothing was started" in out, out
+    assert "index.lock" in out, out
+
+
+def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
+    """The case that failed on wayset-gpu. The tree was torn while moving to a
+    DIFFERENT commit, so the re-run took the update path - not the "already
+    current" branch where the lock removal first lived - and exited 128 with
+    "Unable to create '.git/index.lock': File exists", restoring nothing. The lock
+    is now removed before any git command that writes the index."""
+    env, prefix = _installed_root(tmp_path)
+    repo = tmp_path / "src"
+    (repo / "backend/solus/__init__.py").write_text("# two\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qm", "two"], check=True)
+    second = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()
+    lock = prefix / ".git/index.lock"
+    lock.write_text("")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    env["SOLUS_BRANCH"] = second
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    # the fixture's package has no releases module, so this run stops later on
+    # that; what is under test is that the lock no longer stops the update
+    assert "left .git/index.lock behind: removing it" in out, out
+    assert not lock.exists(), "the stale lock is still there"
+    # and the update path carried on past the lock to the checkout it wanted
+    assert "updating the existing checkout to the commit" in out, out
+
+
+_MAIN_STUB = (
+    "import os, sys\n"
+    "if '--migrate' in sys.argv:\n"
+    "    print('migrate: schema 3 -> 4 (1 migration(s))')\n"
+    "    if os.environ.get('MIGRATE_FAILS') == '1':\n"
+    "        print('migrate: the migration failed', file=sys.stderr)\n"
+    "        sys.exit(1)\n"
+    "    sys.exit(0)\n"
+    "if '--health' in sys.argv:\n"
+    "    print('process:   up')\n"
+    "    print('store:     opens')\n"
+    "    print('status:    ok')\n"
+    "if '--check' in sys.argv:\n"
+    "    print('config ok')\n"
+    "if '--upgrade-check' in sys.argv:\n"
+    "    print('upgrade: schema migrations 4 are pending')\n"
+    "sys.exit(0)\n")
+
+
+def _installed_then_pending(tmp_path, schema):
+    """Install once, then give the repo a migrations module (CURRENT = 4) and a
+    --migrate that records itself, and leave the store at `schema`. Returns the
+    env pointed at the new commit, the prefix, and the systemctl log.
+
+    The stop is exercised through the fake systemctl these fixtures already use;
+    a real unit is not in play, and wayset-gpu - which runs his service - is not
+    the box to try one on. What is pinned here is the decision and the order,
+    not systemd."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    log = tmp_path / "systemctl.log"
+    _shim(bin_dir, "systemctl", f"#!/bin/sh\necho \"$@\" >> {log}\nexit 0\n")
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    # the update path records the version being replaced BEFORE it checks out
+    # the new commit, so the module that reports it has to exist at the first
+    # commit as well as the second
+    (repo / "backend/solus/releases.py").write_text(
+        "def info():\n"
+        "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qm", "releases"], check=True)
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=200)
+    assert first.returncode == 0, first.stdout + first.stderr
+    (repo / "backend/solus/__main__.py").write_text(_MAIN_STUB)
+    (repo / "backend/solus/migrations.py").write_text("CURRENT = 4\n")
+    # the update path records the version being replaced, so the fixture needs
+    # the module that reports it
+    (repo / "backend/solus/releases.py").write_text(
+        "def info():\n"
+        "    return {'version': '1.0.0', 'build': 'fixturebuild'}\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qm", "migrations"], check=True)
+    second = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()
+    data = tmp_path / "root/var/lib/solus/data"
+    data.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(data / "solus.db"))
+    con.execute(f"pragma user_version={schema}")
+    con.commit()
+    con.close()
+    log.write_text("")
+    env["SOLUS_BRANCH"] = second
+    return env, tmp_path / "root/opt/solus", log
+
+
+def test_nothing_pending_means_no_migration_and_nothing_stopped(tmp_path):
+    """The case that happens on nearly every upgrade, and the one where a stray
+    open would do the damage: the store is already at the schema this code wants,
+    so --migrate must not run at all and the service must not be touched."""
+    env, prefix, log = _installed_then_pending(tmp_path, 4)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "the data is at schema 4 and this code wants 4: nothing to migrate" in out, out
+    assert "4c/9" not in out, out
+    assert "migrate: schema 3 -> 4" not in out, out
+    lines = log.read_text()
+    assert "stop solus" not in lines, lines
+    assert "restart solus" in lines, lines        # step 9 still brings it up
+
+
+def test_a_pending_migration_stops_first_then_migrates(tmp_path):
+    """A migration cannot run against a live store: --migrate unlinks the running
+    instance's -wal and -shm. So when there is work, the service is stopped
+    before the migration and step 9's restart brings it back."""
+    env, prefix, log = _installed_then_pending(tmp_path, 3)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "the data is at schema 3 and this code wants 4: migrating" in out, out
+    assert "4c/9" in out, out
+    assert "migrate: schema 3 -> 4 (1 migration(s))" in out, out
+    lines = log.read_text().splitlines()
+    assert "stop solus" in lines, lines
+    assert lines.index("stop solus") < lines.index("restart solus"), lines
+
+
+def test_a_migration_that_fails_says_the_service_is_stopped(tmp_path):
+    """After the stop, "still running 1.0.0" would be a lie. The failure has to
+    say the service is down and give the command that brings the old one back."""
+    env, prefix, log = _installed_then_pending(tmp_path, 3)
+    env["MIGRATE_FAILS"] = "1"
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "the service is STOPPED" in out, out
+    assert "systemctl start solus" in out, out
+    assert "still running" not in out, out

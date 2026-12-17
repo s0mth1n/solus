@@ -817,6 +817,20 @@ if [ "$DRY" != "1" ]; then
   fi
 
   if [ -d "$PREFIX/.git" ]; then
+    # BEFORE ANY GIT COMMAND THAT WRITES THE INDEX (main 12-17): a checkout killed
+    # mid-write leaves .git/index.lock behind, and every later git command in that
+    # repo dies with "Unable to create '.git/index.lock': File exists. Another git
+    # process seems to be running in this repository". Measured on wayset-gpu: the
+    # re-run over a torn tree exited 128 with exactly that line and restored
+    # nothing, because the removal was only on the "already current" path and this
+    # run had a different commit to move to. The manifest says the last run did
+    # not finish and this run holds the install lock, so the lock is that run's
+    # leftover.
+    if [ "$PREVIOUS_INCOMPLETE" = "1" ] && [ -e "$PREFIX/.git/index.lock" ]; then
+      printf '  a run that was killed left .git/index.lock behind: removing it\n'
+      rm -f "$PREFIX/.git/index.lock" \
+        || die "$PREFIX/.git/index.lock is there and could not be removed, so the code cannot be restored. Nothing was started."
+    fi
     if [ -n "$REF_SHA" ]; then
       # every ref, because a commit is not advertised by name
       git -C "$PREFIX" fetch --quiet origin
@@ -850,19 +864,6 @@ if [ "$DRY" != "1" ]; then
       if [ "$PREVIOUS_INCOMPLETE" = "1" ]; then
         printf '  the last install stopped before its last step, so the files in\n'
         printf '  %s are not trusted. Restoring them from %s:\n' "$PREFIX" "${new_rev:0:12}"
-        # A KILLED CHECKOUT LEAVES .git/index.lock BEHIND (main 12-17): the next
-        # `git checkout` in that repo dies with "Unable to create
-        # '.git/index.lock': File exists. Another git process seems to be
-        # running", so the heal could not move HEAD at all - measured by killing
-        # a real checkout mid-write. The manifest already says the last run did
-        # not finish and this run holds the install lock, so a lock here is that
-        # run's leftover; it is removed before the checkout rather than after it
-        # has already failed.
-        if [ -e "$PREFIX/.git/index.lock" ]; then
-          printf '  a run that was killed left .git/index.lock behind: removing it\n'
-          rm -f "$PREFIX/.git/index.lock" \
-            || die "$PREFIX/.git/index.lock is there and could not be removed, so the code cannot be restored. Nothing was started."
-        fi
         git -C "$PREFIX" checkout --quiet -f --detach "$new_rev" \
           || die "the tree in $PREFIX could not be restored to ${new_rev:0:12}. Nothing was started."
         # AND `checkout -f` IS NOT ENOUGH (main 12-17): it still trusts the index
@@ -986,12 +987,40 @@ PYEOF
 
     # the code is new now, so bring his data up to it here rather than
     # leaving it to the first start: an upgrade either finishes migrated or
-    # says why not
+    # says why not.
+    #
+    # ASK FIRST, READ-ONLY, WHETHER THERE IS ANYTHING TO DO (main 12-17).
+    # --migrate against a live store unlinks the running instance's -wal and
+    # -shm: measured on wayset-gpu three times, it printed "already at schema 4,
+    # nothing to do" and the files were gone while the instance kept the deleted
+    # inodes. So it must never run while the service holds the store. It must
+    # also not stop the service just to discover there was nothing to do, which
+    # would turn every upgrade into downtime: the schema on disk is read from the
+    # store itself, read-only, and compared with what this code wants.
     if [ -f "$DATADIR/solus.db" ] && [ -f "$ETC/config.yaml" ]; then
-      step 4c/9 "migrate his data"
-      if ! ( cd "$PREFIX/backend" && PYTHONPATH="$PREFIX/backend" \
-          "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
-        die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
+      schema_on_disk=$("$(solus_py)" -c 'import sqlite3,sys;c=sqlite3.connect("file:"+sys.argv[1]+"?mode=ro",uri=True);print(c.execute("PRAGMA user_version").fetchone()[0])' "$DATADIR/solus.db" 2>/dev/null || echo "")
+      schema_in_code=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import migrations;print(migrations.CURRENT)' "$PREFIX/backend" 2>/dev/null || echo "")
+      if [ -n "$schema_on_disk" ] && [ -n "$schema_in_code" ] \
+          && [ "$schema_on_disk" = "$schema_in_code" ]; then
+        printf '  the data is at schema %s and this code wants %s: nothing to migrate\n' \
+          "$schema_on_disk" "$schema_in_code"
+      else
+        step 4c/9 "migrate his data"
+        printf '  the data is at schema %s and this code wants %s: migrating\n' \
+          "${schema_on_disk:-unknown}" "${schema_in_code:-unknown}"
+        SERVICE_STOPPED=0
+        if [ "${SOLUS_NO_SYSTEMD:-0}" != "1" ] && systemctl is-active --quiet solus 2>/dev/null; then
+          printf '  stopping the service: a migration cannot run against a live store\n'
+          systemctl stop solus || die "the service could not be stopped, so the migration was not attempted. Nothing was changed; it is still running the old code."
+          SERVICE_STOPPED=1
+        fi
+        if ! ( cd "$PREFIX/backend" && PYTHONPATH="$PREFIX/backend" \
+            "$(solus_py)" -m solus --migrate "$ETC/config.yaml" ); then
+          if [ "$SERVICE_STOPPED" = "1" ]; then
+            die "the migration failed (above). The code is the new revision, the data is not migrated, and the service is STOPPED: run this command again to retry, or 'systemctl start solus' to go back to the old code with the data as it was"
+          fi
+          die "the migration failed (above). The code is the new revision but the data is not migrated; run --rollback to go back"
+        fi
       fi
     fi
     fi
