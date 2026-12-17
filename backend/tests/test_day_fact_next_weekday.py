@@ -90,3 +90,31 @@ def test_the_parity_register_check_c9_passes():
     out = parity.run(only="C9")
     line = [r for r in out if r["id"] == "C9"][0]
     assert line["status"] == "PASS", line
+
+def test_tomorrow_is_stored_as_the_date_it_names():
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the shoot is tomorrow")
+            after = _today()
+            day, text = _stored_date(d)
+            assert day in (before + datetime.timedelta(days=1),
+                           after + datetime.timedelta(days=1)), text
+            assert day.strftime("%A").lower() in text.lower(), text
+
+    asyncio.run(go())
+
+
+def test_next_week_is_stored_as_the_monday_it_names():
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the shoot is next week")
+            after = _today()
+            day, text = _stored_date(d)
+            assert day in (_next_monday(before), _next_monday(after)), text
+            assert "monday" in text.lower(), text
+
+    asyncio.run(go())

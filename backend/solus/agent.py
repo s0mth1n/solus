@@ -16320,7 +16320,6 @@ class Solus:
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         # the hedge is his uncertainty, never part of the subject
         subject = _HEDGE.sub("", subject).strip(" .,'")
-        _mod, day = _day_parts(m.group(2))
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
         if re.search(r"(?i)\bremind", subject):
@@ -16337,7 +16336,11 @@ class Solus:
         if _fp is None and _ft in ("he", "she", "they", "you", "it",
                                    "there"):
             return None     # "he flies to delhi on monday" is not a subject
-        when = _next_weekday_on(day, self._local_now().date(), _mod)
+        day, when = _day_of_phrase(m.group(2), self._local_now().date())
+        if not when:
+            self.trace("day_fact_not_stored", why="day",
+                       text=(m.group(2) or "")[:40])
+            return None
         if _fp:
             # FIRST PERSON IS UNAMBIGUOUS: it is him, so his own sentence is
             # the fact with the day resolved. No invented article and no
@@ -41322,7 +41325,17 @@ _DAY_WORDS = "(" + _DAY_RE + ")"
 # the phrase right all along, was never reached. "next" and "coming" are
 # the one after today; "this" is today when today is that day, the same
 # convention dates.resolve gives the prompt hint.
-_DAY_PHRASE = r"((?:(?:next|this|coming)\s+)?(?:" + _DAY_RE + r"))"
+#
+# THE SAME READER TAKES THE DAYS THAT ARE NOT WEEKDAYS (12-17): a reader that
+# learns "next monday" and still drops "tomorrow" is a reader he would trust
+# and be wrong about, and dates.resolve has both phrases already. "day after
+# tomorrow" comes before "tomorrow" in the alternation so the longer phrase
+# wins. "today", "tonight" and "yesterday" are deliberately not read here:
+# they are about now or the past, and this path writes a date that comes back
+# later as a fact.
+_REL_DAY = r"day after tomorrow|tomorrow|next week"
+_DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
+               + _DAY_RE + r"))")
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
@@ -41958,14 +41971,30 @@ def _first_token(text: str) -> str:
     return tok
 
 
-def _day_parts(phrase: str) -> tuple:
-    """The modifier and the weekday he said: "next monday" -> ("next",
-    "monday"), "monday" -> ("", "monday"). The modifier decides the date
-    and never becomes part of the subject."""
+def _day_of_phrase(phrase: str, today) -> tuple:
+    """(weekday label, "d Mon YYYY") for the day phrase he used.
+
+    "next monday" -> ("monday", "21 Dec 2026"): the modifier decides the
+    date and never becomes part of the subject. "tomorrow" and "next week"
+    are handed to solus/dates.py, the one resolver the prompt hint and the
+    store's own annotate already use, so this reader does not grow a second
+    date arithmetic beside it. A phrase neither can place returns "" and the
+    caller stores nothing rather than guessing."""
     words = (phrase or "").lower().split()
     if not words:
         return ("", "")
-    return (words[0], words[-1]) if len(words) > 1 else ("", words[0])
+    mod, last = (words[0], words[-1]) if len(words) > 1 else ("", words[0])
+    if last in _WD_NUM:
+        return (last, _next_weekday_on(last, today, mod))
+    from . import dates as _dates
+    try:
+        got = _dates.resolve(phrase, today)
+    except Exception:
+        got = []
+    if not got:
+        return ("", "")
+    d = got[0][1]
+    return (d.strftime("%A").lower(), d.strftime("%-d %b %Y"))
 
 
 def _next_weekday_on(word: str, today, modifier: str = "") -> str:
