@@ -22125,10 +22125,26 @@ class Solus:
                 if reply_to:
                     self._acted.add(reply_to)
                 reply = self._late_reply_marked(reply, reply_to)
+                _went = True
                 if not await self._speak_reply(reply, reply_to):
-                    await self._say(reply, reply_to=reply_to)
-                await self._ensure_the_turn_spoke(reply, reply_to)
-                self._note_answered(reply_to)
+                    _went = bool(await self._say(reply, reply_to=reply_to))
+                if not _went:
+                    # A REFUSED SEND IS NOT AN ANSWER (12-17). _say returns
+                    # what the transport said - the id it went out with, or
+                    # False when it refused - and this site used to throw the
+                    # answer away. The message was then marked answered and
+                    # put in _acted, so a later turn could not answer it
+                    # again, and _ensure_the_turn_spoke could not rescue it
+                    # either: it only rescues a MERGE (merged > 0), and a
+                    # refusal is merged 0, sent 0. He got nothing and the
+                    # product believed he had been told.
+                    self.trace("reply_send_refused", msg=reply_to,
+                               chars=len(reply))
+                    if reply_to:
+                        self._acted.discard(reply_to)
+                else:
+                    await self._ensure_the_turn_spoke(reply, reply_to)
+                    self._note_answered(reply_to)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \

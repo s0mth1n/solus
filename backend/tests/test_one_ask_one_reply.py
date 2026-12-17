@@ -76,3 +76,35 @@ def test_a_long_answer_does_not_add_a_third_message(tmp_path):
                             % (len(sent), sent))
     assert "Reminder set for" in sent[0], sent[0][:80]
     assert not any("wasn't able" in m for m in sent), sent[:2]
+
+
+def test_a_refused_reply_is_not_an_answer(tmp_path):
+    """A REFUSED SEND IS NOT AN ANSWER (12-17). The transport says so by
+    RETURNING False - not by raising, which was already handled - and the
+    reply path threw the answer away: it marked the message answered and put
+    it in _acted, so no later turn could answer it, and _ensure_the_turn_spoke
+    could not rescue it because that only rescues a merge. He got nothing and
+    the product believed he had been told."""
+    import asyncio
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "The plan is to move the table first."}]})
+    traced = []
+    orig = app.trace
+    app.trace = lambda e, **f: (traced.append(e), orig(e, **f))
+
+    async def refuse(t, *a, **k):
+        return False
+
+    app.tg.send = refuse
+    try:
+        asyncio.run(asyncio.wait_for(app.handle(
+            {"text": "what is the plan?", "message_id": 7}), 30))
+        assert "reply_send_refused" in traced, traced[-12:]
+        # _acted is not the signal here: the reaction path marks the message
+        # as dealt with whether or not the reply arrived. What must not happen
+        # is the turn believing it answered - and, once the row is written
+        # only on a send that went, a conversation claiming he was told.
+        assert app.__dict__.get("_last_answered_mid", 0) != 7, (
+            "the message was marked answered although nothing reached him")
+    finally:
+        srv.stop()
