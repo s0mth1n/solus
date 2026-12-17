@@ -1595,6 +1595,14 @@ if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
   fi
   if printf '%s' "$H" | grep -q 'status:    ok'; then
     printf '  and a channel can reach it\n'
+  elif printf '%s' "$H" | grep -q 'channel:   reachable'; then
+    # THE CLOSING SENTENCE MUST NOT CONTRADICT A LINE ABOVE IT (main 12-17):
+    # the degraded status printed "no channel can reach it yet" two lines under
+    # "channel:   reachable (telegram getMe answered)". What the sentence says
+    # about the channel now comes from the channel line, not from the status.
+    printf 'install: done. The agent is up, its store opens and its channel answers,\n'
+    printf 'but its own status is not clean yet:\n'
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
   else
     printf 'install: done. The agent is up and its store opens, but no channel can\n'
     printf 'reach it yet:\n'
@@ -1786,6 +1794,13 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     printf 'Fix what is above and run this command again: the code, the venv and\n' >&2
     printf 'his data are kept, and it continues from there.\n' >&2
     exit 1
+  elif printf '%s' "$H" | grep -q 'channel:   reachable'; then
+    # SAME RULE AS THE REHEARSAL PATH (main 12-17): the channel sentence follows
+    # the channel line. A degraded status with a reachable channel is named as
+    # what it is, and the problems are printed either way.
+    printf 'install: done. The agent is up, its store opens and its channel answers,\n'
+    printf 'but its own status is not clean yet:\n'
+    printf '%s\n' "$H" | sed -n 's/^problem:   /  - /p'
   else
     printf 'install: done. The agent is up and its store opens, but no channel can\n'
     printf 'reach it yet:\n'

@@ -32,8 +32,14 @@ def test_a_restart_does_not_show_the_previous_process_age(tmp_path):
 
 
 def test_a_pulse_from_this_process_is_shown(tmp_path):
+    # A PULSE THIS PROCESS COULD HAVE WRITTEN (12-17): "now minus three
+    # seconds" was only this process's pulse because the test runner happened
+    # to be older than three seconds, and under the old clamped-to-zero age it
+    # passed for that wrong reason. The pulse is placed after the process's own
+    # start, which is the property being tested.
+    start = health._proc_start_wall(os.getpid())
     st = Store(str(tmp_path))
-    st.kv_set("alive_ts", str(time.time() - 3))
+    st.kv_set("alive_ts", str(start + 1))
     got = health._pulse(str(tmp_path), pid=os.getpid())
     assert got["pulse_predates_process"] is False, got
     assert got["alive_age_s"] is not None, got
@@ -49,3 +55,39 @@ def test_the_process_age_comes_from_the_kernel():
 def test_no_pid_is_not_a_zero_age():
     """A box with no pid file must say nothing, not "started 0 s ago"."""
     assert health._proc_age_s(None) is None
+
+
+def test_the_process_age_is_a_wall_clock_not_a_clamped_zero():
+    """THE CLOCK THE AGE COMES FROM (main 12-17).
+
+    /proc/uptime and the starttime in /proc/<pid>/stat are two clocks that do
+    not have to agree: inside a container with a time namespace the
+    subtraction comes out negative, the clamp makes it 0.0, and every process
+    reads as "up 0s". Measured on his VPS on 12-17: health said "up 0s" about
+    a process 382 s old and a pulse written 6.7 s ago, so the box took the
+    degraded path and the install check was skipped. The age must agree with
+    the process's own wall-clock start, which is the clock the pulse is in.
+    """
+    start = health._proc_start_wall(os.getpid())
+    age = health._proc_age_s(os.getpid())
+    assert start is not None, "the process's start could not be read"
+    assert age is not None, "the process's age could not be read"
+    assert abs((time.time() - start) - age) <= 1.0, (start, age)
+
+
+def test_a_pulse_is_judged_against_the_process_start(tmp_path, monkeypatch):
+    """A pulse newer than the process start is this process's, and one older
+    than the start is the predecessor's - compared as timestamps, so a wrong
+    age cannot bend the answer, and a real pulse older than the old five
+    second tolerance is still accepted."""
+    now = time.time()
+    monkeypatch.setattr(health, "_proc_start_wall", lambda pid: now - 30.0)
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", str(now - 12.0))     # written by this process
+    got = health._pulse(str(tmp_path), pid=os.getpid())
+    assert got["pulse_predates_process"] is False, got
+    assert got["alive_age_s"] is not None, got
+    st.kv_set("alive_ts", str(now - 173.0))    # the predecessor's pulse
+    got = health._pulse(str(tmp_path), pid=os.getpid())
+    assert got["pulse_predates_process"] is True, got
+    assert got["alive_age_s"] is None, got
