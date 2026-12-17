@@ -110,17 +110,40 @@ def test_a_missing_config_is_a_failed_check_not_a_traceback(tmp_path):
 
 
 def test_every_install_site_keeps_the_installs_output():
-    """All four, not two.
+    """All six, counted as CALLS, not as text.
 
-    The branch kept the tail at the upgrade sites and not at the two
-    old-revision installs - which is the step that actually failed on the deaf
-    stall lane, with no reason in any log. Counted here so the next install
-    site added has to keep it too."""
+    The first version counted the string "_install_tail(rep, out)" in the
+    source, and gate 3 broke it by replacing a real call with a comment that
+    still contained the string: 6 passed with a site that had no tail. A
+    comment does not parse as a call, so this counts ast.Call nodes - the
+    _install_tail calls against the install.sh _run sites, found the same way.
+    """
+    import ast
     import inspect
     from solus import rehearsal
 
-    src = inspect.getsource(rehearsal)
-    installs = src.count('os.path.join(src, "deploy", "install.sh")')
-    tails = src.count("_install_tail(rep, out)")
-    assert installs == 6, installs          # four installs, one upgrade, one rollback
+    tree = ast.parse(inspect.getsource(rehearsal))
+
+    def _is_attr(node, name):
+        return (isinstance(node, ast.Attribute) and node.attr == name)
+
+    tails = 0
+    installs = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id == "_install_tail":
+            tails += 1
+        elif isinstance(fn, ast.Name) and fn.id == "_run":
+            # an install site is a _run whose argv names deploy/install.sh
+            for arg in node.args:
+                if not isinstance(arg, ast.List):
+                    continue
+                names = [n.value for el in arg.elts for n in ast.walk(el)
+                         if isinstance(n, ast.Constant)
+                         and isinstance(n.value, str)]
+                if any(n.endswith("install.sh") for n in names):
+                    installs += 1
+    assert installs == 6, installs
     assert tails == installs, f"{tails} tails for {installs} installs"

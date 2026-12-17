@@ -847,6 +847,13 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         except _NoConfig as exc:
             ok, _why = False, f"no config to run against: {exc}"
         rep.check("the old revision answers a message", ok, _why)
+        if not ok:
+            # TERMINAL (main 12-17): with no config there is nothing to start,
+            # and going on spent _wait_for's 90 seconds confirming it. A
+            # missing config after a successful install and a missing config
+            # after a failed install are different failures with the same
+            # answer: stop here and say which.
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
@@ -1034,6 +1041,13 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         except _NoConfig as exc:
             ok, _why = False, f"no config to run against: {exc}"
         rep.check("the old revision answers a message", ok, _why)
+        if not ok:
+            # TERMINAL (main 12-17): with no config there is nothing to start,
+            # and going on spent _wait_for's 90 seconds confirming it. A
+            # missing config after a successful install and a missing config
+            # after a failed install are different failures with the same
+            # answer: stop here and say which.
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         child = dict(env, SOLUS_TG_API=tg.url)
         log1 = os.path.join(tmp, "old.log")
         proc = _start(py, prefix, cfg_stub, child, log1)
