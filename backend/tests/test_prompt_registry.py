@@ -233,3 +233,96 @@ def test_the_moved_tools_are_named_where_the_front_can_find_them():
     block = _block(_cfg())
     assert "delegate_group" in block and "history_search" in block
     assert "admin" in block and "use_toolsets" in block
+
+
+#: What a real front turn sends as its system message, measured, not a
+#: string that looks like it. The typed prompt above is bounded on its own
+#: (17850); this is the whole message the model is handed, which is the typed
+#: prompt plus the blocks agent._front_messages adds: the weekdays ahead, the
+#: phone line, the ruled-out list, today's notes, the owner profile, kept
+#: facts, running tasks, and the summary block when there is one.
+#:
+#: MEASURED 12-17 at 4cee94a2, empty store, no summary: 19333. The typed
+#: prompt alone was 17775, so 1558 of what a turn pays was outside every
+#: budget this file had. The ceiling is that measurement plus 150, which is
+#: one sentence of the size of the summary line (118) with room for a date or
+#: zone rollover - not a round figure, and not a rule's worth: rule 14 alone
+#: is 346, so a new rule cannot slip in here without its own argument.
+SYSTEM_BUDGET = 19483
+
+
+def test_the_whole_system_message_stays_within_its_budget(tmp_path):
+    """The budget above bounds a string the product sends.
+
+    THE DEFECT THIS CLOSES (12-17): the typed-prompt budget was green while
+    the prompt told the model to call `history_detail`, a tool a later change
+    had renamed - every tool test passed, because the tool was fine and the
+    sentence pointing at it was not. Nothing built the message a turn
+    actually sends, so nothing could see it. A test that builds a string the
+    product does not send measures a product that does not exist."""
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from test_core import make_app
+
+    app, srv = make_app(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    now = datetime(2026, 12, 17, 9, 5, tzinfo=timezone(timedelta(hours=5,
+                                                                minutes=30)))
+    app._local_now = lambda ts=None: now
+    app.store.add_message("chat", "user", "hello")
+    system = app._front_messages("what did i say")[0]["content"]
+    srv.stop()
+    assert len(system) < SYSTEM_BUDGET, (
+        f"the front system message is {len(system)} characters against "
+        f"{SYSTEM_BUDGET}. The typed prompt has its own budget; this one "
+        "counts the blocks agent._front_messages adds on top of it.")
+    # every tool this message names has to exist in this build: the sentence
+    # naming a way back is the thing that rotted, so it is checked here and
+    # not only in the typed prompt above
+    assert _names(system) <= prompts._known_tools()
+
+
+#: The two blocks in the system message that grow with HIM rather than with
+#: code, both measured at their caps on 12-17 at 4cee94a2:
+#:   empty store, no summary      19333   (the number above)
+#:   profile at CORE_MEMORY_CAP   21403   (+2070)
+#:   profile + summary at cap     24143   (+2740 more)
+#: The ceiling is the last measurement plus the same 150 the first one gets.
+#: This is the only part of the prompt that can double over a year without
+#: anyone editing a rule, which is why it gets its own number rather than
+#: riding on the others: the profile grows every time he tells us something
+#: and the summary grows every time the chat folds.
+SYSTEM_BUDGET_HIS = 24293
+
+
+def test_the_message_stays_within_budget_with_his_own_blocks_full(tmp_path):
+    """The profile and the summary are the parts that grow with him.
+
+    core_memory has a write-time cap (tools.CORE_MEMORY_CAP) and the summary
+    has cfg.summary_cap, but neither was asserted as a PROMPT cost, so a
+    raised cap would have moved the prompt with nothing to notice. Both are
+    filled to their caps here and the whole message is measured."""
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from test_core import make_app
+
+    assert tools.CORE_MEMORY_CAP == 2000, (
+        "the profile cap moved: the system-message budget below is measured "
+        "with the profile at exactly this size, so both numbers move together")
+    app, srv = make_app(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    now = datetime(2026, 12, 17, 9, 5, tzinfo=timezone(timedelta(hours=5,
+                                                                minutes=30)))
+    app._local_now = lambda ts=None: now
+    app.store.add_message("chat", "user", "hello")
+    app.store.kv_set("core_memory",
+                     ("he prefers aisle seats and tea. "
+                      * 200)[:tools.CORE_MEMORY_CAP])
+    app.store.chat_summary_set(("He talked about the roof. "
+                                * 200)[:app.cfg.summary_cap], 1)
+    system = app._front_messages("what did i say")[0]["content"]
+    srv.stop()
+    assert len(system) < SYSTEM_BUDGET_HIS, (
+        f"the front system message is {len(system)} characters against "
+        f"{SYSTEM_BUDGET_HIS} with his profile and the summary at their caps")
+    assert _names(system) <= prompts._known_tools()
