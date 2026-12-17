@@ -274,14 +274,14 @@ soak_check() {
   if [ "$_rc" != "0" ] \
       && grep -q 'process:   up' "$_hout" 2>/dev/null \
       && grep -q 'store:     opens' "$_hout" 2>/dev/null; then
-    printf '  still answering %ss after it started (up, store open, no channel: not a wedge)\n' "$soak"
+    printf '  still answering %ss after it started (up, store open, no channel: not a wedge)\n' "$_waited"
     rm -f "$_hout"
     return 0
   fi
   rm -f "$_hout"
   if [ "$_rc" != "0" ]; then
     printf '\ninstall: it answered at boot and not %ss later (health deadline %ss), so it has wedged.\n' \
-      "$soak" "$_ht"
+      "$_waited" "$_ht"
     if [ -n "$startlog" ]; then
       printf 'Last lines of %s:\n\n' "$startlog"
       tail -20 "$startlog" 2>/dev/null || true
@@ -290,7 +290,7 @@ soak_check() {
     fi
     return 1
   fi
-  printf '  still answering %ss after it started\n' "$soak"
+  printf '  still answering %ss after it started\n' "$_waited"
   return 0
 }
 
@@ -1744,6 +1744,16 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     printf '\ninstall: the service is up and did not stay healthy.\n' >&2
     exit 1
   fi
+  # THE STATUS IS JUDGED AFTER THE PULSE, NOT BEFORE IT (main 12-17): the first
+  # health read can land before the app writes its first pulse, so a healthy box
+  # read as "up 0s and has not written a pulse yet", took the degraded path, and
+  # skipped the install check entirely - the deploy then told the world "no
+  # channel can reach it yet" about a box that had one. The soak has now seen
+  # the pulse move twice, so the reading the decision is made on is taken here.
+  H=$( ( cd "$PREFIX/backend" && "$PREFIX/venv/bin/python" -m solus \
+      --health "$ETC/config.yaml" ) 2>&1 || true )
+  printf '%s\n' "$H"
+
   # THE INSTALL PROVES ITSELF (main 12-16): a process that started and a
   # health read that answered do not show that he can talk to it. One real
   # message goes through the agent's own channel, and the turn it starts has
