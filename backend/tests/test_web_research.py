@@ -48,7 +48,24 @@ having: the two keys never share a window.</p>
 
 
 def _mock_get(monkeypatch, table):
-    """table: url-substring -> (status, body) | Exception"""
+    """table: url-substring -> (status, body) | Exception
+
+    The names in the table are invented, so the resolver is stubbed too: the
+    fetch path resolves once and pins the answer it judged (solus/egress.py),
+    and a name that does not resolve is refused before the mocked client is
+    ever reached. A public address for every invented name keeps the test on
+    the thing it is about - what the page is turned into.
+    """
+    import socket
+    real = socket.getaddrinfo
+
+    def fake_dns(host, port=None, *a, **kw):
+        if (host or "").endswith(".test"):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", port or 0))]
+        return real(host, port, *a, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
     seen = []
 
     async def get(self, url, **kw):
