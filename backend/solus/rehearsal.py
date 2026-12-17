@@ -663,7 +663,7 @@ def _version_of(py: str, prefix: str, env: dict) -> str:
 
 
 def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
-                          timeout: float = 600.0) -> dict:
+                          timeout: float = 600.0, soak: int = 5) -> dict:
     """Install the old revision, use it, upgrade to the new one, and check
     that his data, his config and his pairing are all still there."""
     rep = _Report()
@@ -693,6 +693,14 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
             "NVIDIA_API_KEY": REHEARSAL_KEY,
             "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+            # THE SOAK IS THE COST, NOT THE VENV (main 12-17). install.sh waits
+            # SOLUS_SOAK_SECONDS (120 by default) before its second read, and
+            # a rehearsal pays that on every install step - five or six of
+            # them - which is what made these unrunnable in a normal shell.
+            # The rehearsal installs for real; it does not wait two minutes
+            # six times to prove the process is still there. The line below
+            # says the number, so nobody reads a short soak as a full deploy.
+            "SOLUS_SOAK_SECONDS": str(soak),
         })
         if fast_venv:
             env["SOLUS_TEST_FAST"] = "1"
@@ -702,6 +710,8 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         rep.check("two real revisions on one origin", True,
                   f"{old_b} {old_rev} -> {new_b} {head[:7]} + a release commit")
 
+        rep.say(f"        soak: {soak}s per install (a deploy waits "
+                f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
         rep.step(2, 6, "install the old revision and use it")
         env1 = dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
@@ -827,7 +837,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
 
 
 def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
-                           timeout: float = 600.0) -> dict:
+                           timeout: float = 600.0, soak: int = 5) -> dict:
     """Upgrade a real install, then roll it back, and check the data survives.
 
     The upgrade rehearsal proved .previous-version is written; nothing ran the
@@ -861,10 +871,20 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             "SOLUS_TG_USER_ID": str(OWNER_ID), "SOLUS_TG_API": tg.url,
             "NVIDIA_API_KEY": REHEARSAL_KEY,
             "SOLUS_REHEARSAL_KEY": REHEARSAL_KEY, "PYTHONUNBUFFERED": "1",
+            # THE SOAK IS THE COST, NOT THE VENV (main 12-17). install.sh waits
+            # SOLUS_SOAK_SECONDS (120 by default) before its second read, and
+            # a rehearsal pays that on every install step - five or six of
+            # them - which is what made these unrunnable in a normal shell.
+            # The rehearsal installs for real; it does not wait two minutes
+            # six times to prove the process is still there. The line below
+            # says the number, so nobody reads a short soak as a full deploy.
+            "SOLUS_SOAK_SECONDS": str(soak),
         })
         if fast_venv:
             env["SOLUS_TEST_FAST"] = "1"
 
+        rep.say(f"        soak: {soak}s per install (a deploy waits "
+                f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
         rep.step(1, 5, "an install with data, upgraded once")
         bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
