@@ -190,14 +190,40 @@ soak_check() {
     printf '  soak skipped (SOLUS_SOAK_SECONDS=%s)\n' "$soak"
     return 0
   fi
-  printf '  waiting %ss and asking it again: answering once is not the same as\n' "$soak"
+  printf '  watching the pulse for up to %ss: answering once is not the same as\n' "$soak"
   printf '  still answering\n'
-  # CLOSE THE INSTALL LOCK IN EVERY CHILD THAT OUTLIVES US (12-17). fd 9 is the
-  # flock that says "one install at a time"; a plain child inherits it, and a
-  # SIGKILLed install then leaves that child holding the lock, so the next run
-  # is told "another install is running on this box" about an install that is
-  # dead. Measured on wayset-gpu: the holder was this sleep.
-  ( exec 9>&- ; sleep "$soak" )
+  # A FIXED SLEEP IS A CORE HELD FOR TWO MINUTES (main 12-17): this box has one
+  # core and the agent he talks to is running on it. What the soak is really
+  # waiting for is a pulse that is still moving, not the passage of time, so it
+  # watches the pulse and returns as soon as it has moved twice - bounded by the
+  # same ceiling, so a wedged box still ends this step. Two fresh reads five
+  # seconds apart, because one fresh read is a pulse that happened to be fresh
+  # when we looked.
+  _waited=0; _fresh=0
+  while [ "$_waited" -lt "$soak" ]; do
+    # CLOSE THE INSTALL LOCK IN EVERY CHILD THAT OUTLIVES US (12-17). fd 9 is the
+    # flock that says "one install at a time"; a plain child inherits it, and a
+    # SIGKILLed install then leaves that child holding the lock, so the next run
+    # is told "another install is running on this box" about an install that is
+    # dead. Measured on wayset-gpu: the holder was this sleep.
+    ( exec 9>&- ; sleep 5 )
+    _waited=$((_waited + 5))
+    if [ -x /usr/local/bin/solus-health.sh ]; then
+      _age=$( /usr/local/bin/solus-health.sh 2>/dev/null | head -1 \
+              | awk '{print $4}' | cut -d. -f1 )
+      case "${_age:-}" in
+        ''|*[!0-9]*) _fresh=0 ;;
+        *) if [ "$_age" -lt 30 ]; then _fresh=$((_fresh + 1)); else _fresh=0; fi ;;
+      esac
+      if [ "$_fresh" -ge 2 ]; then
+        printf '  the pulse moved twice within %ss: it is still answering\n' "$_waited"
+        break
+      fi
+    else
+      _fresh=$((_fresh + 1))
+      [ "$_fresh" -ge 2 ] && break
+    fi
+  done
   _pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || echo "")
   if [ -z "$_pid" ] || ! kill -0 "$_pid" 2>/dev/null; then
     printf '\ninstall: it is gone %ss after it started (pid %s).\n' \
