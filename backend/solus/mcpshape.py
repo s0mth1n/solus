@@ -86,6 +86,13 @@ _EXEC_WRAPPERS = frozenset({
     "chrt",
     "strace",
     "softlimit",
+    # The wrappers Hermes's wrappers.py peels that our table did not carry
+    # (12-17). Each runs the words after its own arguments as a command.
+    "exec",
+    "xargs",
+    "flock",
+    "prlimit",
+    "unbuffer",
 })
 
 _DURATION_OR_NICE_ARG = re.compile(
@@ -141,6 +148,20 @@ _WRAPPER_OPTIONS_STR_ARG = {
     "chrt": {"-p", "--pid"},
     "strace": {"-e", "-p", "-o", "-s", "-S"},
     "softlimit": {"-a", "-c", "-d", "-f", "-l", "-m", "-n", "-r", "-s", "-t"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s",
+              "--arg-file", "--delimiter", "--max-args", "--max-procs",
+              "--max-chars", "--process-slot-var"},
+    "flock": {"-w", "-E", "--wait", "--timeout", "--conflict-exit-code"},
+    "prlimit": {"-p", "--pid", "-o", "--output"},
+    "exec": {"-a"},
+}
+
+# Options that NAME a program without running it: `command -v curl` looks curl
+# up, `sudo -l curl` asks the policy about it. The peel stops there, and the
+# caller must read that as nothing to classify.
+_WRAPPER_QUERY_OPTIONS = {
+    "command": {"-v", "-V"},
+    "sudo": {"-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"},
 }
 
 _WRAPPER_OPTIONS_NUM_ARG = {
@@ -217,6 +238,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
     token = argv[idx]
     if token.startswith("--"):
         option, has_value, value = token.partition("=")
+        if option in _WRAPPER_QUERY_OPTIONS.get(wrapper, ()):
+            return None
         if wrapper == "env" and option == "--split-string":
             if has_value:
                 return idx if _split_env_string(argv, idx, 1, value) else None
@@ -227,6 +250,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
         return idx + 1
     for pos in range(1, len(token)):
         option = "-" + token[pos]
+        if option in _WRAPPER_QUERY_OPTIONS.get(wrapper, ()):
+            return None
         if not _option_has_operand(wrapper, option):
             continue
         rest = token[pos + 1:]
@@ -246,6 +271,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
 # bare word is the duration; a wrong guess only shifts the peel by one token.
 _POSITIONAL_OPERAND = {
     "timeout": None,
+    # ``flock /tmp/x.lock curl`` locks the file first, then runs the command.
+    "flock": None,
     "timelimit": r"\d+(?:\.\d+)?",
     "chrt": r"\d+",
     # mask (0x3, ff) or cpu list (-c 0-3,8:2)
@@ -260,6 +287,30 @@ def _is_positional_operand(wrapper: str, token: str) -> bool:
 
 # Wrappers that take ``NAME=value`` words before the command (sudo(8) "VAR=value").
 _ASSIGNMENT_WRAPPERS = frozenset({"env", "sudo"})
+
+def command_after_wrappers(argv: list[str]) -> int:
+    """Index of the word a shell would run as the program, or len(argv) when none runs.
+
+    THE VERB IS NOT THE FIRST TOKEN (12-17). ``nohup curl https://x`` is a curl, and a floor
+    that reads ``argv[0]`` calls it a nohup. This is the peel validate_entry() already did for
+    a configured MCP entry, exposed for the shell floor, and it chains (``sudo nohup curl``)
+    and expands env's ``-S`` string in place (``env -S 'curl -s x'``) because
+    _skip_wrapper_args does.
+
+    Returns len(argv) when the wrapper runs no program at all - ``command -v curl`` looks curl
+    up, it does not run it - and the caller must read that as "nothing to classify".
+    """
+    idx = 0
+    while idx < len(argv):
+        base = _token_basename(argv[idx])
+        if base in _EXEC_WRAPPERS:
+            idx = _skip_wrapper_args(argv, idx + 1, base)
+            continue
+        if _is_env_assignment(argv[idx]):
+            idx += 1                      # ``A=1 curl``: the shell sets it and runs curl
+            continue
+        break
+    return idx
 
 def _skip_wrapper_args(argv: list[str], idx: int, wrapper: str) -> int:
     """Consume wrapper operands by arity, expanding env's command-bearing -S."""
