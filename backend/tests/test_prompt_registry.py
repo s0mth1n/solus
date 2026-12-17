@@ -326,3 +326,58 @@ def test_the_message_stays_within_budget_with_his_own_blocks_full(tmp_path):
         f"the front system message is {len(system)} characters against "
         f"{SYSTEM_BUDGET_HIS} with his profile and the summary at their caps")
     assert _names(system) <= prompts._known_tools()
+
+
+#: HIS BOX, not a fresh one. The bounds above measure an empty store with the
+#: profile and the summary at their caps, which is a box nobody runs: he has a
+#: populated profile, a full memory block and facts he pinned. Measured 12-17
+#: at 28af564a with the container filled rather than the ranker pinned - the
+#: recall functions return fixed lines, so the assertion is about the block's
+#: size and not about which facts came back:
+#:   empty store                                    19556
+#:   profile + summary at their caps                24215
+#:   ... plus 20 memory lines                       26248   (+2033)
+#:   ... plus 40 pinned facts                       30325   (+4077)
+#: So the two ceilings above are 6 to 11 thousand characters short of the box
+#: he actually runs, which is why this one exists rather than being folded
+#: into them. The ceiling is the measurement plus 150, the same margin.
+SYSTEM_BUDGET_BOX = 30475
+
+#: One memory line of a realistic length: the block caps at 20 of them and the
+#: pinned block at 40, and both are lines about him, not labels.
+_MEM_LINE = ("he prefers an aisle seat on flights over three hours and tea "
+             "in the morning, not coffee")
+
+
+def test_the_message_stays_within_budget_on_his_own_box(tmp_path):
+    """The block that grows with him, measured filled to its limits.
+
+    The recall functions are replaced with fixed lines on purpose: the test
+    asserts the size of the container, and pinning which facts the ranker
+    chose would make it a ranker test that fails for the wrong reason."""
+    import tempfile
+    from datetime import datetime, timedelta, timezone
+    from test_core import make_app
+
+    app, srv = make_app(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    now = datetime(2026, 12, 17, 9, 5, tzinfo=timezone(timedelta(hours=5,
+                                                                minutes=30)))
+    app._local_now = lambda ts=None: now
+    app.store.add_message("chat", "user", "hello")
+    app.store.kv_set("core_memory",
+                     ("he prefers aisle seats and tea. "
+                      * 200)[:tools.CORE_MEMORY_CAP])
+    app.store.chat_summary_set(("He talked about the roof. "
+                                * 200)[:app.cfg.summary_cap], 1)
+    app.store.memory_dump = lambda limit=40, now=None: [
+        f"{_MEM_LINE} ({i})" for i in range(20)]
+    app.store.recall_answer = lambda q: []
+    app.store.pinned_facts = lambda limit=40: [
+        f"{_MEM_LINE} (kept {i})" for i in range(40)]
+    system = app._front_messages("what did i say")[0]["content"]
+    srv.stop()
+    assert len(system) < SYSTEM_BUDGET_BOX, (
+        f"the front system message is {len(system)} characters against "
+        f"{SYSTEM_BUDGET_BOX} on a box with his profile, a full memory block "
+        "and his pinned facts")
