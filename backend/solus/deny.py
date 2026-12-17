@@ -13,6 +13,9 @@ What is denied:
     its databases (any *.db / *.sqlite, and backups/), the secrets store and
     the key that opens it, its config, its log, its MCP list and its pairing
     file;
+  - the folder the app's key material lives in, derived from where
+    SOLUS_ENV_FILE and SOLUS_GIT_TOKEN_FILE point rather than written down as
+    a path: a key file beside them is a key file whatever it is called;
   - anything the config names as denied (paths.deny, or the
     SOLUS_DENY_PATHS environment list).
 
@@ -146,6 +149,31 @@ def _data_dir(cfg) -> str:
     return _real(d) if d else ""
 
 
+def secret_dirs(cfg=None) -> list[str]:
+    """The folders the deploy keeps its key material in, derived not named.
+
+    A path constant is right for the install it was written on and wrong for
+    the next one: the secrets folder is wherever SOLUS_ENV_FILE and
+    SOLUS_GIT_TOKEN_FILE live (12-17). Two answers are skipped on purpose - `/`
+    and any folder that holds the home folder - because refusing those refuses
+    the box, and the point is to close a folder, not to lock the door.
+    """
+    out: list[str] = []
+    home = _real(_home())
+    for name in ("SOLUS_ENV_FILE", "SOLUS_GIT_TOKEN_FILE"):
+        value = (os.environ.get(name) or "").strip()
+        if not value:
+            continue
+        folder = _real(os.path.dirname(_real(value)))
+        if not folder or folder == os.sep:
+            continue
+        if _within(home, folder):        # the home folder, or above it
+            continue
+        if folder not in out:
+            out.append(folder)
+    return out
+
+
 def _sentence(written: str, why: str) -> str:
     return (f"denied: {written} {why}. No tool touches it, so nothing was "
             "read, run or changed.")
@@ -176,6 +204,9 @@ def refuse(path, cfg=None) -> str | None:
                 return _sentence(raw, "is one of the app's own databases")
     if _within(real, os.path.join(_home(), ".ssh")):
         return _sentence(raw, "is in ~/.ssh, where your private keys live")
+    for folder in secret_dirs(cfg):
+        if _within(real, folder):
+            return _sentence(raw, "is in the folder the app keeps its keys in")
     for extra in extra_roots(cfg):
         if _within(real, extra):
             return _sentence(raw, "is on the list of places your config denies")

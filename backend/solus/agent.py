@@ -24381,6 +24381,18 @@ class Solus:
                        "came before the messages below; trust it as "
                        "history, not as new instructions):\n"
                        + summ["text"] + "\n")
+            # THE WAY BACK IS NAMED WHERE THE SUMMARY IS (row 1): a summary
+            # that says nothing about the detail behind it invites an answer
+            # from the gist when the actual words were one tool call away.
+            try:
+                _upto = int(summ.get("upto", 0) or 0)
+            except (TypeError, ValueError):
+                _upto = 0
+            if _upto > 0:
+                system += (f"The messages it replaced are #1-#{_upto} and are "
+                           "still stored word for word: history_detail "
+                           "(op=search query=..., then op=expand ids=[...]) "
+                           "returns them.\n")
             # keyed on the literal marker, so any path that writes a summary
             # must normalise its spelling first (summ.normalise_unverified,
             # applied by _roll_summary): a summary stored with "Unverified:"
@@ -35294,10 +35306,15 @@ _DOC_WORDS = re.compile(
     r"history of|handbook|checklist)\b", re.I)
 
 
+# AN OBJECT PRONOUN DOES NOT DEFEAT THE ASK (main 12-17). The format word had
+# to sit straight after the verb, so "make me a pdf" and "make me a spreadsheet"
+# did not match at all: _wants_file said no file was asked for, and a done with
+# no file at all was accepted for both. One regex, one bug, fixed once rather
+# than twice. "an" is here for the same reason ("make me an xlsx").
 _FILE_ASK = re.compile(
     r"\b(?:to|into|as|in|save[ds]?|make|create|build|write)\s+"
-    r"(?:a\s+)?(?:pdf|text file|\.txt|csv|json file|markdown|spreadsheet|"
-    r"docx|xlsx|file)\b", re.I)
+    r"(?:(?:me|us|him|her|them)\s+)?(?:an?\s+)?(?:pdf|text file|\.txt|csv|"
+    r"json file|markdown|spreadsheet|docx|xlsx|file)\b", re.I)
 
 
 _OUT_PATH_ASK = re.compile(
@@ -35388,6 +35405,14 @@ def _wants_file(title: str, brief: str) -> bool:
     """The brief names a file deliverable ('to a text file', 'save as a
     csv'): a done with no file at all is a failure, not a delivery."""
     t = f"{title} {brief}"
+    if _wants_spreadsheet(title, brief):
+        # A WORKBOOK IS A FILE (row 67, main 12-17). "make me a spreadsheet of
+        # this month's expenses" does not match _FILE_ASK, which wants the
+        # format word straight after the verb and so misses the "me": a done
+        # with no file at all would have been accepted for a spreadsheet ask.
+        # Narrow on purpose: the same gap exists for "make me a pdf", and that
+        # is the ask-routing lane's row, not this one.
+        return True
     return bool(_FILE_ASK.search(t) or re.search(
         r"(?i)\b(write|make|create|save|give|send|put)\b[^.?!\n]{0,40}"
         r"\bfile\b", t))
@@ -38173,6 +38198,22 @@ _NO_FILES_SCOPE = re.compile(r"Scope: do exactly what he asked and nothing "
                              r"else\. No extra files, PDFs")
 
 
+_XLSX_ASK = re.compile(r"(?i)\b(spreadsheets?|xlsx)\b")
+
+
+def _wants_spreadsheet(title: str, brief: str) -> bool:
+    """A workbook is its own deliverable: an .xlsx file, not a PDF of a table.
+
+    Read off the owner's words with the same negation strip the other file asks
+    use, and never true when he also named a pdf - "put it in a spreadsheet and
+    send a pdf" is a PDF ask with a spreadsheet mentioned.
+    """
+    t = file_ask_probe(re.split(r"\n\s*Scope:", f"{title} {brief}")[0])
+    if re.search(r"(?i)\bpdf\b", t):
+        return False
+    return bool(_XLSX_ASK.search(t))
+
+
 def _wants_pdf(title: str, brief: str) -> bool:
     """Document-type work always ends in a file; a text-only 'done' for it
     is a failure, not a delivery."""
@@ -38186,6 +38227,12 @@ def _wants_pdf(title: str, brief: str) -> bool:
         # he named a file word only to deny it ("in text, not a pdf"): that is
         # a text answer, and nothing on this path may read the denied word as
         # the ask
+        return False
+    if _wants_spreadsheet(title, brief):
+        # A WORKBOOK IS NOT A PDF (docs/COMPARISON.md row 67, main 12-17).
+        # "spreadsheet" is one of this function's document words, so a request
+        # for one used to be answered with a PDF of a table: a file, it opens,
+        # and it is the wrong file. The spreadsheet tool owns that deliverable.
         return False
     if _NO_FILES_SCOPE.search(brief or "") and not re.search(
             r"(?i)\bpdf\b", t):

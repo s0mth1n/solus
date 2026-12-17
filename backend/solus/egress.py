@@ -59,6 +59,7 @@ recognised on every path it can leave by.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shlex
@@ -232,28 +233,77 @@ def detect_direction(command: str) -> str:
 # The flags that make a command READ a local file and send it. Their operand is
 # the upload source: `-d @file`, `--data-binary @file`, `-F name=@file`,
 # `--upload-file file`, `-T file`, wget's `--post-file` / `--body-file`.
-_UPLOAD_SOURCES = (
-    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary"
-               r"|-F|--form|--upload-file|-T)[ \t]*@?([^\s'\";|&]+)"),
-    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*@?"
-               r"([^\s'\";|&]+)"),
+# A FLAG THAT ALWAYS NAMES A FILE IT OPENS: -T/--upload-file, and wget's
+# --post-file/--body-file (which may be written --post-file=/path or with a
+# space).
+_UPLOAD_FILES = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:--upload-file|-T)[ \t]*@?([^\s;|&]+)"),
+    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*=?@?"
+               r"([^\s;|&]+)"),
 )
+
+# A FLAG WHOSE VALUE MAY NAME ONE, and the "=" is the FORM FIELD's, not a
+# key=value pair: `-F file=@/path` and `-F file=</path` read a file, `-F
+# file=hello` is data. The first cut dropped every capture containing "=",
+# which was right for `-d key=value` and blind for the form and for
+# `--post-file=/path` - measured on 13b37421, `curl -F
+# file=@/etc/solus/solus.env` returned None and nothing was seen at all.
+_UPLOAD_FORMS = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-F|--form)[ \t]*([^\s;|&]+)"),
+)
+
+# A FLAG THAT CARRIES DATA, unless the value starts with @ (curl reads that
+# file): `-d key=value` is data the command carries and is never a file.
+_UPLOAD_DATA = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary)"
+               r"[ \t]*(@[^\s;|&]+)"),
+)
+
+
+def _file_of(value: str) -> str:
+    """The file a flag's value names, or "" when the value is data.
+
+    Quoting is stripped before the check, because `-F 'file=@"/etc/x"'` is the
+    same upload as the unquoted one and a rule that only sees the unquoted
+    shape is a rule with a spelling it cannot read.
+    """
+    v = str(value or "").strip().strip("'\"")
+    if "=" in v:
+        v = v.split("=", 1)[1]
+    v = v.strip().strip("'\"").lstrip("@<").strip().strip("'\"")
+    return v
 
 
 def upload_sources(command: str) -> list:
     """The local files a command uploads, as written in it.
 
-    Only the flags that read a file: a `-d 'text=hi'` form is data the command
-    carries, not a file it opens, and treating it as one would refuse ordinary
-    work.
+    Three kinds of flag, because they mean three different things: one always
+    names a file it opens, one may (`-F name=@path`) and one carries data
+    (`-d key=value`) unless the value is `@path`. A `-d 'text=hi'` form is
+    data, not a file, and treating it as one would refuse ordinary work; a
+    `-F file=@path` form is a file, and dropping it because of the "=" is the
+    blind spot this function had (12-17).
     """
+    text = str(command or "")
     out = []
-    for pattern in _UPLOAD_SOURCES:
-        for m in pattern.finditer(str(command or "")):
-            source = m.group(1).strip()
-            if not source or source.startswith("-") or "=" in source:
-                continue
-            out.append(source)
+    for pattern in _UPLOAD_FILES:
+        for m in pattern.finditer(text):
+            source = _file_of(m.group(1))
+            if source and not source.startswith("-"):
+                out.append(source)
+    for pattern in _UPLOAD_FORMS:
+        for m in pattern.finditer(text):
+            raw = str(m.group(1) or "")
+            if "=@" not in raw and "=<" not in raw:
+                continue          # -F name=value: data the command carries
+            source = _file_of(raw)
+            if source and not source.startswith("-"):
+                out.append(source)
+    for pattern in _UPLOAD_DATA:
+        for m in pattern.finditer(text):
+            source = _file_of(m.group(1))
+            if source and not source.startswith("-"):
+                out.append(source)
     return out
 
 
@@ -490,11 +540,26 @@ def resolve_verdict(host: str, declared: bool) -> str:
 
 
 def _pin_of(addresses) -> str:
-    """The one address to connect to: the first IPv4 answer, else the first."""
+    """The first address to try: the first IPv4 answer, else the first."""
     for ip in addresses or ():
         if ":" not in ip:
             return ip
     return addresses[0] if addresses else ""
+
+
+def _pin_list(addresses) -> list:
+    """EVERY judged address, IPv4 first, in the order they will be tried.
+
+    ONE ADDRESS WAS NOT ENOUGH (12-17). The first cut pinned `_pin_of` - a
+    single answer - so a host with several public answers lost the fallback the
+    plain connect had: if the first answer was down, the fetch failed instead
+    of trying the second, and every multi-answer host on a bad day was a failed
+    page. All the answers here were judged by the same resolution, so trying
+    them in turn is still a pin: nothing outside this list can be reached.
+    """
+    v4 = [ip for ip in addresses or () if ":" not in ip]
+    v6 = [ip for ip in addresses or () if ":" in ip]
+    return v4 + v6
 
 
 class _PinnedBackend:
@@ -509,20 +574,36 @@ class _PinnedBackend:
     request is still routed by it.
     """
 
-    def __init__(self, inner, host: str, ip: str):
+    def __init__(self, inner, host: str, ips):
         self._inner = inner
         self._host = (host or "").lower().rstrip(".")
-        self._ip = ip
+        self._ips = [ip for ip in (ips or []) if ip]
 
-    def _target(self, host):
+    def _targets(self, host) -> list:
         h = (host or "").lower().rstrip(".")
-        return self._ip if h == self._host else host
+        return self._ips if h == self._host else []
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None,
                           socket_options=None):
-        return await self._inner.connect_tcp(
-            self._target(host), port, timeout=timeout,
-            local_address=local_address, socket_options=socket_options)
+        targets = self._targets(host)
+        if not targets:
+            return await self._inner.connect_tcp(
+                host, port, timeout=timeout, local_address=local_address,
+                socket_options=socket_options)
+        # THE JUDGED ADDRESSES IN TURN: every one of them was judged by the
+        # resolution the pin came from, so a dead first answer costs a connect
+        # rather than the page.
+        import httpcore
+        last = None
+        for ip in targets:
+            try:
+                return await self._inner.connect_tcp(
+                    ip, port, timeout=timeout, local_address=local_address,
+                    socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                last = e
+        raise last if last is not None else httpcore.ConnectError(
+            "no pinned address to connect to")
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         return await self._inner.connect_unix_socket(
@@ -532,7 +613,7 @@ class _PinnedBackend:
         return await self._inner.sleep(seconds)
 
 
-def _pinned_transport(host: str, ip: str, **kw):
+def _pinned_transport(host: str, ips, **kw):
     """An httpx transport whose pool connects to the pinned address."""
     import httpcore
     import httpx
@@ -543,7 +624,7 @@ def _pinned_transport(host: str, ip: str, **kw):
     transport = httpx.AsyncHTTPTransport(**kw)
     transport._pool = httpcore.AsyncConnectionPool(
         ssl_context=make_ctx(verify=True, trust_env=False),
-        network_backend=_PinnedBackend(httpcore.AnyIOBackend(), host, ip))
+        network_backend=_PinnedBackend(httpcore.AnyIOBackend(), host, ips))
     return transport
 
 
@@ -583,6 +664,20 @@ def check_addresses(url: str, allowed=None) -> tuple:
 def check(url: str, allowed=None) -> str:
     """'' when this URL may be fetched, else the plain reason it may not."""
     return check_addresses(url, allowed)[0]
+
+
+async def acheck(url: str, allowed=None) -> str:
+    """`check` off the event loop (12-17).
+
+    THE RESOLUTION IS A BLOCKING CALL. The loop thread sits inside
+    `socket.getaddrinfo` until the resolver answers, so every other coroutine
+    on the box - a turn, a reminder, the heartbeat, the Telegram poll - waits
+    with it for the length of the resolver's own timeout. browser.py already
+    had this exact fix for its own copy of the check (`acheck_url`, the 12-08
+    loop-freeze hunt); this is the same fix for the one predicate every other
+    path now asks.
+    """
+    return (await asyncio.to_thread(check_addresses, url, allowed))[0]
 
 
 def record(method: str, url: str, verdict: str, why: str = "",
@@ -637,8 +732,10 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
     while True:
         # THE ADDRESS THE CHECK JUDGED IS THE ADDRESS THE SOCKET GOES TO
         # (12-17): one resolution, its answers judged, and the same answers
-        # pinned into the transport below.
-        why, host, declared, answers = check_addresses(target, allowed)
+        # pinned into the transport below. In a thread, because a blocking
+        # getaddrinfo on the loop freezes every other turn on the box.
+        why, host, declared, answers = await asyncio.to_thread(
+            check_addresses, target, allowed)
         if why:
             raise _refuse(target, why, hop=hop)
         record("GET", target, "allowed", hop=hop)
@@ -647,7 +744,7 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
                 f"I stopped following redirects: {netpolicy.host_of(target)} "
                 "sent me back to a page I had already checked.", "loop")
         seen.add(target)
-        pin = _pin_of(answers)
+        pin = _pin_list(answers)
         kw = {"timeout": httpx.Timeout(timeout, connect=10),
               "follow_redirects": False, "headers": headers or {}}
         transport = None
@@ -667,7 +764,8 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
             # THE BELT (12-17): the pin is the version-sensitive part, so the
             # name is resolved once more after the response and a different
             # answer is a refusal, not a page.
-            again, _ = resolve_addresses(host, declared)
+            again, _ = await asyncio.to_thread(
+                resolve_addresses, host, declared)
             if set(again) != set(answers):
                 raise _refuse(
                     target,

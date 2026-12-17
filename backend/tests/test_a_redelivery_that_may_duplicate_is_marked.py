@@ -44,7 +44,10 @@ def test_a_retry_after_a_doubt_carries_the_marker(tmp_path, monkeypatch):
         rows = tg.deliveries()
         assert len(rows) == 1, rows
         assert rows[0]["state"] == "sent", rows
+        # which attempt, and what it said: a flag alone could not tell this
+        # from a 500 at the first attempt
         assert rows[0]["dup_risk"] == 1, rows
+        assert "read timed out" in str(rows[0]["dup_error"]), rows
     finally:
         srv.stop()
 
@@ -106,18 +109,31 @@ def test_a_store_from_before_the_mark_gains_the_column(tmp_path):
     db = str(tmp_path / "solus.db")
     import sqlite3
     con = sqlite3.connect(db)
-    con.execute("ALTER TABLE delivery DROP COLUMN dup_risk")
+    # rebuilt rather than DROP COLUMN: sqlite cannot reparse this table's
+    # definition once a column is removed (the comments in it swallow the
+    # rest), and the rebuild is the honest simulation of an older file
+    info = [r for r in con.execute("PRAGMA table_info(delivery)")]
+    keep = [r for r in info if r[1] not in ("dup_risk", "dup_error")]
+    defs = ", ".join(str(r[1]) + " " + str(r[2])
+                     + (" PRIMARY KEY" if r[5] else "") for r in keep)
+    names = ",".join(str(r[1]) for r in keep)
+    con.execute("ALTER TABLE delivery RENAME TO delivery_old")
+    con.execute("CREATE TABLE delivery (" + defs + ")")
+    con.execute("INSERT INTO delivery (" + names + ") SELECT "
+                + names + " FROM delivery_old")
+    con.execute("DROP TABLE delivery_old")
     con.commit()
     cols = [r[1] for r in con.execute("PRAGMA table_info(delivery)")]
     con.close()
-    assert "dup_risk" not in cols, cols
+    assert "dup_risk" not in cols and "dup_error" not in cols, cols
     again = Store(str(tmp_path))
     try:
         cols = [r[1] for r in again.db.execute("PRAGMA table_info(delivery)")]
-        assert "dup_risk" in cols, cols
+        assert "dup_risk" in cols and "dup_error" in cols, cols
         did = again.delivery_add("telegram", "text", "the words")
-        again.delivery_dup_risk(did, "read timed out")
+        again.delivery_dup_risk(did, "read timed out", attempt=2)
         row = [r for r in again.delivery_rows(None, limit=5)][0]
-        assert row["dup_risk"] == 1, row
+        assert row["dup_risk"] == 2, row
+        assert "read timed out" in str(row["dup_error"]), row
     finally:
         again.close()

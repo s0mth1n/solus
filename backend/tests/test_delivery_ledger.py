@@ -188,7 +188,11 @@ def test_a_whatsapp_target_that_never_answers_is_marked_dead(
         assert len(dead) == 1, ch.deliveries()
         assert "too old" in str(dead[0]), dead
         assert dead[0]["attempts"] >= 1, dead     # the record keeps the tries
-        assert not [r for r in ch.deliveries("pending")], ch.deliveries()
+        # the lead-in line is a send of its own now, so it has a row of its
+        # own too; what must not be pending is the message itself (12-17)
+        assert not [r for r in ch.deliveries("pending")
+                    if "didn't get through" not in str(r.get("summary") or "")], \
+            ch.deliveries()
         asyncio.run(ch._flush_outbox(force=True))
         assert not [t for t in state["sent"]
                     if "the answer he waited for" in t.lower()], (

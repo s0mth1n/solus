@@ -326,11 +326,14 @@ CREATE TABLE IF NOT EXISTS delivery (
   -- sentence lives in his chat, and a second copy of it is worse than a
   -- slightly late one (main 12-17).
   told_at REAL,
-  -- A REDELIVERY THAT MAY BE A DUPLICATE (main 12-17): set when this row was
-  -- sent again after an attempt that may have landed. The state stays what it
-  -- is - a marked row is not a new state and not a retry of its own - so a
-  -- reader can tell a repeat from a clean send without the record lying.
-  dup_risk INTEGER NOT NULL DEFAULT 0
+  -- WHICH attempt may have landed, and what it said (main 12-17): 0 is a
+  -- clean send, N means attempt N was in doubt and the words were sent again
+  -- after it. A flag could not tell a timeout at the second attempt from a
+  -- 500 at the first; these two can. The state stays what it is - a marked
+  -- row is not a new state and not a retry of its own - so a reader can tell
+  -- a repeat from a clean send without the record lying.
+  dup_risk INTEGER NOT NULL DEFAULT 0,
+  dup_error TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
 
@@ -8165,15 +8168,24 @@ class Store:
             " AND told_at IS NULL ORDER BY id LIMIT ?", (int(limit),))]
 
 
-    def delivery_dup_risk(self, did: int, error: str = "") -> None:
-        """This row was sent again after an attempt that may have landed.
+    def delivery_dup_risk(self, did: int, error: str = "",
+                          attempt: int = 0) -> None:
+        """Attempt `attempt` may have landed and the words were sent again.
 
         The state does not move: a marked row is not unconfirmed (that one is
         never sent again) and not sent (nothing proved it arrived). It is the
-        same row, saying on its face that a second copy may exist (12-17)."""
+        same row, saying on its face which attempt is in doubt and what it
+        said, so a reader can tell a timeout at attempt two from a 500 at
+        attempt one. The FIRST doubt is the one recorded: a later one adds no
+        information about the copy that may already be with him (12-17)."""
+        try:
+            n = int(attempt or 0)
+        except (TypeError, ValueError):
+            n = 0
         self.db.execute(
-            "UPDATE delivery SET dup_risk=1, error=? WHERE id=?",
-            (str(error or "")[:300], did))
+            "UPDATE delivery SET dup_risk=?, dup_error=?"
+            " WHERE id=? AND dup_risk=0",
+            (max(n, 1), str(error or "")[:300], did))
         self.db.commit()
 
     def delivery_ack(self, did: int) -> None:
@@ -8679,6 +8691,24 @@ class Store:
             "SELECT id, role, content FROM messages WHERE session=? "
             "AND id>? ORDER BY id", (session, int(upto_id))).fetchall()
 
+    def chat_row(self, row_id, session: str = "chat") -> dict | None:
+        """One stored message by id, exactly as it was written.
+
+        The record, not a reading of it: nothing on this path regenerates
+        text, so a caller paging a turn back gets the turn. None for an id
+        that is not a message in this session, which is what keeps a miss a
+        miss instead of a near miss."""
+        try:
+            rid = int(row_id)
+        except (TypeError, ValueError):
+            return None
+        if rid <= 0:
+            return None
+        r = self.db.execute(
+            "SELECT id, role, content, ts FROM messages WHERE session=? "
+            "AND id=?", (session, rid)).fetchone()
+        return dict(r) if r else None
+
     def history_search(self, query: str, limit: int = 6,
                        days: int = 365, *, include_metadata: bool = False,
                        archived_only: bool = False) -> list:
@@ -8718,16 +8748,17 @@ class Store:
         arch_own = "session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
         if archived_only:
             message_rows = (
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         else:
             message_rows = (
-                "SELECT 'live' AS source, session, role, content, ts "
+                "SELECT 'live' AS source, id, session, role, content, ts "
                 f"FROM messages WHERE {live_own} UNION ALL "
-                "SELECT 'archive' AS source, session, role, content, ts "
+                "SELECT 'archive' AS source, id, session, role, content, ts "
                 f"FROM history_archive WHERE {arch_own}")
         rows = self.db.execute(
-            f"SELECT source, session, role, content, ts FROM ({message_rows}) "
+            f"SELECT source, id, session, role, content, ts FROM "
+            f"({message_rows}) "
             f"WHERE {clause} AND ts >= ? ORDER BY ts DESC LIMIT ?",
             params).fetchall()
         out = []
@@ -8743,7 +8774,13 @@ class Store:
                             "role": str(r["role"]),
                             "ts": float(r["ts"]), "quote": quote})
             else:
-                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}: " + quote)
+                # A LIVE ROW CARRIES ITS ID (row 1): the id is what opens the
+                # message word for word with history_search ids=[...], and
+                # only a live row has one that resolves - the archive is a
+                # separate table with its own ids.
+                tag = f" #{int(r['id'])}" if r["source"] == "live" else ""
+                out.append(UNTRUSTED_PRE + f"[{day}] {r['role']}{tag}: "
+                           + quote)
         # The rolling summaries outlive the raw messages: search them too,
         # words in any order, best match first. These logs belong to `chat`.
         try:
