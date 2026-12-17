@@ -8798,17 +8798,8 @@ class Solus:
             # nothing had changed. Write beside it and rename instead: the
             # rename is atomic, so either the whole new file lands or his file
             # is exactly as it was.
-            tmp_path = target + ".solus-tmp"
-            try:
-                with open(tmp_path, "wb") as fh:
-                    fh.write(data)
-                os.replace(tmp_path, target)
-            except OSError:
-                try:
-                    os.unlink(tmp_path)
-                except OSError:
-                    pass
-                raise
+            from .atomicwrite import atomic_write_bytes
+            atomic_write_bytes(target, data)
             after = open(target, "rb").read()
         except OSError as e:
             # THE ERROR'S OWN WORDS, NOT JUST ITS CLASS (main 12-17): disk full,
@@ -9829,8 +9820,28 @@ class Solus:
                 pass
             self.trace("files_held_with_line", id=tid, n=len(files))
             files = []
+        _fit = []
         for _p in files:
-            self._ground_deliverable(_p, tid)
+            if self._ground_deliverable(_p, tid):
+                _fit.append(_p)
+        if len(_fit) != len(files):
+            _unfit = [os.path.basename(str(p)) for p in files
+                      if p not in _fit]
+            # WITHHOLDING IS A DECISION HE CAN OVERTURN (main 12-17): the
+            # file is his, it stays where it is, and one word sends it as it
+            # is. Without the offer the protection becomes a decision made
+            # for him, which is the thing this row was about.
+            _note = ("I couldn't clean " + ", ".join(_unfit[:2])
+                     + " before sending, so I haven't sent it: it may have "
+                     "had details in it that I could not check. Say send "
+                     "anyway and I'll send it as it is.")
+            self.trace("deliverable_withheld_unclean", id=tid, n=len(_unfit))
+            try:
+                self.store.add_message(CHAT_SESSION, "assistant", _note)
+            except Exception:              # noqa: BLE001
+                pass
+            await self._say(_note, reply_to=origin)
+        files = _fit
         sent_files = await self._deliver_files(
             files, origin, title=(row["title"] if row else ""))
         self.trace("deliver_step", id=tid, step="files_done",
@@ -10482,7 +10493,33 @@ class Solus:
                     "the edit against the prior version.")
         return f"I've attached the {subject}."
 
-    def _ground_deliverable(self, path: str, task_id) -> None:
+    async def _release_withheld(self, text: str, item: dict) -> bool:
+        """Send a file that was held back, when he says to send it anyway."""
+        if not isinstance(text, str) or not text.strip():
+            return False
+        if not re.search(r"(?i)\b(send|post)\b[^.\n]{0,24}\banyway\b|"
+                         r"\bas (?:it )?is\b", text):
+            return False
+        try:
+            paths = json.loads(self.store.kv_get("withheld_files", "[]"))
+        except (TypeError, ValueError):
+            return False
+        paths = [p for p in paths if os.path.isfile(str(p))]
+        if not paths:
+            return False
+        mid = item.get("message_id")
+        sent = await self._deliver_files(paths, mid, title="")
+        self.store.kv_set("withheld_files", "[]")
+        self.trace("withheld_released", n=len(sent))
+        self.store.add_message(CHAT_SESSION, "user", text)
+        line = ("Sending it as it is: " + ", ".join(
+            os.path.basename(str(p)) for p in paths[:2])
+            + ". The details I could not check are still in it.")
+        self.store.add_message(CHAT_SESSION, "assistant", line)
+        await self._say(line, reply_to=mid)
+        return True
+
+    def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
         summary listed "Gemini 3.8 Flash" and two blog sources). Works
@@ -10490,12 +10527,12 @@ class Solus:
         version in the file is unverified, and a file whose own sources
         are all blogs or roundups says so."""
         if not path or not str(path).lower().endswith((".txt", ".md", ".csv")):
-            return
+            return True
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read(200000)
         except OSError:
-            return
+            return True
         led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
         _cut_text, _ncut = _cut_unbacked_contacts(
             text, "\n".join((e.get("text") or "") + " "
@@ -10504,24 +10541,46 @@ class Solus:
         if _ncut:
             # a file is the same defect with a worse blast radius: an
             # invented phone, email or address inside a delivered file
-            # goes before the file is sent
+            # goes before the file is sent.
+            #
+            # NOT SILENTLY, AND NOT IN PLACE (main 12-17). This used to
+            # rewrite his delivered file with `open(path, "w")` and swallow
+            # the error: a write that died part way truncated a file he
+            # already had, and nothing was said. Now the write is atomic, and
+            # if the strip cannot run the file is NOT sent - the function's
+            # whole job is to keep invented details out of what he receives,
+            # so sending the uncleaned file would be the defect it exists to
+            # prevent.
+            from .atomicwrite import atomic_write_text
             try:
-                with open(path, "w", encoding="utf-8") as fh:
-                    fh.write(_cut_text)
-                text = _cut_text
-            except OSError:
-                pass
+                atomic_write_text(path, _cut_text)
+            except OSError as e:            # noqa: BLE001 - reported, not lost
+                self.trace("deliverable_contact_cut_failed", id=task_id,
+                           err=str(getattr(e, "strerror", "") or e)[:120],
+                           path=str(path)[-40:])
+                # recorded here, where the decision is made, so the offer to
+                # send it anyway can name a file that is really on disk
+                try:
+                    _held = json.loads(
+                        self.store.kv_get("withheld_files", "[]"))
+                    if str(path) not in _held:
+                        _held.append(str(path))
+                    self.store.kv_set("withheld_files", json.dumps(_held))
+                except Exception:          # noqa: BLE001
+                    pass
+                return False
+            text = _cut_text
             self.trace("deliverable_contact_cut", id=task_id, n=_ncut,
                        path=str(path)[-40:])
         if not text.strip():
             self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
-            return
+            return True
         if not led and not re.search(r"https?://", text):
             # a how-to built from what it already knew carries no
             # unverified-facts footer: there were no web facts
             self.trace("deliverable_ground_nosrc", id=task_id,
                        path=str(path)[-40:])
-            return
+            return True
         notes = []
         low = text.lower()
         roundup_led = bool(led) and all(
@@ -10559,12 +10618,12 @@ class Solus:
             self.trace("deliverable_ground_none", id=task_id,
                        ledger=len(led), has_unverified="unverified" in low,
                        urls=len(re.findall(r"https?://", text)))
-            return
+            return True
         try:
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write("\n\n" + "\n".join(notes) + "\n")
         except OSError:
-            return
+            return True
         self.trace("deliverable_grounded", id=task_id, notes=len(notes))
 
     async def _deliver_files(self, paths, reply_to, title="") -> list:
@@ -10592,7 +10651,7 @@ class Solus:
         async def flush():
             nonlocal album
             if not album:
-                return
+                return True
             group, album = album, []
             names = ", ".join(_display_name(p, title) for p in group)
             try:
@@ -10606,7 +10665,7 @@ class Solus:
                         await self._say(_attach_not_sent(names, self.tg,
                                                          one=True),
                                         reply_to=reply_to)
-                        return
+                        return True
                     sent.extend(group)
                 elif await self.tg.send_album(group):
                     sent.extend(group)
@@ -14666,6 +14725,12 @@ class Solus:
                    cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"),
                    channel=self._channel_now())
+        # A WITHHELD FILE IS HIS TO RELEASE (main 12-17): the strip could not
+        # run, so the file was held back with an offer to send it as it is.
+        # "Send anyway" sends the same bytes that are already on disk; it does
+        # not re-run the strip and it does not touch the file.
+        if await self._release_withheld(t, item):
+            return
         # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
         # answered only when addressed, one refusal line to a stranger, and a
         # silent return writes nothing at all: no row, no memory, no task.
