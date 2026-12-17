@@ -85,6 +85,9 @@ def test_a_200_error_body_is_the_providers_error_not_malformed(tmp_path):
     reason = str(llm._down_reason.get("p1") or "")
     assert "malformed" not in reason, reason
     assert "429" in reason, reason
+    assert "upstream rate limit exceeded" in reason, (
+        "the provider's own words did not reach the reason: a reader gets a "
+        f"duration and not the cause it named ({reason!r})")
 
 
 def test_a_200_empty_body_is_an_empty_answer_not_a_5xx(tmp_path):

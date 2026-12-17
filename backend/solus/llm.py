@@ -1428,6 +1428,13 @@ class LLM:
                     self._down_reason[p.name] = (
                         "daily cap, back at UTC midnight" if _daily
                         else f"429 for {round(wait)}s")
+                    # WHAT THE PROVIDER SAID, NOT ONLY THE NUMBER (gate 3,
+                    # 12-17): the class carries the message now, so the
+                    # sentence a reader gets is the provider's own words for
+                    # all five classes rather than four.
+                    _said = str(getattr(rl, "message", "") or "").strip()[:160]
+                    if _said:
+                        self._down_reason[p.name] += f": {_said}"
                     last_err = rl
                     break
                 except _ContextTooLong:
@@ -2464,7 +2471,8 @@ class LLM:
             # disagree.
             raise _RateLimited(
                 p.name,
-                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)))
+                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)),
+                message=_err_words(p, r.text))
         if r.status_code != 200:
             raise _BadResponse(
                 f"{p.name} native {r.status_code}: {_err_body(p, r.text)}")
@@ -2536,7 +2544,8 @@ class LLM:
             first_byte.set()              # TTFB: the hedge race reads this
         if r.status_code == 429:
             raise _RateLimited(p.name, retry_after=max(
-                _retry_after_secs(r), _daily_cap_wait(r.text)))
+                _retry_after_secs(r), _daily_cap_wait(r.text)),
+                message=_err_words(p, r.text))
         if r.status_code == 402:
             raise _BillingError(f"{p.name} 402 payment/credits")
         if r.status_code in (401, 403):
@@ -3158,8 +3167,19 @@ class _AuthError(Exception):
 
 
 class _RateLimited(Exception):
-    def __init__(self, name, retry_after: float = 0):
+    """A 429, with the provider's own words kept.
+
+    It carried only the provider's name, so every sentence built from it said
+    "429 for Ns" and the reason the provider gave was thrown away at the raise
+    site where the body still existed (gate 3, 12-17: a 200 with
+    "upstream rate limit exceeded" came out as "429 for 0s"). The other four
+    classes carry their message; this one does now too, and the chain appends
+    it to the reason.
+    """
+
+    def __init__(self, name, retry_after: float = 0, message: str = ""):
         self.retry_after = retry_after
+        self.message = str(message or "")[:200]
         super().__init__(name)
 
 
@@ -3346,8 +3366,7 @@ def _provider_error_200(p: Provider, data: dict):
     if code == 429 or "rate limit" in low or "rate-limit" in low \
             or "too many requests" in low:
         _wait = _retry_after_secs_text(msg)
-        return (_RateLimited(p.name, retry_after=_wait) if _wait
-                else _RateLimited(p.name))
+        return _RateLimited(p.name, retry_after=_wait or 0, message=msg)
     if code in (401, 403) or "api key" in low or "unauthor" in low \
             or "forbidden" in low:
         if "quota" in low or "billing" in low or "insufficient" in low:
@@ -3359,6 +3378,27 @@ def _provider_error_200(p: Provider, data: dict):
         return _RequestError(f"{p.name} {code or 400}: {msg}", code or 400, msg)
     return _ServerError(f"{p.name} 200 with an error body: {msg}",
                         status=200)
+
+
+def _err_words(p: Provider, text: str) -> str:
+    """The provider's own sentence from an error body, or "".
+
+    A body that is not an error object is not a sentence: appending it to a
+    reason puts raw JSON in front of a person ("429 for 0s: {"ok": true,
+    "choices": ...}"), which is worse than the bare number it replaced.
+    """
+    try:
+        data = json.loads(text or "")
+    except (ValueError, TypeError):
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    err = data.get("error")
+    if isinstance(err, dict):
+        return str(err.get("message") or err.get("detail") or "")[:200]
+    if isinstance(err, str):
+        return err[:200]
+    return str(data.get("message") or data.get("detail") or "")[:200]
 
 
 def _retry_after_secs_text(text: str) -> float | None:
