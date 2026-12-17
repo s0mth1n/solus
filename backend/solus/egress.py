@@ -866,11 +866,17 @@ def _refuse(url: str, why: str, hop: int = 0) -> EgressRefused:
 
 
 async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
-                      headers=None, max_hops: int = 5):
+                      headers=None, max_hops: int = 5,
+                      max_bytes: int | None = None):
     """GET, checking the URL and EVERY redirect hop before it is fetched.
 
     Raises EgressRefused with a plain line instead of connecting. Returns the
     final response; its body is the caller's business, never the record's.
+
+    `max_bytes` caps the body WHILE IT IS READ, not after: a caller that
+    checks the length of a response has already paid the memory for it, which
+    on a one-core box is the spike the cap exists to prevent. Over the cap is
+    a refusal with a plain reason, never a truncated body.
     """
     import httpx
     hop, seen = 0, set()
@@ -906,7 +912,22 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
             raise _refuse(target, "could not pin the address it resolved to",
                           hop=hop)
         async with httpx.AsyncClient(transport=transport, **kw) as c:
-            r = await c.get(target)
+            if max_bytes:
+                async with c.stream("GET", target) as s:
+                    buf = bytearray()
+                    async for chunk in s.aiter_bytes():
+                        buf.extend(chunk)
+                        if len(buf) > max_bytes:
+                            record("GET", target, "refused",
+                                   "body over the size cap", hop=hop)
+                            raise _refuse(
+                                target,
+                                f"the body is larger than {max_bytes} bytes",
+                                hop=hop)
+                    r = httpx.Response(s.status_code, headers=s.headers,
+                                       content=bytes(buf), request=s.request)
+            else:
+                r = await c.get(target)
             # THE BELT (12-17): the pin is the version-sensitive part, so the
             # name is resolved once more after the response and a different
             # answer is a refusal, not a page.
