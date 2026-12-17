@@ -72,7 +72,7 @@
  {
   "name": "the tree after a step's tool results is never checkpointed",
   "file": "backend/solus/agent.py",
-  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs)\n",
+  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
   "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
   "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
  }

@@ -10243,17 +10243,14 @@ def test_worker_tree_checkpointed_after_tool_results(tmp_path):
 
     async def go():
         await app.delegate("ckpt task", "do the thing", origin=10)
-        # WAIT FOR THE THING THIS ASSERTS, NOT FOR THE RUN TO END (main 12-17):
-        # the assertion is that a checkpoint carrying the step's tool result
-        # exists, so the loop watches for that. Watching the row's status
-        # instead made a pass depend on the write landing before the run
-        # finished, which is a duration, not a fact.
-        for _ in range(200):
-            if _has_the_tool_result():
-                break
-            await asyncio.sleep(0.05)
-        # and the row is left to finish, so the scratch and the worker are
-        # gone before the test ends
+        # WAIT FOR THE RUN TO FINISH, NOT FOR A DURATION (main 12-17): every
+        # checkpoint the worker writes is written before its row reaches
+        # done/failed, so the row finishing is the fact this assertion needs -
+        # and it is the only thing allowed to decide it. Polling for the
+        # checkpoint itself with a ceiling was the same mistake one size
+        # smaller: a slow machine would have failed on the clock. Letting the
+        # row finish also means the worker and its scratch are gone before the
+        # test ends.
         for _ in range(200):
             r = app.store.db.execute(
                 "SELECT status FROM tasks WHERE id=1").fetchone()
@@ -10263,9 +10260,8 @@ def test_worker_tree_checkpointed_after_tool_results(tmp_path):
     run(asyncio.wait_for(go(), 60))
     assert saved, "no checkpoint was written during the run"
     # worker writes live in its per-task scratch (S7): out/w<id>/a.txt
-    assert any(any(m.get("role") == "tool" and "a.txt" in
-                   (m.get("content") or "") for m in tree)
-               for tree in saved)
+    assert _has_the_tool_result(), (
+        "no checkpoint carried the step's tool result")
     srv.stop()
 
 
