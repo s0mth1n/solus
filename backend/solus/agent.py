@@ -7819,7 +7819,14 @@ class Solus:
             _line = (f"Reminder set for {day}, {clock}: {obj[:80]}")
             self.__dict__.setdefault("_reminder_ack_mids", set()).add(mid)
             _r = str(reply or "").strip()
-            if not _r or _reminder_restate_or_fail(_r):
+            # THE PREDICATE WAS ASKED ABOUT THE WHOLE REPLY, SO ONE RESTATE
+            # SENTENCE TOOK EVERYTHING ELSE WITH IT (12-17): "The bank opens
+            # at nine. Reminder set for tomorrow at 8:15 PM." went out as the
+            # ack alone, and the same two sentences the other way round kept
+            # the bank - position decided whether his content lived. A reply
+            # with anything besides a restate keeps its words and the ack is
+            # held for it; the reply path strips the restate sentence itself.
+            if not _r or not _strip_reminder_restate(_r).strip():
                 _went = await self._say(_line, reply_to=mid)
                 if _went:
                     self.trace("reminder_ack_sent_alone", text=_r[:60])
@@ -22157,20 +22164,34 @@ class Solus:
                 if stripped != reply.strip():
                     self.trace("reminder_ack_stripped", text=reply[:60])
                     reply = stripped
-                if reply and len(reply) < 220 and _REMINDER_RESTATE.search(
-                        reply) and "?" not in reply:
-                    # "Done. I've set a 2-minute reminder..." after the
-                    # tool's own ack is a second ack for one action
-                    self.trace("reminder_restate_dropped", text=reply[:60])
-                    reply = ""
-                if reply and _reminder_restate_or_fail(reply):
-                    # A LINE THAT CONTRADICTS THE ACK DOES NOT GO OUT BESIDE IT
-                    # (main 12-17): the row exists and the ack said so, so "I
-                    # wasn't able to set that reminder" is false about this
-                    # turn. One message, and it is the true one.
-                    self.trace("reminder_reply_contradicts_ack",
-                               text=reply[:60])
-                    reply = ""
+                # THE SHORT-RESTATE DROP IS GONE (12-17): a length guard of
+                # 220 chars with a word search was the same whole-reply
+                # verdict as the predicate below, so "The bank opens at nine.
+                # Reminder set for tomorrow at 8:15 PM." was dropped by this
+                # line before the strip ever saw it. The strip answers for
+                # both shapes now - a bare restate still empties, and the
+                # trace it leaves keeps the old name.
+                if reply:
+                    # A SENTENCE THAT CONTRADICTS THE ACK DOES NOT GO OUT BESIDE
+                    # IT (main 12-17): the row exists and the ack said so, so
+                    # "I wasn't able to set that reminder" is false about this
+                    # turn. One message, and it is the true one. SENTENCE, NOT
+                    # REPLY (12-17): the whole-reply predicate took the
+                    # substance with the restate, so only the offending
+                    # sentences go and the reply is dropped when nothing else
+                    # is left.
+                    _kept = _strip_reminder_restate(reply)
+                    if _kept.strip() != reply.strip():
+                        if _kept.strip():
+                            self.trace("reminder_restate_sentence_stripped",
+                                       text=reply[:60], kept=_kept[:60])
+                        elif _REMINDER_RESTATE.search(reply):
+                            self.trace("reminder_restate_dropped",
+                                       text=reply[:60])
+                        else:
+                            self.trace("reminder_reply_contradicts_ack",
+                                       text=reply[:60])
+                        reply = _kept.strip()
                 _lines = getattr(self, "_reminder_ack_lines", None) or {}
                 _held = _lines.pop(reply_to, "")
                 if not _held and _lines:
@@ -31690,6 +31711,50 @@ def _reminder_restate_or_fail(line: str) -> bool:
     return bool(re.search(r"\b(?:wasn'?t|was not|didn'?t|did not|couldn'?t|"
                           r"could not|unable|failed)\b[^.!?]{0,40}\b(?:set|"
                           r"saved|create[ds]?|add(?:ed)?)\b", t))
+
+
+_FILLER_ONLY = re.compile(
+    r"(?i)^(?:done|all set|great|perfect|sure|ok|okay|got it|noted|"
+    r"no problem|will do)[.!\s]*$")
+
+
+def _strip_reminder_restate(reply: str) -> str:
+    """The reply, minus the sentences that restate or deny the reminder ack.
+
+    _reminder_restate_or_fail answers a yes/no about a whole string, and its
+    callers read that as a verdict on the whole reply, so a reply that
+    carried other content lost all of it when one sentence restated the ack.
+    Measured on the deployed head (12-17): "The bank opens at nine. Reminder
+    set for tomorrow at 8:15 PM." reached him as the ack alone, while the same
+    two sentences in the other order kept the bank. The predicate's own
+    contract says a line with other content keeps its words, so the strip is
+    per sentence here and the reply is dropped only when nothing else is left.
+
+    A remainder that cannot stand alone - a filler ack, a fragment opening on
+    a conjunction or a lower-case word - is dropped rather than repaired, the
+    rule _strip_reminder_ack already follows: a sentence whose first half was
+    removed is not one he got from us either way.
+
+    A run-on with no sentence boundary keeps the whole-string verdict; there
+    is no remainder to protect in a string that never ends a sentence.
+    """
+    _text = reply or ""
+    _parts = [p.strip() for p in re.split(r"(?<=[.!?])\s+|\n+", _text)
+              if p.strip()]
+    if len(_parts) < 2:
+        return "" if _parts and _reminder_restate_or_fail(_parts[0]) else _text
+    _kept = [p for p in _parts if not _reminder_restate_or_fail(p)]
+    if len(_kept) == len(_parts):
+        return _text
+    if not _kept:
+        return ""
+    _out = " ".join(_kept).strip()
+    if _FILLER_ONLY.match(_out):
+        return ""
+    if re.match(r"(?i)^(and|but|or|so|then|also|plus|because|which|that|"
+                r"though|although|while)\b", _out) or _out[0].islower():
+        return ""
+    return _out
 
 
 _REMINDER_STATE = re.compile(
