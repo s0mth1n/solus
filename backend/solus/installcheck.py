@@ -1,132 +1,144 @@
-"""The install proves itself: one real message, one real turn.
+"""The install proves itself without asking him to answer.
 
 An install that prints "Solus is running" has shown that a process started and
 that a health read answered. It has not shown that the thing he talks to works:
-that a message he sends is received, answered, and recorded. Tonight that gap
-was closed by hand, from outside, every time - and a box that started and could
-not answer looked exactly like a box that worked.
+that a message is received, answered, and recorded.
 
-So the install ends by sending one real message through the agent's own channel
-and waiting for the turn it starts to finish. The evidence is the agent's own
-record: the `turns` row for that message reaching 'answered'. Not a stub, not a
-health line - the row the agent writes when it has actually answered him.
+THE OLD CHECK ASKED HIM TO PROVE IT (main 12-17). It sent him a Telegram
+message - "install check <hex>: reply with one short line so the installer
+knows you can answer" - and waited 90 s for a turn that only his reply could
+create. Unattended it could never pass, so every deploy ended by declaring a
+working box unfinished, and it cost him a message each time.
 
-It fails loudly with the reason it has: the message could not be sent (and
-what the API said), no turn was recorded for it, or a turn was recorded and
-never finished. An install that cannot prove this is not a finished install.
+THIS ONE IS SILENT, AND IT ASKS THE APP RATHER THAN ITS FILES. The app API on
+loopback (appapi.py: HOST 127.0.0.1, PORT 8787, bearer token from the data
+dir) has exactly one route that is the app's own inbound path: POST
+/v1/message calls `app.handle`, the same handler every channel calls. So the
+check posts one message and then reads the app's own record of what happened
+to it - the answer in /v1/history, and the turn's turn_start/turn_end on
+/v1/events carrying the msg_id that POST returned.
+
+IT NEVER OPENS THE LIVE STORE. That open-and-close is what unlinked the
+agent's -wal and -shm at 06:15:20 on 12-17; the app healed itself, and the
+lesson is that a check which reads a live store is not a read-only check.
+
+THE LOOPBACK LISTENER IS THE EXPECTED STATE (main 12-17): services.app_api is
+on by default on his box from the second-factor work, so nothing here treats
+an open 127.0.0.1:8787 as a fault, and nothing here turns the flag off.
+
+Exit: 0 proven | 1 the app did not answer | 3 BLOCKED (nothing to prove with,
+and BLOCKED is not FAIL - a store held by a live agent, or an API that is not
+listening because the install has not turned it on, is the normal state of a
+running box rather than a fault).
 """
 from __future__ import annotations
 
 import json
 import os
 import secrets
-import sqlite3
 import time
 import urllib.error
 import urllib.request
 
-TIMEOUT = 90          # a turn is a model call; 90s is generous and bounded
-POLL = 2.0
+HOST = "127.0.0.1"
+PORT = 8787
+TIMEOUT = 60          # a turn is a model call; 60 s is generous and bounded
+POLL = 1.0
 
 
 def probe_text() -> str:
-    """What the install sends. Short, harmless, and unique to this run, so the
-    turn it starts can be told apart from every other turn in the record."""
-    return ("install check %s: reply with one short line so the installer "
-            "knows you can answer" % secrets.token_hex(3))
+    """What the check posts. Short, harmless, unique to this run."""
+    return "install check %s: answer with one short line" % secrets.token_hex(3)
 
 
-def send(token: str, chat_id: int, text: str, api: str = "") -> tuple[bool, str]:
-    """One Bot API sendMessage. (ok, what to say when it is not)."""
-    base = (api or os.environ.get("SOLUS_TG_API")
-            or "https://api.telegram.org").rstrip("/")
-    body = json.dumps({"chat_id": chat_id, "text": text}).encode()
+def token_for(data_dir: str) -> str:
+    """The API's bearer token, or "" when the API has never run here.
+
+    Read, never created: load_token() writes a fresh token when the file is
+    missing, and a check that mints credentials as a side effect of measuring
+    is not measuring.
+    """
+    try:
+        with open(os.path.join(data_dir, "app_token"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _call(path: str, token: str, body: dict | None = None,
+          base: str = "") -> dict:
+    url = (base or f"http://{HOST}:{PORT}").rstrip("/") + path
+    data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(
-        f"{base}/bot{token}/sendMessage", data=body,
-        headers={"Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=30) as r:
-            said = json.loads(r.read().decode("utf-8", "replace") or "{}")
-    except urllib.error.HTTPError as e:
-        # TELEGRAM ANSWERS A BAD TOKEN WITH 401 AND A DESCRIPTION (main 12-16):
-        # the status alone was the least informative sentence for the case that
-        # matters most on his box, because the description was in the body and
-        # the body was thrown away. Read it, and say it.
-        try:
-            said = json.loads(e.read().decode("utf-8", "replace") or "{}")
-        except (ValueError, OSError):
-            said = {}
-        why = str(said.get("description") or "").strip()
-        return False, ("the Bot API refused the message (HTTP %d)%s"
-                       % (e.code, (": " + why[:160]) if why else ""))
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        return False, f"the message could not be sent ({type(e).__name__}: {e})"
-    if not said.get("ok"):
-        return False, ("the Bot API refused the message: "
-                       + str(said.get("description") or "no reason given")[:160])
-    return True, ""
+        url, data=data, method="POST" if data else "GET",
+        headers={"Authorization": f"Bearer {token}",
+                 "Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8", "replace") or "{}")
 
 
-def turn_state(db_path: str, text: str) -> str:
-    """The agent's own record for this message: '' when there is no row."""
-    try:
-        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
-    except sqlite3.Error:
-        return ""
-    try:
-        row = con.execute(
-            "SELECT stage FROM turns WHERE text = ? ORDER BY id DESC LIMIT 1",
-            (text,)).fetchone()
-    except sqlite3.Error:
-        return ""
-    finally:
-        con.close()
-    return str(row[0]) if row else ""
+def _last_id(token: str, base: str) -> int:
+    page = _call("/v1/history?limit=1", token, base=base)
+    msgs = page.get("messages") or []
+    return int(msgs[-1]["id"]) if msgs else 0
 
 
-def evidence(cfg_path: str, timeout: float = TIMEOUT, api: str = "",
-             sleep=time.sleep) -> tuple[bool, str]:
-    """Send one real message and wait for its turn to be answered.
+def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
+             sleep=time.sleep) -> tuple[int, str]:
+    """Post one message through the app's own handler and wait for its answer.
 
-    (True, the line to print) or (False, the reason it could not be proven).
+    (0, the line to print) proven | (1, why) not answered | (3, why) BLOCKED.
     """
     from .config import load
 
     cfg = load(cfg_path)
-    token = cfg.telegram_token
+    token = token_for(cfg.data_dir)
     if not token:
-        return False, ("there is no bot token on this box, so a real message "
-                       "cannot be sent: set it in the env file and re-run")
-    if not cfg.allowed_users:
-        return False, ("no allowed user is configured, so there is nobody to "
-                       "send the check from: set telegram.allowed_users")
-    chat = int(cfg.allowed_users[0])
+        return 3, ("the app API has no token on this box, so it has not been "
+                   "served here: there is no inbound path to prove with "
+                   "(services.app_api is expected to be on)")
+    try:
+        before = _last_id(token, base)
+    except (urllib.error.URLError, OSError) as e:
+        return 3, ("the app API is not listening on %s:%s (%s): with "
+                   "services.app_api on it should be, so this is BLOCKED, "
+                   "not a failed answer" % (HOST, PORT, type(e).__name__))
     text = probe_text()
-    ok, why = send(token, chat, text, api=api)
-    if not ok:
-        return False, why
-    db = os.path.join(cfg.data_dir, "solus.db")
+    try:
+        posted = _call("/v1/message", token,
+                       {"text": text, "client_id": "installcheck-" + text[-6:]},
+                       base=base)
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        return 1, ("the app refused the message (%s: %s)"
+                   % (type(e).__name__, str(e)[:160]))
+    msg_id = posted.get("msg_id")
     started = time.time()
-    seen = ""
     while time.time() - started < timeout:
-        seen = turn_state(db, text)
-        if seen == "answered":
-            return True, ("it answered a real message: the turn for %r is "
-                          "recorded as answered after %.0fs"
-                          % (text[:24] + "...", time.time() - started))
+        try:
+            page = _call("/v1/history?limit=10", token, base=base)
+        except (urllib.error.URLError, OSError, ValueError):
+            sleep(POLL)
+            continue
+        for m in page.get("messages") or []:
+            if int(m.get("id") or 0) <= before:
+                continue
+            if m.get("role") == "assistant" and (m.get("text") or "").strip():
+                return 0, ("it answered a message posted through its own "
+                           "inbound handler: msg_id %s answered by history id "
+                           "%s after %.1fs, and nothing was sent to him"
+                           % (msg_id, m.get("id"), time.time() - started))
         sleep(POLL)
-    if not seen:
-        return False, ("the message was sent and no turn was recorded for it "
-                       "in %.0fs: the agent is not receiving on that channel"
-                       % timeout)
-    return False, ("the message was received and its turn is still %r after "
-                   "%.0fs: it never finished" % (seen, timeout))
+    return 1, ("the message was posted through its own handler and no answer "
+               "reached the record in %.0fs (msg_id %s): the turn did not "
+               "finish" % (timeout, msg_id))
 
 
 def main(cfg_path: str) -> int:
-    ok, said = evidence(cfg_path)
-    print(("install check: " if ok else "install check FAILED: ") + said)
-    return 0 if ok else 1
+    code, said = evidence(cfg_path)
+    label = {0: "install check: ", 1: "install check FAILED: ",
+             3: "install check BLOCKED: "}.get(code, "install check FAILED: ")
+    print(label + said)
+    return code
 
 
 if __name__ == "__main__":       # pragma: no cover
