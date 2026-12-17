@@ -92,6 +92,11 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
     from .config import load
 
     cfg = load(cfg_path)
+    # THE PORT IS THE CONFIG'S, NOT THIS MODULE'S (12-17): the check hardcoded
+    # 8787 and would have reported BLOCKED on a box whose services.app_port was
+    # set to anything else, with the app answering perfectly on that port.
+    port = int(getattr(cfg, "app_port", 0) or PORT)
+    base = base or f"http://{HOST}:{port}"
     token = token_for(cfg.data_dir)
     if not token:
         return 3, ("the app API has no token on this box, so it has not been "
@@ -100,9 +105,9 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
     try:
         before = _last_id(token, base)
     except (urllib.error.URLError, OSError) as e:
-        return 3, ("the app API is not listening on %s:%s (%s): with "
+        return 3, ("the app API is not listening on %s (%s): with "
                    "services.app_api on it should be, so this is BLOCKED, "
-                   "not a failed answer" % (HOST, PORT, type(e).__name__))
+                   "not a failed answer" % (base, type(e).__name__))
     text = probe_text()
     try:
         posted = _call("/v1/message", token,
