@@ -92,10 +92,18 @@ def test_delegation_ack_scrubbed_in_front_path(tmp_path):
     app, srv = make_app(tmp_path, script)
     run(asyncio.wait_for(app.handle({"text": "goa pdf", "message_id": 1}), 30))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert texts and "3-Day Goa Trip PDF" in texts[-1]
-    # the model's "(#34)" is not a row this box owns, so the scrub leaves it
-    # (fail open for cosmetic ids); what still scrubs is the word form
-    assert "Task #" not in texts[-1] and "task #" not in texts[-1]
+    # the ack is found by what it says, not by being last: the worker's
+    # delivery is its own task and can land before this line runs, so
+    # texts[-1] was the ack only on the runs where the worker was slow. That
+    # is a race in the test, not in the product - the ack goes out inside the
+    # turn every time, and ack-before-result is pinned by
+    # test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it.
+    acks = [t for t in texts if "3-Day Goa Trip PDF" in t]
+    assert acks, texts
+    # No assertion here about the id the model wrote: the ack does not pass
+    # through scrub_ids at all (rewriting "(#34)" as "#34" in scrub_ids
+    # leaves this test green), so a "no Task #" line here could not be false.
+    # Whether the ack SHOULD be scrubbed is a product question, not a pin.
     srv.stop()
 
 
@@ -4358,6 +4366,27 @@ def test_resume_with_nothing_parked_is_honest(tmp_path):
     run(app.handle({"text": "resume the deserts table", "message_id": 4}))
     srv.stop()
     assert any(t == "Nothing is parked right now." for t, _ in sent)
+
+
+def test_bare_resume_resumes_the_only_parked_task(tmp_path):
+    """One parked job and a bare "resume" resumes it, with no model call.
+
+    The cue word stayed in the subject set, no parked title contains
+    "resume", so the only parked job never matched and the message went to
+    the model - which had nothing to resume with - and he read "I didn't get
+    a usable answer out of that one" with his task still parked.
+    """
+    app, srv = make_app(tmp_path, [])
+    app.store.kv_set("parked_tasks", json.dumps(
+        [{"title": "Deserts table", "brief": "make a deserts table",
+          "origin": 1, "ts": 1.0}]))
+    sent = _capture(app)
+    run(app.handle({"text": "resume", "message_id": 5}))
+    srv.stop()
+    assert json.loads(app.store.kv_get("parked_tasks", "[]")) == []
+    assert [t["status"] for t in app.store.tasks()] == ["running"], \
+        app.store.tasks()
+    assert any("deserts table" in t.lower() for t, _ in sent), sent
 
 
 def test_file_ask_brief_without_a_file_fails_honestly(tmp_path):
