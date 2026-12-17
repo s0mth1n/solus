@@ -124,7 +124,7 @@ def test_the_voice_note_goes_through_the_voice_funnel(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         monkeypatch.setattr(_tts, "engine", lambda cfg: "piper")
-        async def _synth(text, cfg, trace=None):
+        async def _synth(text, cfg, trace=None, **kw):
             return (b"OggS-fake", "ogg")
         monkeypatch.setattr(_tts, "synthesize", _synth)
         _ag._TURN_TEXT.set("say this out loud please")

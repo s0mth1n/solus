@@ -41,7 +41,7 @@ def _drive(app, text=ASK):
 
 
 def test_a_voice_ask_is_answered_by_voice_once(tmp_path, monkeypatch):
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
@@ -55,7 +55,7 @@ def test_a_voice_ask_is_answered_by_voice_once(tmp_path, monkeypatch):
 
 
 def test_a_turn_that_already_spoke_is_not_spoken_again(tmp_path, monkeypatch):
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
@@ -69,7 +69,7 @@ def test_a_turn_that_already_spoke_is_not_spoken_again(tmp_path, monkeypatch):
 
 
 def test_an_empty_reply_is_not_spoken(tmp_path, monkeypatch):
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path, answer="")
@@ -95,7 +95,7 @@ def test_a_synthesis_that_returns_nothing_still_sends_the_text(
         tmp_path, monkeypatch):
     """Silence is the failure this lane exists to prevent: no audio means
     the words go out as text, not nothing at all."""
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return None
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
@@ -109,7 +109,7 @@ def test_a_synthesis_that_returns_nothing_still_sends_the_text(
 
 def test_a_synthesis_that_raises_traces_and_still_sends_the_text(
         tmp_path, monkeypatch):
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         raise RuntimeError("tts down")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)
@@ -131,7 +131,7 @@ def test_the_notes_extension_is_the_engines_not_a_hardcoded_ogg(
     transport with a hardcoded "ogg", so against the real engine the upload
     was refused and the note never arrived - the fakes returning bare bytes
     are what hid it (12-17)."""
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return (b"AUDIO", "mp3")
     monkeypatch.setattr(TTS, "synthesize", fake)
     app, srv, spoken, texts = _app(tmp_path)

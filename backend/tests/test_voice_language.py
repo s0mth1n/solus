@@ -7,7 +7,7 @@ import asyncio
 import types
 
 from solus import tts
-from test_core import make_app
+from test_core import make_app, run
 
 
 def _app(tmp_path, reply, monkeypatch, engines=("edge",)):
@@ -112,3 +112,42 @@ def test_a_spoken_summary_keeps_the_number(tmp_path, monkeypatch):
     assert calls[0]["text"] == long_.strip()
     assert "7:40" in calls[0]["text"] and "C12" in calls[0]["text"]
     srv.stop()
+
+
+def test_the_speak_tool_uses_the_voice_he_asked_for(tmp_path, monkeypatch):
+    """The tool spoke in the default voice whatever he said, because only
+    the text reply path read the ask (12-17)."""
+    from solus import agent as AG
+    from solus import tools as T
+    app, srv, calls, voices = _app(tmp_path, "Your flight is at six.",
+                                   monkeypatch)
+    app._voice_lang = "en"
+    app._voice_want = {"gender": "male", "speed": 0.8}
+    tok = AG._TURN_TEXT.set("reply in a male voice, a bit slower")
+    try:
+        res = run(T._speak({"text": "Your flight is at six."}, None, app))
+    finally:
+        AG._TURN_TEXT.reset(tok)
+        srv.stop()
+    assert "sent as a voice note" in res, res
+    assert calls[-1]["want"] == {"gender": "male", "speed": 0.8}, calls[-1]
+    assert calls[-1]["voice"] == "en-IN-PrabhatNeural", calls[-1]
+
+
+def test_a_voice_ask_with_no_named_voice_invents_none(tmp_path, monkeypatch):
+    """He asked for a note, not for a particular voice: the default stands."""
+    from solus import agent as AG
+    from solus import tools as T
+    app, srv, calls, voices = _app(tmp_path, "Your flight is at six.",
+                                   monkeypatch, engines=("local", "edge"))
+    app._voice_lang = "en"
+    app._voice_want = {}
+    tok = AG._TURN_TEXT.set("reply to me as a voice note please")
+    try:
+        res = run(T._speak({"text": "Your flight is at six."}, None, app))
+    finally:
+        AG._TURN_TEXT.reset(tok)
+        srv.stop()
+    assert "sent as a voice note" in res, res
+    assert calls[-1]["want"] == {}, calls[-1]
+    assert calls[-1]["voice"] == "", calls[-1]
