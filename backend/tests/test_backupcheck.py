@@ -291,3 +291,32 @@ def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
     for _p, u, g in seen:
         assert u == owner.st_uid and g == owner.st_gid, seen
     assert oct(os.stat(dst).st_mode & 0o777) == "0o600"
+
+
+def test_an_unreadable_store_is_not_renamed_as_corrupt(tmp_path):
+    """The same shape as the backup sentence, one step worse.
+
+    sqlite answers "unable to open database file" for a permission too, and
+    Store's corrupt branch used to take any non-"ok" answer as a verdict on
+    the file: a store this account could not read would be renamed aside and
+    the app would come up on an empty one. A file that cannot be read is not
+    a file that was judged.
+    """
+    if os.geteuid() == 0:
+        pytest.skip("root can read a 0600 file; the branch cannot be reached")
+    data = tmp_path / "data"
+    os.makedirs(data)
+    db = data / "solus.db"
+    con = sqlite3.connect(str(db))
+    con.execute("CREATE TABLE t (x)")
+    con.commit()
+    con.close()
+    os.chmod(db, 0o000)
+    try:
+        assert B and True
+        with pytest.raises(Exception):
+            Store(str(data))
+        assert not list(data.glob("solus.db.corrupt-*")), \
+            "a store that could not be read was renamed as corrupt"
+    finally:
+        os.chmod(db, 0o600)
