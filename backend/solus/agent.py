@@ -27546,12 +27546,23 @@ class Solus:
             msgs.append({"role": "assistant", "content": msg["content"],
                          "tool_calls": msg["tool_calls"]})
             repeated = False
+            # A CALL THAT FAILED IS NOT A REPEAT (12-18). The guard refuses an
+            # identical name+args call with "the result has not changed", and
+            # that sentence is only true when the earlier attempt returned
+            # something: after an error nothing was done, the tool said why,
+            # and a verbatim retry can succeed (a lock, a timeout, a store
+            # that was busy). The guard never looked at the outcome, so a
+            # model doing the reasonable thing was handed a result it never
+            # got, and the turn broke on it.
+            failed_calls: set = set()
             for call in msg["tool_calls"]:
-                stale_retry = call["function"]["name"] == "delegate_task" \
+                _fn = call["function"]
+                _key = "%s:%s" % (_fn["name"], _fn.get("arguments", ""))
+                stale_retry = _fn["name"] == "delegate_task" \
                     and self._stale_tries.get(self._current_msg_id)
-                if front_guard.check(call["function"]["name"],
-                                     call["function"].get("arguments", "")) \
-                        and not stale_retry:
+                if front_guard.check(_fn["name"],
+                                     _fn.get("arguments", "")) \
+                        and not stale_retry and _key not in failed_calls:
                     # (a delegate bounced for old-task content may come
                     # back unchanged: it must reach the rebuild from his
                     # own words, not end the turn with no task)
@@ -27559,6 +27570,10 @@ class Solus:
                     out = "Same call as before; the result has not changed."
                 else:
                     out = await self._front_tool(call)
+                    if _tool_failed(out):
+                        failed_calls.add(_key)
+                    else:
+                        failed_calls.discard(_key)
                     front_guard.page_action(
                         call["function"]["name"], not _tool_failed(out))
                     if call["function"]["name"] in _PAGE_LOADS:
