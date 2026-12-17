@@ -1603,7 +1603,7 @@ class Telegram:
             except OSError:
                 return False
             res = await self._post_quiet(
-                "sendVoice",
+                "sendVoice", obligation=False,
                 data=self._threaded({"chat_id": str(self.chat_id),
                                      "caption": str(
                                          item.get("caption") or "")[:1000]}),
@@ -1616,7 +1616,7 @@ class Telegram:
             try:
                 with open(item.get("path", ""), "rb") as f:
                     res = await self._post_quiet(
-                        "sendPhoto",
+                        "sendPhoto", obligation=False,
                         data=self._threaded(
                             {"chat_id": str(self.chat_id),
                              "caption": str(item.get("caption") or "")[:1000]}),
@@ -1629,20 +1629,22 @@ class Telegram:
             ok = await self._send_document_once(
                 item.get("path", ""), item.get("caption", ""),
                 item.get("name") or os.path.basename(
-                    str(item.get("path", ""))))
+                    str(item.get("path", ""))), obligation=False)
             if ok:
                 self._forget_temp(item.get("path", ""))
             return ok
         pairs, overflow = _rendered_split(item.get("text", ""))
         sent = False
         for chunk, plain_text in pairs:
+            # obligation=False: the queued line already has its row, and the
+            # row is the message, not the attempt
             res = await self._post_quiet(
-                "sendMessage", json=self._threaded(
+                "sendMessage", obligation=False, json=self._threaded(
                     {"chat_id": self.chat_id, "text": chunk,
                      "parse_mode": "HTML"}))
             if res is None:
                 res = await self._post_quiet(
-                    "sendMessage", json=self._threaded(
+                    "sendMessage", obligation=False, json=self._threaded(
                         {"chat_id": self.chat_id,
                          "text": plain_text[:4000]}))
             if res is None:
@@ -1890,11 +1892,12 @@ class Telegram:
         return False
 
     async def _send_document_once(self, path: str, caption: str,
-                                  filename: str) -> bool:
+                                  filename: str,
+                                  obligation: bool = True) -> bool:
         try:
             with open(path, "rb") as f:
                 res = await self._post_quiet(
-                    "sendDocument",
+                    "sendDocument", obligation=obligation,
                     data=self._threaded(
                         {"chat_id": str(self.chat_id),
                          "caption": (caption or "")[:1000]}),
