@@ -747,3 +747,25 @@ def test_a_lock_left_by_a_killed_checkout_does_not_stop_the_heal(tmp_path):
     assert "left .git/index.lock behind: removing it" in out, out
     assert not lock.exists(), "the stale lock is still there"
     assert "restored:" in out, out
+
+
+def test_a_lock_that_cannot_be_removed_stops_the_run_and_says_so(tmp_path):
+    """The other side of removing it: when the lock cannot go, the run must stop
+    with that, not go on to a checkout that fails with git's own words about
+    another process running. A directory where the lock should be is a lock rm
+    cannot remove, which is the arm worth holding."""
+    env, prefix = _installed_root(tmp_path)
+    lock = prefix / ".git/index.lock"
+    lock.mkdir()
+    (lock / "held").write_text("x")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "could not be removed" in out, out
+    assert "Nothing was started" in out, out
+    assert "index.lock" in out, out
