@@ -72,14 +72,16 @@ a time and re-running the 94.
   pinned rows no longer keep full recency            1
   source trust flattened                             0
 
-TRUST IS NOT HELD ANYWHERE, which is worse than the line above suggests and is
-worth stating plainly. Flattening _TRUST_WEIGHT to 1.0 leaves this corpus green
-AND leaves every neighbouring recall file green (test_recall_rank 4 passed,
-test_recall_pin 9, test_recall_by_chat 5, test_recall_lane_share 6, all run
-under the mutation). So no test in the tree currently fails if source trust
-stops being used, and this corpus does not change that: the cases that carry a
-mixed-trust store were decided by something else. Trust needs its own test;
-this file cannot stand in for one.
+TRUST IS NOT COVERED HERE, and this file must not be read as covering it.
+Flattening _TRUST_WEIGHT to 1.0 leaves all 94 of these cases green, and it left
+every neighbouring recall file green when that was measured (test_recall_rank
+4 passed, test_recall_pin 9, test_recall_by_chat 5, test_recall_lane_share 6,
+all under the mutation). The cases here that carry a mixed-trust store were
+decided by something else. The rule is held by
+tests/test_recall_trust_ranking.py instead, which fails two of its four cases
+under the same mutation: two facts matching equally, one he told me and one a
+worker wrote, and the trusted one has to win. That file is the one to change if
+source trust changes; this corpus will not notice.
 """
 import json
 import pathlib
