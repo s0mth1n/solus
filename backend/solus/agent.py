@@ -4401,7 +4401,8 @@ class Solus:
             "there rather than here and I will never see the value.")
         # SAID ONLY IF IT WAS SAID (12-17): the link is the one thing he needs,
         # so a refused send must not be traced as sent.
-        self.trace("secret_link_sent" if _went else "secret_link_not_sent",
+        self.trace("secret_link_sent" if self._went_ok(_went)
+                   else "secret_link_not_sent",
                    name=name, gate=g.get("id"))
         return link
 
@@ -4867,7 +4868,8 @@ class Solus:
             text = unitrecord.line(rec, len(hour))
         self._restart_cause = cause
         try:
-            if await self._say(text, proactive=True):
+            _went = await self._say(text, proactive=True)
+            if self._went_ok(_went):
                 self.store.add_message(CHAT_SESSION, "assistant", text)
                 self.store.kv_set("restart_said_ts", str(now))
                 self._restart_explained = True
@@ -5217,20 +5219,25 @@ class Solus:
                      for tid, tl in getattr(self, "_stuck", [])[:3]]
             for attempt in range(5):
                 sent = await self._say(text, buttons=(_btns or None))
-                if sent:
+                # A NOTICE THE APP TOOK IS DELIVERED (12-17): an id-less
+                # transport answers 0, so this used to retry five times with
+                # backoff - up to ~31s of sleeps on every app-only boot - and
+                # then treat the notice as lost, dropping the offers below.
+                if self._went_ok(sent):
                     break
                 await asyncio.sleep(min(2 ** attempt, 15) * self._boot_retry)
-            self.trace("boot_notice", count=len(lost), delivered=bool(sent))
-            if sent and dropped and not lost:
+            _got = self._went_ok(sent)
+            self.trace("boot_notice", count=len(lost), delivered=_got)
+            if _got and dropped and not lost:
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
                     self.store.kv_set("text_offer", json.dumps(
                         {"text": last, "ts": time.time()}))
                     self.store.kv_set("fresh_offer", "null")
                     self.store.kv_set("rerun_offer", "[]")
-            if sent:
+            if _got:
                 self.store.add_message(CHAT_SESSION, "assistant", text)
-            if sent and lost:
+            if _got and lost:
                 # THE OFFER TO RERUN IS A PROMISE, SO IT IS WRITTEN DOWN
                 # (main 12-16): the notice says "Say the word and I'll rerun
                 # it", and a later "yes" can only keep that promise if the
@@ -7475,7 +7482,7 @@ class Solus:
         # stamped before the send, so a refused brief was not retried for the
         # rest of the day and the trace still said it had been sent.
         _went = await self._say(text)
-        if not _went:
+        if not self._went_ok(_went):
             self.trace("brief_not_sent", chars=len(text))
             return False
         self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
@@ -7933,7 +7940,7 @@ class Solus:
             # held for it; the reply path strips the restate sentence itself.
             if not _r or not _strip_reminder_restate(_r).strip():
                 _went = await self._say(_line, reply_to=mid)
-                if _went:
+                if self._went_ok(_went):
                     self.trace("reminder_ack_sent_alone", text=_r[:60])
                 else:
                     # THE ACK IS ONLY AN ACK IF IT LANDED (12-17). The
@@ -8117,7 +8124,7 @@ class Solus:
                         _sent = await self._say(
                             _line,
                             reply_to=getattr(self, "_current_msg_id", None))
-                        if _sent:
+                        if self._went_ok(_sent):
                             self.trace("approved_schedule_acked",
                                        id=int(_sid.group(1)), clock=_clock)
                             _mids = self.__dict__.setdefault(
@@ -9228,7 +9235,7 @@ class Solus:
                 # delivered either way, which closed it with nothing said.
                 _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if _went:
+                if self._went_ok(_went):
                     self.store.task_mark_delivered(tid, [])
                 return False
             # one record of what he was told: if the run already said there
@@ -9574,7 +9581,7 @@ class Solus:
             # A TASK IS DELIVERED WHEN ITS ANSWER ARRIVED (12-17): marking it
             # delivered after a refused send closed the task with nothing on
             # the wire, and the silence sweep then had no task to speak for.
-            if tid and _went:
+            if tid and self._went_ok(_went):
                 self.store.task_mark_delivered(tid, sent_files)
             return
         # a composed result is delivered as written: it was cut to its first
@@ -9653,7 +9660,7 @@ class Solus:
             # write, and the trace and the delivered mark follow the send.
             self.trace("empty_delivery_told" if _went
                        else "empty_delivery_not_told", id=tid)
-            if tid and _went:
+            if tid and self._went_ok(_went):
                 # the message went out, so the row is delivered: without
                 # this the silence sweep spoke for the same task again
                 # twenty seconds later with a different cause (REG-265)
@@ -20290,7 +20297,11 @@ class Solus:
             # group turn's card lands in his DM (owner_only)
             mid = await self._say(text, buttons=btns, guard_key=owner,
                                   verbatim=(quoted,), owner_only=True)
-            pend["mid"] = mid
+            # NO ID RATHER THAN A ZERO (12-17): an id-less transport answers
+            # 0, and 0 is not a message id. The card's edit path and
+            # _approval_closed both test it for truth, so None says the same
+            # thing without putting a fake id on the record.
+            pend["mid"] = (mid if mid else None)
             if outcome is not None:
                 # THE LIVE CARD, FOR A CALLER THAT NEEDS ITS HANDLE (main
                 # 12-17): a watch does not exist until the tap releases the
@@ -24607,7 +24618,7 @@ class Solus:
         except Exception:
             pass
         _went = await self._say(text, reply_to=reply_to, **kw)
-        self._note_ask_outcome(_went)
+        self._note_ask_outcome(self._went_ok(_went))
         return _went
 
     def _document_gone_line(self, name: str, path: str) -> str:
@@ -24968,6 +24979,21 @@ class Solus:
         except Exception as e:          # noqa: BLE001 - never lose the reply
             self.trace("turn_close_failed", err=str(e)[:120])
         return _went
+
+    def _went_ok(self, went) -> bool:
+        """Whether a send answered him, for a caller holding only _say's value.
+
+        `_went` is the transport's own answer and is also the message id where
+        there is one, so 0 from an id-less transport (app-only) is a line that
+        DID go out with no id to give. A caller that needs "did it go" asks
+        this; a caller that needs an id keeps `_went` and passes None where
+        there is none.
+
+        THIS DOES NOT CHANGE WHAT _say RETURNS, and that is deliberate: the
+        return value is an id first, and handing back a truthy marker for a
+        send that has no id is how a made-up id reaches a record or an edit.
+        """
+        return bool(went) or not _reports_ids(self.tg)
 
     def _record_said(self, text, card: bool = False, mid=None) -> None:
         """EVERY USER-FACING SEND LEAVES A ROW (main 12-16).
