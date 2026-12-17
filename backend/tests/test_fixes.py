@@ -6170,6 +6170,14 @@ def test_embed_app_only_round_trip_over_http(tmp_path):
         else:
             raise AssertionError("app api never came up")
         call("/v1/message", {"text": "hi there friend"})
+        # WHAT THE APP SHOWS IS WHAT TELEGRAM SHOWS (main 12-17): the mirror
+        # puts every outgoing string through telegram.outgoing_text before it
+        # reaches the outbox, on purpose - an app-only run sent "that,
+        # researching" straight through on 12-10 - so a lowercase opener comes
+        # back capitalised. The model's raw words are not the assertion; the
+        # words he reads are.
+        from solus.telegram import outgoing_text
+        want = outgoing_text("hello from the app")
         got = ""
         for _ in range(100):
             time.sleep(0.1)
@@ -6182,9 +6190,9 @@ def test_embed_app_only_round_trip_over_http(tmp_path):
                 rows = []
             db.close()
             got = " ".join(r[0] for r in rows)
-            if "hello from the app" in got:
+            if want in got:
                 break
-        assert "hello from the app" in got
+        assert want in got
     finally:
         embed.stop()
         srv.stop()
