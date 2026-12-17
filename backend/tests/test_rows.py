@@ -450,6 +450,38 @@ def test_the_title_says_what_the_rows_contain():
     assert R.title_with_window(plain, rows) == plain
 
 
+def test_a_title_claiming_an_hour_no_row_can_answer_is_rewritten_in_any_notation():
+    """AM1/AM2 IN 24-HOUR FORM (main 12-17).
+
+    The guard read the title with its own digits-with-am/pm pattern, so
+    "- 18:00 Departure" over rows between 00:10 and 05:10 was left exactly
+    as written: a heading claiming an hour no row can answer, which is the
+    AM1/AM2 defect and has nothing to do with am/pm. The title is read by
+    the resolver now, so the notation is not the question - whether a row
+    can answer the hour is.
+    """
+    rows, _ = R.accept_all([
+        {"dep": "00:10", "arr": "02:20", "flight": "6E 521",
+         "airline": "IndiGo"},
+        {"dep": "05:10", "arr": "07:20", "flight": "AI 2470",
+         "airline": "Air India"},
+    ])
+    out = R.title_with_window(
+        "Flights Pune to Delhi - 18:00 Departure", rows)
+    assert "nothing at 18:00" in out, out
+    assert "00:10 to 05:10" in out, out
+    assert "- 18:00 Departure" not in out, out
+    assert out.startswith("Flights Pune to Delhi"), out
+    # a row CAN answer 00:10, so the same notation is left alone: the fix is
+    # about the claim, not about the way the hour is written
+    same = "Flights Pune to Delhi - 00:10 Departure"
+    assert R.title_with_window(same, rows) == same
+    # and the word clock the resolver reads with an "at"
+    at_nine = R.title_with_window(
+        "Flights Pune to Delhi - departure at nine", rows)
+    assert "nothing at 09:00" in at_nine, at_nine
+
+
 def test_the_window_marker_sits_in_the_departure_cell():
     """A marker in the last cell is read as a claim about whatever that cell
     holds: beside a fare it says the fare is outside the hour, which a fare

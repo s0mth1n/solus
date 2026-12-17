@@ -1,0 +1,46 @@
+# Sentences the span reader and the resolver are both asked about.
+#
+# One per line, blank lines and # comments skipped. These are the shapes the
+# three guards had to read on 12-17: what he writes in a message, what the
+# product stores in a fact row, and what a model writes in a page title. The
+# point is not that each one is pretty - it is that the two readers agree
+# about it, or that the difference is named in EXCEPTIONS with a reason.
+
+mom's flight is at 6pm
+mom's flight is at 6 pm
+mom's flight is at 18:00
+mom's flight is at six
+mom's flight is at 9:30 am
+the table is booked for noon
+she lands at midnight
+she lands at midday
+the visa slot is 9:30 am
+remind me tomorrow at 9pm to stretch
+remind me tomorrow at 21:00 to stretch
+remind me at nine to stretch
+remind me at half past nine to stretch
+remind me at quarter to eight to stretch
+remind me at nine thirty to stretch
+remind me at midnight to stretch
+remind me tomorrow at 9 to stretch
+remind me at 12:30 am to stretch
+remind me friday morning to stretch
+call mom tomorrow
+remind me in an hour to stretch
+remind me in forty five minutes to stretch
+Flights Pune to Delhi - 18:00 Departure
+Flights Pune to Delhi - 9am IST Departure
+Flights Pune to Delhi - 9 PM Departure
+Flights Pune to Delhi - half past nine departure
+Flights Pune to Delhi - at half past nine departure
+Flights Pune to Delhi, 10 December 2026
+6E 2375 at 07:25, fare 4,899
+the fare is 4,899 and the flight is 6E 2375
+meeting 9-10pm tomorrow
+pickup at 7.30pm
+pickup at 7 o'clock
+gate 12, seat 4a, departs 18:45
+he said 9am or 6pm
+call me at 10
+no time here at all
+table for 4 at 8

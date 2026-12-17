@@ -235,6 +235,47 @@ def test_scheduled_time_picked_by_model_must_be_named(tmp_path):
     assert "never gave a time" not in out
 
 
+def test_a_time_he_named_is_not_called_the_apps_own_in_any_notation(tmp_path):
+    """THE STEER MUST NOT CALL HIS OWN TIME OURS (main 12-17).
+
+    The directive above exists for the hour the MODEL picked. It asked a
+    digits-with-am/pm pattern, so "at 18:00", "at nine", "at midnight" and
+    "in forty five minutes" were all "no time" - and each of them came back
+    with "He never gave a time himself", a false sentence about his own
+    message sitting in front of the model, inviting him to correct a time he
+    chose. The question goes to the resolver now.
+    """
+    from solus import agent as ag
+    app, srv = make_app(tmp_path, {"front": []})
+    for turn, when in (
+            ("remind me tomorrow at 18:00 to stretch", "tomorrow 18:00"),
+            ("remind me at nine to stretch", "at nine"),
+            ("remind me at midnight to stretch", "at midnight"),
+            ("remind me in forty five minutes to stretch", "in 45 minutes"),
+    ):
+        tok = ag._TURN_TEXT.set(turn)
+        try:
+            out = run(app.schedule_gated(when, "stretch", None))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        assert out.startswith("scheduled"), (turn, out)
+        assert "never gave a time" not in out, (turn, out)
+    # THE EXCEPTION, HELD HERE SO IT CANNOT BE QUIETLY WIDENED: a bare day
+    # and a part of day are not a time he gave, because the hour behind
+    # "friday morning" is ours and the reply has to name it (owner ruling
+    # 12-11)
+    for turn in ("remind me about stretch on friday",
+                 "remind me about stretch friday morning"):
+        tok = ag._TURN_TEXT.set(turn)
+        try:
+            out = run(app.schedule_gated("friday 4pm", "stretch", None))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        assert out.startswith("scheduled"), (turn, out)
+        assert "never gave a time" in out, (turn, out)
+    srv.stop()
+
+
 def test_collapsed_draft_gets_its_line_breaks_back(tmp_path):
     """Parent dogfood on 4df74ef: the E1 draft read as one run-on line
     with a stray comma before the signature."""

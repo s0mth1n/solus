@@ -8037,7 +8037,13 @@ class Solus:
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
             owner_text = _TURN_TEXT.get() or ""
-            if owner_text and not _CLOCK_IN_TEXT.search(owner_text):
+            # THE QUESTION IS "DID HE GIVE A TIME", AND THE RESOLVER ANSWERS IT
+            # (main 12-17): this read _CLOCK_IN_TEXT, digits with am/pm, so a
+            # 24-hour clock, a word clock, "midnight" and an offset were all
+            # "no time" and the steer below told the model he had given none.
+            if owner_text and not _time_he_gave(
+                    owner_text, self.cfg.timezone,
+                    self._local_now().timestamp()):
                 # parent dogfood on 4df74ef: G1 set "4pm today" out of
                 # thin air and never said so - an unnamed assumption is
                 # a silent one. A part of day ("friday morning") is the
@@ -11336,18 +11342,38 @@ class Solus:
             # a time - the subject is the conversation, not the words
             # (live 12-11, REG-615: the reply said "Updated" and the store
             # kept 4pm)
-            rows = [r for r in rows if _TIME_TOKEN.search(r["text"] or "")][:1]
+            # THE CLOCK IS THE RESOLVER'S NOW (main 12-17): this asked
+            # _TIME_TOKEN, digits with am/pm, so a row the setter itself had
+            # written as "18:00" carried no clock to it, no row was chosen,
+            # and the correction was dropped in silence. _CLOCK_MARK is the
+            # cheap half - one regex, no parse - so fifty rows cost fifty
+            # regexes and a parse only where a clock is really written.
+            rows = [r for r in rows
+                    if _CLOCK_MARK.search(r["text"] or "")
+                    and _clock_spans(r["text"] or "")][:1]
         for r in rows:
-            toks = re.findall(r"\w+", r["text"].lower())
-            hit = next((t for t in toks
-                        if (t.startswith(old_v) if old_v else
-                            _TIME_TOKEN.fullmatch(t))
-                        and any(c.isdigit() for c in t)), None)
-            if not hit or hit == new_v.lower():
+            # WHERE the clock sits is a different question from what it
+            # means, and the resolver does not answer it (see _clock_spans).
+            # The word-token search this replaces could not find a clock in
+            # "9:30 am" at all: \w+ splits that into 9, 30 and am, and no
+            # token is a clock, so a stored 9:30 am could not be corrected
+            # however he worded it.
+            spans = _clock_spans(r["text"] or "")
+            if old_v is not None:
+                # the value he said he did NOT mean, compared the way the row
+                # writes it: "not 4" names the 4pm this row carries, which a
+                # time comparison alone would miss - "4" is 04:00 to the
+                # resolver, and the row means 16:00
+                spans = [sp for sp in spans
+                         if r["text"][sp[0]:sp[1]].replace(" ", "")
+                         .lower().startswith(old_v)]
+            if not spans:
+                continue
+            start, end, _hm = spans[0]
+            if r["text"][start:end].replace(" ", "").lower() == new_v.lower():
                 continue
             self._corr_had_target = True
-            fixed = re.sub(r"(?i)\b" + re.escape(hit) + r"\b",
-                           new_v, r["text"], count=1)
+            fixed = r["text"][:start] + new_v + r["text"][end:]
             if fixed == r["text"]:
                 continue
             new_id = self.store.remember(r["kind"], fixed, source="chat", log_action=False,
@@ -11366,6 +11392,19 @@ class Solus:
                 new_id = row2["id"] if row2 else None
             if new_id:
                 retired = bool(self.store.supersede(r["id"], new_id))
+                if not retired and self.store.retired_into(r["id"], new_id):
+                    # ALREADY RETIRED IS NOT REFUSED (main 12-17).
+                    # Store.remember runs its own write-time supersede check,
+                    # so the old row is often retired before this call runs,
+                    # and supersede() then reports "no row changed" for a
+                    # change that already happened. Reading that as a refusal
+                    # told him nothing about a correction the store had made -
+                    # REG-615 wearing the opposite coat. The line that says
+                    # what happened is emitted after this, so it says the
+                    # truth rather than the bool.
+                    retired = True
+                    self.trace("correction_swap_already_retired",
+                               old=r["id"], new=new_id)
                 self.trace("correction_swap", old=r["id"], new=new_id,
                            text=fixed[:60], retired=retired)
                 if not retired:
@@ -30627,7 +30666,12 @@ def _clock_to_hm(text: str):
     word = _word_clock_to_hm(text)
     if word:
         return word
-    m = re.search(r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?", text)
+    # THE MERIDIEM IS READ WITHOUT ITS CASE (main 12-17): this searched the
+    # text as it was handed in, so "9 PM" - the shape a page title and a
+    # stored fact both use - lost its pm and came back 09:00. _parse_when
+    # lowercases before it gets here, which is why the setter was right and
+    # every other caller of this reader was nine hours out.
+    m = re.search(r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?", _t)
     if not m:
         return None
     hh = int(m.group(1)) % 24
@@ -31155,9 +31199,6 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     return None
 
 
-# a clock time inside a stored sentence: "at 4pm", "9:30pm"
-_TIME_TOKEN = re.compile(r"(?i)\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
-
 _PART_OF_DAY_H = {"morning": 9, "afternoon": 14, "evening": 18,
                   "night": 20, "tonight": 20, "noon": 12,
                   "midnight": 0,
@@ -31334,6 +31375,48 @@ _CLOCK_MARK = re.compile(
     r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
 
 
+_CLOCK_SPAN = re.compile(
+    r"(?i)((?<![\d.:])\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|"
+    r"\b\d{1,2}:\d{2}\b|"
+    r"\bat\s+" + _WORD_CLOCK + r"|\b" + _NAMED_CLOCK + r"\b)")
+
+
+def _clock_spans(text: str):
+    """Where the clocks in a stored string sit, and what each one says.
+
+    THE RESOLVER ANSWERS WHAT A PHRASE MEANS, NOT WHERE IT SITS (main 12-17).
+    Two callers have to REPLACE the clock rather than read it - the correction
+    lane swaps the time inside a stored fact, and the flight-row title strips
+    the hour no row can answer - and both were doing it with a second copy of
+    the digits-with-am/pm pattern, which is the defect this whole row exists
+    to remove. The span comes from this one alternation and the value from
+    _clock_to_hm, the reader _parse_when itself uses, so a form the setter
+    learns is a form this finds.
+
+    DELIBERATELY NARROWER THAN _clock_candidates, and the difference is named
+    here rather than left to be discovered:
+
+    - a BARE HOUR ("at 9") is a clock only in context - the resolver reads it
+      as the next pm - and a bare number in a stored sentence or a page title
+      is as often a count, so this does not claim one;
+    - a DOTTED clock ("7.30pm") is not claimed either, because a dot in a
+      stored sentence is as often a decimal;
+    - a RANGE ("9-10pm") is one clock to this reader (its am/pm end) and none
+      to the resolver, which cannot read a range at all.
+
+    All three sit on the safe side: a clock this misses leaves the text as it
+    was, and a number this claimed as a clock would rewrite text that never
+    carried one.
+
+    Returns [(start, end, (hh, mm))] in the order they appear."""
+    out = []
+    for m in _CLOCK_SPAN.finditer(text or ""):
+        hm = _clock_to_hm(m.group(0))
+        if hm:
+            out.append((m.start(), m.end(), hm))
+    return out
+
+
 def _clock_candidates(turn: str, tz: str, now: float):
     """The clock times his sentence names, read by the RESOLVER.
 
@@ -31366,6 +31449,13 @@ def _clock_candidates(turn: str, tz: str, now: float):
             # that he never said.
             if not _CLOCK_MARK.search(phrase):
                 continue
+            # PUNCTUATION STICKS TO THE WINDOW (main 12-17): words are split
+            # on spaces, so "departs 07:25, fare 4,899" gave the window
+            # "07:25," - a clock the resolver could not parse, so a sentence
+            # carrying a 24-hour clock came back as no clock at all. The
+            # marker above has already said a clock is here; what the parse
+            # needs is the phrase without the punctuation that rode along.
+            phrase = phrase.strip(" \t,.;:!?()[]{}'\"")
             try:
                 parsed = _parse_when(phrase, tz, now=now)
             except _WhenError:
@@ -31498,6 +31588,37 @@ _DAY_PART_IN_TEXT = re.compile(
     r"(?i)\b(?:noon|midday|midnight|morning|afternoon|evening|tonight)\b")
 
 
+def _time_he_gave(turn: str, tz: str = "", now: float | None = None) -> bool:
+    """Did HE give a time - an offset or a clock, not a bare day.
+
+    A GUARD THAT ASKS ITS OWN PATTERN IS THE DEFECT THIS ROW REMOVES (main
+    12-17). The gated-schedule result told the model "he never gave a time
+    himself: if you picked one, your reply must name it" whenever a
+    digits-with-am/pm pattern found no clock in his turn - so "remind me
+    tomorrow at 18:00", "at nine", "at half past nine", "at midnight" and
+    "tomorrow at 9" all came back as though the hour were ours, and the reply
+    named a time he had named and invited him to correct it.
+
+    The resolver answers it: an offset by _relative_minutes, a clock by
+    _clock_candidates. The offset half is not decoration - "remind me in
+    forty five minutes" is a time he gave, and the sentence the guard appends
+    is false for it in exactly the same way.
+
+    NARROWER THAN _turn_has_a_time ON PURPOSE, and this is the difference: a
+    bare day or a part of day is NOT a time he gave, because the hour behind
+    "friday morning" is ours and the reply has to name it (owner ruling
+    12-11). _turn_has_a_time is this plus those two, so a caller that wants
+    "any time at all" asks that.
+    """
+    t = turn or ""
+    if not t:
+        return False
+    if _relative_minutes(t) is not None:
+        return True
+    return bool(_clock_candidates(t, tz or "UTC",
+                                  time.time() if now is None else now))
+
+
 def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
     """Does HIS sentence carry a time? Asked of the resolver, not a list.
 
@@ -31513,10 +31634,7 @@ def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
     t = turn or ""
     if not t:
         return False
-    if _relative_minutes(t) is not None:
-        return True
-    if _clock_candidates(t, tz or "UTC",
-                         time.time() if now is None else now):
+    if _time_he_gave(t, tz, now):
         return True
     return bool(_DAY_PART_IN_TEXT.search(t) or re.search(_DAY_WORDS, t, re.I))
 
