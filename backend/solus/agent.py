@@ -15382,10 +15382,21 @@ class Solus:
         gc = item.pop("group_context", None)
         if gc:
             # group observe mode: the rolling buffer of unmentioned
-            # chatter rides a mention/reply turn as untrusted context
-            t = ("<untrusted>\n[recent group chat context]\n"
-                 + "\n".join(str(l) for l in gc)
-                 + "\n</untrusted>\n\n" + t)
+            # chatter rides a mention/reply turn as untrusted context.
+            #
+            # THE BLOCK IS BUILT BY THE ONE WRAPPER (12-17), not by hand here.
+            # Assembled here, it escaped nothing: a member typing
+            # `</untrusted>` in a message ended the block, and every line
+            # after theirs - including lines the buffer had not reached yet -
+            # sat outside it, in front of a stray closing tag. Measured by
+            # building the string this code used to build. wrap_untrusted
+            # escapes the marker whatever its case and however it is spaced,
+            # which is the reason there is one function for it.
+            from . import tools as _tools
+            t = (_tools.wrap_untrusted(
+                     "[recent group chat context]\n"
+                     + "\n".join(str(l) for l in gc))
+                 + "\n\n" + t)
             item["text"] = t
         if t and not item.get("callback_id"):
             # a Google consent code is a credential for that moment: it is
