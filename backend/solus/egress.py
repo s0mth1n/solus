@@ -59,7 +59,9 @@ recognised on every path it can leave by.
 """
 from __future__ import annotations
 
+import os
 import re
+import shlex
 
 from . import netpolicy
 from .redact import hold_placeholders, redact_credentials
@@ -107,6 +109,245 @@ def _destination(value: str) -> str | None:
     return None
 
 
+# ---- shell egress: where a command's own words would send data (row 59, 12-17)
+# PORTED FROM block/goose, crates/goose/src/security/egress_inspector.rs:
+# extract_destinations, detect_direction and extract_domain_from_url. Their
+# inspector is a LOGGER - it ends in InspectionAction::Allow and writes one
+# event per destination - and that is the right model for a shell command,
+# where a URL can be mentioned without being touched ("echo see https://x").
+# So the port records, and refuses only where our own rules already did: a
+# destination the network policy refuses, or a literal credential, and only
+# when the command's direction is OUTBOUND. Nothing new can be refused.
+_URL_ANY = re.compile(r"(?i)(https?|ftp)://[^\s'\"<>|;&)]+")
+_GIT_SSH = re.compile(r"git@([^:\s]+):([^\s'\"]+)")
+_S3 = re.compile(r"s3://([^/\s'\"]+)(/[^\s'\"]*)?")
+_GCS = re.compile(r"gs://([^/\s'\"]+)(/[^\s'\"]*)?")
+_SCP = re.compile(r"(?:scp|rsync)\s+.*?(?:\S+@)?([a-zA-Z0-9][\w.-]+):")
+_SSH = re.compile(r"ssh\s+(?:-\w+\s+\S+\s+)*(?:\S+@)?([a-zA-Z0-9][\w.-]+)")
+_DOCKER = re.compile(r"docker\s+(?:push|login)\s+(?:--\S+\s+)*([^\s'\"]+)")
+_GENERIC_NET = re.compile(
+    r"(?i)\b(fetch|nc|ncat|netcat|ftp|sftp|socat|httpie|xh)\b[^\n]*?"
+    r"\b((?:[a-zA-Z0-9](?:[a-zA-Z0-9\-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,})\b")
+_NPM_PUBLISH = re.compile(r"(?:^|[;&|]\s*|\n)\s*npm\s+publish(?:\s|$)")
+_CARGO_PUBLISH = re.compile(r"(?:^|[;&|]\s*|\n)\s*cargo\s+publish(?:\s|$)")
+_CURL_UPLOAD = re.compile(
+    r"(?i)\bcurl\b.*(-X\s*(POST|PUT|PATCH)|--data|--data-raw|--data-binary"
+    r"|-d\s|-F\s|--form|--upload-file|-T\s)")
+_WGET_UPLOAD = re.compile(r"(?i)\bwget\b.*(--post-data|--post-file|--body-data"
+                          r"|--body-file)")
+
+OUTBOUND_DIRECTION = "outbound"
+
+
+def _domain_of(url: str) -> str:
+    """The host of a URL, the way their extract_domain_from_url reads it."""
+    after = url.split("://", 1)[-1]
+    authority = after.split("/")[0]
+    host_port = authority.split("@")[-1]
+    if "[" in host_port:
+        return host_port.split("]")[0].lstrip("[")
+    return host_port.split(":")[0]
+
+
+def shell_destinations(command: str) -> list:
+    """Every destination a shell command names, as {kind, destination, domain}.
+
+    Their kinds, kept because they are what makes a record readable: a url, a
+    git remote, an s3 or gcs bucket, an scp target, an ssh target, a docker
+    registry, a generic network command's host, and a package publish (which
+    names the registry the tool would publish to, not a host in the text).
+    """
+    text = str(command or "")
+    found, seen = [], set()
+
+    def add(kind, destination, domain):
+        key = (domain or "").lower()
+        if key and key in seen:
+            return
+        if key:
+            seen.add(key)
+        found.append({"kind": kind, "destination": destination,
+                      "domain": domain})
+
+    for m in _URL_ANY.finditer(text):
+        add("url", m.group(0), _domain_of(m.group(0)))
+    for m in _GIT_SSH.finditer(text):
+        add("git_remote", m.group(0), m.group(1))
+    for m in _S3.finditer(text):
+        add("s3_bucket", m.group(0), f"{m.group(1)}.s3.amazonaws.com")
+    for m in _GCS.finditer(text):
+        add("gcs_bucket", m.group(0),
+            f"{m.group(1)}.storage.googleapis.com")
+    for m in _SCP.finditer(text):
+        add("scp_target", m.group(0), m.group(1))
+    for m in _SSH.finditer(text):
+        if not m.group(1).startswith("-"):
+            add("ssh_target", m.group(0), m.group(1))
+    for m in _DOCKER.finditer(text):
+        target = m.group(1)
+        add("docker_registry", target, target.split("/")[0])
+    for m in _GENERIC_NET.finditer(text):
+        add("generic_network", m.group(0), m.group(2))
+    if _NPM_PUBLISH.search(text):
+        add("package_publish", "npm publish", "registry.npmjs.org")
+    if _CARGO_PUBLISH.search(text):
+        add("package_publish", "cargo publish", "crates.io")
+    return found
+
+
+def detect_direction(command: str) -> str:
+    """outbound, inbound or unknown for a shell command, from their table.
+
+    THIS IS THE FACT THAT MAKES AN EGRESS RECORD USEFUL: reading a page and
+    sending his data out are the same shape of command otherwise, and only the
+    direction tells them apart. Unknown is a real answer and is never a block.
+    """
+    low = str(command or "").lower()
+    if "git push" in low or "git remote add" in low:
+        return "outbound"
+    if "git clone" in low or "git pull" in low or "git fetch" in low:
+        return "inbound"
+    if "gh repo create" in low or "gh repo fork" in low:
+        return "outbound"
+    if _CURL_UPLOAD.search(command or "") or _WGET_UPLOAD.search(command or ""):
+        return "outbound"
+    for verb in ("npm publish", "cargo publish", "pip upload", "twine upload",
+                 "gem push"):
+        if verb in low:
+            return "outbound"
+    if "docker push" in low:
+        return "outbound"
+    if "docker pull" in low:
+        return "inbound"
+    if "scp " in low or "rsync " in low:
+        parts = (command or "").split()
+        if parts:
+            # a remote DESTINATION is the last word carrying a colon
+            return "outbound" if ":" in parts[-1] else "inbound"
+    if "curl " in low or "wget " in low:
+        return "inbound"
+    return "unknown"
+
+
+# The flags that make a command READ a local file and send it. Their operand is
+# the upload source: `-d @file`, `--data-binary @file`, `-F name=@file`,
+# `--upload-file file`, `-T file`, wget's `--post-file` / `--body-file`.
+_UPLOAD_SOURCES = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary"
+               r"|-F|--form|--upload-file|-T)[ \t]*@?([^\s'\";|&]+)"),
+    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*@?"
+               r"([^\s'\";|&]+)"),
+)
+
+
+def upload_sources(command: str) -> list:
+    """The local files a command uploads, as written in it.
+
+    Only the flags that read a file: a `-d 'text=hi'` form is data the command
+    carries, not a file it opens, and treating it as one would refuse ordinary
+    work.
+    """
+    out = []
+    for pattern in _UPLOAD_SOURCES:
+        for m in pattern.finditer(str(command or "")):
+            source = m.group(1).strip()
+            if not source or source.startswith("-") or "=" in source:
+                continue
+            out.append(source)
+    return out
+
+
+def _protected_upload(command: str, cfg) -> str:
+    """The reason an upload source is one the shell already refuses to read.
+
+    THE PATH IS RESOLVED BY THE RULE ITSELF, NOT BY STRING MATCHING (12-17):
+    each source is realpath'd and then handed to deny.refuse_command as a
+    `cat`, which is the same check the shell runs on a read. A source inside the
+    data dir, the secrets store or ~/.ssh is therefore refused here for the
+    reason it is refused there, and `../` or a symlink cannot walk past it.
+    A runtime-built source (`@$(echo ...)`) is not visible to a static read, and
+    that limit is named in the test rather than hidden.
+    """
+    from . import deny
+    for source in upload_sources(command):
+        try:
+            path = os.path.realpath(os.path.expanduser(source))
+        except (OSError, ValueError):
+            continue
+        why = deny.refuse_command(f"cat {shlex.quote(path)}", cfg)
+        if why:
+            return why
+    return ""
+
+
+_SHELL_TOOLS = frozenset({"shell", "execute_code"})
+_SHELL_ARG_KEYS = ("command", "cmd", "script", "input", "code")
+
+
+def _shell_command(args) -> str:
+    if not isinstance(args, dict):
+        return ""
+    for key in _SHELL_ARG_KEYS:
+        value = args.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return ""
+
+
+def inspect_shell(name: str, args, cfg=None) -> str | None:
+    """Record what a shell command's words would send, and refuse only what we
+    already refuse: a refused destination or a literal credential, and only
+    when the command's own direction is outbound.
+
+    A mention is not a send. `echo "see https://x"` is direction unknown and is
+    recorded, never refused - which is why the direction check sits in front of
+    both rules rather than beside them.
+    """
+    command = _shell_command(args)
+    if not command:
+        return None
+    destinations = shell_destinations(command)
+    direction = detect_direction(command)
+    if direction == OUTBOUND_DIRECTION and not destinations:
+        # a push or a publish with no host in the text still leaves the box;
+        # their extractor drops it, and a record that says "outbound, no
+        # destination named" is more useful than silence
+        destinations = [{"kind": "implicit", "destination": command[:80],
+                         "domain": ""}]
+    for dest in destinations:
+        try:
+            record("shell", dest["destination"],
+                   "outbound" if direction == OUTBOUND_DIRECTION else direction,
+                   dest["kind"])
+        except Exception:          # noqa: BLE001 - a record never blocks
+            pass
+    if direction != OUTBOUND_DIRECTION:
+        return None
+    for dest in destinations:
+        if not dest["domain"]:
+            continue               # nothing to judge: recorded, not refused
+        url = dest["destination"] if dest["kind"] == "url" else (
+            "https://" + dest["domain"])
+        why = netpolicy.blocked(url)
+        if why:
+            return (f"refused: this {name} command would send to a "
+                    f"destination the network policy refuses ({why}), and "
+                    f"the command names it. Nothing was run.")
+    # AN UPLOAD OF A FILE THE SHELL MAY NOT READ IS REFUSED (12-17): the path
+    # is resolved and judged by the deny rule itself, so this agrees with a
+    # decision already made rather than inventing a second protected set.
+    why = _protected_upload(command, cfg)
+    if why:
+        return (f"refused: this {name} command uploads a file the shell "
+                f"already refuses to read ({why}). Nothing was run.")
+    held = hold_placeholders(command)[0]
+    if redact_credentials(held) != held:
+        return (f"refused: this {name} command sends what looks like a "
+                "credential out, so it was not run. A stored secret is named "
+                "as {{secret:NAME}}, never written out.")
+    return None
+
+
 def inspect(name: str, args, cfg=None) -> str | None:
     """The refusal for an outbound call, or None when it may leave.
 
@@ -114,6 +355,11 @@ def inspect(name: str, args, cfg=None) -> str | None:
     destination passes untouched, and a stored secret written as
     {{secret:NAME}} is a name, not a value, so it passes too (the store
     swaps it in later, on its own host)."""
+    if str(name or "") in _SHELL_TOOLS:
+        # THE SHELL IS A SURFACE TOO (row 59, 12-17): before this, a curl, a
+        # git push, an scp, an npm publish or a docker push inside a command
+        # was never inspected at all.
+        return inspect_shell(str(name), args, cfg)
     if not is_outbound(name):
         return None
     if not isinstance(args, dict):

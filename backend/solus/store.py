@@ -125,14 +125,19 @@ _INJECTION_PATTERNS = [
 
 
 def looks_injection(text: str) -> bool:
-    """Instruction-shaped text aimed at whatever model reads memory next
-    (memory rebuild step 8; idea: Hermes' threat scan). A fact about the
-    owner's world never needs to tell a model what to do, so a hit is a
-    payload, not a fact. Tuned narrow: a false hit only skips one
-    unprompted save, and the owner can always dictate it explicitly."""
+    """Instruction-shaped text aimed at whatever model reads memory next.
+
+    THE ONE TABLE, AT THE STRICTEST SCOPE (row 51, 12-17): this is a memory
+    write, the place a block is resolvable, so it gets every pattern including
+    the aggressive ones. The nine patterns that used to live here are in
+    solus/threatscan.py with ids, bounded filler, NFKC folding and the invisible
+    codepoint check - two lists with two behaviours is how a detector drifts
+    from the thing it is meant to detect.
+    """
     if not text:
         return False
-    return any(p.search(text) for p in _INJECTION_PATTERNS)
+    from . import threatscan
+    return bool(threatscan.scan(text, scope="strict"))
 
 
 # the session generation a front turn started in; a write from a turn whose

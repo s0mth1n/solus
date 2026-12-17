@@ -502,6 +502,15 @@ FRONT_TOOLS += [
          "lat": {"type": "number"},
          "lon": {"type": "number"}},
         []),
+    _fn("maps",
+        "Where a place is, and how far two places are: 'where is Koregaon "
+        "Park', 'how far is Pune from Mumbai'. Keyless; the road figure is "
+        "driving distance and says so when it could not be read.",
+        {"op": {"type": "string", "enum": ["geocode", "distance"]},
+         "place": {"type": "string"},
+         "from": {"type": "string"},
+         "to": {"type": "string"}},
+        []),
     _fn("convert",
         "Convert between units or currencies: '12 km to miles', '30 C in F', "
         "'20 usd to inr'. Currency uses a published rate and says its date.",
@@ -1316,7 +1325,7 @@ TOOLSETS = {
     "recipes": {"recipe_save", "recipe_run", "recipe_list"},
     # Weather, conversion and date arithmetic: asked for in chat, answered by
     # code. Its own group so a pinned toolset can leave them out.
-    "world": {"weather", "convert", "date_math"},
+    "world": {"weather", "convert", "date_math", "maps"},
     # his people and his groups (solus/people.py, groups.py): the record, the
     # words to one person, and what a group said. A group of their own, so a
     # pinned toolset does not carry them on the front block by default.
@@ -1701,6 +1710,16 @@ def wrap_untrusted(text: str, source: str = "") -> str:
     boundary = untrusted_boundary()
     if _already_wrapped(text, boundary):
         return text
+    # ADVISORY, AND ONLY ADVISORY (row 51, 12-17): the wrapper is where every
+    # page, mail body, document and tool result passes, so it is where a
+    # detection pass belongs. The finding is reported and the text is wrapped
+    # exactly as it arrived - a scan that changed these bytes, or that stopped
+    # a page he asked for, would be the wrapper doing the detector's job.
+    try:
+        from . import threatscan
+        threatscan.note(text, source)
+    except Exception:                 # noqa: BLE001 - never blocks a wrap
+        pass
     body = neutralize_untrusted(text)
     src = re.sub(r'[\s"<>]+', " ", source).strip()[:200]
     attr = f' source="{src}"' if src else ""
@@ -4569,7 +4588,8 @@ _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
 _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so tests can zero it)
 
 
-async def _get_with_retry(url: str, timeout: float = 15, allowed=None):
+async def _get_with_retry(url: str, timeout: float = 15, allowed=None,
+                          headers=None):
     """GET with backoff on transient network errors; raises the last one.
 
     Through the egress guard: the URL and every redirect hop are checked
@@ -4590,7 +4610,8 @@ async def _get_with_retry(url: str, timeout: float = 15, allowed=None):
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             r = await egress.guarded_get(
-                url, allowed=allowed, timeout=timeout, headers=_UA)
+                url, allowed=allowed, timeout=timeout,
+                headers=headers or _UA)
             if r.status_code in (429, 500, 502, 503, 504) \
                     and attempt < len(_RETRY_DELAYS):
                 await asyncio.sleep(_RETRY_DELAYS[attempt])
@@ -10444,6 +10465,101 @@ async def _weather(args, ctx, app):
                           f"weather for {place}"[:120])
 
 
+_MAPS_GEOCODE = "https://nominatim.openstreetmap.org/search"
+_MAPS_ROUTE = "https://router.project-osrm.org/route/v1/driving/"
+# Nominatim's usage policy asks for a User-Agent that names the application, so
+# this call carries one of its own rather than the browser string the page
+# fetches send.
+_MAPS_UA = {"User-Agent": "SolusAgent/1.0 (personal phone agent; "
+                          "github.com/s0mth1n)"}
+
+
+async def _maps(args, ctx, app):
+    """Where a place is, and how far one place is from another.
+
+    Two keyless services: Nominatim turns a name into one point, OSRM gives the
+    road route between two points. The straight-line distance is computed here
+    (world.haversine_km), so a place question still answers when the router
+    cannot be read, and every failure says which half was not read rather than
+    filling it in. Nothing here guesses a place: no name and no coordinates is
+    a question back, not an answer about wherever the box happens to be.
+    """
+    from . import world
+    args = args or {}
+    op = str(args.get("op") or "").strip().lower()
+    if op not in ("geocode", "distance"):
+        op = "distance" if (args.get("from") and args.get("to")) else "geocode"
+
+    async def _lookup(asked: str):
+        """(label, lat, lon, "") or (None, 0, 0, error line)."""
+        q = urllib.parse.urlencode({"q": asked, "format": "jsonv2",
+                                    "limit": 1, "addressdetails": 0})
+        try:
+            r = await _get_with_retry(_MAPS_GEOCODE + "?" + q, timeout=15,
+                                      headers=_MAPS_UA)
+        except Exception as e:      # noqa: BLE001 - a line, not a crash
+            return None, 0.0, 0.0, ("error: I could not reach the place lookup "
+                                    "(%s). Nothing was read." % _words(e))
+        if getattr(r, "status_code", 0) != 200:
+            return None, 0.0, 0.0, ("error: the place lookup refused the "
+                                    "request (HTTP %s). Nothing was read."
+                                    % getattr(r, "status_code", "?"))
+        try:
+            found = json.loads(getattr(r, "text", "") or "[]")
+        except ValueError:
+            return None, 0.0, 0.0, ("error: the place lookup answered with "
+                                    "something I could not read. Nothing was "
+                                    "read.")
+        if not isinstance(found, list) or not found:
+            return None, 0.0, 0.0, ("error: I could not find a place called "
+                                    "%r. Nothing was read." % asked)
+        top = found[0] or {}
+        try:
+            lat, lon = float(top.get("lat")), float(top.get("lon"))
+        except (TypeError, ValueError):
+            return None, 0.0, 0.0, ("error: the place lookup returned a place "
+                                    "with no coordinates. Nothing was read.")
+        return world.place_label(top, asked), lat, lon, ""
+
+    if op == "geocode":
+        place = str(args.get("place") or "").strip()
+        if not place:
+            return ("error: which place? Say 'where is Koregaon Park'. I do "
+                    "not guess where you are.")
+        label, _lat, _lon, why = await _lookup(place)
+        if why:
+            return why
+        return wrap_untrusted(label, f"place lookup for {place}"[:120])
+
+    a = str(args.get("from") or "").strip()
+    b = str(args.get("to") or "").strip()
+    if not a or not b:
+        return ("error: which two places? Say 'how far is Pune from Mumbai', "
+                "or give both names.")
+    label_a, lat_a, lon_a, why_a = await _lookup(a)
+    if why_a:
+        return why_a
+    label_b, lat_b, lon_b, why_b = await _lookup(b)
+    if why_b:
+        return why_b
+    straight = world.haversine_km(lat_a, lon_a, lat_b, lon_b)
+    route = None
+    url = (_MAPS_ROUTE + "%.6f,%.6f;%.6f,%.6f" % (lon_a, lat_a, lon_b, lat_b)
+           + "?overview=false&alternatives=false&steps=false")
+    try:
+        r = await _get_with_retry(url, timeout=20)
+        if getattr(r, "status_code", 0) == 200:
+            payload = json.loads(getattr(r, "text", "") or "{}")
+            routes = payload.get("routes") or []
+            if routes:
+                route = routes[0]
+    except Exception:               # noqa: BLE001 - the straight line stands
+        route = None
+    return wrap_untrusted(
+        world.distance_line(label_a, label_b, straight, route),
+        f"distance {a} to {b}"[:120])
+
+
 async def _convert(args, ctx, app):
     """A conversion, with the rate fetched rather than remembered."""
     from . import world
@@ -11695,6 +11811,7 @@ _IMPLS = {
     "list_schedules": _list_schedules,
     "device_status": _device_status,
     "weather": _weather,
+    "maps": _maps,
     "convert": _convert,
     "date_math": _date_math,
     "project_score": _project_score,
