@@ -6902,6 +6902,17 @@ class Solus:
                             note = redact(_cause_words(e))[:200]
                             self.trace("schedule_error", id=sid,
                                        error=str(e)[:120])
+                            # THE DURABLE RECORD (row 41): schedule_runs are
+                            # pruned, so the failure he would want to look at
+                            # in a month has to live somewhere else.
+                            try:
+                                _iid, _new = self.store.incident_open(
+                                    sid, note)
+                                if _new:
+                                    self.trace("schedule_incident", id=sid,
+                                               incident=_iid)
+                            except Exception:       # noqa: BLE001
+                                pass
                             # SAID, NOT ONLY TRACED (main 12-16): the row said
                             # error and the log said schedule_error, and he
                             # heard nothing - a check he set simply did not
@@ -6921,6 +6932,12 @@ class Solus:
                                 pass
                         finally:
                             self._schedule_runs.discard(sid)
+                            if str(status).startswith("ok") or \
+                                    str(status).startswith("late"):
+                                try:
+                                    self.store.incident_resolve(sid)
+                                except Exception:   # noqa: BLE001
+                                    pass
                             try:
                                 if not note and tid and tid > 0:
                                     row = self.store.task_get(tid)
