@@ -258,6 +258,22 @@ def test_a_url_is_never_cut_in_two():
     assert any(url in p for p in parts)
 
 
+def test_a_url_longer_than_the_limit_is_still_never_cut():
+    """The one thing the splitter may hand out over its limit.
+
+    A URL longer than the cap cannot be split without turning one reachable
+    page into two dead strings, so it travels whole and the parts either side
+    stay inside the cap. The test above uses a URL shorter than the limit,
+    which the line-based split keeps whole for a different reason - deleting
+    the atomic-URL branch leaves it green (12-17), so this is the case that
+    pins the branch."""
+    url = "https://example.com/" + "a" * 900
+    parts = shape_split("see " + url + " now", 400)
+    assert any(url in p for p in parts), [len(p) for p in parts]
+    assert all(len(p) <= 400 for p in parts if url not in p), \
+        [len(p) for p in parts]
+
+
 def test_a_long_code_block_is_split_and_every_part_is_still_code():
     body = "\n".join(f"    value_{i} = compute({i})" for i in range(200))
     text = "```python\n" + body + "\n```"
@@ -272,6 +288,16 @@ def test_a_long_code_block_is_split_and_every_part_is_still_code():
 
 
 def test_a_list_item_is_never_separated_from_its_words():
+    """A bullet travels with the lines that continue it.
+
+    The splitter may cut between paragraphs, lines, items, sentences and
+    words, but never inside one item: a bullet alone at the bottom of a
+    message with its words at the top of the next reads as a broken answer.
+    The first half is the plain case. The second half is the case that pins
+    the item-absorption branch, because there the cut lands exactly between a
+    bullet line and its wrapped continuation unless the two are one unit -
+    disable the branch and the continuation moves to the next part.
+    """
     text = "Things to do:\n" + "\n".join(
         f"{i}. Item {i} with a wrapped line that continues the same item "
         f"because it is long enough to wrap." for i in range(1, 20))
@@ -280,6 +306,21 @@ def test_a_list_item_is_never_separated_from_its_words():
         for line in p.split("\n"):
             if re.match(r"^\d{1,3}[.)]\s+", line):
                 assert "Item" in line, p
+
+    # 106 + 1 + 38 fits inside 200, so as separate units the bullet would
+    # close one part and its words would open the next
+    lead = ("The registry export for the region was checked twice before the "
+            "release went out to every door that night.")
+    bullet = "1. Check the count against the export."
+    wrapped = "Then confirm every region row still matches what the board saw."
+    text = "\n".join([lead, bullet, wrapped, "Closing line of the answer."])
+    parts = shape_split(text, 200)
+    assert len(parts) > 1, parts
+    for p in parts:
+        last = p.rstrip().split("\n")[-1]
+        assert not re.match(r"^\d{1,3}[.)]\s+\S", last), p
+        if bullet in p:
+            assert wrapped in p, p
 
 
 def test_a_heading_is_never_the_last_line_of_a_message():
