@@ -150,8 +150,20 @@ def stored(repo=None) -> dict | None:
             scored, wt = int(dec2.group(3)), int(dec2.group(2).replace(",", ""))
         else:
             scored, wt = None, (int(weight.group(1)) if weight else None)
-        out = {"score": float(dec.group(1) if dec else
-                              dec2.group(1) if dec2 else m.group(1)),
+        # THE STORED SCORE IS THE PERCENTAGE, NOT THE POINTS (12-17): this
+        # took the first number in the headline, which is the points total
+        # ("122.5 points of a possible 227"), so the stale reply told him the
+        # project scored 122.5 out of 100 and the mismatch branch fired on
+        # every run against the real board. `m` is the "score N out of 100"
+        # capture and is always the percentage; points and weight are kept
+        # beside it so a reader can check the division.
+        points = None
+        if dec2:
+            points = float(dec2.group(1))
+        elif dec:
+            points = float(dec.group(1))
+        out = {"score": float(m.group(1)),
+               "points": points,
                "date": date.group(1) if date else "",
                "scored": scored,
                "weight": wt,

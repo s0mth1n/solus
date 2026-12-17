@@ -8,6 +8,7 @@ that disagrees with a fresh run is reported as a disagreement.
 """
 import asyncio
 import json
+import os
 
 import pytest
 
@@ -67,7 +68,10 @@ def test_the_matrix_figure_is_read_with_the_date_it_was_produced():
 # rather than the file-wide default (12-16)
 @pytest.mark.timeout(240)
 def test_a_real_run_answers_with_the_rows_and_the_unverifiable_count():
-    a = scoreline.answer()
+    # the cap is passed rather than inherited: on this box the audit takes
+    # past 120s, and a test whose verdict is decided by the box's speed is
+    # not testing the product (12-17)
+    a = scoreline.answer(timeout=240)
     # the number moves as rows are fixed, so the test checks that the answer
     # agrees with the matrix and with its own run, not that it is 43.0
     assert a["state"] == "fresh", a["text"]
@@ -353,3 +357,43 @@ def test_a_text_with_prices_and_dates_comes_out_byte_for_byte(tmp_path):
     finally:
         srv.stop()
     assert [b for k, b in app.tg.sent if k == "text"][-1] == text
+
+# the board's own headline shape since 12-17: points of a possible weight,
+# across scored rows, with the percentage in brackets. The stored figure has
+# to take the percentage from that sentence, not the first number in it.
+_MATRIX_POINTS_FIRST = (
+    "- **122.5 points of a possible 227, across 106 scored rows** (score 54.0 "
+    "out of 100; audited 2026-12-16 against `main`).\n")
+
+
+def test_the_stored_figure_is_the_percentage_not_the_points(tmp_path):
+    """The sentence he would read said the project scores 122.5 out of 100.
+
+    `stored()` took the first number in the headline, which is the points
+    total, so the stale reply quoted points as a score and the mismatch
+    branch fired on every run against the real board. Points and weight are
+    kept beside the percentage so the division can be checked.
+    """
+    root = fake_tree(tmp_path, matrix=_MATRIX_POINTS_FIRST)
+    got = scoreline.stored(root)
+    assert got["score"] == 54.0, got
+    assert got["points"] == 122.5 and got["weight"] == 227, got
+    assert got["scored"] == 106, got
+
+
+def test_a_run_that_passes_its_cap_says_stale_and_quotes_the_percentage(tmp_path):
+    """A cap that trips must be reported as a cap, with a real percentage.
+
+    The old test asserted state == "fresh" against the real script, so the
+    answer was decided by how fast the box was. Driving the cap with an
+    injected timeout makes the assertion about behaviour rather than speed.
+    """
+    root = fake_tree(tmp_path, matrix=_MATRIX_POINTS_FIRST)
+    script = os.path.join(root, "backend", "scripts", "score_audit.py")
+    with open(script, "w", encoding="utf-8") as fh:
+        fh.write("import time\ntime.sleep(30)\n")
+    got = scoreline.answer(repo=root, timeout=1)
+    assert got["state"] == "stale", got
+    assert "did not run" in got["text"]
+    assert "54.0 out of 100" in got["text"], got["text"]
+    assert "122.5 out of 100" not in got["text"], got["text"]
