@@ -371,6 +371,9 @@ class Config:
     deployment: str = ""         # where this runs, as a provisioned fact
     mcp_config: str = ""        # path to mcp.json (default <data>/mcp.json)
     shell_enabled: bool = True   # services toggles written by the app
+    # WHAT NO TOOL MAY DO (row 57): tool-name globs from tools.policy.deny.
+    # Deny only - see the note above tools.set_deny_policy.
+    tools_deny: list = field(default_factory=list)
     auto_memory: bool = True     # index durable facts from his messages
     # mark the stable prefix (system prompt and tools) as cacheable on the
     # providers that bill prompt caching. Off means no cache_control field
@@ -553,6 +556,19 @@ def _proc_mode(v) -> str:
     if v is False:
         return "off"
     return str(v).lower()
+
+
+def _deny_globs(tools_section) -> list:
+    """tools.policy.deny, read defensively: a config with `tools:` holding
+    something other than a mapping is a typo, and a typo must not stop the
+    app booting (before this key was read, such a file was ignored)."""
+    if not isinstance(tools_section, dict):
+        return []
+    policy = tools_section.get("policy")
+    deny = policy.get("deny") if isinstance(policy, dict) else None
+    if isinstance(deny, str):
+        deny = [deny]
+    return [str(p).strip() for p in (deny or []) if str(p).strip()]
 
 
 def load(path: str) -> Config:
@@ -793,6 +809,7 @@ def load(path: str) -> Config:
             raw.get("doc_vectors_embedder", "") or "").strip(),
         deployment=str(raw.get("deployment", "") or ""),
         shell_enabled=bool(raw.get("services", {}).get("shell", True)),
+        tools_deny=_deny_globs(raw.get("tools")),
     )
     # the owner's own switches (set from chat, always approved) win over
     # the yaml; read errors leave the yaml values alone

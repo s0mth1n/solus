@@ -1501,6 +1501,8 @@ class Solus:
         from . import egress as _egress, netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
+        from . import tools as _tools
+        _tools.set_deny_policy(getattr(cfg, "tools_deny", None))
         _secrets.configure(cfg.data_dir)
         # the durable half of the egress record (12-17): the in-memory list
         # dies with the process, and a refusal is when the record matters most
