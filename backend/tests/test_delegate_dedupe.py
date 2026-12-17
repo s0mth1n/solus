@@ -838,13 +838,24 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     app.tg.sent.clear()
     run(app._plain_command("u know what to do", {"message_id": 2}))
     srv.stop()
-    out = app.tg.sent[-1][1]
+    texts = [t for k, t in app.tg.sent if k == "text"]
     # he handed over the decision: the obvious action is taken, and the
     # reply reports it instead of asking him what he wants. The line is
     # the app's ack for the task it started (main 12-16: one short line
-    # in our words, never his sentence handed back to him)
-    assert out.startswith("Working on ") and "gist" in out.lower()
-    assert "?" not in out
+    # in our words, never his sentence handed back to him).
+    #
+    # AND IT IS THE ONLY ONE (main 12-17). This used to read the LAST send
+    # and expect the delegate's start line, "Working on gist of the link he
+    # sent now..." - which passed while the product was already sending both
+    # lines, because the ack was awaited inside delegate() and so was always
+    # the last send at the moment the test read. The deferred ack moved the
+    # second line later and put the first one in view. The defect was the
+    # two lines, not the test's count: the route's own line is the promise
+    # and the task is marked told, so nothing else promises the same work.
+    assert texts, app.tg.sent
+    assert texts[0] == "Getting the gist of it - I'll report back.", texts
+    assert not any(t.startswith("Working on gist") for t in texts), texts
+    assert not any("?" in t for t in texts), texts
     rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
     assert any("gist" in (r["title"] or "").lower() for r in rows)
 
@@ -946,9 +957,17 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
     out = app.tg.sent[-1][1]
     # the ack promises attention, not a result (main 12-12, REG-701), in
     # the app's own words for the work (main 12-16); what this test pins
-    # is unchanged: an ack, no question, no menu
-    assert out == ("Checking that now. I'll send you the result when "
-                   "it's done.") and "?" not in out
+    # is unchanged: an ack, no question, no menu.
+    #
+    # THE SENTENCE IS THE ONE THAT LANDING CHOSE (main 12-17): the route
+    # sends its own line at agent.py:17528, "Checking which one is best.",
+    # and the comment there is the REG-701 ruling itself - the old line
+    # promised "one pick, coming up" and a run that found nothing left it
+    # standing as a broken promise. This test still asserted that replaced
+    # sentence, so it red on a product that was doing the right thing. The
+    # substance below - one named pick, Ollama out of scope, web_search
+    # allowed - is what the test exists for and is untouched.
+    assert out == "Checking which one is best." and "?" not in out
     assert "coming up" not in out
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     assert rows
@@ -3671,3 +3690,133 @@ def test_an_ack_that_never_went_out_leaves_no_row_and_is_not_marked(tmp_path):
         "SELECT content FROM messages WHERE role='assistant'").fetchall()]
     assert rows == [], rows
     assert not app.store.task_acked(tid), "the ack was marked although nothing went out"
+
+
+def test_a_refused_route_line_leaves_the_task_unacked(tmp_path):
+    """Marking a task told is a claim that he was told (main 12-17).
+
+    A route that speaks its own line and then delegates marks the task acked
+    so the delegate does not promise the same work twice. That mark must
+    follow the send, not the call: with the line refused, the task stays
+    unacked, and the silence sweep is still able to speak for it. Marking it
+    anyway would silence the only promise the ask ever had.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": [{"content": "x"}]})
+    try:
+        refused = run(app._delegate_after_own_line(
+            "check the news", "check the news for him", 7, spoke=False))
+        spoke = run(app._delegate_after_own_line(
+            "check the sport", "check the sport for him", 8, spoke=True))
+    finally:
+        srv.stop()
+    assert refused and not app.store.task_acked(refused), (
+        "a refused line marked the task told, so nothing promises it")
+    assert spoke and app.store.task_acked(spoke)
+
+
+def test_a_granted_resume_does_not_also_get_a_start_line(tmp_path):
+    """The resume line is the promise, and it says more than the ack can.
+
+    Driven: before this, one grant produced three sends - "Resumed: read the
+    drive folder (google drive granted).", then "Working on read the drive
+    folder (resumed) now...", then the answer. The grant is the news; the
+    start line repeated only that work had begun, four seconds later, for one
+    more message. The route marks its own task told now, so the second line
+    stands down, and a refused resume line leaves the task unacked.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0].startswith("Resumed: read the drive folder"), texts
+    assert not any(t.startswith("Working on read the drive folder") for t in texts), texts
+
+
+def test_a_fresh_offer_yes_does_not_also_get_a_start_line(tmp_path):
+    """Same shape, and the offer's line is the more informative one: for a
+    gone-file rebuild it names the file and the name it is saved under, which
+    "Working on it now" cannot. Driven: three sends before, two after."""
+    import json, time
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "rebuilt"}]})
+    app.store.kv_set("fresh_offer", json.dumps({
+        "title": "rebuild the report", "brief": "rebuild it as report-v2.pdf",
+        "say": "Rebuilding it as report-v2.pdf.", "origin": 1,
+        "expect": "report-v2.pdf", "ts": time.time()}))
+    try:
+        async def go():
+            await app.handle({"text": "yes", "message_id": 2})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0] == "Rebuilding it as report-v2.pdf.", texts
+    assert not any(t.startswith("Working on rebuild the report") for t in texts), texts
+
+
+def test_an_idless_transport_does_not_get_a_second_promise(tmp_path):
+    """A send that went out with no id is not a refused send (gate 2).
+
+    _say returns the transport's answer, which is a message id where there is
+    one: on the app channel the line DID go out and returns 0. Reading that 0
+    as "refused" took the unacked branch, the delegate's start line fired, and
+    the same ask cost two promise lines again - on the channel this whole
+    branch exists to fix. The route asks _went_ok now, which is False only
+    when the send really failed.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    app.tg.has_message_ids = False          # the app channel: no ids at all
+    # the line goes out at once, so a start line that wrongly fires does so
+    # before the instant mock answer can drop it
+    app.cfg.ack_delay_s = 0.0
+    orig = app.tg.send
+    seen = []
+
+    async def send(text, *a, **k):
+        seen.append(str(text))
+        await orig(text, *a, **k)
+        return 0                            # it went out, with no id to give
+    app.tg.send = send
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(seen) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    assert seen and seen[0].startswith("Resumed: read the drive folder"), seen
+    assert not any(t.startswith("Working on read the drive folder")
+                   for t in seen), seen
+    assert app.store.task_acked(tid) or any(
+        "resumed" in (r["title"] or "").lower()
+        for r in app.store.db.execute("SELECT title FROM tasks")), seen
