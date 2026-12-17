@@ -236,3 +236,58 @@ def test_a_copy_being_written_is_not_reported_as_damaged(tmp_path):
     assert "being written" in r["error"], r["error"]
     assert "malformed" not in r["error"].lower(), r["error"]
     assert "does not restore" in B.line(r)
+
+
+def test_a_copy_the_app_may_not_read_is_not_called_damaged(tmp_path):
+    """The false sentence he was actually sent (12-17).
+
+    The deploy writes its pre-migration copy as root, 0600, and the app runs
+    as solus. sqlite answers "unable to open database file", which is a fact
+    about this process, not about the backup: the file is a good copy. The
+    line must name the permission and the thing to fix, and must not tell him
+    his copy will not open.
+    """
+    if os.geteuid() == 0:
+        pytest.skip("root can read a 0600 file; the branch cannot be reached")
+    data = _live(tmp_path)
+    pre = _backup(data, name="pre-migration-v5-20261217-060655.db")
+    os.chmod(pre, 0o000)
+    try:
+        r = B.verify(data)
+        line = B.line(r)
+    finally:
+        os.chmod(pre, 0o600)
+    assert r["ok"] is False
+    assert "not readable by the account the app runs as" in r["error"], r
+    assert "ownership" in r["error"], r
+    assert "will not open" not in r["error"], r
+    assert "unable to open database file" not in line, line
+    assert "owned by uid" in line and "mode 0" in line, line
+
+
+def test_a_pre_migration_copy_is_written_for_the_app_to_own(tmp_path,
+                                                           monkeypatch):
+    """The other half: a copy the app cannot read is not a way back, because
+    store._restore_backup opens it in the app's own process. The writer hands
+    it to whoever owns the data dir, so the check and the restore both work."""
+    from solus import migrations
+    data = _live(tmp_path)
+    db = os.path.join(str(data), "solus.db")
+    seen = []
+    real = os.chown
+    monkeypatch.setattr(migrations.os, "chown",
+                        lambda p, u, g: (seen.append((str(p), u, g)),
+                                         real(p, u, g))[1])
+    # a copy left behind by the old writer, owned by someone else
+    stale = os.path.join(str(data), "backups", "solus-20261216-000000.db")
+    open(stale, "wb").close()
+    os.chmod(stale, 0o644)
+    dst = migrations.backup(db, str(data), "v5")
+    assert dst, "no copy was made"
+    owner = os.stat(str(data))
+    handed = [p for p, _u, _g in seen]
+    assert dst in handed, "the new copy was left owned by whoever wrote it"
+    assert stale in handed, "the copy already there was left unreadable"
+    for _p, u, g in seen:
+        assert u == owner.st_uid and g == owner.st_gid, seen
+    assert oct(os.stat(dst).st_mode & 0o777) == "0o600"

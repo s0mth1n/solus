@@ -101,6 +101,14 @@ def newest(data_dir: str) -> str:
     return got[0]["path"] if got else ""
 
 
+def _owner(st) -> str:
+    """Who owns this file and with what mode, in words: "owned by uid 0, mode
+    600". A uid rather than a name because the app may not be able to look
+    one up, and a number is still true."""
+    return f"owned by uid {int(getattr(st, 'st_uid', -1))}, mode " \
+           f"{oct(int(getattr(st, 'st_mode', 0)) & 0o777)[2:]}"
+
+
 def _busy(err: Exception) -> bool:
     """Is this sqlite refusing because someone is writing, not because the
     file is damaged?"""
@@ -153,6 +161,24 @@ def verify(data_dir: str, snapshot: str = "") -> dict:
     born = (_stamp_epoch((kind or {}).get("stamp") or "")) or st.st_mtime
     out["age_days"] = round((time.time() - born) / DAY, 1)
     out["size_mb"] = round(st.st_size / (1024 * 1024), 2)
+    # A CHECK THAT CANNOT OPEN THE FILE IS MEASURING ITSELF (12-17). The
+    # deploy writes its pre-migration copy as root, 0600, and the app runs as
+    # solus: sqlite then answers "unable to open database file", which is a
+    # fact about this process's permissions and not about the backup. Saying
+    # "it does not restore" from that was false about the file and true about
+    # the app, and he was told his safety net was broken. The permission is
+    # named here, so the sentence can say which of the two it is.
+    try:
+        with open(snap, "rb") as fh:
+            fh.read(16)
+    except PermissionError:
+        out["error"] = ("it is not readable by the account the app runs as "
+                        f"({_owner(st)}), so the app could not put it back "
+                        "either - its ownership is the thing to fix")
+        return out
+    except OSError as e:
+        out["error"] = _words(e)
+        return out
     try:
         # one second, not five: the answer is "it is being written" the
         # moment the lock is contended, and waiting longer only makes the
