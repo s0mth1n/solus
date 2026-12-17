@@ -8048,9 +8048,16 @@ class Store:
     def orphaned(self) -> dict:
         """Is this connection still writing to the files that are on disk?
 
-        A second process that opens this database READ-WRITE and closes it can
-        make SQLite run its last-close checkpoint and unlink the -wal and -shm
-        that this process is holding. Live 12-17 on his box: /proc/<pid>/fd
+        The -wal and -shm this process is holding were removed by name while
+        it was running. WHO DOES IT IS NOT NAMED HERE (main 12-17): a second
+        process opening this store read-write and closing was the first
+        explanation, and it was measured on the box's own interpreter (py3.12,
+        sqlite 3.45.1) and locally (3.37.2) and does NOT unlink anything - the
+        live connection holds the lock, and a journal-mode change is refused
+        with "database is locked". So the cause is still open, and the code
+        that reports this fault must not name one.
+
+        What is certain is the effect. Live 12-17 on his box: /proc/<pid>/fd
         showed solus.db-wal (deleted), 362 KB and still being committed to
         every 20 s, while the file on disk was a new, empty one created 3
         minutes earlier. Every write this process made from then on SUCCEEDED
