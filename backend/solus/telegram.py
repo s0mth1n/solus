@@ -929,6 +929,16 @@ class Telegram:
                           flush=True)
                     self._obligation_failed(_did, self._last_error)
                     return None
+                if self._last_ambiguous:
+                    # A REDELIVERY THAT MIGHT DUPLICATE CARRIES THE MARK (main
+                    # 12-17). The exactly_once callers stop at the doubt and
+                    # record it as unconfirmed, which is the stricter path and
+                    # stays as it is. These others do repeat - a notice, a
+                    # lead-in, a queued item's own piece - so the repeat says
+                    # what it is, to him and on the row, instead of arriving as
+                    # a second copy that reads like a new message.
+                    kwargs = self._marked_for_repeat(kwargs)
+                    self._doubt_on_row(_did, self._last_error)
                 await asyncio.sleep(delay)
                 delay *= 2
 
@@ -1045,6 +1055,16 @@ class Telegram:
             # raw: no markdown stripping either, so backticks, __x__, ** and
             # a leading # reach the owner exactly as they will run
             chunks = _split(text)
+            # ONE ROW FOR THE CARD, OPENED BEFORE ITS FIRST PIECE (main 12-17).
+            # This branch split with _split and left obligation at its default,
+            # so every chunk opened its own row: the same defect the text path
+            # was just fixed for, one branch over. A card is usually one piece,
+            # which is why it went unnoticed - the shape, not the frequency, is
+            # what matters.
+            _mrow = self._obligation_open("sendMessage",
+                                          {"json": {"text": text}})
+            _landed = None          # the last piece that did reach him
+            _failed_at = None       # the piece a definite failure stopped at
             for k, chunk in enumerate(chunks):
                 payload = self._threaded(
                     {"chat_id": target, "text": chunk})
@@ -1053,15 +1073,56 @@ class Telegram:
                 if reply_to:
                     payload["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage",
-                                             exactly_once=True, json=payload)
+                                             exactly_once=True,
+                                             obligation=False, json=payload)
                 if res is None and self._last_ambiguous:
                     # a card may have landed: recorded, and the rest of it is
                     # not sent on top of a copy that may already be there
+                    self._obligation_failed(_mrow, self._last_error)
                     self._note_unconfirmed(text, self._last_error)
+                    return _landed
+                if res is None:
+                    # A PIECE THAT PROVABLY DID NOT GO IS NEVER DROPPED (main
+                    # 12-17): this loop used to send the pieces after it and
+                    # throw this one away, so a split card lost a line with no
+                    # row, no queue and nothing said. The rest is owed from
+                    # here, and sending a later piece over the gap would put
+                    # the card back out of order.
+                    _failed_at = k
+                    last_id = None
                     break
                 last_id = res.get("message_id") if res else None
+                if last_id:
+                    _landed = last_id
                 reply_to = None
-            return last_id
+            if last_id is not None:
+                self._obligation_settled(_mrow)
+                return last_id
+            if _landed:
+                # part of the card went, so the whole of it is not owed: what
+                # landed is this row, and the tail is the rest
+                _tail = "\n".join(chunks[_failed_at or 0:])
+                self._obligation_settled(_mrow)
+                if _tail.strip():
+                    self._queue(_tail)
+                self._outbox_note = True
+                return _landed
+            # nothing of it went: the words are kept, not swallowed, and the
+            # card's own row is the row the failure is recorded against
+            _kept = None
+            if text.strip():
+                self._obligation_failed(_mrow, self._last_error)
+                _kept = self._queue(text)
+            self._maybe_mark_dead(self._last_error)
+            _kind, _ = classify_send_error(self._last_error)
+            if _kept is not None and _kind == "dead":
+                if _kept in self._outbox:
+                    self._outbox.remove(_kept)
+                self._save_outbox()
+                await self._mark_dead(
+                    _kept, why=f"dead target: {self._last_error}"[:200])
+            self._outbox_note = True
+            return None
         last_id = None
         _landed = None          # the last chunk that did reach him
         _failed_at = None       # the chunk a definite failure stopped at
@@ -1482,6 +1543,44 @@ class Telegram:
                         "sending them again in case they did. If you didn't "
                         "get them, ask me and I'll repeat them.")
 
+    #: what a redelivery says when the attempt before it may have landed. An
+    #: attempt that provably did not leave is retried clean; one that may have
+    #: landed is only ever repeated with this on it, so a second copy reads as
+    #: a repeat and not as a new message (12-17).
+    DUP_MARK = "(sent again - this may be a repeat)"
+
+    def _doubt_on_row(self, did, error: str = "") -> None:
+        """The row says this redelivery may be a duplicate (12-17).
+
+        The mark he reads is the marker line; this is the same fact in the
+        record, so /deliveries never shows a repeat as a clean send."""
+        if not did or not self._store:
+            return
+        try:
+            self._store.delivery_dup_risk(did, str(error or "")[:300])
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] duplicate mark not written: {e}", flush=True)
+
+    @classmethod
+    def _marked_for_repeat(cls, kwargs: dict) -> dict:
+        """The same send with the marker that says it may be a repeat.
+
+        Only the words change, never the target, the files or the keyboard.
+        A send that carries no words at all (a bare file) has nothing to put
+        the mark in: it keeps its marked row, and that is the whole mark."""
+        out = dict(kwargs)
+        for holder in ("json", "data"):
+            body = out.get(holder)
+            if not isinstance(body, dict):
+                continue
+            body = dict(body)
+            for key in ("text", "caption"):
+                if str(body.get(key) or "").strip():
+                    body[key] = f"{cls.DUP_MARK}\n{body[key]}"
+                    out[holder] = body
+                    return out
+        return out
+
     async def _report_unconfirmed(self) -> None:
         """Say the one sentence, on the next send that works, and once.
 
@@ -1699,15 +1798,18 @@ class Telegram:
         pairs, overflow = _rendered_split(item.get("text", ""))
         sent = False
         for chunk, plain_text in pairs:
-            # obligation=False: the queued line already has its row, and the
-            # row is the message, not the attempt
+            # THE ITEM'S OWN ROW IS THE ROW (main 12-17): every piece of a
+            # queued message opened a second row of its own, so a three-piece
+            # item left four rows for one thing he was told.
             res = await self._post_quiet(
-                "sendMessage", obligation=False, json=self._threaded(
+                "sendMessage", obligation=False,
+                json=self._threaded(
                     {"chat_id": self.chat_id, "text": chunk,
                      "parse_mode": "HTML"}))
             if res is None:
                 res = await self._post_quiet(
-                    "sendMessage", obligation=False, json=self._threaded(
+                    "sendMessage", obligation=False,
+                    json=self._threaded(
                         {"chat_id": self.chat_id,
                          "text": plain_text[:4000]}))
             if res is None:

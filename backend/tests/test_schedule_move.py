@@ -82,13 +82,20 @@ def test_a_job_that_does_not_exist_says_so(tmp_path):
     assert st.schedule_get(sid)["next_due"] == before
 
 
-def test_a_cadence_is_not_a_new_time(tmp_path):
+def test_a_cadence_on_move_is_a_change_not_a_refusal(tmp_path):
+    """It used to refuse - "that is a cadence, not a new time... delete it
+    and create the new one" - and delete-and-recreate is two steps the model
+    could half-do, which is how "make it every 3 hours" ended with two jobs.
+    The repeat is edited where it lives (main 12-17): one row, same id, and
+    the reply names both cadences."""
     a, st, sid = _setup(tmp_path)
-    before = st.schedule_get(sid)["next_due"]
     out = _move(a, st, action="move", query="water filter",
                 when="every 2 hours")
-    assert out.startswith("error: that is a cadence"), out
-    assert st.schedule_get(sid)["next_due"] == before
+    rows = st.db.execute(
+        "SELECT id, every_seconds FROM schedules WHERE active=1").fetchall()
+    assert len(rows) == 1 and rows[0]["id"] == sid, [dict(r) for r in rows]
+    assert rows[0]["every_seconds"] == 7200
+    assert out.startswith("changed") and "every 2 hours" in out, out
 
 
 def test_no_time_given_asks_rather_than_picking_one(tmp_path):

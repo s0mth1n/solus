@@ -300,7 +300,12 @@ CREATE TABLE IF NOT EXISTS delivery (
   -- "once" has to mean once across restarts, not once per process: the
   -- sentence lives in his chat, and a second copy of it is worse than a
   -- slightly late one (main 12-17).
-  told_at REAL
+  told_at REAL,
+  -- A REDELIVERY THAT MAY BE A DUPLICATE (main 12-17): set when this row was
+  -- sent again after an attempt that may have landed. The state stays what it
+  -- is - a marked row is not a new state and not a retry of its own - so a
+  -- reader can tell a repeat from a clean send without the record lying.
+  dup_risk INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
 
@@ -7566,6 +7571,34 @@ class Store:
             "SELECT COUNT(*) AS n FROM schedules WHERE active=1"
         ).fetchone()["n"]
 
+    def schedule_set_cadence(self, sid: int, every_seconds,
+                             cron: str | None, next_due: float) -> None:
+        """Change a job's REPEAT IN PLACE (main 12-17): same id, same run
+        history, and active is left exactly as it was - a cadence change is
+        not a resume, so a paused job stays paused and a running one keeps
+        running. next_due is the caller's: computed from HIS clock, never
+        from the moment of the edit, so "every day at 8" is 8 o'clock and
+        not eight hours after he changed it."""
+        self.db.execute(
+            "UPDATE schedules SET every_seconds=?, cron=?, next_due=?"
+            " WHERE id=?", (every_seconds, cron, next_due, sid))
+        self.db.commit()
+        self.action_log("schedule", sid)
+
+    def schedule_live_recurring_by_text(self, text: str):
+        """The live recurring job with exactly this text, if there is one.
+
+        Used to make a second ask about the same thing a CHANGE rather than
+        a second job: the text is the thing he names, so the same words are
+        the same job (12-17). Exact, after trim and case fold - a substring
+        match would catch "check the boiler pressure" as the boiler job."""
+        rows = self.db.execute(
+            "SELECT * FROM schedules WHERE active=1"
+            " AND (every_seconds IS NOT NULL OR cron IS NOT NULL)"
+            " AND lower(trim(text))=?", ((text or "").strip().lower(),)
+        ).fetchall()
+        return rows[0] if rows else None
+
     def schedule_defer(self, sid: int, when: float) -> None:
         """Push a job's next run (quiet hours hold job starts)."""
         self.db.execute("UPDATE schedules SET next_due=? WHERE id=?",
@@ -8068,6 +8101,18 @@ class Store:
         return [dict(r) for r in self.db.execute(
             "SELECT * FROM delivery WHERE state='unconfirmed'"
             " AND told_at IS NULL ORDER BY id LIMIT ?", (int(limit),))]
+
+
+    def delivery_dup_risk(self, did: int, error: str = "") -> None:
+        """This row was sent again after an attempt that may have landed.
+
+        The state does not move: a marked row is not unconfirmed (that one is
+        never sent again) and not sent (nothing proved it arrived). It is the
+        same row, saying on its face that a second copy may exist (12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET dup_risk=1, error=? WHERE id=?",
+            (str(error or "")[:300], did))
+        self.db.commit()
 
     def delivery_ack(self, did: int) -> None:
         """He has seen that this one never arrived. The record stays; the

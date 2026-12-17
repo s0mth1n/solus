@@ -416,7 +416,15 @@ def test_hedge_empty_winner_keeps_the_loser_in_the_chain(tmp_path):
     too, and a trivial front turn fell to the 120b vision model (45s)."""
     import asyncio
     import httpx
+    # THE FIXTURE'S OWN PROVIDERS NEED KEYS (12-17). Only K_THREE was set,
+    # so one and two were filtered out of the chain for want of a key and
+    # the only host ever called was three.local - the test asked for a
+    # two-provider race and ran a one-provider chain, so its assertion
+    # could never hold. It has been red since the commit that added it
+    # (b10fb05f, 12-09) and the product was never at fault.
     os.environ["K_THREE"] = "z"
+    os.environ["K_ONE"] = "a"
+    os.environ["K_TWO"] = "b"
     cfg = Config(
         telegram_token_env="T", allowed_users=[1],
         providers=[
@@ -451,6 +459,14 @@ def test_hedge_empty_winner_keeps_the_loser_in_the_chain(tmp_path):
                                hedge=True, _on_delta=lambda t: None))
     assert out["content"] == "second"      # the race's loser serves
     assert "three.local" not in hits
+    # WHAT THIS TEST DOES NOT PROVE (12-17): with instant mock answers the
+    # hedge never fires, so there is no race and the loser is not the
+    # race's loser - it is simply the next provider in the chain. Reverting
+    # the fix this test was written for (self._hedge_failed = w, llm.py)
+    # leaves it green, so it pins the fall-through, not the race. Pinning
+    # the timing so both providers are in flight still did not red on that
+    # revert; whoever takes it next needs a fixture where the hedge really
+    # starts two requests and the winner's empty answer is what cancels.
 
 
 def test_light_turn_suppresses_reasoning(tmp_path, monkeypatch):

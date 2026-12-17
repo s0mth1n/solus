@@ -430,13 +430,16 @@ FRONT_TOOLS = [
          "value": {"type": "string"}},
         ["action"]),
     _fn("manage_schedule", "A scheduled job: list, pause, resume, delete, "
-        "done, or move it to a new time. Name it in his words in 'query', "
-        "never an id; give the new time in 'when' for move ('7am', "
-        "'tomorrow 9am'). An ambiguous name comes back to ask about; "
-        "nothing changes then.",
+        "done, move it to a new time, or change how often it repeats. Name "
+        "it in his words in 'query', never an id; give the new time in "
+        "'when' for move ('7am', 'tomorrow 9am') and the new repeat in "
+        "'when' for change ('every 3 hours', 'every day at 8am'). Changing "
+        "the repeat keeps the job, its history and its paused state - it is "
+        "not a second schedule_task and not a resume. An ambiguous name "
+        "comes back to ask about; nothing changes then.",
         {"action": {"type": "string",
                     "enum": ["list", "pause", "resume", "delete", "done",
-                             "move"]},
+                             "move", "change"]},
          "query": {"type": "string"},
          "when": {"type": "string"}},
         ["action"]),
@@ -10971,6 +10974,65 @@ def job_of(row) -> str:
     return f'"{str(row["text"])[:80]}"'
 
 
+def _schedule_change(args, ctx, name: str, row, app=None) -> str:
+    """CHANGE A JOB'S REPEAT IN PLACE (main 12-17).
+
+    It used to be refused - "a job's repeat is set when it is created:
+    delete it and create the new one" - and the delete half is a card the
+    model may never ask for, so "actually make it every three hours" left
+    the old cadence running and added a second job. Two jobs for one thing
+    is the quiet kind of wrong: double the work, and he believes he changed
+    it.
+
+    So: same id, same run history, same pause state (a cadence change is
+    not a resume), and the next fire is computed from HIS clock - "every day
+    at 8" is eight in the morning, not eight hours after the edit. The reply
+    names the old cadence and the new one, which is what replaces an
+    approval card here: he can see it changed rather than trust that it did.
+    """
+    from .agent import _parse_when, _WhenError, _owner_str
+    from .cron import cadence_words
+    when = str(args.get("when") or "").strip()
+    if not when:
+        return (f"error: no new repeat given - ask him how often {name} "
+                "should run (\"every 3 hours\", \"every day at 8am\"), "
+                "don't pick one. Nothing changed.")
+    tz = getattr(ctx.cfg, "timezone", None)
+    now = None
+    try:
+        if app is not None:
+            now = app._local_now().timestamp()
+    except Exception:       # noqa: BLE001 - a clock that cannot be read is
+        now = None          # the wall clock, which is what we had
+    try:
+        parsed = _parse_when(when, tz, now=now)
+    except _WhenError as e:
+        return f"error: {e}. Nothing changed."
+    if parsed is None:
+        return ("error: could not read that repeat. Use 'every 3 hours', "
+                "'every day at 8am', 'every weekday 7am' or a cron "
+                "expression. Nothing changed.")
+    every, due, cron = parsed
+    if not every and not cron:
+        return (f"error: that is a single time, not a repeat - use move to "
+                f"put {name} at one new time, or give the repeat "
+                "(\"every 3 hours\"). Nothing changed.")
+    if every is not None:
+        from .agent import Solus as _Solus
+        if every < _Solus.MIN_INTERVAL:
+            return "error: recurring jobs need at least 5 minutes between fires. Nothing changed."
+    old = cadence_words(row["every_seconds"], row["cron"])
+    ctx.store.schedule_set_cadence(row["id"], every, cron, due)
+    after = ctx.store.schedule_get(row["id"])
+    new = cadence_words(after["every_seconds"], after["cron"])
+    clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
+    clock += _quiet_note(ctx.cfg, after["next_due"], after["text"])
+    if not after["active"]:
+        return (f"changed {name} from {old} to {new}. It stays paused, so "
+                f"{clock} is when it fires once you resume it.")
+    return f"changed {name} from {old} to {new}; next fire {clock}."
+
+
 def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     """Move a job to a new time, with the SAME refusals a create gives.
 
@@ -11031,9 +11093,10 @@ def _schedule_move(args, ctx, name: str, row, app=None) -> str:
     job = f'"{str(row["text"])[:80]}"'
     every, due, cron = parsed
     if every or cron:
-        return (f"error: that is a cadence, not a new time for {job}. "
-                "A job's repeat is set when it is created: delete it and "
-                "create the new one, or move this one to a single time.")
+        # A CADENCE IS A CHANGE, NOT A REFUSAL (main 12-17). This used to
+        # send the model off to delete and re-create, which is two steps it
+        # could half-do; the repeat is edited where it lives instead.
+        return _schedule_change(args, ctx, job, row, app=app)
     ctx.store.schedule_defer(row["id"], due)
     after = ctx.store.schedule_get(row["id"])
     clock = _owner_str(ctx.cfg, after["next_due"], "%a %d %b %H:%M")
@@ -11058,9 +11121,10 @@ async def _manage_schedule(args, ctx, app):
                 "nothing ran. Do this piece with the tools you have and "
                 "report it.")
     action = str(args.get("action", "")).lower()
-    if action not in ("list", "pause", "resume", "delete", "done", "move"):
-        return ("error: action must be list, pause, resume, delete, done "
-                "or move")
+    if action not in ("list", "pause", "resume", "delete", "done", "move",
+                      "change"):
+        return ("error: action must be list, pause, resume, delete, done, "
+                "move or change")
     if action == "list":
         return _list_schedules(args, ctx, app)
     sid = _strict_id(args.get("schedule_id"))
@@ -11094,6 +11158,11 @@ async def _manage_schedule(args, ctx, app):
                     "before resuming this one")
     if action == "move":
         return _schedule_move(args, ctx, name, row, app=app)
+    if action == "change":
+        # NO APPROVAL CARD (owner call 12-17): a cadence he asked for is an
+        # ordinary owner ask, and the sentence that names the old and the
+        # new cadence is what he checks instead of a card.
+        return _schedule_change(args, ctx, name, row, app=app)
     if action == "pause" and not row["active"]:
         return f"{name} is already paused; nothing changed."
     if action == "resume" and row["active"]:

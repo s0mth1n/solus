@@ -4195,11 +4195,18 @@ class Solus:
         cwd = os.path.join(self.cfg.data_dir, "out")
         os.makedirs(cwd, exist_ok=True)
         with tempfile.TemporaryFile(prefix="solus-pre-") as tf:
+            # data_dir IS REQUIRED (12-17): shellrun.run grew it as a
+            # keyword-only argument with no default, and this call site did
+            # not follow - so every precheck raised TypeError and the gate
+            # reported "failed (run() missing 1 required keyword-only
+            # argument: 'data_dir')" instead of running the command. Row 39
+            # claimed this gate green while it could not run one check.
             rc, _n = await asyncio.to_thread(
                 shellrun.run, cmd, cwd, 30, tf,
                 sandbox=bool(getattr(self.cfg, "shell_sandbox", True)),
                 require=bool(getattr(self.cfg, "shell_sandbox_required",
-                                     False)))
+                                     False)),
+                data_dir=self.cfg.data_dir)
             tf.seek(0)
             out = tf.read(4000).decode("utf-8", "replace").strip()
         if rc != 0:
@@ -6587,6 +6594,35 @@ class Solus:
             pass
         return True
 
+    def _missed_slots(self, r, now: float) -> int:
+        """HOW MANY OF THIS JOB'S SLOTS WENT BY UNFIRED (main 12-17).
+
+        The skip line named the one slot it noticed - "missed 08:00" - which
+        understates a real gap: a box down for two days on an hourly job
+        misses forty-eight runs and the record said one. The count changes
+        what he is told and the run row, never how many times anything runs:
+        a missed slot is still skipped, not replayed.
+
+        Capped, because an every-minute job off for a month does not need
+        counting past the second one - only "more than one" changes the
+        sentence."""
+        due = float(r["next_due"])
+        every = r["every_seconds"]
+        if every:
+            return max(1, int(max(0.0, now - due) // max(1.0, float(every)))
+                       + 1)
+        from .cron import cron_next
+        n, t = 0, due
+        for _ in range(64):
+            if t > now:
+                break
+            n += 1
+            try:
+                t = cron_next(r["cron"], t, tz=self.cfg.timezone)
+            except (ValueError, KeyError):
+                break
+        return max(1, n)
+
     async def _schedule_loop(self) -> None:
         """One scheduler for reminders and schedules: fires whatever is
         due, then sleeps until the nearest next_run_at (30s cap so a job
@@ -6647,14 +6683,18 @@ class Solus:
                                              + ", ran late)")
                                 # fall through: it fires now, once
                             else:
+                                n_missed = self._missed_slots(r, now)
+                                note = f"missed {missed} (down)"
+                                if n_missed > 1:
+                                    note += f", {n_missed} slots skipped"
                                 self.store.schedule_missed(sid, nxt, missed)
-                                self.store.schedule_run_add(
-                                    sid, f"missed {missed} (down)")
+                                self.store.schedule_run_add(sid, note)
                                 self.trace("schedule_missed", id=sid,
-                                           missed=missed)
+                                           missed=missed, slots=n_missed)
                                 await self._say(backonline.missed_line(
                                     r["text"], missed,
-                                    _owner_str(self.cfg, nxt, "%H:%M")))
+                                    _owner_str(self.cfg, nxt, "%H:%M"),
+                                    n=n_missed))
                                 continue
                     if not _is_reminder_text(r["text"]) \
                             and self._in_quiet_hours():
@@ -7866,8 +7906,13 @@ class Solus:
     MAX_ACTIVE_JOBS = 20
     MIN_INTERVAL = 300            # 5 minutes between recurring fires
 
-    def _schedule_check(self, text: str, parsed) -> str | None:
-        """Creation limits shared by chat and the app API."""
+    def _schedule_check(self, text: str, parsed,
+                        changing: bool = False) -> str | None:
+        """Creation limits shared by chat and the app API.
+
+        `changing`: this ask edits a job that already exists, so the cap on
+        how many jobs may be live does not apply - refusing to change one
+        because there are twenty is refusing the wrong thing."""
         if not str(text or "").strip():
             # a job with nothing to do fires, spends a model call on an
             # empty brief and answers nothing. The app is a plain JSON
@@ -7889,7 +7934,8 @@ class Solus:
                 if nxt - prev < self.MIN_INTERVAL:
                     return ("recurring jobs need at least 5 minutes "
                             "between fires")
-        if self.store.schedule_count_active() >= self.MAX_ACTIVE_JOBS:
+        if not changing \
+                and self.store.schedule_count_active() >= self.MAX_ACTIVE_JOBS:
             return (f"{self.MAX_ACTIVE_JOBS} active jobs is the cap; "
                     "delete one first")
         return None
@@ -7928,9 +7974,35 @@ class Solus:
                     "'tomorrow 8am', 'friday 8am', 'every 6 hours', "
                     "'daily 08:00', 'every weekday 7am' "
                     "or a cron expression.")
-        err = self._schedule_check(text, parsed)
+        # SAME WORDS, SAME JOB (main 12-17). "every 3 hours, check the
+        # boiler" after "every 2 hours, check the boiler" used to insert a
+        # second row and leave the first running: two jobs, double the work,
+        # and he believes he changed it. A live recurring job with exactly
+        # this text is the job he means, so the ask changes its repeat in
+        # place - same id, same run history, same pause state - and the
+        # reply names both cadences so the change is visible.
+        _same = (self.store.schedule_live_recurring_by_text(text)
+                 if (parsed[0] or parsed[2]) else None)
+        err = self._schedule_check(text, parsed, changing=_same is not None)
         if err:
             return f"error: {err}"
+        if _same is not None:
+            from .cron import cadence_words
+            old_words = cadence_words(_same["every_seconds"], _same["cron"])
+            self.store.schedule_set_cadence(_same["id"], parsed[0],
+                                            parsed[2], parsed[1])
+            _after = self.store.schedule_get(_same["id"])
+            new_words = cadence_words(_after["every_seconds"],
+                                      _after["cron"])
+            _d = _tz_dt(_after["next_due"], self.cfg.timezone)
+            when = _d.strftime("%a %d %b, ") + _both_clocks(_d)
+            when += self._quiet_note(_after["next_due"], text)
+            line = (f'changed #{_after["id"]} ("{text[:80]}") from '
+                    f"{old_words} to {new_words}")
+            if not _after["active"]:
+                return (line + f". It stays paused, so {when} is when it "
+                        "fires once you resume it.")
+            return line + f"; next fire {when}."
         _turn = _TURN_TEXT.get() or ""
         # a CORRECTION keeps the object of the card it corrects ("actually
         # make it 10pm" corrects "call suresh tomorrow at 9pm"): the object
@@ -32258,7 +32330,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # (the model's natural phrasing for "remind me every day at 8am" used
     # to read as no time at all, dogfood 12-09)
     m = re.match(r"(?:every\s*day|each\s*day|daily)\s*(?:at\s+)?(.+)$", w)
-    if m and not re.match(r"daily\s+\d{1,2}[:.h]", w):
+    if m:
+        # "daily 08:00" IS A CLOCK (main 12-17). This branch used to exclude
+        # it - "not daily HH:MM" - so it fell to a 24-hour interval further
+        # down, and an interval advances from the moment it fires
+        # (store.schedule_fired: now + every_seconds). A run 25 minutes late
+        # therefore moved every later fire 25 minutes late: "every day at 8"
+        # became 8:25, then 8:50. "every day at 8am" was already a cron and
+        # held the clock; two ways of saying one thing behaved differently,
+        # and the drifting one is the form the tool description advertises.
         hm = _clock_to_hm(m.group(1))
         if hm:
             expr = f"{hm[1]} {hm[0]} * * *"
@@ -32484,16 +32564,6 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             raise _WhenError(
                 f"{hh}pm today has passed - did you mean tomorrow?")
         return None
-    m = re.match(r"daily\s+(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)", w)
-    if m:
-        # through _clock_to_hm: this branch read the digits itself, so
-        # "daily 12:30 am" was 12:30 - noon - and "daily 7:30 pm" was
-        # 07:30 (12-17)
-        hh, mm = _clock_to_hm(m.group(1))
-        due = _mk(0, hh, mm)
-        if due <= _now:
-            due = _mk(1, hh, mm)
-        return 86400, due, None
     return None
 
 
