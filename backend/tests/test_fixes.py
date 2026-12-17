@@ -17149,9 +17149,12 @@ def test_a_standing_instruction_is_stored_as_a_rule_and_never_dispatched(tmp_pat
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
     rules = app.store.constraints()
     assert [(c["text"], c["origin"]) for c in rules] == [(rule, "owner")], rules
-    assert app.store.db.execute(
-        "SELECT count(*) FROM memory WHERE text LIKE '%24-hour%'"
-    ).fetchone()[0] == 0, "the rule was also left in memory: two homes"
+    # a row that could BE this rule (24, hour, clock), not an empty table
+    words = ("24", "hour", "clock")
+    dupes = [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory").fetchall()
+        if any(w in str(r["text"]).lower() for w in words)]
+    assert not dupes, ("the rule was also left in memory: two homes", dupes)
     sent = " ".join(str(b) for k, b in app.tg.sent if k == "text")
     assert "Noted as a rule, not a job" in sent, sent
     assert rule in sent, sent
