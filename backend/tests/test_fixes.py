@@ -458,7 +458,19 @@ def test_telegram_chat_id_fallback_and_persist(tmp_path):
 
 
 def test_telegram_send_real_path_with_retry(tmp_path):
-    """Real Telegram.send: first sendMessage fails, retry lands."""
+    """Real Telegram.send: a connection that was refused is retried, and the
+    third attempt lands.
+
+    THE FAKE HAS TO RAISE WHAT THE TRANSPORT REALLY RAISES (12-17). This used
+    to raise a bare RuntimeError("net down") and stand in for a connection
+    failure, which it never was: an httpx connection failure arrives as
+    ConnectError, and the classifier reads that class of error as "it provably
+    never left" and retries it. A bare RuntimeError is not in that list and
+    means "I cannot tell", which is not retried - so the fake was simulating
+    the one failure the product deliberately does not retry, and the test went
+    red when that rule landed. The product is right; the fake was wrong.
+    """
+    import httpx
     from solus.telegram import Telegram
     tg = Telegram("tok", [42], Store(str(tmp_path)))
     calls = []
@@ -466,7 +478,7 @@ def test_telegram_send_real_path_with_retry(tmp_path):
     async def post(method, **kw):
         calls.append((method, kw["json"]["text"]))
         if len(calls) < 3:
-            raise RuntimeError("net down")
+            raise httpx.ConnectError("net down")
         return {"message_id": 9}
     tg._post = post
     import solus.telegram as T
@@ -490,6 +502,50 @@ def test_telegram_send_real_path_with_retry(tmp_path):
     # "Ref #4471-A" into "Ref -A" for a reference number he needed
     assert "#34" in calls[2][1], calls[2][1]
     assert f"#{tid}" not in calls[-1][1], calls[-1][1]
+
+
+def test_telegram_send_does_not_resend_a_send_that_may_have_landed(tmp_path):
+    """THE OTHER HALF OF THE SAME CONTRACT (12-17).
+
+    A read timeout means the request may have been accepted: the answer never
+    came back, and the line may already be in his chat. So it is offered to
+    the channel ONCE and never retried, and the doubt is said in the chat -
+    once - because a ledger row is not a message. This is the contract change
+    the classifier landing made, and nothing else in this file pins it.
+    """
+    import httpx
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path)))
+    calls = []
+
+    async def timeout(method, **kw):
+        calls.append((method, kw["json"]["text"]))
+        raise httpx.ReadTimeout("read timed out")
+    tg._post = timeout
+    import solus.telegram as T
+    real_sleep = T.asyncio.sleep
+    T.asyncio.sleep = lambda *_a, **_k: real_sleep(0)
+    try:
+        mid = run(tg.send("the answer he is waiting for"))
+        # one attempt: a retry here is the same words to a real person twice
+        assert mid is None
+        assert len(calls) == 1, calls
+        assert [r["state"] for r in tg.deliveries()] == ["unconfirmed"], \
+            tg.deliveries()
+
+        async def ok(method, **kw):
+            calls.append((method, kw["json"]["text"]))
+            return {"message_id": 12}
+        tg._post = ok
+        assert run(tg.send("a later line")) == 12
+        said = [t for _m, t in calls if "may not have gone through" in t]
+        assert len(said) == 1, calls
+        # and it is not said again on the turn after that
+        run(tg.send("one more line"))
+        said = [t for _m, t in calls if "may not have gone through" in t]
+        assert len(said) == 1, calls
+    finally:
+        T.asyncio.sleep = real_sleep
 
 
 def test_boot_notice_retries_until_delivered(tmp_path):
