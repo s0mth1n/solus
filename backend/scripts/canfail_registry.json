@@ -105,6 +105,13 @@
   "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
  },
  {
+  "name": "a name he used gets an article of ours",
+  "file": "backend/solus/agent.py",
+  "find": "            if _has_verb and not _has_det:",
+  "replace": "            if False:  # mutation: every subject gets an article",
+  "test": "tests/test_time_fact_subject.py::test_a_verb_subject_on_a_day_keeps_his_clause"
+ },
+ {
   "name": "a new instruction is read as an answer to the pending question",
   "file": "backend/solus/agent.py",
   "find": "        if not idx:\n            return None\n        n = int(ask.get(\"n\") or 0)",
@@ -138,6 +145,13 @@
   "find": "            from . import egress as _egress\n            try:\n                r = await _egress.guarded_get(\n                    tmpl.format(q=q), timeout=10,\n                    headers=_WIKI_UA if name == \"wikipedia\" else _UA)",
   "replace": "            from . import egress as _egress\n            try:\n                async with httpx.AsyncClient(\n                        timeout=httpx.Timeout(10),\n                        follow_redirects=True,\n                        headers=_WIKI_UA if name == \"wikipedia\" else _UA) as _c:\n                    r = await _c.get(tmpl.format(q=q))",
   "test": "tests/test_egress.py::test_a_search_engine_on_a_private_address_is_refused"
+ },
+ {
+  "name": "a subject with its own verb gets a second copula",
+  "file": "backend/solus/agent.py",
+  "find": "        if _FINITE_VERB.search(subject):",
+  "replace": "        if False:  # mutation: his verb is ignored and a copula is added",
+  "test": "tests/test_time_fact_subject.py::test_a_verb_subject_is_not_given_a_second_copula"
  },
  {
   "name": "a tool result that answers no call in the tree is accepted",
