@@ -33,6 +33,22 @@ PAGE = b"""<!doctype html><html><head><title>Lift</title></head><body>
 TWO = (b"<!doctype html><html><head><title>Two</title></head><body>"
        b"<h1>Second page</h1><a id='back' href='/'>Back</a></body></html>")
 
+COVERED = (b"<!doctype html><html><head><title>Covered</title></head><body>"
+           b"<h1>Covered</h1>"
+           b"<button id='under' onclick=\"document.title='clicked-the-"
+           b"covered-one'\">Under</button>"
+           b"<div style='position:absolute;left:0;top:0;width:100%;height:100%;"
+           b"background:rgba(0,0,0,0.2)'></div></body></html>")
+
+INNER = (b"<!doctype html><html><head><title>Inner</title></head><body>"
+         b"<button id='in' onclick=\"document.getElementById('said').textContent="
+         b"'frame clicked'\">Frame button</button>"
+         b"<p id='said'>frame before</p></body></html>")
+
+FRAMED = (b"<!doctype html><html><head><title>Framed</title></head><body>"
+          b"<h1>Framed</h1><iframe src='/inner' width='400' height='200'></iframe>"
+          b"</body></html>")
+
 WEDGED = (b"<!doctype html><html><head><title>Wedged</title></head><body>"
           b"<h1>Wedged</h1><script>while(true){}</script></body></html>")
 
@@ -43,6 +59,12 @@ class H(http.server.BaseHTTPRequestHandler):
             body = TWO
         elif self.path.startswith("/wedged"):
             body = WEDGED
+        elif self.path.startswith("/covered"):
+            body = COVERED
+        elif self.path.startswith("/framed"):
+            body = FRAMED
+        elif self.path.startswith("/inner"):
+            body = INNER
         else:
             body = PAGE
         self.send_response(200)
@@ -355,3 +377,44 @@ def test_a_browser_without_an_ax_tree_keeps_the_older_state_path():
     out = run(B.run("browser_state", {}, b))
     assert b.state_calls == 1
     assert '[1] button "Go"' in out
+
+
+def test_a_covered_control_is_not_clicked(tmp_path):
+    """The row's second claim: an occluded control is not clicked.
+
+    A control under a full-page overlay is still in the accessibility tree, so
+    a click by id reaches the hit test with something else at the point. The
+    wrong behaviour here is the quiet one: the click lands on the overlay, the
+    page does not change, and the answer says the click worked.
+    """
+    async def go(b, base):
+        await B.run("browser_open", {"url": base + "/covered"}, b, str(tmp_path))
+        state = await B.run("browser_state", {}, b, str(tmp_path))
+        m = re.search(r'\[(\d+)\] button "Under"', state)
+        assert m, state
+        out = await B.run("browser_click", {"id": int(m.group(1))}, b,
+                          str(tmp_path))
+        assert "clicked-the-covered-one" not in out, out
+        assert "[ok] click" not in out or "another element" in out, out
+    run_site(tmp_path, go)
+
+
+def test_a_control_inside_a_same_origin_frame_is_addressable(tmp_path):
+    """The row's third claim: a control in a same-origin frame is addressable.
+
+    The frame walk and the offset arithmetic are what make a button inside an
+    iframe clickable; without them the state shows the frame's text and no
+    control, and the click has nothing to hit.
+    """
+    async def go(b, base):
+        await B.run("browser_open", {"url": base + "/framed"}, b, str(tmp_path))
+        state = await B.run("browser_state", {}, b, str(tmp_path))
+        m = re.search(r'\[(\d+)\] button "Frame button"', state)
+        assert m, state
+        out = await B.run("browser_click", {"id": int(m.group(1))}, b,
+                          str(tmp_path))
+        # the click landed on the frame's control: the answer names it and
+        # says the page changed, which the top-level text alone cannot show
+        assert "[ok] click" in out, out
+        assert 'button "Frame button"' in out, out
+    run_site(tmp_path, go)
