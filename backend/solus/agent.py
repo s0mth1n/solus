@@ -3281,6 +3281,8 @@ class Solus:
         ("/wyd", "/wyd", "What the agent is doing", True),
         ("/model", "/model", "Provider and model status", True),
         ("/schedules", "/schedules", "Scheduled jobs", True),
+        ("/incidents", "/incidents [ack <id>]",
+         "Scheduled jobs that failed and are still open", True),
         ("/watches", "/watches", "Page and topic watches", True),
         ("/help", "/help", "List commands", True),
         ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
@@ -3779,6 +3781,13 @@ class Solus:
                 await _threads.weekly_review(self)
             except Exception as e:      # noqa: BLE001
                 self.trace("threads_review_failed", err=type(e).__name__)
+            try:
+                from . import incidents as _inc
+                _inc_line = _inc.summary(self.store)
+                if _inc_line:
+                    await self._say(_inc_line)
+            except Exception as e:      # noqa: BLE001
+                self.trace("incident_summary_failed", err=type(e).__name__)
             text = _usage.weekly_digest(self.store)
             if text:
                 self.trace("weekly_digest")
@@ -19582,6 +19591,31 @@ class Solus:
                 # spans are the one thing the id scrubber must not eat
                 await self._say("\n".join(lines),
                                 verbatim=[f"#{r['id']}" for r in rows])
+            return True
+        if cmd == "/incidents":
+            # THE RECORD HE CAN SEE (row 41): the ledger was written and had
+            # no way to read it, which is a record that cannot be acted on.
+            from . import incidents as _inc
+            if text[len("/incidents"):].strip().lower().startswith("ack"):
+                iid = _sched_id(text[len("/incidents"):])
+                if iid is None:
+                    await self._say("Usage: /incidents ack <id>")
+                    return True
+                if self.store.incident_ack(iid):
+                    await self._say(f"Acknowledged incident #{iid}; it stays "
+                                    "quiet unless the same failure returns "
+                                    "after a good run.", verbatim=[f"#{iid}"])
+                else:
+                    await self._say(f"No open incident #{iid}.",
+                                    verbatim=[f"#{iid}"])
+                return True
+            lines = _inc.lines(self.store, self.cfg.timezone)
+            if not lines:
+                await self._say("No open incidents.")
+            else:
+                await self._say("\n".join(lines),
+                                verbatim=[ln.split(" ", 1)[0]
+                                          for ln in lines if ln.startswith("#")])
             return True
         if cmd == "/runs":
             sid = _sched_id(text)
