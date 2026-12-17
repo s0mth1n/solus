@@ -7915,6 +7915,12 @@ class Solus:
                             "_approval_acked_mids", set())
                         _mids.add(int(getattr(self, "_current_msg_id", 0)
                                       or 0))
+                        # BOUNDED (gate 6, 12-17): ids are monotonic, so the
+                        # oldest are the ones no live turn can be about. A set
+                        # that only grows is a leak in a long-lived process,
+                        # however small each entry.
+                        while len(_mids) > 50:
+                            _mids.discard(min(_mids))
                         _said = True
                     except Exception as e:   # noqa: BLE001
                         self.trace("approved_schedule_ack_failed",
