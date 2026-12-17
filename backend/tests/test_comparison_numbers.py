@@ -119,3 +119,20 @@ def test_the_weight_distribution_is_the_declared_one():
     # tools is not a behaviour. That is a re-score, not a silent edit, so the
     # distribution is declared here and the change is dated.
     assert n["weights"] == {3: 36, 2: 47, 1: 22, 0: 26}, n["weights"]
+
+
+def test_an_unreadable_verdict_refuses_rather_than_scoring():
+    """A verdict word the board cannot read used to drop the row out of the
+    denominator without a word, which made the score look better by hiding a
+    gap. Row 51 read "Behind" on 12-17 and the weight fell 224 to 221. The
+    figures must refuse loudly instead."""
+    doc = _doc()
+    line = next(l for l in doc.splitlines() if l.startswith("| 51 |")
+                and "Untrusted" in l)
+    broken = doc.replace(line, line.replace("| Tie |", "| Behind |", 1), 1)
+    try:
+        A.document_numbers(broken)
+    except ValueError as e:
+        assert "row 51" in str(e) and "Behind" in str(e), str(e)
+        return
+    raise AssertionError("an unreadable verdict scored instead of refusing")
