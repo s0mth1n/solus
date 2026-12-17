@@ -108,3 +108,26 @@ def test_scrub_logs_reports_a_failure_after_scrubbing_the_other_file(
         redact.scrub_logs(str(tmp_path))
     # the rotation was still scrubbed
     assert "4111 1111 1111 1111" not in rot.read_text()
+
+
+def test_a_failed_scrub_is_written_down_for_the_boot_notice(tmp_path,
+                                                            monkeypatch):
+    """The failure reaches the line he reads, not only the trace.
+
+    "The log is ours" is the reasoning that leaves a secret on disk, so a
+    scrub that could not run is recorded for the boot notice, carried once,
+    and cleared.
+    """
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    try:
+        assert app._scrub_failed_line() == ""      # nothing to say when clean
+        app.store.kv_set("log_scrub_failed", "log.jsonl: Read-only file system")
+        line = app._scrub_failed_line()
+        assert "log.jsonl: Read-only file system" in line, line
+        assert "may still hold something it should not" in line, line
+        # carried once: a second boot does not repeat it
+        assert app._scrub_failed_line() == ""
+        assert app.store.kv_get("log_scrub_failed") in ("", None)
+    finally:
+        srv.stop()

@@ -1582,8 +1582,15 @@ class Solus:
             try:
                 _n = _redlog.scrub_logs(cfg.data_dir)
             except _redlog.ScrubFailed as e:
-                # the log still holds what it held: say so where it is read
+                # THE LOG IS OURS; THE SECRET IN IT IS NOT (main 12-17). A
+                # failed scrub is written down for the boot notice - the one
+                # line he reads - rather than left in the trace, because a
+                # silent skip on this failure leaves a card number on disk.
                 self.trace("log_scrub_failed", err=str(e)[:160])
+                try:
+                    self.store.kv_set("log_scrub_failed", str(e)[:120])
+                except Exception:      # noqa: BLE001
+                    pass
                 _n = 0
             if _n:
                 self.trace("log_scrubbed", lines=_n)
@@ -5166,6 +5173,11 @@ class Solus:
                                  + _bo.phrase(_gap) + ".")
                 except Exception:  # noqa: BLE001
                     pass
+            # a scrub that could not run belongs in this line: it is the one
+            # he reads, and what it leaves behind is a secret on disk.
+            # _scrub_failed_line() is the ONLY composer of that sentence, so
+            # the tested function is the one the notice uses.
+            text += self._scrub_failed_line()
             sent = None
             # ONE BUTTON PER THING THE LINE NAMED, capped so the keyboard
             # fits; each carries the boot id and that task's own id, never
@@ -10600,6 +10612,27 @@ class Solus:
         self.store.add_message(CHAT_SESSION, "assistant", line)
         await self._say(line, reply_to=mid)
         return True
+
+    def _scrub_failed_line(self) -> str:
+        """The boot-notice sentence for a log scrub that could not run.
+
+        "The log is ours" is the reasoning that leaves a secret on disk, so
+        this is said once, in the line he already reads at boot, and cleared
+        when it is carried.
+        """
+        try:
+            fail = self.store.kv_get("log_scrub_failed") or ""
+        except Exception:                  # noqa: BLE001
+            return ""
+        if not fail:
+            return ""
+        try:
+            self.store.kv_set("log_scrub_failed", "")
+        except Exception:                  # noqa: BLE001
+            pass
+        return ("\nOne thing I could not finish: my log file may still hold "
+                "something it should not (" + str(fail)[:120]
+                + "). I will try again on the next start.")
 
     def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
