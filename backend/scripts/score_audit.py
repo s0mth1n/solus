@@ -291,6 +291,9 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
     backend = os.path.join(base, "backend")
     cwd = backend if path.startswith(backend) else base
     rel_path = os.path.relpath(path, cwd)
+    # a test file can take minutes and the pass says nothing until a window
+    # ends, which reads as a stall; one flushed line per file makes it observable
+    print(f"running {rel_path}", flush=True)
     try:
         got = subprocess.run(
             [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
