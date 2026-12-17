@@ -125,3 +125,31 @@ def test_the_marker_reds_when_every_mention_is_treated_as_a_request(tmp_path):
     finally:
         ag._is_a_reminder_request = real
         srv.stop()
+
+
+def test_an_offset_he_says_sets_a_reminder_without_the_model(tmp_path):
+    """THE SENTENCE HE WILL ACTUALLY USE (main 12-17).
+
+    "remind me in 20 minutes" is a clock - now plus twenty - and it used to
+    depend on the model choosing to call set_reminder. With a model that calls
+    nothing it wrote no row at all, while "tomorrow at 7am" worked with no
+    model call, because the deterministic branch resolved a clock and not an
+    offset. The model's choice was standing as the guard, which is the failure
+    the whole reminder path spent the night removing.
+
+    The backstop reads the offset from his words now, through the same reader
+    the tool uses, and composes the ack the same way the clock case does.
+    """
+    app, srv = _app(tmp_path, _quiet())
+    try:
+        _drive(app, "remind me in 20 minutes to stretch")
+        rows = _rows(app)
+        assert len(rows) == 1, rows
+        due, text = rows[0]
+        assert due == NOW + timedelta(minutes=20), rows
+        assert "stretch" in text.lower(), rows
+        # and he is told, in the same shape the clock case uses
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert any("Reminder set for" in s and "9:50" in s for s in said), said
+    finally:
+        srv.stop()
