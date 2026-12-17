@@ -995,3 +995,51 @@ def test_a_polite_ask_is_a_request_and_the_time_question_is_asked_of_the_resolve
         assert ag._turn_has_a_time(turn), turn
     for turn in ("remind me to check the box", "call mom tomorrow"):
         assert not ag._turn_has_a_time(turn), turn
+
+
+def test_a_time_he_said_reaches_the_tool_without_the_model(tmp_path):
+    """THE MODEL IS NOT BETWEEN HIM AND HIS OWN WORDS (main 12-17).
+
+    "remind me tomorrow at 6 to call mom" and "remind me tomorrow at 18:00 to
+    call mom" both refused with "he named a day but gave no time" while
+    "tomorrow at 6pm" scheduled: the tool only knew a clock if the MODEL passed
+    the phrase, and the day-but-no-clock guard read digits-with-am/pm, so a
+    24-hour clock and a bare hour were both invisible.
+
+    Three fixes, driven here with the model passing no when at all:
+    the guard asks the resolver; a bare hour after a day word reads the
+    one-off pm-if-ahead rule (tomorrow 6 -> 18:00, and the ack names it);
+    and the tool resolves his phrase itself, the way the schedule path does.
+    """
+    from solus import agent as ag
+    for i, (ask, want) in enumerate((
+            ("remind me tomorrow at 6 to call mom", "18:00"),
+            ("remind me tomorrow at 18:00 to call mom", "18:00"),
+            ("remind me tomorrow at 6pm to call mom", "18:00"))):
+        app, srv = make_app(tmp_path / f"t{i}", [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool("set_reminder", {"text": "call mom"},
+                                     ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        assert not out.startswith("error"), (ask, out)
+        assert "gave no time" not in out, (ask, out)
+        assert want in out, (ask, out)
+    # the bare hour after a day word is the one-off rule, at the resolver
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    tz = "Asia/Calcutta"
+    now = datetime(2026, 12, 17, 6, 30, tzinfo=ZoneInfo(tz)).timestamp()
+    _e, due, _c = ag._parse_when("tomorrow 6", tz, now=now)
+    assert datetime.fromtimestamp(due, ZoneInfo(tz)).strftime("%H:%M") == \
+        "18:00"
+    # twelve is the hour the rule cannot settle, and it still asks
+    try:
+        ag._parse_when("tomorrow 12", tz, now=now)
+    except ag._WhenError as e:
+        assert "midnight or noon" in str(e), str(e)
+    else:
+        raise AssertionError("tomorrow 12 did not ask")

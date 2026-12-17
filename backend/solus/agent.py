@@ -30672,6 +30672,18 @@ def _when_from_turn(turn: str):
     m = re.search(r"\bat\s+" + _TURN_CLOCK, t)
     if m:
         return "at " + m.group(1).replace(" ", "")
+    # A BARE HOUR IS A TIME HE SAID (main 12-17). "remind me tomorrow at 6"
+    # and "remind me at 6" both extracted nothing, so the tool asked him for a
+    # time he had already given. The phrase goes to the resolver, which reads a
+    # bare hour as pm when that hour is still ahead - and the ack names it.
+    m = re.search(r"\b(day after tomorrow|tomorrow|today|tonight|"
+                  r"(?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|"
+                  r"saturday|sunday))\s+(?:at\s+)?(\d{1,2})\b", t)
+    if m:
+        return f"{m.group(1)} {m.group(2)}"
+    m = re.search(r"\bat\s+(\d{1,2})\b", t)
+    if m:
+        return "at " + m.group(1)
     # A CLOCK SAID IN WORDS (gate 3, 12-17): the resolver reads "at nine" and
     # "at midnight" now, so the phrase that reaches it must carry them. Same
     # alternation as the marker and _parse_when - not a second list.
@@ -30857,7 +30869,7 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     m = re.match(
         r"(tomorrow|today|tonight)\s+(?:at\s+)?"
         r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?\s*$", w)
-    if m and (m.group(3) or m.group(4)):
+    if m:
         day = 1 if m.group(1) == "tomorrow" else 0
         hh = int(m.group(2)) % 24
         if m.group(4) == "pm" and hh < 12:
@@ -30865,6 +30877,20 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         if m.group(4) == "am" and hh == 12:
             hh = 0
         mm = int(m.group(3) or 0)
+        if not m.group(4) and not m.group(3):
+            # A BARE HOUR AFTER A DAY WORD IS THE ONE-OFF RULE (main 12-17).
+            # "tomorrow at 6" was not a time here at all - the branch wanted a
+            # minute or am/pm - so an ask he made in the plainest way came
+            # back as "he named a day but gave no time". It now reads the way
+            # "at 6" reads: pm when the hour is not already unambiguous, so
+            # "tomorrow 6" is 18:00 tomorrow, and the ack names 18:00 so a
+            # wrong reading is one message away from a correction. Twelve is
+            # the hour that rule cannot settle - midnight or noon - and it
+            # stays a question.
+            if hh == 12:
+                raise _WhenError(
+                    "12 is midnight or noon - which did you mean?")
+            hh = hh % 12 + 12 if hh < 12 else hh
         due = _mk(day, hh, mm)
         if day == 0 and due <= _now:
             # NOT rolled to tomorrow: that is a different day from the one he

@@ -201,7 +201,11 @@ def test_tomorrow_twelve_am_and_pm_are_both_right():
                                                     tzinfo=IST)),
                          ("tomorrow 12:30", datetime(2026, 12, 18, 12, 30,
                                                      tzinfo=IST)),
-                         ("tomorrow 7", datetime(2026, 12, 18, 7, 0,
+                         # main 12-17: a bare hour after a day word follows
+                         # the one-off pm-if-ahead rule, so "tomorrow 7" is
+                         # 19:00 and the ack names it. It was 07:00 here
+                         # before that ruling.
+                         ("tomorrow 7", datetime(2026, 12, 18, 19, 0,
                                                  tzinfo=IST))):
         _e, due, _c = _parse_when(phrase, "Asia/Calcutta",
                                   now=NOW.timestamp())
