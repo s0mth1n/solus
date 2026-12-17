@@ -31,6 +31,47 @@ HEADING_RE = re.compile(r"^#{1,6}[ \t]+\S")
 SENTENCE_RE = re.compile(r"(?<=[.!?])\s+")
 
 
+def utf16(s: str) -> int:
+    """The length a platform's cap actually counts: UTF-16 code units.
+
+    Telegram's 4096 is code units, so an astral character (an emoji, a CJK
+    extension B glyph) costs two of them while Python's len() counts one. A
+    reply of 2,500 emoji is 2,500 to len() and 5,000 to Telegram, which
+    rejects it as too long - so measuring in code points splits a message the
+    platform will refuse and leaves the parts under a cap that is not the cap.
+
+    Ported from NousResearch/hermes-agent, gateway/platforms/base.py:222
+    (`utf16_len`), which records the same discrepancy found in Rust's
+    chars().count() (nearai/ironclaw#2304).
+    """
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _m(s: str) -> int:
+    """How much of a channel's budget a piece of text costs."""
+    return utf16(s)
+
+
+def _cut_to(s: str, budget: int) -> int:
+    """The longest prefix of s that costs at most `budget` units.
+
+    Codepoints are not units: slicing 4,000 codepoints of emoji gives 8,000
+    units, so a hard cut has to walk characters rather than indices. Never
+    returns 0 for a non-empty string, so a caller cannot loop for ever on a
+    character that alone is wider than the budget.
+    """
+    if _m(s) <= budget:
+        return len(s)
+    used, i = 0, 0
+    for ch in s:
+        cost = 2 if ord(ch) > 0xFFFF else 1
+        if used + cost > budget:
+            break
+        used += cost
+        i += 1
+    return max(1, i)
+
+
 def is_fence(line: str) -> bool:
     return bool(FENCE_RE.match(line))
 
@@ -142,7 +183,7 @@ def _split_words(text: str, limit: int) -> list[str]:
     because there is nowhere else to cut it."""
     out, cur = [], ""
     for word in text.split(" "):
-        if URL_RE.fullmatch(word) and len(word) > limit:
+        if URL_RE.fullmatch(word) and _m(word) > limit:
             # a link is atomic even past the limit: cutting it leaves two
             # dead strings and no way to reach the page (12-16)
             if cur:
@@ -150,14 +191,15 @@ def _split_words(text: str, limit: int) -> list[str]:
                 cur = ""
             out.append(word)
             continue
-        if cur and len(cur) + 1 + len(word) > limit:
+        if cur and _m(cur) + 1 + _m(word) > limit:
             out.append(cur)
             cur = word
         else:
             cur = f"{cur} {word}" if cur else word
-        while len(cur) > limit:
-            out.append(cur[:limit])
-            cur = cur[limit:]
+        while _m(cur) > limit:
+            _at = _cut_to(cur, limit)
+            out.append(cur[:_at])
+            cur = cur[_at:]
     if cur:
         out.append(cur)
     return out
@@ -167,13 +209,13 @@ def _split_long(text: str, limit: int) -> list[str]:
     """One unit longer than the limit: sentences, then words."""
     parts, cur = [], ""
     for sentence in _split_sentences(text):
-        if len(sentence) > limit:
+        if _m(sentence) > limit:
             if cur:
                 parts.append(cur)
                 cur = ""
             parts.extend(_split_words(sentence, limit))
             continue
-        if cur and len(cur) + 1 + len(sentence) > limit:
+        if cur and _m(cur) + 1 + _m(sentence) > limit:
             parts.append(cur)
             cur = sentence
         else:
@@ -187,15 +229,15 @@ def _split_fence(unit: dict, limit: int) -> list[str]:
     """A fenced block longer than the limit: cut at line boundaries and
     give every part its own opening and closing fence."""
     lang = unit["lang"]
-    reserve = len("```" + lang) + len("\n```") + 2
+    reserve = _m("```" + lang) + _m("\n```") + 2
     parts, cur = [], []
     size = 0
     for line in unit["lines"]:
-        if cur and size + 1 + len(line) > limit - reserve:
+        if cur and size + 1 + _m(line) > limit - reserve:
             parts.append(cur)
             cur, size = [], 0
         cur.append(line)
-        size += len(line) + 1
+        size += _m(line) + 1
     if cur or not parts:
         parts.append(cur)
     return ["```" + lang + "\n" + "\n".join(p) + "\n```" for p in parts]
@@ -208,7 +250,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
     text = str(text or "")
     if not text.strip():
         return []
-    if len(text) <= limit:
+    if _m(text) <= limit:
         return [text]
     out: list[str] = []
     cur = ""
@@ -218,7 +260,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
             if cur:
                 cur += "\n"
             continue
-        if len(rendered) > limit:
+        if _m(rendered) > limit:
             if cur.strip():
                 out.append(cur.rstrip("\n"))
                 cur = ""
@@ -228,7 +270,7 @@ def split(text: str, limit: int = 4000) -> list[str]:
                 out.extend(_split_long(rendered, limit))
             continue
         joined = f"{cur}\n{rendered}" if cur else rendered
-        if len(joined) > limit:
+        if _m(joined) > limit:
             if cur.strip():
                 out.append(cur.rstrip("\n"))
             cur = rendered
