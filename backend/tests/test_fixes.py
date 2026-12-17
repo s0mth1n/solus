@@ -100,10 +100,10 @@ def test_delegation_ack_scrubbed_in_front_path(tmp_path):
     # test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it.
     acks = [t for t in texts if "3-Day Goa Trip PDF" in t]
     assert acks, texts
-    ack = acks[0]
-    # the model's "(#34)" is not a row this box owns, so the scrub leaves it
-    # (fail open for cosmetic ids); what still scrubs is the word form
-    assert "Task #" not in ack and "task #" not in ack, ack
+    # No assertion here about the id the model wrote: the ack does not pass
+    # through scrub_ids at all (rewriting "(#34)" as "#34" in scrub_ids
+    # leaves this test green), so a "no Task #" line here could not be false.
+    # Whether the ack SHOULD be scrubbed is a product question, not a pin.
     srv.stop()
 
 
