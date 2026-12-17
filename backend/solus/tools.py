@@ -2947,17 +2947,14 @@ async def _shell(args, ctx, app):
     # On a box with neither, the floor refuses what may not run.
     from . import landlock as _landlock
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            # a wall around a folder that covers the store is not a wall: the
-            # module refuses to build one, and the command is refused rather
-            # than run without it
-            ctx.refusal_verbatim = str(e)
-            ctx.refusal_superseded = False
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        # a wall around a folder that covers the store is not a wall: the
+        # module refuses to build one, and the command is refused rather
+        # than run without it
+        ctx.refusal_verbatim = _wall_no
+        ctx.refusal_superseded = False
+        return _wall_no
     _floor = _unconfined.refusal(
         cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
         filesystem=not bool(_wall))
@@ -3111,14 +3108,10 @@ async def _start_command(args, ctx, app):
         cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
     if floor:
         return floor.replace("Nothing was run.", "Nothing was started.")
-    from . import landlock as _landlock
     from . import unconfined as _unconf
-    _wall = None
-    if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no.replace("Nothing was run.", "Nothing was started.")
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
@@ -3776,12 +3769,9 @@ async def _execute_code(args, ctx, app):
     from . import landlock as _landlock
     from . import unconfined as _unconfined
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no
     _floor = _unconfined.refusal(
         str(args.get("code") or ""), ctx.cfg,
         confined=_confined,
@@ -7845,6 +7835,35 @@ def _restore_file(args, ctx, app):
     if ctx is not None and os.path.isfile(path) and path not in ctx.files:
         ctx.files.append(path)
     return f"put {rel} back from the copy taken at {_when(last.get('at'))}."
+
+
+def _wall_for(ctx, cwd: str):
+    """(rules, refusal) for a command about to run: at most one is non-empty.
+
+    A WALL STANDS IN FOR A SANDBOX, SO IT IS ONLY BUILT WHERE ONE WAS ASKED
+    FOR (12-17). The wall exists for the box that asked for confinement and
+    cannot prove it (row 131): there the shell would otherwise run as the
+    daemon that holds the keys. It was armed wherever bwrap could not prove
+    itself, which includes the DEVICE profile - the box that never asked for
+    a sandbox, where the product's own rule is that the host is the device, a
+    reachable path runs, and the approval card governs it. On that profile
+    the wall refused `ls /`, `cat /etc/os-release` and a delete in his own
+    folder, with no sentence that named the wall: three tests failed on a
+    file inside their own tmp folder, and the user on such a box cannot tell
+    what he did wrong. So the setting decides, and the probe only decides
+    whether the wall that was asked for can be built.
+    """
+    from . import landlock as _landlock, unconfined as _unconf
+    if _unconf.will_be_confined(ctx.cfg):
+        return None, ""                    # the sandbox itself is in force
+    if not bool(getattr(ctx.cfg, "shell_sandbox", True)):
+        return None, ""                    # nothing was asked for to replace
+    if not _landlock.probe()["available"]:
+        return None, ""                    # no wall on this kernel either
+    try:
+        return _landlock.allow_list(ctx.cfg, cwd), ""
+    except _landlock.UnsafeWorkspace as e:
+        return None, str(e)
 
 
 def _checkpoint_before_mutation(ctx) -> str:
