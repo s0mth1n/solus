@@ -323,7 +323,17 @@ def test_daily_cap_429_benches_until_midnight(tmp_path):
     llm = make(tmp_path, [hcap, ok("second")])
     out = run(llm.chat(MSG))
     assert out["content"] == "second"
-    assert llm._down_reason.get("p0") == "daily cap, back at UTC midnight"
+    # NAMED AS A CAP, NOT AS A DURATION (12-17). The exact sentence was pinned
+    # before the reason began carrying what the provider said - "daily cap,
+    # back at UTC midnight: Rate limit exceeded: free-models-per-day" - which is
+    # a deliberate diagnostic, and the test beside this one already asserts a
+    # provider's own words in the same dict ("retired"). What this test is for
+    # is that a day cap is named as one instead of as "429 for 60s", so that is
+    # what it holds: the composed sentence leads, and the duration reading does
+    # not appear.
+    _why = llm._down_reason.get("p0", "")
+    assert _why.startswith("daily cap, back at UTC midnight"), _why
+    assert "429 for" not in _why, _why
     assert llm._down_until.get("p0", 0) > time.time() + 30
     out = run(llm.chat(MSG))
     assert out["content"] == "second"
