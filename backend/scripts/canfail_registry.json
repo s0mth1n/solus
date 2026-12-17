@@ -425,5 +425,12 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "the stop reply says stopped and nothing stops",
+  "file": "backend/solus/agent.py",
+  "find": "            n = await self.stop_all()",
+  "replace": "            n = 1  # the reply says stopped, nothing is stopped",
+  "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
  }
 ]
