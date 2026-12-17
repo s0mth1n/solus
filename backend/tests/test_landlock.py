@@ -266,3 +266,133 @@ def test_a_path_that_is_not_there_is_not_a_pass(tmp_path):
     assert row["built"].startswith("not there"), row
     assert row["stopped"] is False, row
     assert "NOT_RUN" in row.get("note", ""), row
+
+
+def test_git_works_inside_the_wall(tmp_path, wall):
+    """Found by driving it, not by reading: `git init` returned 128 with
+    "unknown error occurred while reading the configuration files" because an
+    unreadable /etc/gitconfig is fatal to git - and `git --version` stayed
+    green through it, which is why a version check was the wrong proof."""
+    import shutil
+    import subprocess
+    if not shutil.which("git"):
+        pytest.skip("no git on this box")
+    work = tmp_path / "repo"
+    work.mkdir()
+    report = _run_exec(work, [
+        ["git", "init", "-q", "."],
+        ["git", "-c", "user.name=t", "-c", "user.email=t@e",
+         "commit", "--allow-empty", "-q", "-m", "inside the wall"],
+        ["git", "status", "--short"],
+        ["git", "log", "--oneline"],
+    ])
+    assert report["restrict_error"] == "", report
+    for cmd, res in report["ran"].items():
+        assert res["rc"] == 0, (cmd, res)
+    assert "inside the wall" in report["ran"][
+        "git log --oneline"]["out"], report
+
+
+# ---------- the rule set itself, pinned ----------
+# Gate 7 (12-17) removed "/usr" from both places it is allowed and every test
+# stayed green, because /bin is a symlink into /usr on that box and python3
+# still started. A behaviour test cannot tell whether a line is doing
+# anything. These two tests assert what allow_list() COMPUTES, so the day
+# someone drops a line - and every command still works on the machine where
+# they tested it - this goes red.
+
+_ETC_FILES = ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/nsswitch.conf",
+              "/etc/passwd", "/etc/group", "/etc/hosts", "/etc/resolv.conf",
+              "/etc/localtime", "/etc/ssl/certs", "/etc/alternatives")
+_TOOL_CONFIGS = ("/etc/gitconfig", "~/.gitconfig", "~/.config/git/config",
+                 "/etc/ssh/ssh_config", "/etc/ssh/ssh_config.d",
+                 "/etc/ssh/ssh_known_hosts", "~/.ssh/config",
+                 "~/.ssh/known_hosts")
+_TREES = ("/usr", "/bin", "/sbin", "/lib", "/lib64")
+_DEVS_RW = ("/dev/null",)
+_DEVS_RO = ("/dev/zero", "/dev/urandom", "/dev/random")
+
+
+def _rules_for(tmp_path):
+    from types import SimpleNamespace
+    work = tmp_path / "work"
+    work.mkdir(exist_ok=True)
+    cfg = SimpleNamespace(data_dir=str(tmp_path / "data"))
+    return work, {(r["path"], r["access"])
+                  for r in landlock.allow_list(cfg, str(work))}
+
+
+def test_the_tree_list_contains_usr(tmp_path, monkeypatch):
+    """The line gate 7 could delete with nothing going red: /usr has to be
+    there for a box that is not merged-usr, where /bin is a real folder.
+
+    THE VENV IS MOVED OUT OF THE WAY FIRST (12-17): on a box whose venv IS
+    /usr the prefix line puts /usr back on its own, so a test that only looks
+    for /usr there passes with the tree line deleted - which is exactly the
+    hole gate 7 found, one level up. With sys.prefix pointing somewhere else,
+    /usr can only come from the tree list."""
+    venv = tmp_path / "venv"
+    venv.mkdir()
+    monkeypatch.setattr(landlock.sys, "prefix", str(venv))
+    monkeypatch.setattr(landlock.sys, "base_prefix", str(venv))
+    work, got = _rules_for(tmp_path)
+    assert (str(venv), "exec") in got, sorted(got)
+    assert ("/usr", "exec") in got, sorted(got)
+    for tree in _TREES:
+        assert (tree, "exec") in got, (tree, sorted(got))
+
+
+def test_the_rule_set_is_exactly_what_it_says(tmp_path):
+    """Nothing missing and nothing extra: the workspace read-write, the trees
+    executable, the /etc and tool config files read-only, the /dev nodes, and
+    /proc read-only. The two prefix entries may collapse into /usr on a box
+    whose venv is /usr, which is the one tolerance."""
+    import os as _os
+    work, got = _rules_for(tmp_path)
+    import sys
+    expected = {(str(work), "rw")}
+    expected |= {(t, "exec") for t in _TREES}
+    expected |= {(p, "file_ro") for p in _ETC_FILES}
+    expected |= {(_os.path.expanduser(p), "file_ro") for p in _TOOL_CONFIGS}
+    expected |= {(p, "file_rw") for p in _DEVS_RW}
+    expected |= {(p, "file_ro") for p in _DEVS_RO}
+    expected |= {("/proc", "ro")}
+    # the user site packages are a fact about this box's python, so they are
+    # read out of it rather than written down here
+    import site
+    user_site = site.getusersitepackages()
+    if user_site:
+        expected.add((user_site, "ro"))
+    prefixes = {(sys.prefix, "exec"), (sys.base_prefix, "exec")}
+    missing = expected - got
+    assert not missing, sorted(missing)
+    extra = got - expected - prefixes
+    assert not extra, sorted(extra)
+    # and the prefixes are either present or collapsed into a tree above
+    for prefix, access in prefixes:
+        if (prefix, access) not in got:
+            assert _os.path.realpath(prefix) in {
+                _os.path.realpath(t) for t in _TREES}, (prefix, sorted(got))
+
+
+def test_the_rule_set_does_not_name_a_credential_store_or_a_folder_it_refuses(
+        tmp_path):
+    """The four refusals and the credential stores, asserted as absences: a
+    line added carelessly is as bad as a line dropped."""
+    import os as _os
+    work, got = _rules_for(tmp_path)
+    paths = {p for p, _ in got}
+    home = _os.path.expanduser("~")
+    for bad in ("/etc", "/tmp", home, str(tmp_path / "data"),
+                _os.path.join(home, ".git-credentials"),
+                _os.path.join(home, ".netrc"),
+                _os.path.join(home, ".npmrc"),
+                _os.path.join(home, ".config", "pip", "pip.conf"),
+                _os.path.join(home, ".docker", "config.json"),
+                _os.path.join(home, ".ssh", "id_rsa")):
+        assert bad not in paths, bad
+    # and no allowed path is a folder that would cover one of them
+    for p, access in got:
+        if access in ("rw", "ro") and p not in ("/proc",):
+            assert not any(b.startswith(p.rstrip("/") + "/")
+                           for b in ("/etc/solus/solus.env",)), (p, access)

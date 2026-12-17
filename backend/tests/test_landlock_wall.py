@@ -154,3 +154,30 @@ def test_the_proc_arm_stays_even_with_the_wall_up():
     # and the network arm too, which the wall does not touch either
     assert unconfined.refusal("curl -s https://x.example", cfg,
                               filesystem=False)
+
+
+def test_a_wall_around_the_store_is_refused_by_the_module(tmp_path):
+    """The real path is safe only because tools.py sets the working folder to
+    the scratch, and gate 6 showed what happens when it does not: with the
+    folder set to the data dir, `cat solus.db` returned the file. The module
+    now refuses to build that wall, so a future caller cannot pretend."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "solus.db").write_text("HIS MEMORY\n")
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(data))
+    for bad in (str(data), str(data.parent)):
+        with pytest.raises(landlock.UnsafeWorkspace):
+            landlock.allow_list(cfg, bad)
+    # its own child folder is the real shape and is fine
+    (data / "out").mkdir()
+    assert landlock.allow_list(cfg, str(data / "out"))
+
+
+def test_the_shell_tool_refuses_when_its_folder_covers_the_store(
+        tmp_path, monkeypatch, wall):
+    cfg, ctx, data = _app(tmp_path, monkeypatch)
+    monkeypatch.setattr(tools, "_scratch", lambda ctx: str(data))
+    out = _shell(ctx, "cat solus.db", data / "out")
+    assert "covers the app's own data folder" in out, out
+    assert "Nothing was run" in out, out

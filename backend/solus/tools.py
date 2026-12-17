@@ -2926,7 +2926,15 @@ async def _shell(args, ctx, app):
     _confined = _unconfined.will_be_confined(ctx.cfg)
     _wall = None
     if not _confined and _landlock.probe()["available"]:
-        _wall = _landlock.allow_list(ctx.cfg, cwd)
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            # a wall around a folder that covers the store is not a wall: the
+            # module refuses to build one, and the command is refused rather
+            # than run without it
+            ctx.refusal_verbatim = str(e)
+            ctx.refusal_superseded = False
+            return str(e)
     _floor = _unconfined.refusal(
         cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
         filesystem=not bool(_wall))
@@ -3081,7 +3089,10 @@ async def _start_command(args, ctx, app):
     from . import unconfined as _unconf
     _wall = None
     if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
-        _wall = _landlock.allow_list(ctx.cfg, cwd)
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
@@ -3733,7 +3744,10 @@ async def _execute_code(args, ctx, app):
     _confined = _unconfined.will_be_confined(ctx.cfg)
     _wall = None
     if not _confined and _landlock.probe()["available"]:
-        _wall = _landlock.allow_list(ctx.cfg, cwd)
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
     _floor = _unconfined.refusal(
         str(args.get("code") or ""), ctx.cfg,
         confined=_confined,

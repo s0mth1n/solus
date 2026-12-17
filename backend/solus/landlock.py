@@ -13,6 +13,12 @@ lockdown,capability,landlock,yama,apparmor on kernel 6.8.0-151-generic, so
 the feature is loaded there. `python3 -m solus.landlock` prints what it can
 actually do on any box, and the ABI number decides which access bits exist.
 
+THE LIST, WITH ITS REASONS PER LINE, IS ALSO IN docs/LANDLOCK-ALLOWLIST.md:
+what git, ssh, python, npm, pip, cargo, curl and a login shell each read
+outside their folder, which of those the wall allows, and which are refused
+because their purpose is a credential. Change the list here and there
+together.
+
 WHAT IT MUST NOT BREAK (accepted on his box, 12-17). The shape that was
 working before this module existed, and which the wall must not take away:
 sandbox_state reads passed with no_proc and bwrap, workspace_root is
@@ -155,6 +161,21 @@ def rule(path: str, access: str, why: str = "") -> dict:
     return {"path": str(path), "access": access, "why": why}
 
 
+class UnsafeWorkspace(Exception):
+    """A wall was asked for around a folder that covers the store."""
+
+
+def _covers(entry_path: str, target: str) -> bool:
+    """True when allowing *entry_path* would allow *target* too."""
+    try:
+        entry_path = os.path.realpath(str(entry_path))
+        target = os.path.realpath(str(target))
+    except OSError:
+        return False
+    return target == entry_path or target.startswith(entry_path.rstrip("/")
+                                                     + "/")
+
+
 def allow_list(cfg, workspace: str) -> list:
     """What a command on a REAL box legitimately needs, line by line.
 
@@ -163,11 +184,35 @@ def allow_list(cfg, workspace: str) -> list:
     every one of them is something the command could then also misuse, so the
     list stays short and each line says why it is there.
 
-    Deliberately NOT in the list: `/etc` as a folder (his provider keys and bot
-    token are in /etc/solus/solus.env), `/tmp` (TMPDIR points into the
-    scratch), `$HOME` (nothing a task needs lives there), and the data dir
-    outside the workspace (the store and the secrets store are in it).
+    Deliberately NOT in the list, each for a reason:
+      - `/etc` as a folder: his provider keys and bot token are in
+        /etc/solus/solus.env, so allowing the folder hands them over.
+      - `$HOME` as a folder, for the same shape of reason.
+      - `/tmp`: TMPDIR points into the scratch instead.
+      - the data dir, and the store and secrets store in it.
+      - CREDENTIAL STORES: ~/.git-credentials, ~/.netrc, ~/.npmrc,
+        ~/.config/pip/pip.conf, ~/.docker/config.json, ~/.ssh/id_*. Their
+        whole purpose is a secret for the network, and a command inside the
+        wall has no network, so a tool that insists on one of them is a tool
+        that could not have finished anyway. The rule that decides this list
+        is: allow the config files a tool needs to RUN, never the ones whose
+        purpose is a credential.
+      - ~/.cargo (registry and config): not on his box today. If cargo ever
+        runs there, ~/.cargo/registry is the line to add, read-only.
     """
+    # A WALL AROUND THE STORE IS NOT A WALL (12-17). The real path is only
+    # safe because tools.py sets the working folder to the scratch, and that
+    # is a fact about a caller rather than about this module: with the folder
+    # set to the data dir, `cat solus.db` returned the file. So the module
+    # refuses to build a wall whose writable folder is the data dir or an
+    # ancestor of it, and the caller has to say so instead of pretending.
+    data_dir = str(getattr(cfg, "data_dir", "") or "")
+    if data_dir and _covers(workspace, data_dir):
+        raise UnsafeWorkspace(
+            "the folder this command would work in covers the app's own data "
+            f"folder ({os.path.realpath(data_dir)}), so a wall around it "
+            "would let the command read the store and the secrets store. "
+            "Nothing was run and nothing was changed.")
     out = [rule(workspace, "rw",
                 "the command's own folder: the only place it may write")]
     seen = {os.path.realpath(workspace)}
@@ -206,6 +251,41 @@ def allow_list(cfg, workspace: str) -> list:
             ("/etc/alternatives", "which interpreter a name points at"),
     ):
         add(rule(path, "file_ro", why))
+    # TOOLS READ CONFIG FILES OUTSIDE THEIR FOLDER (12-17, found by driving
+    # git inside the wall: `git init` returns 128 with "unknown error occurred
+    # while reading the configuration files" because an unreadable
+    # /etc/gitconfig is FATAL to git, not optional - and `git --version`
+    # stayed green through it, which is why a version check was the wrong
+    # proof). Each line here is a file a tool needs to RUN; none of them is a
+    # directory, and none is a credential store.
+    home = os.path.expanduser("~")
+    for path, why in (
+            ("/etc/gitconfig",
+             "git's system config: git treats an unreadable one as fatal"),
+            (os.path.join(home, ".gitconfig"),
+             "his own git identity and settings"),
+            (os.path.join(home, ".config", "git", "config"),
+             "the XDG place git reads first"),
+            ("/etc/ssh/ssh_config", "the system ssh client config"),
+            ("/etc/ssh/ssh_config.d", "its drop-in directory"),
+            ("/etc/ssh/ssh_known_hosts", "the system's known hosts"),
+            (os.path.join(home, ".ssh", "config"),
+             "how ssh finds a host; the keys in that folder stay denied"),
+            (os.path.join(home, ".ssh", "known_hosts"),
+             "which hosts ssh already trusts"),
+    ):
+        add(rule(path, "file_ro", why))
+    # a command's python may import packages installed for the user, and an
+    # ImportError is the same class of breakage as git's fatal config
+    try:
+        import site
+        user_site = site.getusersitepackages()
+    except Exception:                      # noqa: BLE001
+        user_site = ""
+    if user_site:
+        add(rule(user_site, "ro",
+                 "packages installed for the user: a command's python may "
+                 "import them"))
     for path, why in (
             ("/dev/null", "the stream every command discards into"),
             ("/dev/zero", "a command that needs zeroes"),
@@ -393,12 +473,12 @@ def probe_wall() -> dict:
     if pid == 0:                                # child
         try:
             os.close(r)
-            rules = [rule(inside, "rw", "the probe's own folder"),
-                     rule(sys.prefix, "exec", "the interpreter")]
-            for tree in ("/usr", "/bin", "/lib", "/lib64", "/sbin"):
-                rules.append(rule(tree, "exec", "interpreter tree"))
-            rules.append(rule("/proc", "ro", "interpreters read it"))
-            why = restrict(rules)
+            # THE PROBE APPLIES THE REAL LIST, not a copy of it (12-17):
+            # a second hand-written tree list is how gate 7 could delete /usr
+            # in one place and leave the other, and it would have proved a
+            # wall that the product does not build. The probe's own folder is
+            # the workspace, so allow_list() with no config is exactly it.
+            why = restrict(allow_list(None, inside))
             report = {"ruleset": why or "ok"}
             try:
                 with open(os.path.join(inside, "mine.txt")) as f:
