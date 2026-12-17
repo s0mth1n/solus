@@ -185,3 +185,38 @@ def test_the_ack_rides_with_the_message_that_asked(tmp_path):
     text, reply_to = sent[0]
     assert "Reminder set for" in text and "MODEL ANSWER" in text, text
     assert reply_to == 910, reply_to
+
+def test_a_refused_reply_is_not_retried_in_the_turn(tmp_path):
+    """THE TRANSPORT'S FAILURE IS NOT ONE KIND (12-17), so the reply path does
+    not retry it.
+
+    send() returns None for a refusal it knows about (no target, emoji-only
+    text, a rejected payload) AND for a request that may have been submitted
+    and whose answer was lost - _post_quiet swallows the timeout and returns
+    None, and a dropped socket after the bytes went out looks identical. A
+    second attempt on that None duplicates a line he already has, which is
+    worse than a silence the transport can still fix: every failed send is
+    already queued (_queue) and handed over by the next one that works, with
+    its own lead-in line.
+
+    So the property is the count: one attempt, and the recovery is the
+    transport's outbox, not a second call from here."""
+    import asyncio
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "The plan is to move the table first."}]})
+    app.cfg.send_retry_delay = 0
+    calls = []
+
+    async def refuse(t, *a, **k):
+        calls.append(str(t))
+        return None                  # the real transport's failure value
+
+    app.tg.send = refuse
+    try:
+        asyncio.run(asyncio.wait_for(app.handle(
+            {"text": "what is the plan?", "message_id": 9}), 30))
+        assert len(calls) == 1, calls
+        assert app.__dict__.get("_last_answered_mid", 0) != 9, (
+            "a refused reply was recorded as answered")
+    finally:
+        srv.stop()
