@@ -2152,6 +2152,11 @@ class Solus:
             self.trace("shutdown")
         except Exception:
             pass
+        try:
+            from . import hooks as _hooks
+            await _hooks.stop(self)
+        except Exception:       # noqa: BLE001 - a stop never blocks a stop
+            pass
         for t in list(self._queued):
             t.cancel()
         if self._burst_task and not self._burst_task.done():
@@ -2914,6 +2919,17 @@ class Solus:
                     default=("telegram" if cfg.telegram_enabled
                              else "whatsapp"),
                     default_of=self._channel_now)
+        # INBOUND HOOKS (row 46): one authenticated POST /hook/<name> that
+        # becomes a task with the payload wrapped as untrusted. Off unless a
+        # secret is configured; hook.py did the work and nothing constructed
+        # it, which is why the row read as done while there was no endpoint.
+        self.hooks = None
+        if not getattr(self, "_worker_child", False):
+            try:
+                from . import hooks as _hooks
+                self.hooks = _hooks.register(self)
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.trace("hook_register_error", err=type(e).__name__)
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
