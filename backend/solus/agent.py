@@ -15691,6 +15691,27 @@ class Solus:
             tools.new_untrusted_boundary()
         except Exception:                 # noqa: BLE001 - the wrapper mints one
             pass
+        # WHOSE WORDS THIS TURN IS ACTING ON (row 132, 12-17). In a group the
+        # ask is a member's message and it stays the instruction - wrapping it
+        # as data would break the thing the product exists for - but nothing
+        # said whose request it was, so the text the model is most certain to
+        # obey was the text nobody signed. One short line, in the product's
+        # own voice, with the name and the title flattened to one line and
+        # stripped of the marker's own characters, so neither can forge it.
+        try:
+            if item.get("chat_type") in ("group", "supergroup") and t:
+                from . import tools as _gtools
+                _own = (item.get("from_id") is not None
+                        and item.get("from_id")
+                        == getattr(self.tg, "owner_id", None))
+                t = (_gtools.group_ask_line(item.get("from_name"),
+                                            item.get("chat_title"),
+                                            from_owner=_own,
+                                            from_id=item.get("from_id"))
+                     + "\n" + t)
+                item["text"] = t
+        except Exception:                 # noqa: BLE001 - never blocks a turn
+            pass
         gc = item.pop("group_context", None)
         if gc:
             # group observe mode: the rolling buffer of unmentioned
