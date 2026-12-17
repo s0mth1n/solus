@@ -895,6 +895,26 @@ WORKER_TOOLS = [
          "queries": {"type": "array", "items": {"type": "string"}},
          "max_pages": {"type": "integer"}},
         ["question"]),
+    _fn("slides",
+        "Write a presentation FILE (.pptx) and hand it over: title, and content "
+        "with one slide per block separated by a line of three dashes, the "
+        "first line of a block is the slide title and the rest are its bullets. "
+        "Needs no account and no connection. Read the file back before you say "
+        "it is there.",
+        {"title": {"type": "string"}, "content": {"type": "string"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"}},
+        ["title", "content"]),
+    _fn("edit_document",
+        "Add a slide to a deck he already has. Give the path of the .pptx and "
+        "the new slide as content: the first line is its title, the rest are "
+        "bullets. A deck this box wrote keeps its layout; a deck from "
+        "PowerPoint or LibreOffice is rebuilt from its own slides in our "
+        "layout, and the answer says which of the two happened. The file is "
+        "changed only if the whole edit succeeds, and the version it replaced "
+        "is kept so it can be put back.",
+        {"path": {"type": "string"}, "content": {"type": "string"}},
+        ["path", "content"]),
     _fn("spreadsheet",
         "Write a spreadsheet FILE (.xlsx) and hand it over: rows is a list of "
         "rows, each a list of cells (text, numbers or true/false), and the "
@@ -1323,7 +1343,8 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files", "search_files", "documents", "project_map",
-              "pdf", "spreadsheet", "image_generate", "restore_file",
+              "pdf", "spreadsheet", "slides", "edit_document",
+              "image_generate", "restore_file",
               "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
@@ -1517,7 +1538,8 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "image_generate",
+READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "slides",
+                 "edit_document", "image_generate",
                  "file_done",
                  "send_download"}
 # a worker names the access it lacks; the front never does (keeps the
@@ -8202,6 +8224,47 @@ def _checkpoint_before_mutation(ctx) -> str:
     return ""
 
 
+def _slides(args, ctx, app):
+    """A local .pptx: the deck path with nothing connected."""
+    from . import docread, slidewrite
+    title = str(args.get("title") or "").strip()
+    content = str(args.get("content") or "")
+    name = str(args.get("filename") or "").strip()
+    if not name:
+        stem = re.sub(r"[^A-Za-z0-9 ._-]+", " ", title).strip()[:60]
+        stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or "slides"
+        name = stem if stem.lower().endswith(".pptx") else stem + ".pptx"
+    elif not name.lower().endswith(".pptx"):
+        name += ".pptx"
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    got = slidewrite.write_pptx(path, title, content)
+    if not got.get("ok"):
+        return got.get("error") or "the deck could not be written"
+    back = docread.extract_text(path)
+    head = "\n".join(back.splitlines()[:3])
+    return (f"Written: {os.path.basename(path)} ({got['slides']} slides). "
+            f"Read back:\n{head}")
+
+
+def _edit_document(args, ctx, app):
+    """Add a slide to a deck he already has, or say why not."""
+    from . import docedit
+    p = read_path(ctx, args["path"])
+    deny = _confine_tool(ctx, p, write=True)
+    if deny:
+        return deny
+    got = docedit.edit_document(p, "append_slide",
+                                str(args.get("content") or ""),
+                                data_dir=ctx.data_path("."))
+    if not got.get("ok"):
+        return got.get("error") or "the deck was not changed"
+    if got.get("rebuilt"):
+        return (f"Written: {os.path.basename(p)}. That deck was not written "
+                f"here, so its slides were rebuilt in my layout with the new "
+                f"one added: the words are yours, the formatting is mine.")
+    return f"Written: {os.path.basename(p)}. The new slide is on the end."
+
+
 def _spreadsheet(args, ctx, app):
     """A local .xlsx: the file path with nothing connected (row 67).
 
@@ -12085,6 +12148,8 @@ _IMPLS = {
     "image_generate": _image_generate,
     "pdf": _pdf,
     "spreadsheet": _spreadsheet,
+    "slides": _slides,
+    "edit_document": _edit_document,
     "restore_file": _restore_file,
     "file_done": _file_done,
     "wasm_tool": _wasm_tool,

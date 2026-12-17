@@ -24,8 +24,10 @@ presentation and the new slide). A deck from PowerPoint or LibreOffice is
 refused with a sentence rather than rebuilt into something that is not his file.
 """
 import os
+import re
 import zipfile
 from io import BytesIO
+import xml.etree.ElementTree as ET
 
 from . import checkpoints, slidewrite
 
@@ -38,6 +40,44 @@ _OURS = ("[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml",
 def _slide_count(names) -> int:
     return len([n for n in names
                 if n.startswith("ppt/slides/slide") and n.endswith(".xml")])
+
+
+def _slide_texts(before: bytes) -> list:
+    """The slides of any deck, as their text, read out of the slide parts. This
+    is what lets a deck we did not write still be answered: we can read it."""
+    out = []
+    with zipfile.ZipFile(BytesIO(before)) as z:
+        names = [n for n in z.namelist()
+                 if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)]
+        names.sort(key=lambda n: int(re.findall(r"(\d+)", n)[-1]))
+        for name in names:
+            try:
+                root = ET.fromstring(z.read(name))
+            except ET.ParseError:
+                continue
+            lines = [(e.text or "").strip()
+                     for e in root.iter("{"
+                                        + slidewrite.A_NS + "}t")]
+            lines = [ln for ln in lines if ln]
+            if lines:
+                out.append({"title": lines[0], "bullets": lines[1:]})
+    return out
+
+
+def rebuild_with_slide(before: bytes, title: str, bullets=None) -> bytes:
+    """A deck we did not write, rebuilt as ours with one slide added.
+
+    THE FORMATTING IS OURS, NOT THE ORIGINAL'S (main 12-17). Rebuilding his file
+    into something that is not his file would be worse than refusing, so this is
+    only used when he asked for a slide and the alternative is a plain no: his
+    slides are read out of the package and the deck comes back with the same
+    words in our layout, and the answer says so.
+    """
+    slides = _slide_texts(before)
+    if not slides:
+        raise ValueError("no slides could be read out of that deck")
+    slides.append({"title": title, "bullets": list(bullets or [])})
+    return slidewrite.pptx_from_slides(slides)
 
 
 def _refuse(why: str) -> dict:
@@ -91,11 +131,21 @@ def edit_document(path: str, operation: str = "", content: str = "",
     title = str(content or "").strip()
     if not title:
         return _refuse("a new slide needs something to put on it")
+    rebuilt = False
     try:
         with open(path, "rb") as f:
             before = f.read()
-        after = append_slide(before, title.splitlines()[0],
-                             title.splitlines()[1:])
+        try:
+            after = append_slide(before, title.splitlines()[0],
+                                 title.splitlines()[1:])
+        except ValueError:
+            # A DECK WE DID NOT WRITE IS REBUILT, NOT REFUSED (main 12-17). We
+            # can read its slides, so the answer to "add a slide to the deck I
+            # sent you" is a deck with his slides plus the new one, and a
+            # sentence saying the formatting is ours.
+            after = rebuild_with_slide(before, title.splitlines()[0],
+                                       title.splitlines()[1:])
+            rebuilt = True
     except ValueError as e:
         return _refuse(str(e))
     except OSError as e:
@@ -129,4 +179,4 @@ def edit_document(path: str, operation: str = "", content: str = "",
         except OSError:
             pass
     return {"ok": True, "path": path, "operation": op,
-            "bytes": os.path.getsize(path)}
+            "bytes": os.path.getsize(path), "rebuilt": rebuilt}

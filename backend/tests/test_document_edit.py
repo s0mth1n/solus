@@ -59,15 +59,50 @@ def test_an_operation_it_cannot_do_is_refused_by_name(tmp_path):
     assert "delete_text" in got["error"] and "append_slide" in got["error"], got
 
 
-def test_a_deck_written_elsewhere_is_refused_not_rebuilt(tmp_path):
-    """A PowerPoint deck has parts we did not write; regenerating them would
-    hand him back a file that is not his deck."""
-    path = tmp_path / "theirs.pptx"
+THEIR_DECK = (
+    '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/'
+    'main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
+    "<a:t>Their title</a:t><a:t>their bullet</a:t></p:sld>")
+
+
+def _their_deck(tmp_path, name="theirs.pptx"):
+    path = tmp_path / name
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("ppt/slides/slide1.xml", THEIR_DECK)
+    return path
+
+
+def test_a_deck_written_elsewhere_is_rebuilt_and_says_so(tmp_path):
+    """A DECK WE DID NOT WRITE IS REBUILT, NOT REFUSED (main 12-17). We can
+    read its slides, so "add a slide to the deck I sent you" gets a deck with
+    his slides plus the new one - and the answer says the formatting is ours,
+    because rebuilding his file into something that is not his file silently
+    would be worse than refusing. This case replaced one that asserted the
+    refusal, which was the old shape."""
+    path = _their_deck(tmp_path)
+    got = docedit.edit_document(str(path), "append_slide",
+                                "Risks\n- hiring")
+    assert got["ok"] is True, got
+    assert got["rebuilt"] is True, got
+    text = docread.extract_text(str(path))
+    # his slide survived, in its words, and the new one is on the end
+    assert "Their title" in text and "their bullet" in text, text
+    assert text.index("their bullet") < text.index("Risks"), text
+    assert "hiring" in text, text
+
+
+def test_our_own_deck_is_not_reported_as_rebuilt(tmp_path):
+    path = _deck(tmp_path)
+    got = docedit.edit_document(str(path), "append_slide", "Risks")
+    assert got["ok"] is True and got["rebuilt"] is False, got
+
+
+def test_a_deck_with_no_readable_slides_is_refused(tmp_path):
+    path = tmp_path / "empty.pptx"
     with zipfile.ZipFile(path, "w") as z:
         z.writestr("ppt/slides/slide1.xml", "<p:sld/>")
     got = docedit.edit_document(str(path), "append_slide", "Risks")
-    assert got["ok"] is False, got
-    assert "not written here" in got["error"], got
+    assert got["ok"] is False and "no slides" in got["error"], got
 
 
 def test_a_slide_is_appended_and_read_back(tmp_path):
@@ -124,3 +159,10 @@ def test_the_edited_deck_opens_in_a_real_consumer(tmp_path):
                        capture_output=True, text=True, timeout=180)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(PdfReader(str(out / "deck.pdf")).pages) == 3
+
+
+def test_both_tools_are_registered_and_kept_off_a_read_only_ask():
+    from solus import tools
+    assert "slides" in tools._IMPLS and "edit_document" in tools._IMPLS
+    assert "edit_document" in tools.READ_ONLY_OFF
+    assert "slides" in tools.READ_ONLY_OFF
