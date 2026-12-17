@@ -26,11 +26,27 @@ class MirrorTG:
     def __getattr__(self, name):
         return getattr(self._real, name)
 
-    def _emit(self, type_, **kw):
+    def _emit(self, type_, **kw) -> bool:
+        """True when the app took the event, False when it did not.
+
+        The answer is kept because the two legs are two facts (12-18): the app
+        taking a line and the real transport taking it are different things,
+        and a caller that has to know whether HE was told needs both.
+        """
         try:
             self._api.emit(type_, **kw)
+            return True
         except Exception:
-            pass        # the app stream must never break a Telegram send
+            return False    # the app stream must never break a Telegram send
+
+    # WHICH LEG TOOK THE LAST SEND (12-18). `send` used to answer with one
+    # number and had to lie in one of the two directions: a refused Telegram
+    # send came back as -1 ("the emit already delivered to the app"), which
+    # _went_ok read as True, so a caller believed he had been told when only
+    # the app had the line - the made-up-id shape _went_ok's own docstring
+    # warns about, one layer below it. The return value still answers "what id
+    # does a caller edit", and this says what each leg did.
+    last_legs: dict = {}
 
     async def send(self, text, reply_to=None, buttons=None):
         text = strip_placeholders(text)
@@ -41,27 +57,56 @@ class MirrorTG:
             from .telegram import outgoing_text
             text = outgoing_text(text)
         if not text and buttons is None:
+            self.last_legs = {"app": False, "real": False, "reaches": ""}
             return 0
         if reply_to is not None and reply_to < 0:
             # the owner wrote in the app: the answer stays in the app
             _APP_ORIGIN.set(True)
             if buttons is None:
-                self._emit("reply", text=text)
+                _app = self._emit("reply", text=text)
             else:
                 # a buttons message answering an app turn is an approval
                 # the app must show, never a silent drop
-                self._emit("approval", text=text,
-                           buttons=[str(b[0]) for b in buttons])
+                _app = self._emit("approval", text=text,
+                                  buttons=[str(b[0]) for b in buttons])
+            # his own app turn: the app is the only leg this line has, and it
+            # is the leg that reaches him
+            # HE WROTE IN THE APP, SO THE APP IS THE LEG THAT REACHES HIM
+            # (12-18). This path returns 0 by design - there is no transport
+            # id to give - and that 0 was read as "nothing went out" by
+            # _went_ok, because MirrorTG does not declare has_message_ids and
+            # so counted as a transport that reports ids. On the box that made
+            # a delivered app line look undelivered and the ack sweep repeated
+            # it every 20-40 seconds. `reaches` says which leg this send was
+            # for, so the caller asks the right one.
+            self.last_legs = {"app": bool(_app), "real": False,
+                              "reaches": "app"}
             return 0
         _APP_ORIGIN.set(False)
+        _app = True
         if buttons is None:
-            self._emit("reply", text=text)
+            _app = self._emit("reply", text=text)
         mid = await self._real.send(text, reply_to=reply_to,
                                     buttons=buttons)
-        # the emit already delivered to the app: a falsy real id (NullTG
-        # returns 0) is not a failure. Callers retry on a falsy mid (the
-        # boot notice sent 5 copies to app_outbox this way).
-        return mid if mid else -1
+        # A REAL TRANSPORT WITH NO IDS (NullTG, app-only) LEAVES THE APP AS THE
+        # LEG THAT REACHES HIM (12-18): there is nothing else, and a falsy real
+        # answer must not read as a line that never arrived.
+        _real_ids = bool(getattr(self._real, "has_message_ids", True))
+        self.last_legs = {"app": bool(_app), "real": bool(mid),
+                          "reaches": "real" if _real_ids else "app"}
+        if mid:
+            return mid
+        # A REFUSED REAL SEND IS A REFUSAL (12-18). The old line here returned
+        # -1 whenever the real id was falsy, on the reasoning that the app
+        # already had the line. That is true of the app and false of him: -1 is
+        # truthy, _went_ok(-1) is True, and a caller recorded "he was told"
+        # about a send the real transport refused. Falsy is the answer, except
+        # for a real transport that genuinely reports no ids at all (NullTG),
+        # where the app IS the front door and callers must not retry a line
+        # that did arrive - that is the five-copies-to-app_outbox shape.
+        if not bool(getattr(self._real, "has_message_ids", True)):
+            return -1
+        return 0
 
     async def edit_message(self, message_id, text, **kw):
         """An in-place edit is a message the app cannot see (main 12-17).

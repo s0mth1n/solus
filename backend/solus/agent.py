@@ -26537,7 +26537,7 @@ class Solus:
         # answer and stays the only thing a mid is ever read from; `_ok` says
         # this turn answered, and it is true when the transport reports it has
         # no ids at all - a line the app took, with no id to give for it.
-        _ok = bool(_went) or not _reports_ids(self.tg)
+        _ok = self._told_him(_went)
         if _ok and _record:
             self._record_said(text, card=bool(kw.get("buttons")),
                               mid=(_went if _went else None))
@@ -26571,7 +26571,37 @@ class Solus:
         return value is an id first, and handing back a truthy marker for a
         send that has no id is how a made-up id reaches a record or an edit.
         """
+        return self._told_him(went)
+
+    def _told_him(self, went) -> bool:
+        """Whether the line reached HIM, not merely whether a leg took it.
+
+        THE APP SHOWING A LINE IS NOT HIM BEING TOLD (12-18). MirrorTG emits to
+        the app and then sends on the real transport, and those are two facts.
+        When the app takes the line and the real transport refuses it, the
+        line is in his app and nowhere else: recording "he was told" on the
+        strength of the app is how an ack was marked for a send Telegram
+        refused. The leg that reaches him is the real transport, so that is the
+        leg this asks about - except on a transport that reports no ids at all
+        (app-only), where the app IS the front door and it is the only leg
+        there is.
+        """
+        legs = getattr(self.tg, "last_legs", None)
+        if isinstance(legs, dict) and legs:
+            _reaches = legs.get("reaches")
+            if _reaches in ("app", "real"):
+                return bool(legs.get(_reaches))
+            return False
         return bool(went) or not _reports_ids(self.tg)
+
+    def _refused_leg(self) -> str:
+        """Which leg refused the last send, for the trace to name."""
+        legs = getattr(self.tg, "last_legs", None)
+        if isinstance(legs, dict) and legs:
+            _reaches = legs.get("reaches")
+            if _reaches in ("app", "real") and not legs.get(_reaches):
+                return _reaches
+        return ""
 
     def _drop_unsent_row(self, text) -> None:
         """Remove the row this turn wrote for a line the transport refused.
@@ -31666,14 +31696,15 @@ class Solus:
             except Exception:  # noqa: BLE001
                 pass
             return False
-        if not self._went_ok(mid):
+        if not self._told_him(mid):
             # NOTHING WENT OUT, SO NOTHING IS MARKED (main 12-17): a send that
             # came back with nothing did not deliver, and marking the task
             # acked records an ack he never got. The ack is never retried once
             # it is marked, so the one line that says the work started would
             # be lost for good - and on a group delegation every sibling is
             # marked told on the strength of this same line.
-            self.trace("task_ack_not_sent", id=task_id)
+            self.trace("task_ack_not_sent", id=task_id,
+                       leg=self._refused_leg())
             # THE COUNT THAT MAKES THE SWEEP STOP (12-18). One refused send is
             # worth another try: a channel comes back. A channel that has
             # refused ACK_TRIES_MAX times is not coming back within this task's
@@ -31685,7 +31716,8 @@ class Solus:
                 self.store.kv_set(f"ack_tries:{task_id}", str(_tries))
                 if _tries >= ACK_TRIES_MAX:
                     self.store.kv_set(f"ack_abandoned:{task_id}", str(_tries))
-                    self.trace("task_ack_abandoned", id=task_id, tries=_tries)
+                    self.trace("task_ack_abandoned", id=task_id,
+                               tries=_tries, leg=self._refused_leg())
             except Exception:  # noqa: BLE001 - the next pass tries again
                 pass
             # THE FLAG MUST NOT OUTLIVE THE ACK IT GUARDS (12-17): every other
