@@ -12502,7 +12502,8 @@ class Solus:
             year = y.group(0) if y else str(self._local_now().year)
             when = f"{int(d.group(1))} {d.group(2).title()} {year}"
         else:
-            when = _next_weekday_on(day, self._local_now().date())
+            when = _next_weekday_on(
+                day, self._local_now(getattr(self, "_arrived_at", None)).date())
         return m.group(1) + day.title() + " " + when
 
     async def _forget_from_text(self, q: str) -> bool:
@@ -15580,6 +15581,12 @@ class Solus:
         writes, albums) and lands here. burst_debounce=0 and
         chain_hold=0 together switch stitching off (tests, debugging)."""
         t = item.get("text") or ""
+        # WHEN THE MESSAGE ARRIVED, not when its row is built (12-17): the
+        # day composer anchors "tomorrow" and the rest on this, so a message
+        # sent at 23:59 and processed at 00:01 writes the day he meant rather
+        # than the next one. The transport's own timestamp wins when it hands
+        # one over; otherwise this instant is the closest thing to it.
+        self._arrived_at = item.get("ts") or time.time()
         try:
             from . import firstrun as _firstrun_chk
             _in_setup = _firstrun_chk.active(self)
@@ -16649,7 +16656,11 @@ class Solus:
         if _fp is None and _ft in ("he", "she", "they", "you", "it",
                                    "there"):
             return None     # "he flies to delhi on monday" is not a subject
-        day, when = _day_of_phrase(m.group(2), self._local_now().date())
+        # anchored on arrival, not on the clock at composition time: 23:59
+        # "dinner is tomorrow" processed at 00:01 is still the day he sent it
+        day, when = _day_of_phrase(
+            m.group(2),
+            self._local_now(getattr(self, "_arrived_at", None)).date())
         if not when:
             self.trace("day_fact_not_stored", why="day",
                        text=(m.group(2) or "")[:40])
