@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from solus import reacts
+from solus import egress, reacts
 from solus.agent import Solus, _clean, _first_line
 from solus.config import Config, Provider
 from solus.llm import LLM, AllProvidersDown
@@ -905,7 +905,28 @@ class StaticServer:
         self.httpd.shutdown()
 
 
-def test_watch_contains_fires_once(tmp_path):
+@pytest.fixture
+def private_page_ok():
+    """A watch refuses a private address however the URL was written, and the
+    only server a test can run is on 127.0.0.1. The address rule is
+    tests/test_egress.py's subject; these tests are about what the watch does
+    with a body it really fetched, so the verdict is lifted for the length of
+    the test while the socket still goes to the answer it resolved to.
+    """
+    real = egress.resolve_addresses
+
+    def permissive(host, declared=False):
+        answers, _why = real(host, declared)
+        return answers, ""
+
+    egress.resolve_addresses = permissive
+    try:
+        yield real
+    finally:
+        egress.resolve_addresses = real
+
+
+def test_watch_contains_fires_once(tmp_path, private_page_ok):
     page = StaticServer("status: sold out")
     app, srv = make_app(tmp_path, [])
     wid = app.store.watch_add(page.url, "contains", "in stock", 1800, 0)
@@ -920,7 +941,7 @@ def test_watch_contains_fires_once(tmp_path):
     page.stop(); srv.stop()
 
 
-def test_watch_changed_dedup(tmp_path):
+def test_watch_changed_dedup(tmp_path, private_page_ok):
     page = StaticServer("price 100")
     app, srv = make_app(tmp_path, [])
     app.store.watch_add(page.url, "changed", None, 1800, 0)
@@ -1724,7 +1745,7 @@ def test_new_is_a_boundary_marker_not_a_reset(tmp_path):
     srv.stop()
 
 
-def test_watch_action_starts_task(tmp_path):
+def test_watch_action_starts_task(tmp_path, private_page_ok):
     """A watch with an attached action delegates that task when it fires."""
     page = StaticServer("status: sold out")
     app, srv = make_app(tmp_path, [{"content": "done"}])

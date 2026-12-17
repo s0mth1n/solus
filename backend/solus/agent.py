@@ -6974,16 +6974,18 @@ class Solus:
             await self._check_topic(w, now)
             return
         try:
-            # THE PAGE'S OWN HOST IS THE DECLARATION. A watch that followed a
-            # redirect somewhere else would be a watch on a page he never
-            # asked for, so every hop is checked (solus/egress.py).
+            # NO DECLARATION, BECAUSE NOTHING HERE CAN MAKE ONE HONESTLY (12-17).
+            # This used to declare the watch URL's own host, which was worse
+            # than useless: a model that chose a watch on 127.0.0.1:8000
+            # declared 127.0.0.1:8000 and the fetch path let it through. A
+            # watch is created on a URL the model picked, so it gets the same
+            # treatment as a fetch - no self-declaration, private addresses
+            # refused however the URL was written. Every redirect hop is still
+            # address-checked by guarded_get, so a public page that bounces to
+            # a private one is still refused at the hop.
             from . import egress
-            from .netpolicy import host_of
-            _host = host_of(w["url"])
-            allowed = [h for h in (_host, ("www." + _host) if _host else "")
-                       if h]
             resp = await egress.guarded_get(
-                w["url"], allowed=allowed, timeout=30,
+                w["url"], timeout=30,
                 headers={"User-Agent": "solus-watch/1.0"})
             status = int(getattr(resp, "status_code", 200) or 200)
             body = resp.text
@@ -6991,7 +6993,7 @@ class Solus:
             self.trace("watch_egress_refused", watch=w["id"], why=e.why,
                        url=w["url"][:120])
             await self._watch_failed(
-                w, now, "the page points somewhere it did not declare")
+                w, now, "the page went somewhere I do not fetch")
             return
         except Exception as e:
             await self._watch_failed(w, now, _cause_words(e))
