@@ -339,6 +339,7 @@ async def amain() -> None:
           f"shell={'sandboxed' if _bwrap else 'UNSANDBOXED'} "
           f"required={'yes' if _require else 'no'}({_req_src}) "
           f"probe={_st.get('state', '?')} "
+          f"drop={'off' if _st.get('drop') else 'on'} "
           f"workspace={_srs.workspace_root()}",
           flush=True)
     # A BOT WITH NO SHELL IS STILL A BOT (main 12-16). This used to raise

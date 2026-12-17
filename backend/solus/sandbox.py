@@ -340,6 +340,29 @@ _PROBE: dict[tuple, tuple[bool, str]] = {}
 
 # True once the probe has seen the drop itself fail while the sandbox worked.
 _DROP_FAILED = False
+# WHY, in the probe's own words. A latch with no reason is a fact nobody can
+# act on, and this one turns a security control off.
+_DROP_WHY = ""
+
+
+# WHAT MAKES A FAILED DROP THE DROP'S FAULT (12-17). The retry without the
+# drop runs after ANY failure to run, so the latch used to fire on a transient
+# one too - a clone that returned EAGAIN, a fork that could not be made, a full
+# fd table - and a security control switching itself off for the life of the
+# process is not something one bad moment may do. The two are distinguishable
+# by what the failed attempt said: setpriv names itself.
+_DROP_WORDS = ("setpriv", "setresuid", "setresgid", "setgroups", "setuid")
+
+
+def _names_the_drop(said: str) -> bool:
+    """True when a failed attempt's own words are about the drop."""
+    low = str(said or "").lower()
+    return any(word in low for word in _DROP_WORDS)
+
+
+def drop_why() -> str:
+    """The probe's words for why the drop is off, or "" when it is on."""
+    return _DROP_WHY
 
 
 def drop_failed() -> bool:
@@ -487,6 +510,10 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
             # measured at all, which is his box exactly.
             use_proc = True
             use_drop = bool(prefix)
+            # WHY the dropped attempt failed, kept: the retry without the drop
+            # overwrites said_now, and the latch decision needs the dropped
+            # attempt's own words, not the successful retry's
+            drop_said = ""
             verdict, said_now, rc_now = _attempt(
                 use_proc, prefix if use_drop else ())
             if (verdict == "could_not_run" and use_proc
@@ -495,6 +522,7 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 verdict, said_now, rc_now = _attempt(
                     use_proc, prefix if use_drop else ())
             if verdict == "could_not_run" and use_drop:
+                drop_said = said_now
                 use_drop = False
                 verdict, said_now, rc_now = _attempt(use_proc, ())
             if verdict != "confined" and not use_proc and _NO_PROC in said_now:
@@ -508,14 +536,24 @@ def probe(workspace: str, launcher: str, *, timeout: int = PROBE_TIMEOUT,
                 result = (False, "probe_no_proc_failed", said_now, False)
             elif verdict == "confined":
                 detail = ""
-                if not use_drop:
-                    global _DROP_FAILED
+                if not use_drop and _names_the_drop(drop_said):
+                    global _DROP_FAILED, _DROP_WHY
                     _DROP_FAILED = True
+                    _DROP_WHY = drop_said.strip()
                     # only when there WAS a prefix to drop: "drop_failed: "
                     # with nothing after it read as a failed drop that never
                     # happened (gate, 12-16)
-                    detail = "drop_failed" + ((": " + said_now)
-                                              if said_now else "")
+                    detail = "drop_failed" + ((": " + drop_said)
+                                              if drop_said else "")
+                elif not use_drop:
+                    # THE DROP STAYS ON (12-17). A LATCH ON ANY OTHER FAILURE
+                    # IS A SECURITY CONTROL SWITCHING ITSELF OFF FOR THE LIFE
+                    # OF THE PROCESS: the retry is taken after any failure to
+                    # run, and a transient one must not cost the drop forever.
+                    # So the box confines without it THIS time, the next
+                    # command tries the drop again, and the reason is kept.
+                    detail = ("no_drop_this_time"
+                              + ((": " + drop_said) if drop_said else ""))
                 elif not use_proc:
                     detail = "no_proc"
                 result = (True, "", detail, not use_proc)
@@ -594,18 +632,22 @@ def state(workspace: str, custom: str = "", writable_roots=(),
     backend = supported_backend()
     if backend is None:
         return {"state": "unsupported", "reason": "platform_unsupported",
-                "no_proc": False, "launcher": ""}
+                "no_proc": False, "launcher": "", "drop": False}
     roots = (workspace, *(writable_roots or ()))
     try:
         launcher = resolve_launcher(backend, custom, writable_roots=roots)
     except SandboxError as e:
         return {"state": "unavailable", "reason": e.reason, "detail": "",
-                "no_proc": False, "launcher": ""}
+                "no_proc": False, "launcher": "", "drop": False}
     ok, why, detail, no_proc = probe(workspace, launcher, use_cache=use_cache,
                                      prefix=prefix)
     return {"state": "passed" if ok else "unavailable",
             "reason": "" if ok else why, "detail": "" if ok else detail,
-            "no_proc": bool(no_proc), "launcher": launcher}
+            "no_proc": bool(no_proc), "launcher": launcher,
+            # a passing probe used to throw its detail away, so the one fact a
+            # person needs - commands run as the app user here - was dropped
+            # exactly when the sandbox was working (12-17)
+            "drop": bool(_DROP_FAILED)}
 
 
 def reset_cache() -> None:

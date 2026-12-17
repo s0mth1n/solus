@@ -234,12 +234,36 @@ def _exec_prefix(ident: dict) -> list[str]:
     user to drop to, the caps are still cleared, which is what makes bwrap
     start on a box where it otherwise refuses.
     """
-    # a drop the probe has already seen fail is not attempted again: the
-    # prefix is what made bwrap never start on his box, and a command that
-    # runs as the app user is better than a command that cannot run at all
-    if ident.get("can_drop") and not _sandbox.drop_failed():
+    if drops(ident):
         return _sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))
     return _sandbox.exec_prefix()
+
+
+def drops(ident: dict) -> bool:
+    """True when a command launched now really changes to the shell user.
+
+    ONE HOME FOR THE QUESTION (12-17). It is asked in three places - the prefix
+    that is built, and the note on a sandboxed result and on an unconfined one
+    - and they used to disagree: the note said "runs as <user>" whenever the
+    identity COULD drop, while the prefix skipped the drop once the probe had
+    seen it fail. A note that names an identity the command did not have is
+    worse than no note, so all three read this.
+
+    A drop the probe has already seen fail is not attempted again: the prefix
+    is what made bwrap never start on his box, and a command that runs as the
+    app user is better than a command that cannot run at all.
+    """
+    return bool(ident.get("can_drop")) and not _sandbox.drop_failed()
+
+
+def drop_off() -> bool:
+    """True when this box can only confine WITHOUT dropping to the shell user."""
+    return _sandbox.drop_failed()
+
+
+def drop_why() -> str:
+    """The probe's own words for why the drop is off, or ""."""
+    return _sandbox.drop_why()
 
 
 def bwrap_available() -> bool:
@@ -1495,7 +1519,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             note += (" (no /proc inside: this host will not mount one in a "
                      "private PID namespace, so a command that reads /proc "
                      "will not find it)")
-        if ident.get("can_drop"):
+        if drops(ident):
             note += f" (runs as {ident['user']})"
         kw = {}
     elif sandbox and must:
@@ -1546,7 +1570,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             # the caps were for the uid change only: a command that kept
             # CAP_SETUID could become root, which is not a shell user
             argv = _exec_prefix(ident) + argv
-            note += f" (runs as {ident['user']})"
+            if drops(ident):
+                note += f" (runs as {ident['user']})"
         elif ident["set"]:
             note += " (NOT " + str(ident["why"]) + ")"
     if moved:
