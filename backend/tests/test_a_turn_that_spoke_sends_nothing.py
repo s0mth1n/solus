@@ -8,6 +8,7 @@ import asyncio
 import types
 
 from solus import tts
+from solus.agent import _EMPTY_ANSWER_LINE
 from test_core import make_app
 
 ASK = "what time is the match? say it out loud"
@@ -75,6 +76,14 @@ def test_a_later_turn_is_still_never_silent(tmp_path, monkeypatch):
         _run(app.handle({"text": "and the second court?", "message_id": 2}))
         texts = [t[1] for t in app.tg.sent if t[0] == "text"]
         assert len(texts) == 1, texts
-        assert "Say it once more" in texts[0], texts
+        # A LATER TURN IS STILL NEVER SILENT, AND IT NAMES THE CAUSE (12-17).
+        # This pinned "Say it once more", the vaguer line the empty-answer fix
+        # replaced: it blamed nothing in particular and read like a rate limit
+        # when nothing was cooling off. The property is the same one - a turn
+        # with nothing to show still says so - so the assertion is the line
+        # that says it, taken from the product rather than typed here, and it
+        # is equality rather than "not empty": a test that accepts any
+        # non-empty string passes on the old wrong sentence too.
+        assert texts[0] == _EMPTY_ANSWER_LINE, texts
     finally:
         srv.stop()
