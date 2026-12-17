@@ -592,3 +592,40 @@ def test_the_first_valid_byte_wins_not_the_first_to_finish(tmp_path):
     assert races[0]["losers"] == ["two"], events
     assert not llm._down_reason.get("two"), llm._down_reason
     assert dt < 2.0, dt
+
+
+def test_the_first_byte_wins_not_the_first_finished(tmp_path):
+    """Row 84's claim in its own words: the first VALID FIRST BYTE wins.
+
+    The race test above has the winner finish first as well, so the poll's
+    "a call that FINISHED before the poll" arm picks the same provider and the
+    first-byte arm is never exercised: disable it and that test stays green.
+    Here one provider starts talking at once and takes half a second to
+    finish, the other says nothing and then hands over a whole answer. The
+    one already talking is the one he is reading, so it wins, and the loser's
+    words never reach the stream.
+    """
+    import asyncio
+
+    llm = _hedge_llm(tmp_path)
+    p1, p2 = llm.cfg.providers
+    llm.cfg.hedge_delay_s = 0               # both start together
+    seen = []
+
+    async def fake(p, send, tools, max_tokens, on_delta=None, fb=None):
+        if p.name == "one":
+            fb.set()                        # first byte at once
+            await asyncio.sleep(0.5)        # slow to finish
+            on_delta("one ")
+            return {"content": "from one", "tool_calls": []}
+        await asyncio.sleep(0.05)           # silent, then a whole answer
+        on_delta("two ")
+        return {"content": "from two", "tool_calls": []}
+
+    llm._call_timed = fake
+    out, winner = asyncio.run(llm._hedged(
+        p1, p2, [{"role": "user", "content": "hi"}], None, 64,
+        on_delta=seen.append))
+    assert winner == "one", winner
+    assert out["content"] == "from one", out
+    assert "".join(seen) == "one ", seen
