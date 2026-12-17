@@ -21864,7 +21864,11 @@ class Solus:
                         self._delegated_this_turn = True
                         delegated = True
                         reply = ""
-                if not reply and not delegated:
+                if (not reply and not delegated
+                        and not getattr(self, "_spoke_this_turn", False)):
+                    # a voice note that replaced the text is an answer, not
+                    # an empty turn: saying "nothing ran" after he has just
+                    # heard it is the product contradicting itself (12-17)
                     self.trace("empty_reply")
                     reply = ("That one came back empty and nothing ran. "
                              "Say it once more and I'll run it.")
