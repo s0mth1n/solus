@@ -114,4 +114,8 @@ def test_the_weight_distribution_is_the_declared_one():
     distribution is declared here so a silent change is a red, not a new
     score: 3 daily use, 2 useful, 1 minor, 0 irrelevant."""
     n = _nums()
-    assert n["weights"] == {3: 37, 2: 47, 1: 22, 0: 25}, n["weights"]
+    # row 62 (tool count and breadth) went to weight 0 on 12-17 by the
+    # owner's ruling: we do not compete on the number of tools, and a count of
+    # tools is not a behaviour. That is a re-score, not a silent edit, so the
+    # distribution is declared here and the change is dated.
+    assert n["weights"] == {3: 36, 2: 47, 1: 22, 0: 26}, n["weights"]
