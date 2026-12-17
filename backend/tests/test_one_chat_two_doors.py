@@ -109,3 +109,60 @@ def test_both_doors_are_one_conversation(tmp_path):
         assert any("teal" in p for p in prompts), prompts
     finally:
         srv.stop()
+
+
+def test_the_app_installs_the_door_wrapper_when_whatsapp_is_on(tmp_path,
+                                                               monkeypatch):
+    """The wiring line, not the wrapper.
+
+    Solus.__init__ installs whatsapp.ChannelTG around its tg only when
+    whatsapp_on is set, and passes default_of=self._channel_now. The three
+    tests above build the wrapper themselves, so a revert of that line leaves
+    them green - this one builds a real app with WhatsApp on and reads the
+    object the product actually installed.
+    """
+    import os
+    from test_core import MockLLMServer, make_cfg, FakeTG
+    from solus.config import Provider
+    from solus.store import Store
+    from solus.llm import LLM
+    from solus.agent import Solus
+
+    srv = MockLLMServer({})
+    provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1",
+                      model="m1")]
+    os.environ["K1"] = "test"
+    cfg = make_cfg(tmp_path, provs)
+    cfg.whatsapp_on = True
+    cfg.whatsapp_allowed = ["REDACTED"]
+    monkeypatch.setenv("SOLUS_WA_PHONE_NUMBER_ID", "1029384756")
+    monkeypatch.setenv("SOLUS_WA_ACCESS_TOKEN", "EAAG-test-token")
+    monkeypatch.setenv("SOLUS_WA_APP_SECRET", "app-secret-for-tests")
+    app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    try:
+        assert isinstance(app.tg, W.ChannelTG), type(app.tg)
+        # the wrapper asks the product where he is, not a fixed default
+        app.store.kv_set("last_channel", "whatsapp")
+        assert app.tg.channel_now() == "whatsapp", app.tg.channel_now()
+        bodies = []
+
+        async def post(payload):
+            bodies.append(payload.get("text", {}).get("body", ""))
+            return {"messages": [{"id": "1"}]}
+        monkeypatch.setattr(app.wa, "_post", post)
+        app.wa.to = "REDACTED"
+        asyncio.run(app._say("The result, where you are."))
+        assert bodies == ["The result, where you are."], bodies
+        assert app.tg._real.sent == [], app.tg._real.sent
+        # AND BACK THE OTHER WAY, which is what makes this a check on the
+        # wiring rather than on a default: with the door set to Telegram the
+        # same line must go to Telegram, so a wrapper that only ever uses its
+        # default cannot pass both halves.
+        app.store.kv_set("last_channel", "telegram")
+        assert app.tg.channel_now() == "telegram", app.tg.channel_now()
+        asyncio.run(app._say("The second result."))
+        assert bodies == ["The result, where you are."], bodies
+        assert [t for k, t in app.tg._real.sent if k == "text"] == \
+            ["The second result."], app.tg._real.sent
+    finally:
+        srv.stop()
