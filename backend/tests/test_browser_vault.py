@@ -107,7 +107,10 @@ def test_a_fill_on_another_origin_is_refused(tmp_path):
                            "selector": "#pw"}, br, str(tmp))
         assert out.startswith("error:") or "success" in out
         assert VALUE not in out
-        assert "bound to" in out or "not " in out
+        # the refusal is a sentence that names the record, the site it was
+        # saved for and this page, and says how to make it work here
+        assert "SITE_PW" in out and origin_a in out and origin_b in out, out
+        assert "saved for" in out and "save it again" in out, out
         # nothing was typed: the field is still empty
         state = await B.run("browser_state", {}, br, str(tmp))
         assert "nothing yet" in state
