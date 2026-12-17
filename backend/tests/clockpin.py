@@ -1,16 +1,37 @@
 """One way to pin the clock in a test, and one way to state a time expectation.
 
-A test whose result depends on when it runs is not a test. The audit of
-12-17 found 949 test functions touching a date or a clock: 24 pinned the
-clock, 423 read the real one, and 502 never read it at all.
+A test whose result depends on when it runs is not a test.
+
+THE COUNT, and how to get it: run `python scripts/clock_audit.py` from
+backend/. It printed this on 12-17, and its definitions live in the script,
+not in this sentence, because a number in a docstring that nobody can
+re-derive is a claim:
+
+    test functions scanned: 7062
+    pin the clock in some form (any test): 294
+    touch a date/clock token: 554
+      of those, pinned: 76
+      of those, no pin of any kind: 478
+        with a calendar literal: 261
+        and a real clock read: 5
+
+An earlier pass of this same audit reported 949 touching a clock, 24 pinned,
+423 reading the real one and 502 never reading it. Those are withdrawn. It
+counted fromtimestamp() as a clock read, when it formats a value the test
+already holds, and it missed now= and app._local_now, which are how this
+suite actually pins. Two wrong definitions, in opposite directions.
 
 THE POLICY, so nobody has to rediscover it:
 - New tests that touch a date, a clock or a relative day word pin the clock
   through this module. One way in, not four.
-- The 502 tests that never read the real clock are NOT retrofitted. They are
+- The tests that never read the real clock are NOT retrofitted. They are
   green for reasons that have nothing to do with time, and they stand as they
   are until one of them fails. Do not convert them to use this file: a test
   that does not read the clock has nothing to pin.
+- The five that both assert a calendar literal and read the real clock were
+  triaged, not converted: each passed with the process clock pinned to 06:00,
+  to 22:00 and to a different date. A population that cannot go red is not
+  work, and converting it would raise a number without changing an outcome.
 - An expectation is DERIVED from the pinned moment (`next_daily`, `when_str`)
   rather than written as a calendar date. A literal date in a test is a fact
   about the day it was written, and it stops being true on the next one.
