@@ -181,6 +181,17 @@ def test_correction_to_pending_card_amends_it(tmp_path):
     assert sum(1 for r in rows if "actually make it 10pm"
                in (r["content"] or "")) <= 1
     srv.stop()
+    # A LATER TURN STILL SPEAKS (gate 6, 12-17): the fact is keyed on the
+    # message the ack answered, not on the turn, so it cannot silence anything
+    # else. This drives one more message after the resume and requires its own
+    # answer.
+    _n = len([b for k, b in app.tg.sent if k == "text"])
+    run(app.handle({"text": "what time is it now?", "message_id": 100}))
+    _later = [b for k, b in app.tg.sent if k == "text"][_n:]
+    # any line at all: the clock answer is composed in code, so what matters
+    # here is that the turn was not silenced by the fact from the resume
+    assert _later, "a turn after the approval was silenced"
+    assert not any("Reminder set for" in str(b) for b in _later), _later
 
 
 def test_unrelated_message_leaves_the_card_alone(tmp_path):
