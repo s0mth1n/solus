@@ -810,7 +810,7 @@ class Telegram:
         return did
 
     async def _post_quiet(self, method: str, exactly_once: bool = False,
-                          **kwargs):
+                          obligation: bool = True, **kwargs):
         """Sends retry transient failures with backoff, then log and return
         None: a lost message must never raise into the handler that already
         did the work (a false 'something broke' is worse than silence).
@@ -828,7 +828,12 @@ class Telegram:
         # 'pending' while the send is in flight and settled either way. It is
         # best-effort like the rest of the ledger: if it cannot be written the
         # send still goes, and the trace says the row was not written.
-        _did = self._obligation_open(method, kwargs)
+        # ONE ROW PER MESSAGE, NOT PER PIECE (main 12-17). A long reply is
+        # sent as several calls, and the ledger's unit is the message he was
+        # told: a row per chunk turned one reply into three rows and broke
+        # the record of "what landed, what is still owed". A single-piece
+        # send - almost all of them - opens its row here, before the attempt.
+        _did = self._obligation_open(method, kwargs) if obligation else None
         delay = 1.0
         for attempt in range(tries):
             try:
@@ -991,6 +996,7 @@ class Telegram:
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
             res = await self._post_quiet("sendMessage", exactly_once=True,
+                                        obligation=(len(pairs) == 1),
                                         json=payload)
             if res is None and self._last_ambiguous:
                 # IT MAY HAVE LANDED (12-17): neither the plain fallback nor
@@ -1005,7 +1011,9 @@ class Telegram:
                 if reply_to:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage",
-                                            exactly_once=True, json=plain)
+                                            exactly_once=True,
+                                            obligation=(len(pairs) == 1),
+                                            json=plain)
                 if res is None and self._last_ambiguous:
                     self._note_unconfirmed(text, self._last_error)
                     _unconfirmed = True
