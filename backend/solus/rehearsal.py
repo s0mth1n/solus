@@ -235,9 +235,12 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
         return pid
     deadline = time.time() + timeout
     while time.time() < deadline:
-        try:
-            os.kill(pid, 0)
-        except OSError:
+        # A ZOMBIE IS NOT ALIVE (main 12-17): os.kill(pid, 0) succeeds for a
+        # process that has died and not been reaped - which is exactly the pid
+        # this function just killed when it is our own child - so the wait ran
+        # the full timeout and then SIGKILLed a corpse. The question is
+        # whether the agent is still there, and _is_solus asks that.
+        if not _is_solus(pid):
             return pid
         time.sleep(0.2)
     try:

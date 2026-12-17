@@ -23158,16 +23158,17 @@ def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
         _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
         proc.wait(timeout=10)
 
-def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch):
+@pytest.mark.parametrize("keep", [False, True])
+def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch, keep):
     """The real cleanup must stop the instance the installer started.
 
     THE KEEP ARM LEAKED IT (main 12-17): the stop lived inside _remove_root,
     which the keep branch never reaches, so a --keep run exited leaving the
-    installer's instance running on a temp data dir. This drives the real
-    finally instead of the helper: the install step is replaced by one that
-    starts a process named the way the agent is named, writes its pid where
-    the data dir expects it, and fails - so the harness has no handle on it,
-    which is exactly the case that leaked.
+    installer's instance running on a temp data dir. Gate 3 showed why the
+    first version of this test could not catch that: it drove keep=False, the
+    arm that never leaked, and passed on the code with the bug. So it runs
+    BOTH arms now, and the assertion that matters - no instance survives the
+    rehearsal - is the same on each; only the root's fate differs.
     """
     import os as _os
     import subprocess as _sp
@@ -23195,20 +23196,27 @@ def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch):
 
     monkeypatch.setattr(rehearsal, "_run", fake_run)
     try:
-        rehearsal.run_rehearsal(fast_venv=True, keep=False, soak=0)
+        rehearsal.run_rehearsal(fast_venv=True, keep=keep, soak=0)
     except Exception:          # noqa: BLE001 - the install failed on purpose
         pass                   # the cleanup is the subject, not the steps
     pid = spawned.get("pid")
     assert pid, "the install step never ran"
     try:
         assert not rehearsal._is_solus(pid), (
-            "the rehearsal left the installer's instance running")
-        assert not _os.path.exists(spawned["root"]), (
-            "the root was kept after a clean stop")
+            "the rehearsal left the installer's instance running (keep=%s)"
+            % keep)
+        if keep:
+            assert _os.path.exists(spawned["root"]), (
+                "a --keep run removed the root it was told to keep")
+        else:
+            assert not _os.path.exists(spawned["root"]), (
+                "the root was kept after a clean stop")
     finally:
         if rehearsal._is_solus(pid):
             import signal as _sig
             _os.killpg(_os.getpgid(pid), _sig.SIGKILL)
+        import shutil as _sh
+        _sh.rmtree(spawned.get("root") or "", ignore_errors=True)
 
 
 def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
