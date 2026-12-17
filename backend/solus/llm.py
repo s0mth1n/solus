@@ -2807,6 +2807,167 @@ class LLM:
             raise _EmptyCompletion(f"{p.name} returned an empty completion")
         return out
 
+    # ---- Gemini's own generateContent API (gemini_native) ----
+
+    # Ported from zeroclaw's crates/zeroclaw-providers/src/gemini.rs, read
+    # 12-17 at 6b22800: the request envelope (contents / systemInstruction /
+    # generationConfig with camelCase field names), the role mapping
+    # (assistant -> "model"), the rule that a request may not end on a model
+    # turn so a continuation turn is appended, the text-part extraction that
+    # skips `thought: true` parts, and the usageMetadata field names. Their
+    # provider sends no function declarations, so the tool shape here is the
+    # documented generateContent contract (tools[].functionDeclarations plus
+    # toolConfig) and not a port; this commit says so.
+    GEMINI_HOSTS = ("generativelanguage.googleapis.com",)
+
+    def _gemini_wanted(self, p: Provider) -> bool:
+        """Should this turn go to Gemini's own generateContent API?"""
+        return (bool(getattr(self.cfg, "gemini_native", False))
+                and p.name not in self._no_native
+                and LLM._on_host(p, LLM.GEMINI_HOSTS))
+
+    @staticmethod
+    def _gemini_body(p: Provider, messages: list, tools: list | None,
+                     max_tokens: int | None, model: str) -> dict:
+        """Our OpenAI-shaped turns, in generateContent's shape.
+
+        The system prompt is a field of its own there, an assistant turn is
+        role "model", a tool result is a user turn carrying a
+        functionResponse, and an assistant's tool call is a functionCall
+        part. A functionResponse is keyed by the function's NAME, which our
+        tool rows do not carry, so the names are read off the assistant turn
+        that made the call."""
+        system = []
+        names: dict = {}                 # tool_call id -> function name
+        contents = []
+        for m in messages:
+            role = m.get("role")
+            content = m.get("content")
+            if role == "system":
+                if isinstance(content, str) and content.strip():
+                    system.append(content)
+                elif isinstance(content, list):
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "text" \
+                                and b.get("text"):
+                            system.append(str(b["text"]))
+                continue
+            if role == "tool":
+                name = (str(m.get("name") or "")
+                        or names.get(str(m.get("tool_call_id") or ""), "")
+                        or "tool")
+                contents.append({"role": "user", "parts": [{
+                    "functionResponse": {
+                        "name": name,
+                        "response": {"result": str(content or "")}}}]})
+                continue
+            parts = []
+            if isinstance(content, str):
+                if content:
+                    parts.append({"text": content})
+            elif isinstance(content, list):
+                for b in content:
+                    if isinstance(b, dict) and b.get("type") == "text" \
+                            and b.get("text"):
+                        parts.append({"text": str(b["text"])})
+            for c in m.get("tool_calls") or []:
+                fn = (c or {}).get("function") or {}
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except (TypeError, ValueError):
+                    args = {}
+                cid = str((c or {}).get("id") or "")
+                if cid:
+                    names[cid] = str(fn.get("name") or "")
+                parts.append({"functionCall": {
+                    "name": str(fn.get("name") or ""),
+                    "args": args if isinstance(args, dict) else {}}})
+            if not parts:
+                continue
+            contents.append({"role": "model" if role == "assistant"
+                             else "user", "parts": parts})
+        # Gemini rejects a request whose last turn is a model turn (a
+        # continuation, a restored session, a steering turn); the model turns
+        # are the context it must see, so a user turn is appended rather than
+        # dropping them. No turns at all still needs one to anchor on.
+        if not contents:
+            contents.append({"role": "user", "parts": [{"text": "[continue]"}]})
+        elif contents[-1]["role"] == "model":
+            contents.append({"role": "user", "parts": [{"text": "[continue]"}]})
+        body = {"contents": contents,
+                "generationConfig": {
+                    "maxOutputTokens": int(max_tokens or p.max_tokens),
+                    "temperature": 0.4}}
+        if system:
+            body["systemInstruction"] = {"parts": [{"text": "\n\n".join(system)}]}
+        if tools:
+            decls = []
+            for t in tools:
+                fn = (t.get("function") or {})
+                decls.append({
+                    "name": str(fn.get("name") or ""),
+                    "description": str(fn.get("description") or ""),
+                    "parameters": fn.get("parameters")
+                    or {"type": "object", "properties": {}}})
+            body["tools"] = [{"functionDeclarations": decls}]
+            body["toolConfig"] = {"functionCallingConfig": {"mode": "AUTO"}}
+        return body
+
+    @staticmethod
+    def _gemini_result(data: dict) -> dict:
+        """Their reply, in the shape the rest of the code already reads."""
+        texts, calls = [], []
+        cands = data.get("candidates") or []
+        first = cands[0] if cands and isinstance(cands[0], dict) else {}
+        for part in ((first.get("content") or {}).get("parts") or []):
+            if not isinstance(part, dict) or part.get("thought"):
+                continue
+            if isinstance(part.get("text"), str):
+                texts.append(part["text"])
+            fc = part.get("functionCall")
+            if isinstance(fc, dict):
+                calls.append({"id": "call_" + str(len(calls)),
+                              "type": "function",
+                              "function": {
+                                  "name": str(fc.get("name") or ""),
+                                  "arguments": json.dumps(fc.get("args") or {})}})
+        usage = data.get("usageMetadata") or {}
+        return {"content": "".join(texts), "tool_calls": calls,
+                "truncated": first.get("finishReason") == "MAX_TOKENS",
+                "usage": {"prompt_tokens": usage.get("promptTokenCount", 0),
+                          "completion_tokens": usage.get(
+                              "candidatesTokenCount", 0)}}
+
+    async def _call_gemini(self, p: Provider, messages: list,
+                           tools: list | None, max_tokens: int | None,
+                           light: bool = False,
+                           background: bool = False) -> dict:
+        model = self._model_of(p)
+        if model.startswith("models/"):
+            model = model[len("models/"):]
+        body = self._gemini_body(p, messages, tools, max_tokens, model)
+        r = await self._client.post(
+            p.base_url.rstrip("/") + f"/models/{model}:generateContent",
+            headers={"x-goog-api-key": p.api_key(),
+                     "Content-Type": "application/json"},
+            json=body, timeout=p.timeout)
+        if r.status_code == 429:
+            raise _RateLimited(
+                p.name,
+                retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)),
+                message=_err_words(p, r.text))
+        if r.status_code == 402:
+            raise _BillingError(f"{p.name} 402 payment/credits")
+        if r.status_code in (401, 403):
+            raise _AuthError(f"{p.name} native {r.status_code}: bad API key")
+        if r.status_code != 200:
+            raise _BadResponse(
+                f"{p.name} native {r.status_code}: {_err_body(p, r.text)}")
+        out = self._gemini_result(r.json())
+        if not out["content"] and not out["tool_calls"]:
+            raise _EmptyCompletion(f"{p.name} returned an empty completion")
+        return out
+
     def _egress(self, messages: list) -> list:
         """Nothing secret goes to a provider: scrub the payload last."""
         from .redact import scrub_messages
@@ -2855,6 +3016,15 @@ class LLM:
                 # a native shape that does not work must never cost him the
                 # turn: send the same turn the compatible way, and do not try
                 # this provider natively again in this process
+                self._no_native.add(p.name)
+        elif self._gemini_wanted(p):
+            try:
+                return await self._call_gemini(p, messages, tools,
+                                               max_tokens, light=light,
+                                               background=background)
+            except Exception:
+                # same rule as the Anthropic path: a rejected native shape
+                # costs one fallback call, never the turn
                 self._no_native.add(p.name)
         plain_messages, plain_tools = messages, tools
         messages, tools = self._cacheable(p, messages, tools)
