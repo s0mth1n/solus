@@ -210,5 +210,72 @@ def test_every_lane_that_builds_a_system_message_fits_it():
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
     text = src.read_text(encoding="utf-8")
-    assert text.count("system = _sysp.Recorder()") == 3
-    assert text.count("_sysp.assemble(system.parts, _win)") == 3
+    # ONE builder, one fit, and three lanes that call it: the guard used to
+    # count three of each, which was the duplication itself.
+    assert text.count("system = _sysp.Recorder()") == 1
+    assert text.count("_sysp.assemble(system.parts, _win,") == 1
+    assert text.count("self._system_parts(") == 3
+
+
+
+# ---- the whole request, not just the message -------------------------------
+
+def test_the_budget_charges_the_tool_block_against_the_same_window():
+    """A fitted message beside an uncounted schema block is a request that
+    does not fit: the window holds the message, the schemas and the
+    conversation, and the budget has to know all three."""
+    plain = S.budget_chars(8000, 0)
+    with_tools = S.budget_chars(8000, 13035)
+    assert plain == 22400
+    assert with_tools == plain - 13035
+    # a block bigger than the usable window leaves nothing, not a negative
+    assert S.budget_chars(8000, 40000) == 0
+    # and an unknown window is still no fitting at all
+    assert S.budget_chars(0, 13035) is None
+    assert S.budget_chars(None, 13035) is None
+
+
+def test_a_big_tool_block_makes_the_message_drop_more():
+    segs = _blocks()
+    # the smallest window that holds everything with no tool block, found by
+    # sweeping rather than by arithmetic: the reserve has a floor, and the
+    # floor is what decides the small end
+    window = next(w for w in range(2000, 20000, 100)
+                  if S.assemble(segs, w, 0)[1] == [])
+    kept_plain, dropped_plain, _ = S.assemble(segs, window, 0)
+    kept_tools, dropped_tools, _ = S.assemble(segs, window, 6000)
+    assert dropped_plain == []
+    assert dropped_tools, "the tool block was not charged"
+    assert len(kept_tools) < len(kept_plain)
+    # the order still holds, and the base and his rules are still there
+    assert "Base rules" in kept_tools and "Standing rules" in kept_tools
+
+
+def test_a_lane_header_is_never_dropped_on_its_own(tmp_path):
+    """The quick lane's memory header is a sentence about how to read the
+    block, not decoration: it says the recollections are not current state and
+    the newer one wins. It is part of the memory block, so it can only leave
+    with it - never on its own, which would be the same semantic loss the
+    collapse nearly made."""
+    app, srv = make_app(tempfile.mkdtemp(), [])
+    app.cfg.timezone = "Asia/Calcutta"
+    app.store.add_message("chat", "user", "hello")
+    app.store.memory_dump = lambda limit=40, now=None: ["a fact"]
+    app.store.recall_answer = lambda q: []
+    seen = []
+    real = S.assemble
+
+    def watched(segments, window, tool_chars=0):
+        seen.append(list(segments))
+        return real(segments, window, tool_chars)
+
+    S.assemble = watched
+    try:
+        app._system_parts("hello", lane="quick", note="")
+    finally:
+        S.assemble = real
+    srv.stop()
+    block = [x for x in seen[0] if "Memory you hold right now" in x]
+    assert len(block) == 1
+    assert "These are recollections, not current state" in block[0]
+    assert "a fact" in block[0]
