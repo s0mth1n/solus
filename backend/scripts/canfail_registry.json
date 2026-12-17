@@ -392,6 +392,13 @@
   "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
  },
  {
+  "name": "the stop reply says stopped and nothing stops",
+  "file": "backend/solus/agent.py",
+  "find": "            n = await self.stop_all()",
+  "replace": "            n = 1  # the reply says stopped, nothing is stopped",
+  "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
+ },
+ {
   "name": "the tree after a step's tool results is never checkpointed",
   "file": "backend/solus/agent.py",
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
@@ -411,12 +418,5 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
- },
- {
-  "name": "the day resolver is asked about the clock instead of the arrival",
-  "file": "backend/solus/agent.py",
-  "find": "        day, when = _day_of_phrase(\n            m.group(2),\n            self._local_now(getattr(self, \"_arrived_at\", None)).date())",
-  "replace": "        day, when = _day_of_phrase(\n            m.group(2),\n            self._local_now().date())",
-  "test": "tests/test_day_fact_relative_days.py::test_tomorrow_is_anchored_on_arrival_not_on_the_clock"
  }
 ]
