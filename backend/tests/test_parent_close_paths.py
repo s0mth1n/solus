@@ -176,6 +176,14 @@ def test_a_stopped_goal_speaks_for_its_child(tmp_path):
         said = " ".join(str(s) for s in app.tg.sent)
         assert "child job" in said, "a stopped goal left its child unmentioned"
         assert "still running" in said
+        # AND IT LEAVES A ROW (12-17). The line goes through the funnel's door
+        # for a line nobody asked for, which records the send; without this
+        # assertion that sentence was true of the product and held by nothing -
+        # replace the door with app.tg.send and every other test in this file
+        # stayed green while the line reached him with no record at all.
+        rows = [r["content"] for r in app.store.db.execute(
+            "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+        assert any("child job" in (c or "") for c in rows), rows
     finally:
         quiet_mod.local_hour = real_hour
         srv.stop()
