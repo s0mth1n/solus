@@ -9786,9 +9786,14 @@ class Solus:
         if len(_fit) != len(files):
             _unfit = [os.path.basename(str(p)) for p in files
                       if p not in _fit]
+            # WITHHOLDING IS A DECISION HE CAN OVERTURN (main 12-17): the
+            # file is his, it stays where it is, and one word sends it as it
+            # is. Without the offer the protection becomes a decision made
+            # for him, which is the thing this row was about.
             _note = ("I couldn't clean " + ", ".join(_unfit[:2])
                      + " before sending, so I haven't sent it: it may have "
-                     "had details in it that I could not check.")
+                     "had details in it that I could not check. Say send "
+                     "anyway and I'll send it as it is.")
             self.trace("deliverable_withheld_unclean", id=tid, n=len(_unfit))
             try:
                 self.store.add_message(CHAT_SESSION, "assistant", _note)
@@ -10447,6 +10452,32 @@ class Solus:
                     "the edit against the prior version.")
         return f"I've attached the {subject}."
 
+    async def _release_withheld(self, text: str, item: dict) -> bool:
+        """Send a file that was held back, when he says to send it anyway."""
+        if not isinstance(text, str) or not text.strip():
+            return False
+        if not re.search(r"(?i)\b(send|post)\b[^.\n]{0,24}\banyway\b|"
+                         r"\bas (?:it )?is\b", text):
+            return False
+        try:
+            paths = json.loads(self.store.kv_get("withheld_files", "[]"))
+        except (TypeError, ValueError):
+            return False
+        paths = [p for p in paths if os.path.isfile(str(p))]
+        if not paths:
+            return False
+        mid = item.get("message_id")
+        sent = await self._deliver_files(paths, mid, title="")
+        self.store.kv_set("withheld_files", "[]")
+        self.trace("withheld_released", n=len(sent))
+        self.store.add_message(CHAT_SESSION, "user", text)
+        line = ("Sending it as it is: " + ", ".join(
+            os.path.basename(str(p)) for p in paths[:2])
+            + ". The details I could not check are still in it.")
+        self.store.add_message(CHAT_SESSION, "assistant", line)
+        await self._say(line, reply_to=mid)
+        return True
+
     def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -10486,6 +10517,16 @@ class Solus:
                 self.trace("deliverable_contact_cut_failed", id=task_id,
                            err=str(getattr(e, "strerror", "") or e)[:120],
                            path=str(path)[-40:])
+                # recorded here, where the decision is made, so the offer to
+                # send it anyway can name a file that is really on disk
+                try:
+                    _held = json.loads(
+                        self.store.kv_get("withheld_files", "[]"))
+                    if str(path) not in _held:
+                        _held.append(str(path))
+                    self.store.kv_set("withheld_files", json.dumps(_held))
+                except Exception:          # noqa: BLE001
+                    pass
                 return False
             text = _cut_text
             self.trace("deliverable_contact_cut", id=task_id, n=_ncut,
@@ -14643,6 +14684,12 @@ class Solus:
                    cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"),
                    channel=self._channel_now())
+        # A WITHHELD FILE IS HIS TO RELEASE (main 12-17): the strip could not
+        # run, so the file was held back with an offer to send it as it is.
+        # "Send anyway" sends the same bytes that are already on disk; it does
+        # not re-run the strip and it does not touch the file.
+        if await self._release_withheld(t, item):
+            return
         # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
         # answered only when addressed, one refusal line to a stranger, and a
         # silent return writes nothing at all: no row, no memory, no task.
