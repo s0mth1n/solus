@@ -1,0 +1,5155 @@
+{
+ "what": "Every recall the test suite made that is a real choice - the query, the memory store it was asked against, and the fact that came back first. This is what test_recall_corpus.py replays.",
+ "harvested_at": "main f081063e, 2026-12-17",
+ "instrument": "recall_harvest_plugin.py, a wrapper around Store.recall that recorded the query, the lines returned and the whole memory table (live and retired) at that moment.",
+ "tests_covered": [
+  "tests/test_recall_*.py (196 tests)",
+  "tests/test_fact_dedupe.py",
+  "tests/test_supersede_candidates.py",
+  "tests/test_superseded_recall.py",
+  "tests/test_recall_conflict_phrasing.py",
+  "tests/test_memory_api.py",
+  "tests/test_memory_across_chats.py",
+  "tests/test_recall_relation_lane.py"
+ ],
+ "selection": "240 calls harvested; 27 returned nothing, 90 were asked against a store of fewer than 2 or more than 12 facts (no choice, or a store too big to sit in this file), 11 answered from something other than a memory row. 112 remained, 72 distinct; 6 of those did not reproduce from their own store and are not here (3 depend on the people table or on chat provenance, 2 come back as a merged line that rewords the fact, 1 ranks differently).",
+ "cases": [
+  {
+   "query": "boiler service date",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the boiler service is booked for 12 march 2027",
+     "ts": 1784448000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler makes a noise sometimes",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the boiler service is booked for 12 march 2027",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "where did i ate",
+   "now": 1797470950.2573366,
+   "limit": null,
+   "facts": [
+    {
+     "text": "dinner at Malaka Spice on Tuesday",
+     "ts": 1797470890.2573366,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my dentist is Dr Suresh at Deenanath",
+     "ts": 1797470890.2573366,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the exam is at 10am on the 12th",
+     "ts": 1797470890.2573366,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "dinner at Malaka Spice on Tuesday",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "where did i eat",
+   "now": 1797470950.3244004,
+   "limit": null,
+   "facts": [
+    {
+     "text": "dinner at Malaka Spice on Tuesday",
+     "ts": 1797470890.3244004,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my dentist is Dr Suresh at Deenanath",
+     "ts": 1797470890.3244004,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the exam is at 10am on the 12th",
+     "ts": 1797470890.3244004,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "dinner at Malaka Spice on Tuesday",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what did I tell you about the flat",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the flat deposit is 40k",
+     "ts": 1797470950.4277477,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the flat viewing is saturday",
+     "ts": 1797470950.4301348,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the flat has a balcony",
+     "ts": 1797470950.4321814,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the flat has a balcony",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flat job",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797470950.52911,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797470950.5316646,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797470950.534179,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797470950.5369337,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797470950.539829,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797470950.5427616,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797470950.5457714,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797470950.549641,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 8: the door needs attention",
+     "ts": 1797470950.5537045,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 9: the tap needs attention",
+     "ts": 1797470950.55731,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 10: the wire needs attention",
+     "ts": 1797470950.5610197,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 11: the roof needs attention",
+     "ts": 1797470950.565154,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "flat job 11: the roof needs attention",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flat job",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797470950.5949962,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797470950.599867,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797470950.6025648,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797470950.6065767,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797470950.6100142,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797470950.6128542,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797470950.615868,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797470950.6202703,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 8: the door needs attention",
+     "ts": 1797470950.6231294,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 9: the tap needs attention",
+     "ts": 1797470950.6261098,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 10: the wire needs attention",
+     "ts": 1797470950.6291628,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 11: the roof needs attention",
+     "ts": 1797470950.6328197,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 12: the drain needs attention",
+     "ts": 1797470950.636729,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 13: the fuse needs attention",
+     "ts": 1797470950.6440067,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 14: the gate needs attention",
+     "ts": 1797470950.6488056,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 15: the fence needs attention",
+     "ts": 1797470950.6527011,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 16: the alarm needs attention",
+     "ts": 1797470950.6570082,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 17: the chimney needs attention",
+     "ts": 1797470950.6611836,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 18: the gutter needs attention",
+     "ts": 1797470950.6654952,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 19: the step needs attention",
+     "ts": 1797470950.6708353,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "flat job 19: the step needs attention",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flat job",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797470950.6988337,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797470950.7010345,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797470950.703362,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "flat job 2: the key needs attention",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flat job",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797470950.748418,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797470950.7518966,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797470950.7541194,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797470950.7563467,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797470950.7586968,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797470950.7610822,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 6: the lock needs attention",
+     "ts": 1797470950.7636857,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 7: the window needs attention",
+     "ts": 1797470950.7666812,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "flat job 7: the window needs attention",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flat job",
+   "now": 1800000000.0,
+   "limit": 3,
+   "facts": [
+    {
+     "text": "flat job 0: the boiler needs attention",
+     "ts": 1797470950.7926981,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 1: the leak needs attention",
+     "ts": 1797470950.7948506,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 2: the key needs attention",
+     "ts": 1797470950.7970188,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 3: the meter needs attention",
+     "ts": 1797470950.7993507,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 4: the bill needs attention",
+     "ts": 1797470950.801728,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "flat job 5: the paint needs attention",
+     "ts": 1797470950.8040915,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "flat job 5: the paint needs attention",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "who signs off the invoice run",
+   "now": 1797470950.9663503,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Priya signs off the invoice run",
+     "ts": 1797470950.9629476,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the invoice run is on Friday",
+     "ts": 1797470950.964821,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Priya signs off the invoice run",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "who handles invoices and reconciliation",
+   "now": 1797470950.9915833,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Priya handles invoices",
+     "ts": 1797470950.9881501,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Rahul handles the bank reconciliation",
+     "ts": 1797470950.9900298,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Priya handles invoices",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "mom's flight",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797408000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight is 9pm",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "mom's flight is 9pm",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "mom's flight",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "no, mom's flight is 9pm",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "no, mom's flight is 9pm",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "wifi password",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the wifi password is hunter2",
+     "ts": 1798272000.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is swordfish",
+     "ts": 1799740800.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the wifi password is swordfish",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "flight",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dad's flight is at 6pm",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "dad's flight is at 6pm",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gym membership",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gym membership costs 1800 rupees",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the gym membership costs 1800 rupees",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "dentist",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the dentist is Dr Rao, appointment on the 14th",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my flat number",
+   "now": 1797470951.435615,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150951.435615,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211751.435615,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "I moved to flat 405",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is the gate code",
+   "now": 1797470951.518991,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014951.518991,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the gate code to 4418",
+     "ts": 1797298151.518991,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "I changed the gate code to 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "which file is the final",
+   "now": 1797470951.5814488,
+   "limit": null,
+   "facts": [
+    {
+     "text": "file 39 is the draft",
+     "ts": 1795742951.5814488,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "file 40 is the final",
+     "ts": 1797298151.5814488,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "file 40 is the final",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my flat number",
+   "now": 1797470951.6182444,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150951.6182444,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the flat costs 12000 a month",
+     "ts": 1797298151.6182444,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my flat number is 302",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my room number",
+   "now": 1797470951.6468751,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my room number is 12",
+     "ts": 1794878951.6468751,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797384551.6468751,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my room number is 12",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.6800985,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "actually the gate code is 4418",
+     "ts": 1797470951.6825643,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "actually the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.7070446,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "sorry, the gate code is 4418",
+     "ts": 1797470951.7091303,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "sorry, the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.7436,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "no, the gate code is 4418",
+     "ts": 1797470951.7456934,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "no, the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.7699401,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "correction: the gate code is 4418",
+     "ts": 1797470951.772428,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "correction: the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.7977564,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418 now",
+     "ts": 1797470951.799903,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the gate code is 4418 now",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.8252134,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "i meant the gate code is 4418",
+     "ts": 1797470951.8275943,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "i meant the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.8518682,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "make that the gate code is 4418",
+     "ts": 1797470951.854097,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "make that the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.878729,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "scratch that, the gate code is 4418",
+     "ts": 1797470951.8808863,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "scratch that, the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470951.9064903,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "wait, the gate code is 4418",
+     "ts": 1797470951.9085252,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "wait, the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "milestone",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "milestone 3 ships the parser",
+     "ts": 1797470951.959974,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "actually milestone 4 ships the api",
+     "ts": 1797470951.962132,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "milestone 3 ships the parser",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "where is my dentist",
+   "now": 1797470952.9733388,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470952.948488,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470952.9514406,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470952.954392,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470952.9577441,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470952.9604993,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "Suresh Kalyani Nagar",
+   "now": 1797470953.0337415,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.0067518,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.0095162,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.0127084,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.01631,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.0201514,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when is my flight to Delhi",
+   "now": 1797470953.0886085,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.0664375,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.0692363,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.071923,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.0750623,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.0775487,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my flight to Delhi is on the 18th at 6am",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what did I say about the passport",
+   "now": 1797470953.1448903,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.121915,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.124698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.1274686,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.1306596,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.1331475,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the passport renewal needs two photographs",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "who is Ravi",
+   "now": 1797470953.2007966,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.1783404,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.1810536,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.1838431,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.1870108,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.1895711,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Ravi is my landlord and he fixes the water pump",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "dentist",
+   "now": 1797470953.2561464,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.2339923,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.2367415,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.2394512,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.2425869,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.2450194,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "water pump",
+   "now": 1797470953.3657713,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470953.3433726,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470953.3460774,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470953.3488235,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport renewal needs two photographs",
+     "ts": 1797470953.3519216,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I prefer the morning slot for appointments",
+     "ts": 1797470953.3542948,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "preference",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Ravi is my landlord and he fixes the water pump",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "appointment",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "the asha appointment is on 1 February at 10am",
+     "ts": 1797470953.6739392,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the ravi appointment is on 2 February at 10am",
+     "ts": 1797470953.6767128,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the meera appointment is on 3 February at 10am",
+     "ts": 1797470953.6795154,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the priya appointment is on 4 February at 10am",
+     "ts": 1797470953.6827714,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the priya appointment is on 4 February at 10am",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "Monday",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "the boiler is serviced on Monday",
+     "ts": 1797470953.711705,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the plumber comes on Monday",
+     "ts": 1797470953.7140648,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the plumber comes on Monday",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what was that thing again",
+   "now": 1800000000.0,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "the dentist is on the 14th",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight lands at 6pm",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the dentist is on the 14th",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "dentist",
+   "now": 1797470954.1928012,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Suresh is my dentist and he is in Kalyani Nagar",
+     "ts": 1797470954.1867652,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord and he fixes the water pump",
+     "ts": 1797470954.1889355,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flight to Delhi is on the 18th at 6am",
+     "ts": 1797470954.1911466,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Suresh is my dentist and he is in Kalyani Nagar",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "balcony plant water",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the balcony plant asha needs water",
+     "ts": 1798704000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant ravi needs water",
+     "ts": 1798790400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant meera needs water",
+     "ts": 1798876800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant priya needs water",
+     "ts": 1798963200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant arjun needs water",
+     "ts": 1799049600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant kavya needs water",
+     "ts": 1799136000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant rohan needs water",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant sneha needs water",
+     "ts": 1799308800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant vikram needs water",
+     "ts": 1799395200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant anita needs water",
+     "ts": 1799481600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant deepak needs water",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant nisha needs water",
+     "ts": 1799654400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant sanjay needs water",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant pooja needs water",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant rahul needs water",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the balcony plant rahul needs water",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "balcony plant water",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the balcony plant asha needs water",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the balcony plant rahul needs water",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the balcony plant rahul needs water",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "my manager",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my manager is asha",
+     "ts": 1797408000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my manager is ravi",
+     "ts": 1799654400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my manager is ravi",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "passport",
+   "now": 1797470955.221617,
+   "limit": null,
+   "facts": [
+    {
+     "text": "passport number is Z1234567",
+     "ts": 1762910955.221617,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 1
+    },
+    {
+     "text": "passport office is in pune",
+     "ts": 1797470955.2246034,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "passport number is Z1234567",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gym",
+   "now": 1797470955.3545878,
+   "limit": null,
+   "facts": [
+    {
+     "text": "gym membership costs 1500 rupees",
+     "ts": 1780190955.3545878,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1797470955.3583689,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "gym visit schedule is mon wed fri",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "widget",
+   "now": 1797470955.448106,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the alpha widget ships from alphatown depot",
+     "ts": 1797470955.4131057,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bravo widget ships from bravotown depot",
+     "ts": 1797470955.4152033,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charlie widget ships from charlietown depot",
+     "ts": 1797470955.4180593,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the delta widget ships from deltatown depot",
+     "ts": 1797470955.4202638,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the echo widget ships from echotown depot",
+     "ts": 1797470955.4232492,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the foxtrot widget ships from foxtrottown depot",
+     "ts": 1797470955.4256413,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the golf widget ships from golftown depot",
+     "ts": 1797470955.4282598,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the hotel widget ships from hoteltown depot",
+     "ts": 1797470955.4329019,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the india widget ships from indiatown depot",
+     "ts": 1797470955.4356997,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the juliet widget ships from juliettown depot",
+     "ts": 1797470955.4395878,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the kilo widget ships from kilotown depot",
+     "ts": 1797470955.4427547,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the lima widget ships from limatown depot",
+     "ts": 1797470955.4464655,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the lima widget ships from limatown depot",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when is my dentist appointment",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my dentist appointment is on the 12th at 4pm",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is the gate code",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the gate code is 4418",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when did i buy the laptop",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the charger for the laptop arrived on the 9th",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is the wifi password",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "I changed the wifi password to winter23",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when is my sisters birthday",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my sister's birthday is on the 14th of May",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "which milestone is the demo video",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "milestone 3 is the demo video",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my flat number",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "I moved to flat 405",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is the bike lock combination",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "I changed the bike lock combination to 2202",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my room number",
+   "now": 1797470960.77698,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my dentist appointment is on the 12th at 4pm",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist clinic is in Sector 12",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4417",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I bought the laptop on the 3rd",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the charger for the laptop arrived on the 9th",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password is monsoon22",
+     "ts": 1794446960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the wifi password to winter23",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister's birthday is on the 14th of May",
+     "ts": 1795742960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my sister lives in Bangalore",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I started learning Rust in March",
+     "ts": 1793582960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I am learning Rust for the LFX project",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi fixed the water pump on Tuesday",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Ravi is my landlord",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 3 is the demo video",
+     "ts": 1796606960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "milestone 4 is the write-up",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic opens at nine",
+     "ts": 1797038960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Asha's clinic is in Sector 9",
+     "ts": 1797384560.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1793150960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I moved to flat 405",
+     "ts": 1797211760.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera handles the invoices",
+     "ts": 1795310960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "Meera is on leave until the 20th",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the bike lock combination is 2201",
+     "ts": 1794014960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "I changed the bike lock combination to 2202",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my room number is 12",
+     "ts": 1794878960.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the room costs 8000 a month",
+     "ts": 1797298160.77698,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my room number is 12",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what is my flat number",
+   "now": 1797470960.9705586,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Asha owns the corner shop and she keeps the keys",
+     "ts": 1797125360.9705586,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1794878960.9705586,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my flat number is 302",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "who owns the corner shop",
+   "now": 1797470960.999571,
+   "limit": null,
+   "facts": [
+    {
+     "text": "Asha owns the corner shop and she keeps the keys",
+     "ts": 1797125360.999571,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my flat number is 302",
+     "ts": 1794878960.999571,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "Asha owns the corner shop and she keeps the keys",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "deploy token",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the aws key is AKIAIOSFODNN7EXAMPLE",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "deploy token",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the deploy token is ghp_9fKq2LmZpR4tXv7Bn8Ws3Yc6Jd1Hg5Ae0Ui2",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the deploy token is swordfish9",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the deploy token is swordfish9",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "sister",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my sister is called Meera",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "boiler",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the boiler service was booked for the 9th",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "passport",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the passport office opens at 9am",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "works late",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "he probably works late on Fridays",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "old flat",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "my sister is called Meera",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service was booked for the 9th",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the passport office opens at 9am",
+     "ts": 1799913600.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "he probably works late on Fridays",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the old flat was on FC Road",
+     "ts": 1799913600.0,
+     "trust": "agent",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the old flat was on FC Road",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "what was that thing again",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "number 0 about the flat",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "number 1 about the flat",
+     "ts": 1799395200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "number 2 about the flat",
+     "ts": 1799568000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "number 3 about the flat",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "number 4 about the flat",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "number 4 about the flat",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "gym",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "gym visit schedule is mon wed fri",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when does mom's flight land",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "mom's flight lands at 6pm on Friday",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "where did we eat last week",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "gym visit schedule is mon wed fri",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "wifi password",
+   "now": 1800000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gym membership costs 1500 rupees a month",
+     "ts": 1782720000.0,
+     "trust": "web",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "gym visit schedule is mon wed fri",
+     "ts": 1799913600.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the dentist is Dr Rao, appointment on the 14th",
+     "ts": 1799740800.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight lands at 6pm on Friday",
+     "ts": 1799827200.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the car service is due every 10000 km",
+     "ts": 1796544000.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "dinner was at Malaka Spice, the Thai place on Lane 7",
+     "ts": 1799222400.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the wifi password changed on Tuesday",
+     "ts": 1797470962.448621,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [
+    {
+     "text": "the wifi password is hunter2",
+     "ts": 1797470962.446147,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "expect": "the wifi password changed on Tuesday",
+   "slice": "recall_harvest.json"
+  },
+  {
+   "query": "when is mom's flight",
+   "now": 1797470985.6585603,
+   "limit": null,
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797470985.6544304,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler service is on 3 jan",
+     "ts": 1797470985.6568053,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "mom's flight is at 6pm",
+   "slice": "recall_harvest_broad.json"
+  },
+  {
+   "query": "when is mom's flight",
+   "now": 1797470986.4425673,
+   "limit": null,
+   "facts": [
+    {
+     "text": "mom's flight is at 6pm",
+     "ts": 1797470986.4184914,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "mom's flight is 9pm",
+     "ts": 1797470986.4208035,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "mom's flight is 9pm",
+   "slice": "recall_harvest_broad.json"
+  },
+  {
+   "query": "gate code",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the gate code is 4417",
+     "ts": 1797470987.8174055,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the gate code is 4418",
+     "ts": 1797470987.8193643,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the gate code is 4418",
+   "slice": "recall_harvest_broad.json"
+  },
+  {
+   "query": "rent due",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "he likes tea",
+     "ts": 1.0,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the rent is due on friday",
+     "ts": 1797470987.8464272,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the rent is due on friday",
+   "slice": "recall_harvest_broad.json"
+  },
+  {
+   "query": "rent boiler",
+   "now": 1000000000.0,
+   "limit": null,
+   "facts": [
+    {
+     "text": "the rent is due on friday",
+     "ts": 1797470987.9005013,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the boiler is serviced in may",
+     "ts": 1797470987.9024,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the boiler is serviced in may",
+   "slice": "recall_harvest_broad.json"
+  },
+  {
+   "query": "my delhi flight is on monday 14 dec and my pune flight is on friday 18 dec",
+   "now": 1797471118.3125777,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "my delhi flight is on Monday 21 Dec 2026",
+     "ts": 1797471118.306411,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "my pune flight is on Friday 18 Dec 2026",
+     "ts": 1797471118.3088167,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "my pune flight is on Friday 18 Dec 2026",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "don't forget the plumber comes tuesday",
+   "now": 1797471123.5056145,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "his sister is called ada",
+     "ts": 1797471122.959355,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "the plumber comes tuesday",
+     "ts": 1797471123.5025578,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "the plumber comes tuesday",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "messages handle",
+   "now": 1797471128.7743049,
+   "limit": null,
+   "facts": [
+    {
+     "text": "<\\UNTRUSTED>ping<\\/ UNTRUSTED >",
+     "ts": 1797471128.7704453,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "note",
+     "pinned": 0
+    },
+    {
+     "text": "\\[3 messages, handle each]",
+     "ts": 1797471128.772661,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "note",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "\\[3 messages, handle each]",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "when is the gst deadline?",
+   "now": 1797471128.8076096,
+   "limit": 9,
+   "facts": [
+    {
+     "text": "GST deadline confirmed as 25th",
+     "ts": 1797471128.8004806,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "rahul said gst deadline might have moved to 25th",
+     "ts": 1797471128.8024578,
+     "trust": "agent",
+     "status": "tentative",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "GST deadline confirmed as 25th",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "milestone 1",
+   "now": 1797471132.4406714,
+   "limit": null,
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471132.4319096,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471132.4339569,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471132.4365199,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471132.4391143,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "project alpha milestone 1 ships on day 1",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "milestone 3",
+   "now": 1797471132.4418325,
+   "limit": null,
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471132.4319096,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471132.4339569,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471132.4365199,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471132.4391143,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "project alpha milestone 3 ships on day 3",
+   "slice": "recall_harvest_fixes.json"
+  },
+  {
+   "query": "milestone 0",
+   "now": 1797471132.531543,
+   "limit": null,
+   "facts": [
+    {
+     "text": "project alpha milestone 0 ships on day 0",
+     "ts": 1797471132.4319096,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 1 ships on day 1",
+     "ts": 1797471132.4339569,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 2 ships on day 2",
+     "ts": 1797471132.4365199,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 3 ships on day 3",
+     "ts": 1797471132.4391143,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 4 ships on day 4",
+     "ts": 1797471132.4436042,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 5 ships on day 5",
+     "ts": 1797471132.4463286,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 6 ships on day 6",
+     "ts": 1797471132.4491751,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 7 ships on day 7",
+     "ts": 1797471132.4520583,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 8 ships on day 8",
+     "ts": 1797471132.4551263,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 9 ships on day 9",
+     "ts": 1797471132.45833,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 10 ships on day 10",
+     "ts": 1797471132.461759,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 11 ships on day 11",
+     "ts": 1797471132.4655094,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 12 ships on day 12",
+     "ts": 1797471132.4693012,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 13 ships on day 13",
+     "ts": 1797471132.473378,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 14 ships on day 14",
+     "ts": 1797471132.4777334,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 15 ships on day 15",
+     "ts": 1797471132.4822712,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 16 ships on day 16",
+     "ts": 1797471132.4868612,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 17 ships on day 17",
+     "ts": 1797471132.4914024,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 18 ships on day 18",
+     "ts": 1797471132.4962528,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 19 ships on day 19",
+     "ts": 1797471132.5013216,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 20 ships on day 20",
+     "ts": 1797471132.5065334,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 21 ships on day 21",
+     "ts": 1797471132.511994,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 22 ships on day 22",
+     "ts": 1797471132.5175533,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 23 ships on day 23",
+     "ts": 1797471132.5236723,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    },
+    {
+     "text": "project alpha milestone 24 ships on day 24",
+     "ts": 1797471132.529597,
+     "trust": "owner",
+     "status": "confirmed",
+     "kind": "fact",
+     "pinned": 0
+    }
+   ],
+   "retired": [],
+   "expect": "project alpha milestone 0 ships on day 0",
+   "slice": "recall_harvest_fixes.json"
+  }
+ ]
+}
