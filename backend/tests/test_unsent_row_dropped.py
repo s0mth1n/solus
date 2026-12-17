@@ -156,3 +156,36 @@ def test_a_group_ack_that_never_went_out_leaves_no_sibling_marked(tmp_path):
             "siblings were not marked told although the line went out")
     run(asyncio.wait_for(go(), timeout=30))
     srv.stop()
+
+
+def test_an_ack_that_never_went_out_marks_nothing_and_writes_no_row(tmp_path):
+    """The ack is the one line that says the work started, and it is never
+    retried once the task is marked. A refused send must leave the task
+    unacked, write no row, and report the refusal - which is also what the
+    group path asks before it marks every sibling told."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+
+    async def go():
+        tid = app.store.task_create("read the statement", "summarise it")
+
+        async def _refuse(t, reply_to=None, buttons=None, chat_id=None):
+            return None
+
+        app.tg.send = _refuse
+        told = await app._ack_task(tid, 99, "read the statement")
+        assert told is False, "a refused ack reported that he was told"
+        assert not app.store.task_acked(tid), (
+            "the task was marked acked on a line that never went out")
+        rows = app.store.db.execute(
+            "SELECT content FROM messages WHERE session=? AND"
+            " role='assistant'", (CHAT_SESSION,)).fetchall()
+        assert not rows, f"a row was written for an ack he never got: {rows}"
+
+        # the control: a transport that answers marks it, and the task
+        # cannot be acked twice
+        app.tg.send = type(app.tg).send.__get__(app.tg, type(app.tg))
+        assert await app._ack_task(tid, 99, "read the statement") is True
+        assert app.store.task_acked(tid)
+        assert await app._ack_task(tid, 99, "read the statement") is False
+    run(asyncio.wait_for(go(), timeout=20))
+    srv.stop()
