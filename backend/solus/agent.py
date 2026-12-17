@@ -8124,17 +8124,31 @@ class Solus:
         if not text or not _reminder_asked(text):
             return
         when = _when_from_turn(text)
-        if not when:
-            return
-        try:
-            parsed = _parse_when(when, self.cfg.timezone,
-                                 now=self._local_now().timestamp())
-        except _WhenError:
-            return                  # a time that has passed: no reminder
-        except Exception:
-            return
-        if not parsed or parsed[0] or parsed[2]:
-            return                  # a recurrence: the schedule path owns it
+        if when:
+            try:
+                parsed = _parse_when(when, self.cfg.timezone,
+                                     now=self._local_now().timestamp())
+            except _WhenError:
+                return              # a time that has passed: no reminder
+            except Exception:
+                return
+            if not parsed or parsed[0] or parsed[2]:
+                return              # a recurrence: the schedule path owns it
+        else:
+            # A BARE OFFSET IS A CLOCK TOO (main 12-17). "remind me in 20
+            # minutes" is now plus twenty, and it needed the model to CHOOSE
+            # to call set_reminder - the model's choice standing as the guard,
+            # which is the failure this whole path exists to remove. The
+            # offset is read from his words by the same reader the tool uses,
+            # so the row is written whether or not the model cooperates, and
+            # everything below (the object, the ack, the dedupe) is shared
+            # with the clock case rather than copied for it.
+            _rel = _relative_minutes(text)
+            if not _rel:
+                return
+            when = f"in {_rel} minutes"
+            parsed = (None,
+                      self._local_now().timestamp() + _rel * 60.0, None)
         obj = _reminder_object(text)
         if not obj:
             return
