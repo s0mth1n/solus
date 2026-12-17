@@ -55,6 +55,13 @@ class Provider:
     tpd: int = 0                # tokens/day cap; 0 = unlimited
     price_in: float = 0.0       # USD per 1M prompt tokens (cost accounting)
     price_out: float = 0.0      # USD per 1M completion tokens
+    # price this route from the models.dev catalog? True (the default) means
+    # yes: an unpriced route is billed at the catalog's rate so the USD cap
+    # can see it. False says the owner knows this route is free, so nothing
+    # is looked up and its 0 stands - a free model whose id the catalog also
+    # knows would otherwise carry a cost that is not real, and a false cost
+    # that stops work that costs nothing is worse than a missing cost.
+    price_from_catalog: bool = True
     keyless: bool = False       # endpoint allows anonymous calls (Kilo :free)
     context: int = 0            # model context window in tokens; 0 = unknown
     max_inflight: int = 0       # hard concurrency cap; 0 = no extra cap

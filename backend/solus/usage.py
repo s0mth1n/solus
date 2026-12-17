@@ -17,6 +17,8 @@ import contextvars
 import json
 import math
 import time
+
+from . import pricing
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -42,17 +44,35 @@ def today(offset_days: int = 0) -> str:
     return d.strftime("%Y-%m-%d")
 
 
+def rates_of(provider) -> "pricing.Rates":
+    """What this call costs per million tokens, from the config or the
+    catalog (row 86, ported from zeroclaw's `merge_config_and_live_rates`).
+
+    Config wins per dimension; the catalog fills only what the config left
+    out. Before this, a free endpoint nobody had hand-priced cost 0 and the
+    USD cap could not see it at all.
+    """
+    return pricing.resolved(provider)
+
+
 def cost_of(provider, prompt: int, completion: int) -> float:
-    pi = float(getattr(provider, "price_in", 0) or 0)
-    po = float(getattr(provider, "price_out", 0) or 0)
+    r = rates_of(provider)
+    pi = float(r.input or 0)
+    po = float(r.output or 0)
     return (prompt * pi + completion * po) / 1_000_000
 
 
 def record(store, provider, prompt: int, completion: int,
            task_id=None, owner: bool = True, estimated: bool = False) -> None:
     cost = cost_of(provider, prompt, completion)
-    unpriced = 0 if (getattr(provider, "price_in", 0)
-                     or getattr(provider, "price_out", 0)) else 1
+    # UNPRICED IS PER DIMENSION, NOT PER CALL (row 86): a route that prices
+    # input and not output leaves half the spend invisible, and a flag that
+    # only looked at "any price set" called that call priced. The row still
+    # stores one number per call, so it says 1 when any dimension carrying
+    # tokens had no rate.
+    _r = rates_of(provider)
+    unpriced = 1 if ((prompt and _r.input is None)
+                     or (completion and _r.output is None)) else 0
     store.db.execute(
         "INSERT INTO usage(day, provider, task_id, owner, calls, prompt, "
         "completion, cost, unpriced, estimated) VALUES (?,?,?,?,1,?,?,?,?,?) "
@@ -204,13 +224,18 @@ def weekday() -> int:
 
 
 def blind_providers(cfg) -> list:
-    """Enabled, usable providers with no price: a USD cap cannot see them."""
+    """Enabled, usable providers with no price anywhere: a USD cap cannot
+    see them.
+
+    "Anywhere" is the point (row 86): a provider the catalog prices is not
+    blind even though nobody typed a price into the config, which is the
+    difference the catalog was ported to make.
+    """
     out = []
     for p in getattr(cfg, "providers", None) or []:
         usable = bool(getattr(p, "enabled", True)) and (
             getattr(p, "keyless", False) or p.api_key())
-        if usable and not (getattr(p, "price_in", 0) or
-                           getattr(p, "price_out", 0)):
+        if usable and not pricing.priced(p):
             out.append(p.name)
     return out
 
