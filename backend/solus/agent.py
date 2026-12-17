@@ -1036,6 +1036,11 @@ def _milestone_phrase(raw: str, limit: int = 60) -> str:
 PHOTO_WAIT_NOTE = 15.0
 # No time is promised: "still reading it" is true, "almost done" is not.
 PHOTO_WAIT_LINE = "Still reading it."
+#: the same one line for the two lanes that had none (12-17). A file he sends
+#: is read by docread and a voice note is transcribed before anything is said,
+#: and a minute of a long note or a 300-page PDF is a minute of nothing.
+DOC_WAIT_LINE = "Reading that file now."
+VOICE_WAIT_LINE = "Listening to that now."
 
 # HOW LONG A PHOTO TURN MAY SPEND BEING READ (12-16). Twenty clean reads of
 # one receipt on nim-vision: min 2.3s, median 3.7s, max 10.0s. Twenty seconds
@@ -15737,6 +15742,10 @@ class Solus:
             path = self._save_inbound(name, data)
             self._note_inbound(name, path)
             text = f"{text}\n[he attached {name}, saved at {path}]".strip()
+            # A FILE IS READ BEFORE ANYTHING IS SAID (12-17): a long PDF sat
+            # there with no acknowledgement until the answer. One line, once,
+            # only if the turn outlasts the note's grace.
+            self._arm_wait_note(DOC_WAIT_LINE)
             extracted, _read_meta = docread.read_document(path)
             if extracted.lstrip().startswith("# Solus memory export"):
                 # survey 13: an export file is an import, not a chat turn -
@@ -18038,6 +18047,10 @@ class Solus:
 
     async def _voice(self, item: dict) -> None:
         from . import asr as _asr
+        # A NOTE IS TRANSCRIBED BEFORE ANYTHING IS SAID (12-17): the first
+        # thing he saw about his own voice note was it being read back to him,
+        # a minute later. Same one line as the photo lane, same grace.
+        self._arm_wait_note(VOICE_WAIT_LINE)
         if _asr.resolve(self.cfg) is None:
             await self._say(_asr.plain("no_key") + " Type it for me?")
             return
@@ -21545,7 +21558,22 @@ class Solus:
                    unread=[n for n, _ in unread])
         await self._answer_without_front_turn(line, text, reply_to)
 
-    async def _photo_wait_note(self) -> None:
+    def _arm_wait_note(self, line: str) -> None:
+        """Arm the one wait line for a lane that is not the photo lane.
+
+        Same machinery, same grace, same single slot: any line he is sent
+        cancels it (see _say), so a turn that answers late never gets the note
+        after the answer, and a turn that finishes inside the grace never gets
+        it at all. One line per turn, however many files ride it (12-17)."""
+        if getattr(self, "_photo_wait_task", None) is not None:
+            return                  # already armed for this turn
+        try:
+            self._photo_wait_task = asyncio.create_task(
+                self._photo_wait_note(line))
+        except Exception as e:      # noqa: BLE001 - a note is not the work
+            self.trace("wait_note_not_armed", err=type(e).__name__)
+
+    async def _photo_wait_note(self, line: str = PHOTO_WAIT_LINE) -> None:
         """ONE LINE IF THE PHOTO IS SLOW, ONCE PER TURN (measured 12-16).
 
         The typing indicator is the only sign of life on a photo turn, and it
@@ -21563,8 +21591,8 @@ class Solus:
             return
         self._photo_wait_task = None
         try:
-            await self._say(PHOTO_WAIT_LINE)
-            self.trace("photo_wait_note")
+            await self._say(line or PHOTO_WAIT_LINE)
+            self.trace("photo_wait_note", line=str(line or "")[:40])
         except Exception as e:      # noqa: BLE001
             self.trace("photo_wait_note_error", error=str(e)[:80])
 
