@@ -1,0 +1,72 @@
+"""A send that may have landed is never sent again.
+
+res is None from _post_quiet means every attempt failed, and for half of
+those the request had already gone in: a read timeout, a reset, a 5xx after
+the call was accepted. The words were then queued and re-sent by the next
+flush, so a message that did land reached him twice - the reverse of the
+silence property, and just as bad.
+
+The ledger already has the state for it (store.delivery_unconfirmed: "it left
+and nothing said it landed... never retried automatically: a duplicate to a
+real person is worse than a delay") and until now WhatsApp was its only
+caller. This is the Telegram text path using the state that exists rather
+than inventing a second one (12-17).
+
+The second test is the other half: an error that proves nothing left must
+still be kept and retried, or the fix would trade a duplicate for a silence.
+"""
+
+import asyncio
+
+from test_core import make_app
+from solus import telegram as T
+
+
+def _tg(tmp_path, monkeypatch, error, calls):
+    app, srv = make_app(tmp_path, {})
+    tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    tg.chat_id = 1
+
+    async def post(method, **kw):
+        calls.append((kw.get("json") or {}).get("text"))
+        raise error
+    monkeypatch.setattr(tg, "_post", post)
+    return tg, srv
+
+
+def test_a_send_that_timed_out_is_not_queued_and_not_retried(
+        tmp_path, monkeypatch):
+    """A read timeout may have landed. One attempt, no queue, and the ledger
+    says the only true thing about it."""
+    calls = []
+    tg, srv = _tg(tmp_path, monkeypatch, TimeoutError("read timed out"), calls)
+    try:
+        asyncio.run(tg.send("the answer he is waiting for"))
+        # no second attempt of the same words
+        assert len(calls) == 1, calls
+        # and nothing kept to go out again on the next flush
+        assert tg._outbox == [], tg._outbox
+        assert [r["state"] for r in tg.deliveries()] == ["unconfirmed"], \
+            tg.deliveries()
+    finally:
+        srv.stop()
+
+
+def test_a_send_that_never_left_is_still_kept_for_a_retry(
+        tmp_path, monkeypatch):
+    """A connection that was refused proves nothing went. That one is kept:
+    the fix must not turn a duplicate into a silence."""
+    calls = []
+    tg, srv = _tg(tmp_path, monkeypatch,
+                  OSError("ConnectError: connection refused"), calls)
+    try:
+        asyncio.run(tg.send("the answer he is waiting for"))
+        # the retry budget still applies (three attempts of the formatted
+        # send, three of the plain fallback, which is where 6 comes from)
+        assert len(calls) > 1, calls
+        assert [i.get("text", "").lower() for i in tg._outbox] == \
+            ["the answer he is waiting for"], tg._outbox
+        assert [r["state"] for r in tg.deliveries()] == ["pending"], \
+            tg.deliveries()
+    finally:
+        srv.stop()
