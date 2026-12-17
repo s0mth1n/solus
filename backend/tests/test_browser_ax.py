@@ -41,6 +41,12 @@ COVERED = (b"<!doctype html><html><head><title>Covered</title></head><body>"
            b"top:0;width:100%;height:100%;background:rgba(0,0,0,0.2)'></div>"
            b"</body></html>")
 
+BLOCKED = (b"<!doctype html><html><head><title>Blocked</title></head><body>"
+           b"<h1>Blocked</h1>"
+           b"<button id='under2'>Under two</button>"
+           b"<button id='cover' style='position:absolute;left:0;top:0;"
+           b"width:100%;height:100%'>Cover</button></body></html>")
+
 INNER = (b"<!doctype html><html><head><title>Inner</title></head><body>"
          b"<button id='in' onclick=\"document.getElementById('said').textContent="
          b"'frame clicked'\">Frame button</button>"
@@ -66,6 +72,8 @@ class H(http.server.BaseHTTPRequestHandler):
             body = FRAMED
         elif self.path.startswith("/inner"):
             body = INNER
+        elif self.path.startswith("/blocked"):
+            body = BLOCKED
         else:
             body = PAGE
         self.send_response(200)
@@ -404,6 +412,11 @@ def test_a_covered_control_is_not_clicked(tmp_path):
         assert "covered by" in out, out
         assert "id=consent" in out, out
         assert 'generic ""' not in out, out
+        # and no number he cannot find: the consent div is not a control, so
+        # the state never listed it and a [9] here would match nothing on the
+        # page he just read
+        covered = out.split("covered by", 1)[1].split(";", 1)[0]
+        assert "[" not in covered, covered
     run_site(tmp_path, go)
 
 
@@ -425,4 +438,22 @@ def test_a_control_inside_a_same_origin_frame_is_addressable(tmp_path):
         # says the page changed, which the top-level text alone cannot show
         assert "[ok] click" in out, out
         assert 'button "Frame button"' in out, out
+    run_site(tmp_path, go)
+
+
+def test_a_control_in_the_way_keeps_the_number_the_state_gave_it(tmp_path):
+    """The other half of the number rule: when the blocker IS a control, the
+    state listed it, so the failure line must carry that same number - the one
+    thing that lets him find it in the state he was looking at."""
+    async def go(b, base):
+        await B.run("browser_open", {"url": base + "/blocked"}, b, str(tmp_path))
+        state = await B.run("browser_state", {}, b, str(tmp_path))
+        m = re.search(r'\[(\d+)\] button "Under two"', state)
+        cover = re.search(r'\[(\d+)\] button "Cover"', state)
+        assert m and cover, state
+        out = await B.run("browser_click", {"id": int(m.group(1))}, b,
+                          str(tmp_path))
+        assert "covered by" in out, out
+        assert f"[{cover.group(1)}]" in out, (out, state)
+        assert "button" in out and "Cover" in out, out
     run_site(tmp_path, go)

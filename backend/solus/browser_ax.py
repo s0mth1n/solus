@@ -756,16 +756,26 @@ class AxPage:
                                  str(node.get("nodeName") or ""))
             except (AxError, KeyError, TypeError, ValueError):
                 named = ""
+        # A NUMBER HE CANNOT FIND IS WORSE THAN NO NUMBER (12-18). The state
+        # numbers a control by the same id this line would print, so the
+        # number is useful exactly when the element was IN the state - and a
+        # consent banner is a div, which the state never lists. Printing its
+        # id anyway gave him `covered by [9] generic (id=consent)` with no [9]
+        # anywhere on the page he was looking at.
+        shown = (n.get("backendDOMNodeId") in self.last) if n else False
+        at = f'[{n.get("backendDOMNodeId")}] ' if shown else ""
         if n and named and named.startswith(("id=", "class=", "aria-label=",
                                             "title=", "alt=", "placeholder=",
                                             "name=")):
-            who = f'[{n.get("backendDOMNodeId")}] {role} ({named})'
+            who = f"{at}{role} ({named})"
         elif n and named:
-            who = f'[{n.get("backendDOMNodeId")}] {role} "{named}"'
+            who = f'{at}{role} "{named}"'
         elif n:
-            who = f'[{n.get("backendDOMNodeId")}] {role}'
+            who = f"{at}{role}"
+        elif hit and hit.get("backendNodeId") in self.last:
+            who = f'[{hit["backendNodeId"]}]'
         else:
-            who = f'[{hit["backendNodeId"]}]' if hit else "another element"
+            who = "another element"
         raise AxError(f"covered by {who}; nothing was clicked")
 
     async def _click_at(self, x: float, y: float) -> None:
