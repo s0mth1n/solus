@@ -238,6 +238,36 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
     return pid
 
 
+def _survivors(datadirs):
+    """The data dirs whose solus.pid still names a running agent."""
+    out = []
+    for datadir in datadirs:
+        if not datadir or not os.path.isdir(datadir):
+            continue
+        pid = _pid(datadir) or 0
+        if pid and _is_solus(int(pid)):
+            out.append(datadir)
+    return out
+
+
+def _stop_datadirs(datadirs, wait_s: float = 15.0):
+    """Stop what each data dir's pid names and wait for those pids to be gone.
+
+    Used on BOTH arms of a rehearsal's cleanup (main 12-17): the keep arm used
+    to skip the stop entirely, so a --keep run exited leaving the installer's
+    instance alive on a temp data dir - the same orphan this cleanup exists to
+    prevent, reintroduced on the other branch. Returns the survivors."""
+    for datadir in datadirs:
+        if datadir and os.path.isdir(datadir):
+            _stop_pid(datadir)
+    deadline = time.time() + max(0.0, wait_s)
+    while time.time() < deadline:
+        if not _survivors(datadirs):
+            return []
+        time.sleep(0.1)
+    return _survivors(datadirs)
+
+
 def _remove_root(root: str, datadirs=(), wait_s: float = 15.0) -> bool:
     """Remove a rehearsal root only once nothing is still running in it.
 
@@ -252,24 +282,17 @@ def _remove_root(root: str, datadirs=(), wait_s: float = 15.0) -> bool:
     gone, and if one survives KEEP the root and say why rather than deleting
     the ground under it.
     """
-    for datadir in datadirs:
-        if datadir and os.path.isdir(datadir):
-            _stop_pid(datadir)
-    deadline = time.time() + max(0.0, wait_s)
-    while time.time() < deadline:
-        if not [d for d in datadirs if d and os.path.isdir(d)
-                and _is_solus(int(_pid(d) or 0))]:
-            break
-        time.sleep(0.1)
-    survivors = [d for d in datadirs if d and os.path.isdir(d)
-                 and _is_solus(int(_pid(d) or 0))]
+    survivors = _stop_datadirs(datadirs, wait_s)
     if survivors:
         print("rehearsal: keeping the root - a process is still running in "
               + ", ".join(survivors) + "; removing it would leave that "
               "process writing to files nobody can see")
         return False
     shutil.rmtree(root, ignore_errors=True)
-    return True
+    # REMOVED, NOT TRIED (main 12-17): ignore_errors swallows a failed rmtree,
+    # so returning True regardless told the caller nothing. The answer is the
+    # filesystem's, not the attempt's.
+    return not os.path.exists(root)
 
 
 def _messages(datadir: str) -> list:
@@ -595,10 +618,13 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             _stop(proc)
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            _remove_root(tmp, (datadir,))
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, (datadir,)):
+            rep.say(f"kept: {tmp} - it could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -1006,10 +1032,13 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             _stop(proc)
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            _remove_root(tmp, (datadir,))
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, (datadir,)):
+            rep.say(f"kept: {tmp} - it could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -1172,14 +1201,15 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     finally:
         for proc in procs:
             _stop(proc)
-        if os.path.isdir(datadir):
-            _stop_pid(datadir)
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            shutil.rmtree(tmp, ignore_errors=True)
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, (datadir,)):
+            rep.say(f"kept: {tmp} - it could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
