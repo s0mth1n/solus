@@ -60,12 +60,15 @@ def test_events_are_capped_per_task_and_ordered(tmp_path):
     assert len(st.task_events(other)) == 1
 
 
-def test_reopen_only_failed_or_cancelled(tmp_path):
+def test_reopen_only_a_finished_task(tmp_path):
+    """A DONE TASK IS FINISHED TOO (row 35, 12-17): the answer that came back
+    thin is the one a person most often wants again, so it is reopenable. A
+    running task is not, and an id that is not a task is not."""
     st = Store(str(tmp_path))
     ids = {s: st.task_create(s, "b") for s in ("done", "failed", "running")}
     st.task_finish(ids["done"], "done", "ok", [])
     st.task_finish(ids["failed"], "failed", "boom", [])
-    assert not st.task_reopen(ids["done"])
+    assert st.task_reopen(ids["done"])
     assert not st.task_reopen(ids["running"])
     assert st.task_reopen(ids["failed"])
     row = st.task_full(ids["failed"])
@@ -243,15 +246,18 @@ def test_retry_continues_from_the_last_finished_step(tmp_path):
     assert a.store.task_full(tid)["brief"] == "the original brief"
 
 
-def test_retry_refuses_running_done_and_unknown(tmp_path):
+def test_retry_refuses_running_and_unknown_but_not_done(tmp_path):
+    """Row 35, 12-17: a finished task is the one a person retries most, so
+    the refusal is for a task that is still running and for an id that is not
+    a task - not for one that finished."""
     a = mk(tmp_path)
     running = a.store.task_create("r", "b")
     done = a.store.task_create("d", "b")
     a.store.task_finish(done, "done", "ok", [])
     assert "not retryable" in a.subagent_retry(running)["error"]
-    assert "not retryable" in a.subagent_retry(done)["error"]
     assert a.subagent_retry(404)["error"] == "no such task"
-    assert a.started == []
+    assert a.subagent_retry(done)["ok"] is True
+    assert [row[0] for row in a.started] == [done]
 
 
 def test_retry_refuses_while_a_worker_is_still_winding_down(tmp_path):

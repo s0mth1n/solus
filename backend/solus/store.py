@@ -3549,11 +3549,20 @@ class Store:
         return [dict(r) for r in rows]
 
     def task_reopen(self, task_id: int) -> bool:
-        """Flip a finished (failed/cancelled) task back to running for a
-        retry. A running or done task is never reopened."""
+        """Flip a finished task back to running for a retry. A running task is
+        never reopened.
+
+        DONE AND PARTIAL ARE FINISHED TOO (row 35, 12-17): the answer that
+        came back thin, or the box that moved under it, is the one a person
+        most often wants again, and it was the one the retry refused - the
+        button said "not retryable" and did nothing. The previous status is
+        kept in the trace by the caller, and the result and delivery mark are
+        cleared here so the new run is not read as the old one's."""
         cur = self.db.execute(
-            "UPDATE tasks SET status='running', finished=NULL, result=NULL "
-            "WHERE id=? AND status IN ('failed','cancelled','interrupted')", (task_id,))
+            "UPDATE tasks SET status='running', finished=NULL, result=NULL, "
+            "delivered=0 "
+            "WHERE id=? AND status IN ('failed','cancelled','interrupted',"
+            "'done','partial')", (task_id,))
         self.db.commit()
         return cur.rowcount > 0
 

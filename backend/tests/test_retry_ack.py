@@ -86,8 +86,9 @@ def test_the_retry_line_says_picked_up_not_started():
 def test_a_retry_that_is_refused_says_nothing_and_starts_nothing(tmp_path):
     app, srv = make_app(tmp_path, {"worker": [TOOL, DONE]})
     log = ordered(app)
+    # a task still running is the refused case now: a finished one is
+    # retryable (row 35, 12-17)
     tid = app.store.task_create("note app price", "price it", origin_msg=1)
-    app.store.task_finish(tid, "done", "it is 40 a month", [])
     try:
         async def go():
             out = await app._subagent_control(f"subagent_retry:{tid}")

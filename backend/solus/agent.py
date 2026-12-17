@@ -4167,7 +4167,8 @@ class Solus:
         r = self.store.task_full(tid)
         if r is None:
             return {"ok": False, "error": "no such task"}
-        if r["status"] not in ("failed", "cancelled", "interrupted"):
+        if r["status"] not in ("failed", "cancelled", "interrupted",
+                               "done", "partial"):
             return {"ok": False,
                     "error": f"task {tid} is {r['status']}, not retryable"}
         w = self.workers.get(tid)
