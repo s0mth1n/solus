@@ -1,4 +1,10 @@
 httpx>=0.27
+# egress.py imports httpcore DIRECTLY, and this is the line that says so: the
+# address pin is an httpcore network backend attached to the pool httpx builds
+# (egress._pinned_transport), and httpx exposes no parameter for it. Importing
+# a library's own dependency without declaring it is how a fresh checkout
+# breaks on the day httpx drops or repins it (tests/test_gate_env.py).
+httpcore>=1.0
 PyYAML>=6.0
 fpdf2>=2.7
 Pillow>=10.0   # downscales a phone photo past the vision ceiling (vision.py)
