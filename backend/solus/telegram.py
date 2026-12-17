@@ -2150,6 +2150,10 @@ class NullTG:
     the app API (mirror) is the only front door."""
 
     chat_id = 0
+    # THERE IS NO MESSAGE ID TO GIVE (12-17). send answers 0 because this
+    # transport has no ids, not because nothing went: the app mirror has the
+    # line. Said once, here, so the funnel can tell the two apart.
+    has_message_ids = False
 
     def __init__(self, *a, **k):
         pass
