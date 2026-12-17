@@ -1,9 +1,19 @@
 """A delegated ask always answers.
 
-The loop he actually experiences: he asks for work, one short line tells him
-it started, and a result or a plain failure line ends it. Silence is never an
-outcome, and the line he gets at the start is our words for the work, never
-his own sentence handed back to him (main 12-16).
+THE PROMISE IS TWO-SIDED (main 12-17). He asks for work and silence is never
+an outcome. What he reads depends on which finishes first:
+  - a FAST task, one whose answer beats the ack's hold, says ONE line and it
+    is the answer: the armed ack is dropped when the result comes into hand,
+    so a five-second job does not cost two messages (5cb4a761);
+  - a SLOW task says the ack, then the answer, and never the ack after the
+    answer.
+
+This file used to say "one short line tells him it started, and a result or a
+plain failure line ends it" - true on 12-16, replaced by the defer-and-drop
+change, and every test here went red holding the old promise. The ack line is
+our words for the work and never his own sentence handed back; that rule is
+pinned once, in test_the_ack_names_the_work_and_never_echoes_his_sentence,
+rather than in every behaviour test below.
 
 Every test here drives the real front door (`app.handle`) with a scripted
 model and a fake Telegram, the way the app's other behaviour tests do, and
@@ -15,6 +25,7 @@ import asyncio
 import pytest
 
 from test_core import make_app, run
+from solus import telegram as T
 
 ASK = "research the best llm apis and compare them"
 ACK = "Researching that now. I'll send you the result when it's done."
@@ -76,13 +87,11 @@ def test_a_delegated_ask_that_completes_acks_then_answers(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        # the ack is our words for the work: not his sentence handed back,
-        # and never a bare "on it"
-        assert texts[0] == ACK
-        assert ASK not in texts[0]
-        # the result is the worker's answer, as it stands
-        assert texts[-1] == "Anthropic leads on long context; OpenAI on " \
-                            "tooling."
+        # FAST: the answer beats the ack's hold, so there is exactly one
+        # line and it is the answer. The armed ack was dropped, not lost.
+        assert texts == ["Anthropic leads on long context; OpenAI on "
+                         "tooling."], texts
+        assert ACK not in texts, texts
         # and the line he already has is NOT closed with a state word: the
         # answer below it is what resolves it, and "<line> - done." on top of
         # the answer is the second state word main ruled out on 12-13. This
@@ -108,8 +117,9 @@ def test_the_result_arrives_even_with_no_delivery_loop(tmp_path):
     try:
         _drive(app, ASK, delivery=False)
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == "Anthropic, OpenAI and Google lead."
+        # FAST, and with nothing draining the queue: the result still
+        # reaches him, as one line
+        assert texts == ["Anthropic, OpenAI and Google lead."], texts
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -130,11 +140,12 @@ def test_a_delegated_ask_that_fails_says_what_went_wrong(tmp_path):
     try:
         _drive(app, ask)
         texts = _texts(app)
-        assert texts[0] == (
-            "Comparing that now. I'll send you the result when it's done.")
-        assert texts[-1] == ("That one failed: no pdf was produced. Say the "
-                             "word and I'll try it again.")
-        assert _edits(app)[-1] == "Comparing that now - stopped."
+        # FAST: the failure line is the one line, and there is no ack line
+        # to close with a state word - the answer IS what resolves it
+        assert texts == [("That one failed: no pdf was produced. Say the "
+                          "word and I'll try it again.")], texts
+        assert not [e for e in _edits(app) if e.rstrip().endswith(
+            "- stopped.")], _edits(app)
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -152,7 +163,11 @@ def test_a_worker_that_dies_still_tells_him(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
+        # FAST: the failure line is the only line
+        assert texts == [(
+            '"Best llm apis and compare them" stopped before it could '
+            'answer: it stopped on an error (kaboom). Say retry and '
+            "I'll run it again.")], texts
         # THE WORKER'S OWN WORDS, NOT THE TYPE (main 12-16, 7f2a4937): the
         # class name is for the log, and a man reading "an error
         # (RuntimeError)" is reading a crash. The exception's message is what
@@ -176,10 +191,10 @@ def test_a_worker_that_answers_with_nothing_still_tells_him(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == ("Couldn't finish: the work came back with no "
-                             "answer and no file. Say the word and I'll try "
-                             "another way.")
+        # FAST: one line, and it is the plain reason
+        assert texts == [("Couldn't finish: the work came back with no "
+                          "answer and no file. Say the word and I'll try "
+                          "another way.")], texts
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
@@ -249,11 +264,10 @@ def test_a_delegated_middle_of_a_thought_still_acks_and_answers(tmp_path):
     try:
         run(asyncio.wait_for(go(), timeout=90))
         texts = _texts(app)
-        assert "Comparing what?" in texts
-        # the delegated fragment is acked in our words and answered
-        assert texts[1] == (
-            "Comparing that now. I'll send you the result when it's done.")
-        assert texts[-1] == "A three-line comparison."
+        # the opener is answered, then the delegated fragment is answered:
+        # FAST, so the fragment's armed ack was dropped and no line of ours
+        # stands between the question and the answer
+        assert texts == ["Comparing what?", "A three-line comparison."], texts
     finally:
         srv.stop()
 
@@ -302,6 +316,89 @@ def test_the_sweep_delivers_an_aged_undelivered_row(tmp_path):
         tid = run(go())
         assert _texts(app) == ["Anthropic leads on long context."], app.tg.sent
         assert app.store.task_get(tid)["delivered"] == 1
+        assert app.store.kv_get(f"delivery_sending:{tid}") is None
+    finally:
+        srv.stop()
+
+
+def test_a_result_whose_delivery_raised_is_never_spoken_twice(tmp_path):
+    """THE PASS THAT SPOKE AND NEVER CAME BACK (12-17).
+
+    _deliver sends the text and then the files. A raise in the second half
+    leaves the words out and the row still undelivered, so the next 20s pass
+    read the same row and said the same result again - a duplicate to a real
+    person with no crash in the process, only an exception in one half of one
+    delivery. The row is claimed before _deliver speaks, and a claim left by
+    a pass that never came back closes the row instead of re-spoken it.
+    """
+    import time as _t
+
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        tid = app.store.task_create("Best llm apis", ASK, origin_msg=7)
+        app.store.task_mark_acked(tid)
+        app.store.task_finish(tid, "done", "Anthropic leads on long "
+                                           "context.", [])
+        app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                             (_t.time() - 600, tid))
+        app.store.db.commit()
+        real_deliver = app._deliver
+
+        async def deliver_then_die(res):
+            # the line really goes, and then the record of it does not:
+            # the row is left exactly as a death after the send leaves it
+            await real_deliver(res)
+            app.store.db.execute("UPDATE tasks SET delivered=0 WHERE id=?",
+                                 (tid,))
+            app.store.db.commit()
+            raise RuntimeError("the pass died after the line went")
+
+        app._deliver = deliver_then_die
+        await app._delivery_sweep()
+        app._deliver = real_deliver
+        await app._delivery_sweep()
+        return tid
+
+    try:
+        tid = run(go())
+        assert _texts(app) == ["Anthropic leads on long context."], app.tg.sent
+        # closed, not left for a third pass to speak again
+        assert app.store.task_get(tid)["delivered"] == 1
+        # and the ledger says the one true thing about it: it may have landed
+        states = [r["state"] for r in app.store.delivery_rows()]
+        assert states == ["unconfirmed"], states
+        # the claim is removed, not left behind as a blank row per task
+        assert app.store.kv_get(f"delivery_sending:{tid}") is None
+    finally:
+        srv.stop()
+
+
+def test_deliveries_names_an_unconfirmed_row_and_its_reason(tmp_path):
+    """THE ROW THAT SAYS "unconfirmed" AND NOTHING ELSE (12-17).
+
+    /deliveries is where he looks when something may not have arrived. The
+    label map only named sent, pending and dead, so an unconfirmed row fell
+    through to the raw state, and the reason was gated on state == "dead":
+    the doubt was visible and its sentence was not. The reason is the whole
+    point - it says whether asking for the message again is worth it."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    said = []
+
+    async def say(text, **kw):
+        said.append(str(text))
+        return 1
+    app._say = say
+    try:
+        did = app.store.delivery_add("telegram", "task",
+                                      "Anthropic leads on long context.")
+        app.store.delivery_unconfirmed(
+            did, "the pass that spoke for it did not come back")
+        asyncio.run(app._command("/deliveries", {"message_id": 1}))
+        assert "unconfirmed" in said[-1].lower(), said[-1]
+        assert "did not come back" in said[-1], said[-1]
     finally:
         srv.stop()
 
@@ -333,11 +430,11 @@ def test_a_cancelled_worker_still_ends_in_a_line(tmp_path):
     try:
         run(asyncio.wait_for(go(), timeout=60))
         texts = _texts(app)
-        assert texts[0] == ACK
-        assert texts[-1] == (
+        # FAST: the sweep speaks once, and the line is the reason
+        assert texts == [(
             '"Best llm apis and compare them" stopped before it could '
-            "answer: it was stopped before it answered. Say retry and "
-            "I'll run it again."), app.tg.sent
+            'answer: it was stopped before it answered. Say retry and '
+            "I'll run it again.")], app.tg.sent
     finally:
         srv.stop()
 
@@ -368,7 +465,7 @@ def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
     try:
         _drive(app, ASK)
         texts = _texts(app)
-        assert texts[0] == ACK
+        assert len(texts) == 1, texts
         assert "login" not in texts[-1].lower(), texts[-1]
         # a type with nothing to say behind it gets a plain sentence, never
         # its own name (7f2a4937): "an error (RuntimeError)" is the crash the
@@ -378,5 +475,154 @@ def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
             "answer: it stopped on an error (it did not say why). Say retry "
             "and I'll run it again."), texts[-1]
         assert "RuntimeError" not in texts[-1]
+    finally:
+        srv.stop()
+
+
+def test_a_slow_task_acks_then_answers_and_never_acks_after(tmp_path):
+    """THE OTHER HALF OF THE PROMISE (main 12-17).
+
+    The eight tests above are all fast tasks: the answer beats the armed ack
+    and the line he gets is the answer. This is the case they no longer cover,
+    and the one the drop exists to protect: when the work takes longer than the
+    ack's hold, the ack goes out first, the answer follows, and the ack never
+    arrives after an answer he has already read.
+
+    The hold is cfg.ack_delay_s, so this sets it short and makes the worker
+    slower than it, rather than sleeping four seconds in the suite.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Slow answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = 0.2
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1.0)      # past the ack's hold, not past the test
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts[0] == ACK, texts
+        assert texts[-1] == "Slow answer.", texts
+        assert texts.count(ACK) == 1, texts
+        # and never after the answer
+        assert ACK not in texts[1:], texts
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_a_task_that_outlasts_the_grace_still_gets_its_ack(tmp_path):
+    """THE GRACE, NOT THE HOLD (gate 7, main 12-17).
+
+    The slow test above pins cfg.ack_delay_s: it sets the hold short and makes
+    the worker slower than it. This pins the OTHER timer - _ACK_FLUSH_GRACE_S
+    (1.5s), which re-arms the line at turn end so a task that outlasts the turn
+    still gets its ack rather than waiting out the full armed delay. Gate 7
+    showed the difference by measurement: setting the grace to 0.0 left the
+    ack_delay test passing, because that test never reaches it.
+
+    2.2s: past turn end, past the 1.5s grace, past the harness's 0.05s
+    ack_delay_s - and still short enough not to slow the suite.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Slow answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(2.2)
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts == [ACK, "Slow answer."], texts
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_the_fragment_flow_gets_its_ack_when_the_work_outlasts_the_grace(
+        tmp_path):
+    """THE SAME GRACE, IN THE TWO-MESSAGE FLOW (gate 7, main 12-17).
+
+    The opener is answered by the front lane and the fragment it introduces is
+    delegated. When that work outlasts the grace, the fragment's ack must go
+    out before the answer - and exactly once. Gate 7 had not driven this shape
+    and nothing pinned it.
+    """
+    script = {"front": [{"content": "Comparing what?"}],
+              "worker": [{"content": "A three-line comparison.\n"
+                                     "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(2.2)
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "i want a comparison of llms",
+                              "message_id": 1})
+            await asyncio.sleep(0.2)
+            await app.handle({"text": "compare the top three llms",
+                              "message_id": 2})
+            await _await_finished(app)
+            await asyncio.sleep(0.6)
+        finally:
+            delivery.cancel()
+
+    try:
+        run(asyncio.wait_for(go(), timeout=90))
+        texts = _texts(app)
+        assert texts[0] == "Comparing what?", texts
+        assert texts[-1] == "A three-line comparison.", texts
+        assert texts.count(
+            "Comparing that now. I'll send you the result when it's done."
+        ) == 1, texts
+        assert texts.index(
+            "Comparing that now. I'll send you the result when it's done."
+        ) < texts.index("A three-line comparison."), texts
+    finally:
+        srv.stop()
+
+
+def test_a_task_that_answers_inside_the_grace_costs_one_message(tmp_path):
+    """WHAT THE GRACE IS FOR (gate 7, main 12-17).
+
+    The grace (1.5s after turn end) re-arms the line so a task that outlasts
+    the turn still gets its ack - but a task that answers INSIDE the grace must
+    still cost one message, because the answer beats the re-armed line and the
+    line is dropped.
+
+    This is the case that tells the two timers apart. With the grace set to
+    0.0 the line fires the instant the turn ends, so a 0.5s worker reads an ack
+    and then an answer - two messages for work that answered in half a second.
+    With the grace in place, the answer wins and he reads one line.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Quick answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slowish(*a, **k):
+        await asyncio.sleep(0.5)      # past turn end, inside the grace
+        return await real(app, *a, **k)
+
+    app._worker_run = slowish
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts == ["Quick answer."], texts
+        assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()

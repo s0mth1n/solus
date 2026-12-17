@@ -253,6 +253,25 @@ CREATE TABLE IF NOT EXISTS said (
 );
 CREATE INDEX IF NOT EXISTS idx_said_mid ON said(mid);
 
+-- ONE ROW PER FILE THAT WENT (main 12-17). A delivered document used to
+-- leave nothing a reader could name: the message table held the prose answer,
+-- the task row held a path, and a file sent from a lane (a scan, a resend, a
+-- photo turned into a document) left nothing durable at all, because the map
+-- that tracked it was in memory. This is that record: the name he read on the
+-- file, where it sat when it went, and which message carried it. It is a
+-- separate table on purpose - a document is not prose, so nothing that reads
+-- the conversation for things he was told should pick it up as a sentence.
+CREATE TABLE IF NOT EXISTS sent_files (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'document',  -- document | photo | voice ...
+  name TEXT NOT NULL,                     -- the name he read on it
+  path TEXT NOT NULL,                     -- where it sat when it went
+  mid TEXT,                               -- the transport's id, when it has one
+  task_id INTEGER                         -- the job behind it, when known
+);
+CREATE INDEX IF NOT EXISTS idx_sent_files_ts ON sent_files(ts);
+
 CREATE TABLE IF NOT EXISTS delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts REAL NOT NULL,                -- when it was first queued
@@ -1847,6 +1866,35 @@ def wal_problem(res: dict) -> str:
     return "; ".join(bits) or "the checkpoint did not finish"
 
 
+def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
+    """Put a backup path in .previous-version, the file --rollback reads.
+
+    The installer writes the record when it replaces the code and fills the
+    backup in after 4c migrates. A migration that happens at boot has no
+    installer step to do that, so it does it here: an existing record keeps
+    its version, build, revision and schema and gains the backup; with no
+    record at all one is written with what this build knows.
+    """
+    import json as _json
+    path = os.path.join(data_dir, ".previous-version")
+    rec = {}
+    try:
+        with open(path) as f:
+            rec = _json.load(f) or {}
+    except (OSError, ValueError):
+        rec = {}
+    rec["backup"] = backup_path
+    rec.setdefault("version", "")
+    rec.setdefault("build", "")
+    rec.setdefault("revision", "")
+    rec.setdefault("schema", int(schema or 0))
+    try:
+        with open(path, "w") as f:
+            _json.dump(rec, f, indent=2)
+    except OSError:
+        pass
+
+
 class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
@@ -2294,6 +2342,36 @@ class Store:
         if self.upgrade_notice:
             self._log_line("migration", notice=self.upgrade_notice,
                            to=[m.version for m in todo])
+        # THE RECORD MUST NEVER BE EMPTY WHEN THE SCHEMA MOVED (main 8-26).
+        # Two paths can move the schema: install.sh's 4c/9, and this open.
+        # When 4c refuses because a live process holds the dir, the installer
+        # still starts the agent, and the migration then happens here - the
+        # box ends correct but the record has no backup, so rollback_plan
+        # refuses with "no pre-migration backup was recorded: restore one by
+        # hand" on the one day he needs to go back. So this takes the backup
+        # itself, before it migrates, and writes it where the installer writes
+        # it. Taken for every pending migration, not only the ones a
+        # classifier called data=True: a file copy costs nothing next to the
+        # moments that matter, and rollback must not depend on someone having
+        # classified a migration correctly.
+        # NOT FOR A BRAND-NEW STORE, WHICH IS THE SAME QUESTION THE NOTICE
+        # ABOVE ASKS (gate, 8-26): `found > 0` alone is not "has something of
+        # his in it" - a store with data and no recorded version is a real
+        # case, and with the narrower test it got backups and no record, so
+        # rollback_plan answered "no previous version recorded" while the
+        # copies sat on disk. A genuinely new store has no data, so has_data
+        # is False there and nothing is written.
+        if todo and (found > 0 or migrations.has_data(self.db)):
+            try:
+                _bk = migrations.backup(
+                    path, self.data_dir,
+                    "v%d" % int(migrations.CURRENT))
+                if _bk:
+                    _record_backup(self.data_dir, _bk, found)
+            except Exception:      # noqa: BLE001 - a backup that cannot be
+                pass               # made must not stop the open; apply() has
+                #                    its own rule for the migrations that
+                #                    change data
         try:
             self.migration = migrations.apply(self.db, path, self.data_dir,
                                               SCHEMA)
@@ -2482,6 +2560,23 @@ class Store:
         # the id comes back so the funnel can say what kind of line it was:
         # a card is marked, and the inline-artefact picker skips it (12-16)
         return int(cur.lastrowid)
+
+    def drop_message(self, row_id: int) -> bool:
+        """Take a row back out of the log, with its index entry.
+
+        A line that never went out must not stay in the record as if it had
+        (main 12-17). The row and its vault_fts entry go together here rather
+        than at the caller, because a message gone from the table and still
+        in the index is a search hit for something he was never told."""
+        try:
+            rid = int(row_id)
+        except (TypeError, ValueError):
+            return False
+        cur = self.db.execute("DELETE FROM messages WHERE id=?", (rid,))
+        self.db.execute("DELETE FROM vault_fts WHERE source='message'"
+                        " AND ref=?", (str(rid),))
+        self.db.commit()
+        return bool(cur.rowcount)
 
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
@@ -6549,6 +6644,33 @@ class Store:
 
     # ---- what left, and what it came from ----
 
+    def file_sent(self, name: str, path: str, mid=None, task_id=None,
+                  kind: str = "document", now: float | None = None) -> int:
+        """One row for a file the transport took, naming what he read.
+
+        Written only after the transport took it: a refused file has no row,
+        so the record can never claim something he never received."""
+        cur = self.db.execute(
+            "INSERT INTO sent_files(ts, kind, name, path, mid, task_id)"
+            " VALUES (?,?,?,?,?,?)",
+            (float(now if now is not None else time.time()),
+             str(kind or "document"), str(name or ""), str(path or ""),
+             None if mid in (None, "") else str(mid),
+             int(task_id) if task_id else None))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def files_sent(self, mid=None, limit: int = 20) -> list:
+        """What went out, newest first - and for one message when mid is
+        given. This is what "what did you send me" reads."""
+        if mid in (None, ""):
+            return self.db.execute(
+                "SELECT * FROM sent_files ORDER BY id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+        return self.db.execute(
+            "SELECT * FROM sent_files WHERE mid=? ORDER BY id ASC",
+            (str(mid),)).fetchall()
+
     def said_add(self, mid, row_id, turn_id, text: str,
                  now: float | None = None) -> int:
         """One row per line that went to him. mid is the transport's id, which
@@ -6565,6 +6687,19 @@ class Store:
              time.time() if now is None else float(now)))
         self.db.commit()
         return int(cur.lastrowid)
+
+    def said_for_turn(self, turn_id: int):
+        """The line this turn sent, if the ledger has one.
+
+        One row per line that went to him (mid, the message row it made, the
+        turn that produced it). It is what answers "did the reply a restart cut
+        in half actually leave", instead of a comment assuming it did."""
+        if not turn_id:
+            return None
+        r = self.db.execute(
+            "SELECT mid, row_id, text, ts FROM said WHERE turn_id=?"
+            " ORDER BY id DESC LIMIT 1", (int(turn_id),)).fetchone()
+        return dict(r) if r else None
 
     def said_by_mid(self, mid):
         if mid in (None, ""):

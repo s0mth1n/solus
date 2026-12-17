@@ -72,12 +72,26 @@ def test_a_flood_wait_is_scheduled_at_the_platforms_own_deadline(
         srv.stop()
 
 
-def test_a_reconnect_is_due_at_once(tmp_path, monkeypatch, clock):
+def test_a_reconnect_is_unconfirmed_and_never_requeued(
+        tmp_path, monkeypatch, clock):
+    """A reset is a failure that may have been a delivery (12-17).
+
+    This used to pin "queued, due at once": the connection dropped mid-flight,
+    so the words were kept and retried immediately. The reset says the request
+    may already have been accepted, and retrying there is the same words to a
+    real person twice, so the policy changed - the row is recorded unconfirmed
+    (never retried automatically) and he is told once, in the chat, on the
+    next send that works. What is kept is the silence half: a doubt is not a
+    guess, and it gets a sentence.
+    """
     tg, tries, srv = _tg(tmp_path, monkeypatch, "connection reset by peer")
     try:
         asyncio.run(tg.send("the answer"))
         asyncio.run(tg._flush_outbox(force=True))
-        assert tg._outbox[0]["next_at"] <= T0, tg._outbox[0]
+        assert tg._outbox == [], tg._outbox
+        rows = tg.deliveries()
+        assert [r["state"] for r in rows] == ["unconfirmed"], rows
+        assert "connection reset" in (rows[0]["error"] or ""), rows[0]
     finally:
         srv.stop()
 
@@ -98,9 +112,16 @@ def test_a_dead_target_is_final_and_remembered(tmp_path, monkeypatch, clock):
 
 def test_the_unknown_class_never_outlives_the_stale_deadline(
         tmp_path, monkeypatch, clock):
-    """The whole policy in one case: an outage longer than the window must
-    keep trying, and the last attempt must land before the deadline rather
-    than after it - an attempt spent past the deadline recovers nothing."""
+    """An error nobody recognises used to be queued and retried until the
+    stale deadline (12-17 changed that).
+
+    The old policy was "keep trying, and land the last attempt before the
+    deadline". That is the wrong default for a send: an unrecognised error is
+    not proof the words never left, and the retry is exactly the duplicate
+    this property forbids. So an unknown failure is recorded unconfirmed on
+    the first attempt and nothing is queued - which also means the deadline
+    cannot be outlived, because there is nothing left to retry.
+    """
     tg, tries, srv = _tg(tmp_path, monkeypatch, "kaboom")
     try:
         asyncio.run(tg.send("the answer"))
@@ -108,12 +129,11 @@ def test_the_unknown_class_never_outlives_the_stale_deadline(
             clock.now += 30.0
             asyncio.run(tg._flush_outbox())
         row = [r for r in tg.deliveries() if r["kind"] == "text"][0]
-        assert row["state"] == "stale", row
-        assert row["attempts"] >= 3, row          # it kept trying
-        # nothing was offered to the channel after the deadline
-        late = [t for t, text in tries
-                if t > T0 + T.OUTBOX_STALE
-                and text.strip().lower().startswith("the answer")]
-        assert not late, late
+        assert row["state"] == "unconfirmed", row
+        # one attempt, and nothing offered to the channel after it
+        assert len([t for t, text in tries
+                    if text.strip().lower().startswith("the answer")]) == 1, \
+            tries
+        assert tg._outbox == [], tg._outbox
     finally:
         srv.stop()

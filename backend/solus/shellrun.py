@@ -21,7 +21,12 @@ import signal
 import subprocess
 import sys
 
+from . import mcpshape
 from . import sandbox as _sandbox
+# the one exception a bind can be refused with, so the refusal is a type and
+# not a substring: landlock imports nothing from this package, so this is not
+# a cycle
+from .landlock import UnsafeWorkspace as _UnsafeWorkspace
 
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              "TMPDIR", "USER", "LOGNAME", "SHELL", "PYTHONIOENCODING",
@@ -34,6 +39,137 @@ _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
 _NET_GIT = {"push", "pull", "fetch", "clone", "ls-remote", "submodule"}
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# $IFS is a word break the shell applies after tokenising, so `curl$IFS -s x` is
+# two words and one command (12-17). Expanded before the split, not after.
+_IFS_RE = re.compile(r"\$\{IFS\}|\$IFS")
+# A redirection before the verb (`2>/dev/null curl`): the operator, and the
+# target word when it is attached rather than separate.
+_REDIRECT_TOKEN = re.compile(r"(?:\d+|&)?(?:>>|>&|>\||<>|<&|<<<|>|<)(\S*)")
+def _segments(cmd: str) -> list[str]:
+    """Split a command line at the separators the shell would act on.
+
+    A QUOTED SEPARATOR IS DATA (12-17): `echo 'use; curl later'` is one command
+    that prints a sentence, and splitting it at the semicolon made the second
+    half read as a command named curl - a refusal of honest work, which is the
+    direction that makes people route around a floor. Only an unquoted ; & | or
+    newline ends a segment. Single quotes take no escapes; double quotes and
+    $'...' take a backslash; a backslash outside quotes escapes the next
+    character. An unclosed quote is left as one segment, since the parse table
+    refuses that command before this matters.
+
+    The split stays deliberately naive about substitutions: a `;` inside $( )
+    or backticks does split, which can only add segments, and an added segment
+    can only add a verb to classify. That is the fail-closed direction; a
+    splitter that missed a real separator would be the other one.
+    """
+    out: list[str] = []
+    buf: list[str] = []
+    quote = ""
+    i = 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if quote == "'":
+            buf.append(ch)
+            if ch == "'":
+                quote = ""
+            i += 1
+            continue
+        if quote in ('"', "ansi"):
+            if ch == "\\" and i + 1 < len(cmd):
+                buf.append(cmd[i:i + 2])
+                i += 2
+                continue
+            buf.append(ch)
+            if ch == ('"' if quote == '"' else "'"):
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < len(cmd):
+            buf.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if ch == "$" and i + 1 < len(cmd) and cmd[i + 1] == "'":
+            quote = "ansi"
+            buf.append("$'")
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch in ";&|\n":
+            out.append("".join(buf))
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    out.append("".join(buf))
+    return [seg for seg in out if seg.strip()]
+
+
+# Words that sit in command position without being the command: the shell runs
+# the word after them (`then curl ...`, `do wget ...`).
+_SHELL_KEYWORDS = frozenset({
+    "if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!",
+})
+# A COMMAND THAT CANNOT REACH THE NETWORK IS NOT A NETWORK COMMAND (12-17).
+# The list above refuses a VERB, and `pip --version` needs nothing at all:
+# gate 7 found it refused as a network command, which is the kind of false
+# positive that makes the whole floor look unreliable. These flags print
+# something and exit, and a bare invocation prints usage, so neither can open
+# a socket. Everything else about the verb is unchanged - the refusal is still
+# by name for a real invocation, and the wall is what catches the rest.
+_PRINT_ONLY = {"--version", "-V", "--help", "-h", "-v", "help", "version"}
+
+
+# GIT'S GLOBAL OPTIONS SIT BETWEEN THE VERB AND THE SUBCOMMAND (12-17), and
+# the rule read positions instead of the subcommand: `git -C /repo pull` was
+# not a network command, so a push with a path would have been allowed as one.
+#
+# TWO LISTS, BECAUSE THE ARGUMENT IS WHAT SWALLOWS THE SUBCOMMAND. An option
+# that takes a following word eats it, so `git --shallow-file /tmp/x push`
+# reads as `git <path>` unless the option is known to take the path; an option
+# that takes no argument leaves the next word as the subcommand. Every entry
+# here was checked against the real binary, and test_git_global_options.py
+# walks both lists against git itself so a wrong side fails loudly. That test
+# exists because this list is hand-written and git's option set drifts: the
+# first version of it was missing --shallow-file, which git does take with a
+# space, so a push could hide behind it.
+_GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                 "--config-env", "--shallow-file", "--super-prefix"}
+#: No argument: the next word is the subcommand. --exec-path belongs here
+#: rather than above: `git --exec-path /tmp status` prints the exec path and
+#: exits, it does not consume /tmp.
+_GIT_FLAGS = {"--version", "-v", "--help", "-h", "--html-path", "--man-path",
+              "--info-path", "-p", "--paginate", "-P", "--no-pager",
+              "--no-replace-objects", "--bare", "--literal-pathspecs",
+              "--glob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+              "--exec-path"}
+
+
+def _git_subcommand(args) -> str:
+    """The subcommand of a git invocation, past its global options."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in _GIT_ARG_OPTS:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        return tok
+    return ""
+
+
+def _prints_and_exits(args) -> bool:
+    """True when this invocation only prints something and exits."""
+    if not args:
+        return True
+    return all(a in _PRINT_ONLY for a in args)
 
 
 def scrub_env(extra=()) -> dict:
@@ -43,22 +179,133 @@ def scrub_env(extra=()) -> dict:
 
 def wants_network(cmd: str) -> bool:
     """True when a command word is a known network tool. Everything else
-    runs with the network unshared where bubblewrap is available."""
-    for seg in re.split(r"[;&|\n]+|&&|\|\|", cmd or ""):
+    runs with the network unshared where bubblewrap is available.
+
+    The work is _wants_network, which recurses into the code a carrier runs.
+    """
+    return _wants_network(cmd, 0)
+
+
+# How many carrier hops to read. `sh -c sh -c 'curl ...'` is two; past the
+# bound the command is refused rather than cleared, because code we stopped
+# reading is code we cannot clear.
+_MAX_CARRIER_DEPTH = 3
+
+
+def _wants_network(cmd: str, depth: int) -> bool:
+    """True when a command word is a known network tool. Everything else
+    runs with the network unshared where bubblewrap is available.
+
+    THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on some boxes it is
+    the only line. It reads the words of a command, so anything that reaches
+    the network without looking like a network command gets past it - a python
+    one-liner opening a socket, a host built at run time, a git subcommand
+    hidden behind an option this rule does not know.
+
+    What catches what the words hide depends on which layer is up, and that is
+    not the same question as which binary is installed: it is bubblewrap when
+    the sandbox runs, and landlock's TCP rule only when it does not (the wall
+    is the unconfined branch's, shellrun.py's `wall = None` above the run).
+    Where neither is available the floor is the only layer, and these two
+    shapes get through it today: `git -c x=1 push` until 12-17, and
+    `git --shallow-file /tmp/x push` until the option list learned that git
+    takes its argument with a space. That history is why the option lists are
+    tested against the binary rather than trusted - a hand-written list of
+    another program's flags is a list of the flags that existed when it was
+    written.
+
+    AND IT READ THE FIRST WORD UNTIL 12-17, which is a different way to be
+    wrong: `nohup curl https://x` is a curl to the shell and was a nohup to
+    this rule. The peel below is mcpshape's, and the spellings it was measured
+    against are in test_the_wrapped_command_is_still_that_command.py.
+    """
+    for seg in _segments(_IFS_RE.sub(" ", cmd or "")):
         try:
             toks = shlex.split(seg)
         except ValueError:
             toks = seg.split()
-        toks = [t for t in toks if "=" not in t.split("/")[-1]
-                or t.startswith("-")]
+        # ONLY A LEADING ENV ASSIGNMENT IS DROPPED (12-17): the old filter
+        # dropped any token with an "=" in it, so `git -c user.name=x fetch`
+        # lost the value, -c ate the subcommand, and a fetch read as a local
+        # command.
+        #
+        # LEADING, AND ONLY LEADING. The first fix for that dropped every
+        # token that looked like NAME=value wherever it sat, which ate the
+        # ARGUMENT of `git -c a=b push`: -c then swallowed the subcommand and
+        # a real push read as local. `git -c user.name=x push` survived only
+        # because the dot makes it not look like an assignment, which is
+        # exactly why the hole was invisible - the pair is pinned in
+        # test_git_global_options.py so the next person sees both.
+        while toks and _ENV_ASSIGN.match(toks[0]):
+            toks = toks[1:]
         if not toks:
             continue
-        verb = os.path.basename(toks[0])
+        # A REDIRECTION BEFORE THE VERB RUNS THE VERB (12-17): `2>/dev/null curl`
+        # is a curl. The operator's target is the next word when it is not
+        # attached to the operator itself.
+        while toks:
+            m = _REDIRECT_TOKEN.fullmatch(toks[0])
+            if not m:
+                break
+            toks = toks[2:] if not m.group(1) else toks[1:]
+        if not toks:
+            continue
+        # A SHELL KEYWORD OR AN OPENING BRACKET SITS IN COMMAND POSITION (12-17):
+        # `if true; then curl ...` splits into a segment starting "then", and
+        # `(curl ...)` into a word starting "(". The shell runs the word after
+        # the keyword, so the peel starts there.
+        while toks:
+            head = toks[0]
+            if head in _SHELL_KEYWORDS:
+                toks = toks[1:]
+                continue
+            if head.startswith("$("):
+                head = head[2:]
+            elif head[:1] in ("(", "{", "`"):
+                head = head.lstrip("({`")
+            if head != toks[0]:
+                toks = ([head] if head else []) + toks[1:]
+                continue
+            break
+        if not toks:
+            continue
+        # THE WORD IS NOT THE FIRST TOKEN (12-17). The verb was read as toks[0],
+        # so a wrapper in front of it made it invisible: `nohup curl https://x`,
+        # `timeout 5 curl`, `env curl`, `command curl`, `sudo curl`,
+        # `"nohup" curl`, `no\hup curl` and `curl$IFS -s ...` all read as a verb
+        # named nohup / timeout / env / command / sudo and cleared. Measured
+        # through unconfined.refusal with the setting on and no wall - the
+        # branch where this floor is the only layer and landlock withholds no
+        # network, which is the branch it exists for.
+        #
+        # The peel is mcpshape's, not a second copy of it: that module already
+        # walks each wrapper's own option grammar (itself ported from Hermes,
+        # hermes_cli/mcp_security.py) for the MCP spawn check.
+        idx = mcpshape.command_after_wrappers(toks)
+        if idx >= len(toks):
+            continue
+        verb = os.path.basename(toks[idx]).lower()
+        rest = toks[idx + 1:]
         if verb == "git":
-            if any(t in _NET_GIT for t in toks[1:3]):
+            sub = _git_subcommand(rest)
+            if not sub or sub in _PRINT_ONLY:
+                continue
+            if sub in _NET_GIT:
                 return True
         elif verb in _NET_VERBS:
+            if _prints_and_exits(rest):
+                continue
             return True
+        # A CARRIER'S ARGUMENT IS CODE, NOT AN ARGUMENT (12-17): `sh -c 'curl
+        # -s x'` runs curl, and reading the words of the command line sees a
+        # shell and a string. Each payload is classified as a command line of
+        # its own, a bounded number of hops deep. Past the bound the command
+        # is refused rather than cleared.
+        for payload in mcpshape.carried_payloads([verb] + rest):
+            if depth >= _MAX_CARRIER_DEPTH:
+                return True
+            if _wants_network(payload, depth + 1):
+                return True
     return False
 
 
@@ -137,12 +384,54 @@ def _exec_prefix(ident: dict) -> list[str]:
     user to drop to, the caps are still cleared, which is what makes bwrap
     start on a box where it otherwise refuses.
     """
-    # a drop the probe has already seen fail is not attempted again: the
-    # prefix is what made bwrap never start on his box, and a command that
-    # runs as the app user is better than a command that cannot run at all
-    if ident.get("can_drop") and not _sandbox.drop_failed():
+    if drops(ident):
         return _sandbox.exec_prefix(ident.get("uid"), ident.get("gid"))
     return _sandbox.exec_prefix()
+
+
+def drops(ident: dict) -> bool:
+    """True when a command launched now really changes to the shell user.
+
+    ONE HOME FOR THE QUESTION (12-17). It is asked in three places - the prefix
+    that is built, and the note on a sandboxed result and on an unconfined one
+    - and they used to disagree: the note said "runs as <user>" whenever the
+    identity COULD drop, while the prefix skipped the drop once the probe had
+    seen it fail. A note that names an identity the command did not have is
+    worse than no note, so all three read this.
+
+    A drop the probe has already seen fail is not attempted again: the prefix
+    is what made bwrap never start on his box, and a command that runs as the
+    app user is better than a command that cannot run at all.
+    """
+    return bool(ident.get("can_drop")) and not _sandbox.drop_failed()
+
+
+def _identity_note(ident: dict) -> str:
+    """What the result says about the identity the command really ran with.
+
+    ONE SENTENCE, BOTH WAYS (12-17). The note already speaks about identity
+    when the drop works - "runs as solus" - so the case where it does not
+    belongs in the same sentence in the same place, not in a channel of its
+    own. On a box that can only confine without dropping, this rides EVERY
+    result: that is correct, because it is true on every command, and it
+    replaces a sentence that was there and was false.
+    """
+    if drops(ident):
+        return f" (runs as {ident['user']})"
+    if ident.get("can_drop"):
+        return (" (runs as the app user: this box cannot switch to the shell "
+                "user, so a command keeps the app's own identity)")
+    return ""
+
+
+def drop_off() -> bool:
+    """True when this box can only confine WITHOUT dropping to the shell user."""
+    return _sandbox.drop_failed()
+
+
+def drop_why() -> str:
+    """The probe's own words for why the drop is off, or ""."""
+    return _sandbox.drop_why()
 
 
 def bwrap_available() -> bool:
@@ -1020,19 +1309,39 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
     return bad
 
 
-def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
-               proc: bool = True) -> list:
+def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
+               proc: bool = True, data_dir: str) -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
     the command as if it were sandboxed. proc=False leaves /proc out, for a
     host that will not mount one in a private PID namespace.
+
+    Raises landlock.UnsafeWorkspace when a folder it would bind covers the
+    app's own data folder. BWRAP CANNOT REFUSE THAT FOR US (12-17): it binds
+    whatever it is handed, so a workspace or working folder set to the data
+    dir puts the store and the secrets store inside the namespace - measured
+    through the shell tool, `cat solus.db` returned it. The wall refuses the
+    same shape with the same sentence; this is where the bind is decided, so
+    it is where the bind is judged.
+
+    data_dir IS REQUIRED AND HAS NO DEFAULT ON PURPOSE (12-17). A default
+    would be a way to skip the check, and a caller that forgot it would be
+    silent - the protection exists and the path that misses it says nothing,
+    which is the shape this whole row is about. The app's data folder is
+    something every caller in this package can be given; a caller that cannot
+    say it must be changed rather than defaulted.
     """
     st = sandbox_state()
     launcher = st.get("launcher") or ""
     if not launcher:
         return []
     ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
+    from . import landlock as _landlock
+    for _folder in (ws, cwd):
+        _why = _landlock.covers_store(data_dir, _folder)
+        if _why:
+            raise _landlock.UnsafeWorkspace(_why)
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
                                shell=shell, proc=proc)
 
@@ -1070,6 +1379,25 @@ def task_count() -> int:
         if real_uid == uid:
             total += threads
     return total
+
+
+def _with_landlock(inner, rules, deny_network: bool = False):
+    """The child's last act before exec: put up the wall.
+
+    Fail closed. A ruleset that cannot be applied means the command runs with
+    less than the caller asked for, which is exactly the state this exists to
+    prevent, so it is refused here with the reason on stderr and 126 - the
+    same code the sandbox refusal uses.
+    """
+    def run_it():
+        inner()
+        from . import landlock
+        why = landlock.restrict(rules, deny_network=deny_network)
+        if why:
+            os.write(2, ("solus: the filesystem wall could not be applied ("
+                         + why + "), so nothing was run.\n").encode())
+            os._exit(126)
+    return run_it
 
 
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
@@ -1266,7 +1594,9 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         env_set=None, err_file=None,
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
-        require: bool | None = None, network_unsandboxed: bool | None = None):
+        require: bool | None = None, network_unsandboxed: bool | None = None,
+        landlock_allow=None, landlock_deny_network: bool = False,
+        data_dir: str):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -1276,6 +1606,23 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
 
     err_file: when given, stderr goes there instead of into out_file, so a
     caller can report the two streams apart (codeexec does).
+
+    landlock_allow: what a landlock wall may let this command reach, from
+    landlock.allow_list(). It is applied in the child after fork and before
+    exec, and ONLY on the unconfined branch - bwrap mounts inside its own
+    namespace and a wall around the launcher would break it. A wall that
+    cannot be applied refuses the command (exit 126) rather than running it
+    with less than the caller asked for.
+
+    landlock_deny_network: also deny TCP connect in that wall. It is the
+    caller's decision because it follows the same approval the network rule
+    does: an unapproved command gets no TCP at all, and an approved one is
+    not denied by the wall it was approved through.
+
+    data_dir: the app's own data folder. The folders bwrap would bind are
+    judged against it before the argv is built, and a folder that covers it
+    refuses the command (126) - bwrap binds whatever it is given, so it would
+    otherwise put the store inside the namespace (12-17).
 
     env_set: values THIS CALLER sets itself, never ones taken from the app's
     environment - an allowlisted name is not a value (PYTHONUNBUFFERED=1).
@@ -1297,6 +1644,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     # net=True, which is what an approval for that call does.
     allow_net = False if net is None else bool(net)
     note = ""
+    wall = None            # a landlock allowlist, on the unconfined branch
     cmd, moved = reroute_absolute_paths(cmd, cwd)
     _bad = [a for a, _ in moved if is_workspace_path(a)]
     if _bad:
@@ -1332,15 +1680,21 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         # says so EVERY time, because the command that trips over it is the
         # one where it matters (main 12-16)
         _proc = not bool(st.get("no_proc"))
-        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net,
-                                                proc=_proc)
+        try:
+            argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell,
+                                                    allow_net, proc=_proc,
+                                                    data_dir=data_dir)
+        except _UnsafeWorkspace as e:
+            # A BIND THAT WOULD PUT THE STORE IN THE NAMESPACE IS REFUSED, not
+            # narrowed (12-17): the folder is the command's whole workspace, so
+            # there is no smaller bind that keeps it useful.
+            return 126, f" (refused: {e})"
         note = "" if allow_net else " (no network)"
         if not _proc:
             note += (" (no /proc inside: this host will not mount one in a "
                      "private PID namespace, so a command that reads /proc "
                      "will not find it)")
-        if ident.get("can_drop"):
-            note += f" (runs as {ident['user']})"
+        note += _identity_note(ident)
         kw = {}
     elif sandbox and must:
         # the box promised confinement and cannot prove it: refuse, do not
@@ -1355,7 +1709,24 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     else:
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
-        if sandbox:
+        if landlock_allow:
+            wall = list(landlock_allow)
+        if sandbox and wall:
+            # A WALL IS NOT A SANDBOX, AND THE NOTE SAYS WHICH ONE IT HAS
+            # (12-17): saying "nothing confines this command" next to a
+            # landlock wall would be false in the other direction. Since the
+            # network half landed it also has to say what happened to TCP -
+            # and that UDP is not covered, because landlock has no UDP rule.
+            net_bit = ("and denies its TCP connects (UDP is not covered: "
+                       "landlock has no rule for it)"
+                       if landlock_deny_network else
+                       "and its TCP connects are allowed for this approved "
+                       "call")
+            note = (" (no bubblewrap sandbox: " + sandbox_reason() +
+                    "; landlock confines this command to "
+                    + str(wall[0].get("path") or "its own folder")
+                    + ", " + net_bit + ")")
+        elif sandbox:
             # AND THE NETWORK IS NOT WITHHELD THERE (main 12-16): the netns
             # is what withholds it, so on a box that cannot prove a sandbox
             # the command has the host's own network. Saying "no network" here
@@ -1373,7 +1744,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             # the caps were for the uid change only: a command that kept
             # CAP_SETUID could become root, which is not a shell user
             argv = _exec_prefix(ident) + argv
-            note += f" (runs as {ident['user']})"
+            note += _identity_note(ident)
         elif ident["set"]:
             note += " (NOT " + str(ident["why"]) + ")"
     if moved:
@@ -1381,6 +1752,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             + "; ".join(f"{a} is {b}" for a, b in moved[:3]) \
             + ". Use those paths from now on.)"
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
+    if wall:
+        pre = _with_landlock(pre, wall, deny_network=landlock_deny_network)
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=(subprocess.STDOUT if err_file is None
                                  else err_file),

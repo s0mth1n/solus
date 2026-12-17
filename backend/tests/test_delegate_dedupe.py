@@ -838,13 +838,24 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     app.tg.sent.clear()
     run(app._plain_command("u know what to do", {"message_id": 2}))
     srv.stop()
-    out = app.tg.sent[-1][1]
+    texts = [t for k, t in app.tg.sent if k == "text"]
     # he handed over the decision: the obvious action is taken, and the
     # reply reports it instead of asking him what he wants. The line is
     # the app's ack for the task it started (main 12-16: one short line
-    # in our words, never his sentence handed back to him)
-    assert out.startswith("Working on ") and "gist" in out.lower()
-    assert "?" not in out
+    # in our words, never his sentence handed back to him).
+    #
+    # AND IT IS THE ONLY ONE (main 12-17). This used to read the LAST send
+    # and expect the delegate's start line, "Working on gist of the link he
+    # sent now..." - which passed while the product was already sending both
+    # lines, because the ack was awaited inside delegate() and so was always
+    # the last send at the moment the test read. The deferred ack moved the
+    # second line later and put the first one in view. The defect was the
+    # two lines, not the test's count: the route's own line is the promise
+    # and the task is marked told, so nothing else promises the same work.
+    assert texts, app.tg.sent
+    assert texts[0] == "Getting the gist of it - I'll report back.", texts
+    assert not any(t.startswith("Working on gist") for t in texts), texts
+    assert not any("?" in t for t in texts), texts
     rows = app.store.db.execute("SELECT title FROM tasks").fetchall()
     assert any("gist" in (r["title"] or "").lower() for r in rows)
 
@@ -946,9 +957,17 @@ def test_a_which_is_best_ask_goes_to_a_pick_shaped_task(tmp_path):
     out = app.tg.sent[-1][1]
     # the ack promises attention, not a result (main 12-12, REG-701), in
     # the app's own words for the work (main 12-16); what this test pins
-    # is unchanged: an ack, no question, no menu
-    assert out == ("Checking that now. I'll send you the result when "
-                   "it's done.") and "?" not in out
+    # is unchanged: an ack, no question, no menu.
+    #
+    # THE SENTENCE IS THE ONE THAT LANDING CHOSE (main 12-17): the route
+    # sends its own line at agent.py:17528, "Checking which one is best.",
+    # and the comment there is the REG-701 ruling itself - the old line
+    # promised "one pick, coming up" and a run that found nothing left it
+    # standing as a broken promise. This test still asserted that replaced
+    # sentence, so it red on a product that was doing the right thing. The
+    # substance below - one named pick, Ollama out of scope, web_search
+    # allowed - is what the test exists for and is untouched.
+    assert out == "Checking which one is best." and "?" not in out
     assert "coming up" not in out
     rows = app.store.db.execute("SELECT brief FROM tasks").fetchall()
     assert rows
@@ -1474,22 +1493,29 @@ def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
     assert not any("lack the necessary" in t.lower() for t in _texts(app))
 
 
-def test_a_delivered_text_file_is_grounded_inside_the_file(tmp_path):
+def test_unverified_names_are_reported_not_written_into_the_file(tmp_path):
     """Dogfood 12-09: the summary file listed "Gemini 4 Hydrogen" and
-    "3.8 Flash" - names in nothing the job read - and said nothing."""
+    "3.8 Flash" - names in nothing the job read - and said nothing.
+
+    Main 12-17: the fix for that was a footer appended to his file, which is
+    an edit to his file made without asking. The file now goes out byte for
+    byte as the worker wrote it, and the delivery carries the warning."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     app._ledger_keep = {tid: [{"text": "Groq free tier: Llama 3.3 70B, "
                                        "30 requests per minute.",
                                "place": "https://console.groq.com/docs"}]}
     f = tmp_path / "summary.txt"
-    f.write_text("1. Groq - Llama 3.3 70B.\n"
-                 "2. Gemini 4 Hydrogen - 3.8 Flash.\n", encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = ("1. Groq - Llama 3.3 70B.\n"
+            "2. Gemini 4 Hydrogen - 3.8 Flash.\n")
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "Hydrogen" in out
-    assert "Groq" not in out.split("Unverified:")[1]
+    assert f.read_text(encoding="utf-8") == BODY      # not one byte changed
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "summary.txt" in note, note
+    assert "3.8 Flash" in note, note
+    assert "Unverified" not in note, note
 
 
 def test_clean_title_keeps_the_subject_and_never_stubs():
@@ -1552,21 +1578,22 @@ def test_blocked_report_is_rendered_not_relayed_verbatim():
 
 
 def test_file_grounding_without_a_ledger_names_models_and_roundups(tmp_path):
-    """Dogfood q1-2bc: the file listed ungrounded model names and its
-    only sources were two blogs, and no note was added."""
+    """Dogfood q1-2bc: the file listed ungrounded model names and its only
+    sources were two blogs. The warning names both; the file is untouched."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     f = tmp_path / "summary.txt"
-    f.write_text("1. Gemini 3.8 Flash\n2. poolside/laguna-s-2.1:free\n"
-                 "3. nvidia/nemotron-3-super-120b-a12b:free\n\n"
-                 "Sources: https://medium.com/@x/free-apis "
-                 "https://someblog.wordpress.com/2026/apis\n",
-                 encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = ("1. Gemini 3.8 Flash\n2. poolside/laguna-s-2.1:free\n"
+            "3. nvidia/nemotron-3-super-120b-a12b:free\n\n"
+            "Sources: https://medium.com/@x/free-apis "
+            "https://someblog.wordpress.com/2026/apis\n")
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "3.8 Flash" in out
-    assert "third-party blogs" in out
+    assert f.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "3.8 Flash" in note, note
+    assert "third-party blogs" in note, note
 
 
 def test_a_file_that_cannot_be_read_says_why_and_what_next():
@@ -1593,8 +1620,9 @@ def test_internal_status_tokens_never_reach_him():
 
 
 def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
-    """Dogfood r1-409: the file had a ledger built from the blog pages,
-    so "Gemini 3.8 Flash" counted as verified and no note was added."""
+    """Dogfood r1-409: the file had a ledger built from the blog pages, so
+    "Gemini 3.8 Flash" counted as verified and no note was added. The warning
+    is said; the file keeps its bytes."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     app._ledger_keep = {tid: [
@@ -1604,12 +1632,14 @@ def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
          "place": "https://someblog.wordpress.com/post"},
     ]}
     f = tmp_path / "summary.txt"
-    f.write_text("1. Gemini 3.8 Flash\n2. qwen/qwen3.8-27b\n", encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = "1. Gemini 3.8 Flash\n2. qwen/qwen3.8-27b\n"
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "3.8 Flash" in out
-    assert "third-party blogs" in out
+    assert f.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "3.8 Flash" in note, note
+    assert "third-party blogs" in note, note
 
 
 def test_a_delivered_txt_never_gets_a_pdf_failure_note():
@@ -2039,25 +2069,32 @@ def test_a_time_is_never_the_place_he_meant():
     assert "bank street cafe" in line.lower() and "7pm" not in line
 
 
-def test_an_invented_contact_detail_is_cut_from_a_delivered_file(tmp_path):
+def test_an_invented_contact_detail_is_reported_not_cut(tmp_path):
+    """His rule (12-09, main 12-17): his delivered file is not edited behind
+    his back. An invented phone and address are named in the delivery and the
+    file goes out exactly as the worker wrote it - he decides."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
     app._ledger_keep = {1: [{"text": "the page listed no phone", "place": ""}]}
     bad = tmp_path / "out" / "roundup.md"
     bad.parent.mkdir(parents=True, exist_ok=True)
-    bad.write_text("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
-                   "\n\nIt opens at 8am.\n", encoding="utf-8")
-    app._ground_deliverable(str(bad), 1)
+    BODY = ("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
+            "\n\nIt opens at 8am.\n")
+    bad.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(bad), 1) is True
     srv.stop()
-    out = bad.read_text(encoding="utf-8")
-    assert "01896" not in out and "11 Bank St" not in out
-    assert "8am" in out
-    # a value the ledger carries is kept
+    assert bad.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(1, "")
+    assert "roundup.md" in note, note
+    assert "01896" in note, note
+    assert "nowhere in your own data" in note, note
+    assert "say strip it" in note, note
     good = tmp_path / "out" / "kept.md"
     app._ledger_keep = {2: [{"text": "Phone: 01896 208735",
                              "place": "the cafe page"}]}
     good.write_text("Call 01896 208735.\n", encoding="utf-8")
-    app._ground_deliverable(str(good), 2)
+    assert app._ground_deliverable(str(good), 2) is True
     assert "01896 208735" in good.read_text(encoding="utf-8")
+    assert not (app.__dict__.get("_ground_notes") or {}).get(2)
 
 
 def _live_day_rows(app, word):
@@ -3631,3 +3668,155 @@ def test_a_reader_beats_the_size_floor(tmp_path):
     assert os.path.getsize(built) >= 400, os.path.getsize(built)
     ok3, why3, facts3 = _pdf_verdict(str(built))
     assert ok3 and facts3.get("pages") == 1, (why3, facts3)
+
+
+def test_an_ack_that_never_went_out_leaves_no_row_and_is_not_marked(tmp_path):
+    """A row that records a message must only exist if that message has an id.
+    The ack wrote its own row after the send and marked the task acked whatever
+    the send returned, so a send that came back with nothing left a row reading
+    as a delivered line and an ack that would never be retried."""
+    app, srv = make_app(tmp_path, [])
+    tid = app.store.task_create("flight PDF", "flights, send me a PDF",
+                                origin_msg=3)
+
+    async def nothing(*a, **k):
+        return 0
+
+    app.tg.send = nothing
+    ok = run(app._ack_task(tid, 3, "flights"))
+    srv.stop()
+    assert ok is False
+    rows = [r[0] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+    assert rows == [], rows
+    assert not app.store.task_acked(tid), "the ack was marked although nothing went out"
+
+
+def test_a_refused_route_line_leaves_the_task_unacked(tmp_path):
+    """Marking a task told is a claim that he was told (main 12-17).
+
+    A route that speaks its own line and then delegates marks the task acked
+    so the delegate does not promise the same work twice. That mark must
+    follow the send, not the call: with the line refused, the task stays
+    unacked, and the silence sweep is still able to speak for it. Marking it
+    anyway would silence the only promise the ask ever had.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": [{"content": "x"}]})
+    try:
+        refused = run(app._delegate_after_own_line(
+            "check the news", "check the news for him", 7, spoke=False))
+        spoke = run(app._delegate_after_own_line(
+            "check the sport", "check the sport for him", 8, spoke=True))
+    finally:
+        srv.stop()
+    assert refused and not app.store.task_acked(refused), (
+        "a refused line marked the task told, so nothing promises it")
+    assert spoke and app.store.task_acked(spoke)
+
+
+def test_a_granted_resume_does_not_also_get_a_start_line(tmp_path):
+    """The resume line is the promise, and it says more than the ack can.
+
+    Driven: before this, one grant produced three sends - "Resumed: read the
+    drive folder (google drive granted).", then "Working on read the drive
+    folder (resumed) now...", then the answer. The grant is the news; the
+    start line repeated only that work had begun, four seconds later, for one
+    more message. The route marks its own task told now, so the second line
+    stands down, and a refused resume line leaves the task unacked.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0].startswith("Resumed: read the drive folder"), texts
+    assert not any(t.startswith("Working on read the drive folder") for t in texts), texts
+
+
+def test_a_fresh_offer_yes_does_not_also_get_a_start_line(tmp_path):
+    """Same shape, and the offer's line is the more informative one: for a
+    gone-file rebuild it names the file and the name it is saved under, which
+    "Working on it now" cannot. Driven: three sends before, two after."""
+    import json, time
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "rebuilt"}]})
+    app.store.kv_set("fresh_offer", json.dumps({
+        "title": "rebuild the report", "brief": "rebuild it as report-v2.pdf",
+        "say": "Rebuilding it as report-v2.pdf.", "origin": 1,
+        "expect": "report-v2.pdf", "ts": time.time()}))
+    try:
+        async def go():
+            await app.handle({"text": "yes", "message_id": 2})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(app.tg.sent) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts and texts[0] == "Rebuilding it as report-v2.pdf.", texts
+    assert not any(t.startswith("Working on rebuild the report") for t in texts), texts
+
+
+def test_an_idless_transport_does_not_get_a_second_promise(tmp_path):
+    """A send that went out with no id is not a refused send (gate 2).
+
+    _say returns the transport's answer, which is a message id where there is
+    one: on the app channel the line DID go out and returns 0. Reading that 0
+    as "refused" took the unacked branch, the delegate's start line fired, and
+    the same ask cost two promise lines again - on the channel this whole
+    branch exists to fix. The route asks _went_ok now, which is False only
+    when the send really failed.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}],
+                                   "worker": [{"content": "STATUS: DONE\n"
+                                                         "read it"}]})
+    app.tg.has_message_ids = False          # the app channel: no ids at all
+    # the line goes out at once, so a start line that wrongly fires does so
+    # before the instant mock answer can drop it
+    app.cfg.ack_delay_s = 0.0
+    orig = app.tg.send
+    seen = []
+
+    async def send(text, *a, **k):
+        seen.append(str(text))
+        await orig(text, *a, **k)
+        return 0                            # it went out, with no id to give
+    app.tg.send = send
+    tid = app.store.task_create("read the drive folder", "read my drive")
+    app.store.task_finish(tid, "blocked", "needs access", [])
+    app.store.access_missing(tid, "permission", "google drive",
+                             why="needs the folder shared")
+    try:
+        async def go():
+            await app.handle({"text": "granted google drive access",
+                              "message_id": 5})
+            for _ in range(120):
+                await asyncio.sleep(0.05)
+                if len(seen) >= 3:
+                    break
+        run(asyncio.wait_for(go(), timeout=40))
+    finally:
+        srv.stop()
+    assert seen and seen[0].startswith("Resumed: read the drive folder"), seen
+    assert not any(t.startswith("Working on read the drive folder")
+                   for t in seen), seen
+    assert app.store.task_acked(tid) or any(
+        "resumed" in (r["title"] or "").lower()
+        for r in app.store.db.execute("SELECT title FROM tasks")), seen

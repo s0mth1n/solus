@@ -12,6 +12,7 @@ needs root - creating the user and dropping to it - is done by the installer
 on the box, and it proves the refusal there (deploy/install.sh, step 7a).
 """
 import os
+import tempfile
 import shutil
 import sys
 
@@ -87,6 +88,7 @@ def test_a_shell_command_never_claims_a_drop_it_did_not_do(monkeypatch,
     out = tmp_path / "out.txt"
     with open(out, "w") as f:
         rc, note = shellrun.run("printf hello", str(tmp_path), 20, f,
+                                data_dir=tempfile.mkdtemp(),
                                 sandbox=False)
     assert rc == 0
     assert "hello" in out.read_text()

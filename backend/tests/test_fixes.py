@@ -458,7 +458,19 @@ def test_telegram_chat_id_fallback_and_persist(tmp_path):
 
 
 def test_telegram_send_real_path_with_retry(tmp_path):
-    """Real Telegram.send: first sendMessage fails, retry lands."""
+    """Real Telegram.send: a connection that was refused is retried, and the
+    third attempt lands.
+
+    THE FAKE HAS TO RAISE WHAT THE TRANSPORT REALLY RAISES (12-17). This used
+    to raise a bare RuntimeError("net down") and stand in for a connection
+    failure, which it never was: an httpx connection failure arrives as
+    ConnectError, and the classifier reads that class of error as "it provably
+    never left" and retries it. A bare RuntimeError is not in that list and
+    means "I cannot tell", which is not retried - so the fake was simulating
+    the one failure the product deliberately does not retry, and the test went
+    red when that rule landed. The product is right; the fake was wrong.
+    """
+    import httpx
     from solus.telegram import Telegram
     tg = Telegram("tok", [42], Store(str(tmp_path)))
     calls = []
@@ -466,7 +478,7 @@ def test_telegram_send_real_path_with_retry(tmp_path):
     async def post(method, **kw):
         calls.append((method, kw["json"]["text"]))
         if len(calls) < 3:
-            raise RuntimeError("net down")
+            raise httpx.ConnectError("net down")
         return {"message_id": 9}
     tg._post = post
     import solus.telegram as T
@@ -490,6 +502,50 @@ def test_telegram_send_real_path_with_retry(tmp_path):
     # "Ref #4471-A" into "Ref -A" for a reference number he needed
     assert "#34" in calls[2][1], calls[2][1]
     assert f"#{tid}" not in calls[-1][1], calls[-1][1]
+
+
+def test_telegram_send_does_not_resend_a_send_that_may_have_landed(tmp_path):
+    """THE OTHER HALF OF THE SAME CONTRACT (12-17).
+
+    A read timeout means the request may have been accepted: the answer never
+    came back, and the line may already be in his chat. So it is offered to
+    the channel ONCE and never retried, and the doubt is said in the chat -
+    once - because a ledger row is not a message. This is the contract change
+    the classifier landing made, and nothing else in this file pins it.
+    """
+    import httpx
+    from solus.telegram import Telegram
+    tg = Telegram("tok", [42], Store(str(tmp_path)))
+    calls = []
+
+    async def timeout(method, **kw):
+        calls.append((method, kw["json"]["text"]))
+        raise httpx.ReadTimeout("read timed out")
+    tg._post = timeout
+    import solus.telegram as T
+    real_sleep = T.asyncio.sleep
+    T.asyncio.sleep = lambda *_a, **_k: real_sleep(0)
+    try:
+        mid = run(tg.send("the answer he is waiting for"))
+        # one attempt: a retry here is the same words to a real person twice
+        assert mid is None
+        assert len(calls) == 1, calls
+        assert [r["state"] for r in tg.deliveries()] == ["unconfirmed"], \
+            tg.deliveries()
+
+        async def ok(method, **kw):
+            calls.append((method, kw["json"]["text"]))
+            return {"message_id": 12}
+        tg._post = ok
+        assert run(tg.send("a later line")) == 12
+        said = [t for _m, t in calls if "may not have gone through" in t]
+        assert len(said) == 1, calls
+        # and it is not said again on the turn after that
+        run(tg.send("one more line"))
+        said = [t for _m, t in calls if "may not have gone through" in t]
+        assert len(said) == 1, calls
+    finally:
+        T.asyncio.sleep = real_sleep
 
 
 def test_boot_notice_retries_until_delivered(tmp_path):
@@ -4391,13 +4447,54 @@ def test_bare_resume_resumes_the_only_parked_task(tmp_path):
     app.store.kv_set("parked_tasks", json.dumps(
         [{"title": "Deserts table", "brief": "make a deserts table",
           "origin": 1, "ts": 1.0}]))
+    app.cfg.ack_delay_s = 0.05
+    # the work keeps running: this is the case where the start line is the only
+    # thing he gets until the task finishes
+    app._start_worker = lambda *a, **k: None
     sent = _capture(app)
-    run(app.handle({"text": "resume", "message_id": 5}))
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 5})
+        # THE START LINE IS ARMED NOW, NOT SENT INSIDE THE TURN (12-17). It
+        # waits a moment so a task that answers in milliseconds costs one
+        # message instead of two, so the wait belongs inside the loop:
+        # asyncio.run() closes the loop when handle() returns, and an armed
+        # line that never got to fire looks exactly like silence.
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
     srv.stop()
     assert json.loads(app.store.kv_get("parked_tasks", "[]")) == []
     assert [t["status"] for t in app.store.tasks()] == ["running"], \
         app.store.tasks()
     assert any("deserts table" in t.lower() for t, _ in sent), sent
+
+
+def test_a_resumed_task_that_answers_first_never_sends_the_start_line(tmp_path):
+    """The other half of the deferred line: the answer arrived, so the start
+    line is dropped rather than queued behind it - one message, not two."""
+    app, srv = make_app(tmp_path, [])
+    app.store.kv_set("parked_tasks", json.dumps(
+        [{"title": "Deserts table", "brief": "make a deserts table",
+          "origin": 1, "ts": 1.0}]))
+    sent = _capture(app)
+
+    async def go():
+        await app.handle({"text": "resume", "message_id": 6})
+        for _ in range(200):
+            if sent:
+                break
+            await asyncio.sleep(0.05)
+
+    run(go())
+    srv.stop()
+    _tid = app.store.tasks()[0]["id"]
+    assert _tid in (app.__dict__.get("_ack_skip") or set()), (
+        "the answer came first and the start line was not dropped", _tid)
+    assert len(sent) == 1, sent
 
 
 def test_file_ask_brief_without_a_file_fails_honestly(tmp_path):
@@ -10183,13 +10280,33 @@ def test_worker_tree_checkpointed_after_tool_results(tmp_path):
     app, srv = make_app(tmp_path, script)
     saved = []
     orig = app._ckpt_save
-    def rec(tid, msgs):
+
+    # THE RECORDER TAKES WHATEVER THE CALLER PASSES (main 12-17). It used to be
+    # def rec(tid, msgs), so a checkpoint that grew a field - the step it
+    # reached, say - did not fail as "the recorder is stale": the TypeError
+    # killed the run and this test reported "no checkpoint was written during
+    # the run", which reads as a missing write and is not one.
+    def rec(tid, msgs, *rest, **kw):
         saved.append([dict(m) for m in msgs])
-        orig(tid, msgs)
+        orig(tid, msgs, *rest, **kw)
     app._ckpt_save = rec
+
+    def _has_the_tool_result():
+        # worker writes live in its per-task scratch (S7): out/w<id>/a.txt
+        return any(any(m.get("role") == "tool" and "a.txt" in
+                       (m.get("content") or "") for m in tree)
+                   for tree in saved)
 
     async def go():
         await app.delegate("ckpt task", "do the thing", origin=10)
+        # WAIT FOR THE RUN TO FINISH, NOT FOR A DURATION (main 12-17): every
+        # checkpoint the worker writes is written before its row reaches
+        # done/failed, so the row finishing is the fact this assertion needs -
+        # and it is the only thing allowed to decide it. Polling for the
+        # checkpoint itself with a ceiling was the same mistake one size
+        # smaller: a slow machine would have failed on the clock. Letting the
+        # row finish also means the worker and its scratch are gone before the
+        # test ends.
         for _ in range(200):
             r = app.store.db.execute(
                 "SELECT status FROM tasks WHERE id=1").fetchone()
@@ -10199,9 +10316,8 @@ def test_worker_tree_checkpointed_after_tool_results(tmp_path):
     run(asyncio.wait_for(go(), 60))
     assert saved, "no checkpoint was written during the run"
     # worker writes live in its per-task scratch (S7): out/w<id>/a.txt
-    assert any(any(m.get("role") == "tool" and "a.txt" in
-                   (m.get("content") or "") for m in tree)
-               for tree in saved)
+    assert _has_the_tool_result(), (
+        "no checkpoint carried the step's tool result")
     srv.stop()
 
 
@@ -21682,7 +21798,13 @@ def test_with_no_sandbox_the_host_is_the_device_so_reachable_paths_run(
 
     out = run(tools._shell({"command": "rm -r /sdcard/DCIM/about"}, ctx, app))
     assert "can't touch that" not in out, out
-    out = run(tools._shell({"command": "ls /"}, ctx, app))
+    # A READ OUTSIDE THE WORKSPACE, NOT A CLAIM ABOUT THE HOST. `ls /` was the
+    # command here and it asserted "exit 0"; as an unprivileged user `ls /`
+    # exits 2 with "Permission denied" on the listing, so the test passed only
+    # on a machine running as root and failed alone on the box that wrote it
+    # (measured 12-17, red in 3.82s on 0aa67fb9). /usr is outside the root
+    # just the same and its exit code is the command's own.
+    out = run(tools._shell({"command": "ls /usr"}, ctx, app))
     assert "can't touch that" not in out, out
     assert "exit 0" in out, out
     out = run(tools._shell({"command": "cat /etc/os-release > o.txt"},
@@ -23028,3 +23150,236 @@ def test_migrate_reaches_the_probe_with_a_live_store(tmp_path):
             "the probe replaced the live store's -wal")
     finally:
         live.db.close()
+def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
+    """The rehearsal must not delete its root while an instance is running.
+
+    A REHEARSAL THAT REMOVED ITS OWN ROOT UNDER A LIVE INSTANCE (main 12-17):
+    the cleanup was a bare rmtree after stopping the processes it held handles
+    for. The installer starts the agent itself and keeps no handle, so an
+    instance could survive that stop, and removing its data dir left it
+    running on deleted fds - measured on the box: five deleted fds, the
+    process still going, every write after that lost. Same shape as the orphan
+    that made his box deaf, produced by our own cleanup. So the root goes only
+    once the pid the data dir names is gone, and a survivor keeps the root.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    (datadir / "solus.db").write_bytes(b"")
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))
+    rehearsal._note_started(str(datadir))
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),),
+                                         wait_s=10.0)
+        assert removed is True, "the root was kept with a stoppable instance"
+        assert proc.poll() is not None, "the instance was left running"
+        assert not root.exists(), "the root survived a clean stop"
+    finally:
+        if proc.poll() is None:
+            _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+            proc.wait(timeout=10)
+
+
+def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
+                                                             monkeypatch):
+    """If stopping does not remove the process, the root is KEPT.
+
+    _stop_pid escalates to SIGKILL, so a process it can reach always dies -
+    the guard is for the case it cannot: a pid that will not go, or one the
+    installer started that nothing here has a handle for. Deleting the data
+    dir under a live instance is the bug, so the check is on the pid, not on
+    the attempt.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))
+    for _ in range(100):               # the fake has to be really running
+        if rehearsal._is_solus(proc.pid):
+            break
+        import time as _t
+        _t.sleep(0.02)
+    assert rehearsal._is_solus(proc.pid), (
+        "the stand-in process never started, so this test proves nothing")
+    rehearsal._note_started(str(datadir))
+    monkeypatch.setattr(rehearsal, "_stop_pid", lambda *a, **k: None)
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
+        assert removed is False, "a live instance still lost its root"
+        assert root.exists(), "the root was removed under a live instance"
+    finally:
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+        proc.wait(timeout=10)
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch, keep):
+    """The real cleanup must stop the instance the installer started.
+
+    THE KEEP ARM LEAKED IT (main 12-17): the stop lived inside _remove_root,
+    which the keep branch never reaches, so a --keep run exited leaving the
+    installer's instance running on a temp data dir. Gate 3 showed why the
+    first version of this test could not catch that: it drove keep=False, the
+    arm that never leaked, and passed on the code with the bug. So it runs
+    BOTH arms now, and the assertion that matters - no instance survives the
+    rehearsal - is the same on each; only the root's fate differs.
+    """
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    spawned = {}
+    real_run = rehearsal._run
+
+    def fake_run(cmd, env=None, **kw):
+        if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
+            root = (env or {}).get("SOLUS_ROOT")
+            if root:
+                dd = _os.path.join(root, "var/lib/solus/data")
+                _os.makedirs(dd, exist_ok=True)
+                p = _sp.Popen([_sys.executable, "-c",
+                               "import time; time.sleep(120)  # solus"],
+                              start_new_session=True)
+                with open(_os.path.join(dd, "solus.pid"), "w") as f:
+                    f.write(str(p.pid))
+                rehearsal._note_started(dd)     # what _run does in production
+                spawned["pid"] = p.pid
+                spawned["root"] = root
+                return (1, "install failed on purpose")
+        return real_run(cmd, env, **kw)
+
+    monkeypatch.setattr(rehearsal, "_run", fake_run)
+    try:
+        rehearsal.run_rehearsal(fast_venv=True, keep=keep, soak=0)
+    except Exception:          # noqa: BLE001 - the install failed on purpose
+        pass                   # the cleanup is the subject, not the steps
+    pid = spawned.get("pid")
+    assert pid, "the install step never ran"
+    try:
+        assert not rehearsal._is_solus(pid), (
+            "the rehearsal left the installer's instance running (keep=%s)"
+            % keep)
+        if keep:
+            assert _os.path.exists(spawned["root"]), (
+                "a --keep run removed the root it was told to keep")
+        else:
+            assert not _os.path.exists(spawned["root"]), (
+                "the root was kept after a clean stop")
+    finally:
+        if rehearsal._is_solus(pid):
+            import signal as _sig
+            _os.killpg(_os.getpgid(pid), _sig.SIGKILL)
+        import shutil as _sh
+        _sh.rmtree(spawned.get("root") or "", ignore_errors=True)
+
+
+def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
+    """A cleanup may only kill what this run started.
+
+    THE OWNERSHIP CHECK (main 12-17): _stop_datadirs used to signal whatever
+    the pid file named as long as /proc/<pid>/cmdline contained "solus". A
+    recycled pid that happened to match would have been killed by a cleanup
+    that never started it. Now a pid is signalled only when its start time is
+    the one recorded when this run launched the installer; with no record it
+    is reported, and the root is kept.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))     # no record taken
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
+        assert removed is False, "the root went while a stranger held it"
+        assert root.exists(), "the root was removed under an unowned pid"
+        assert proc.poll() is None, "a pid this run did not start was killed"
+    finally:
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+        proc.wait(timeout=10)
+
+
+def test_a_second_run_in_one_process_sends_no_extra_milestone(tmp_path):
+    """THE ACK AND THE WORKER RACE, AND THE ORDER DECIDES WHO WINS (main
+    12-17). Run the weak-run twice in one process and the second one sends an
+    extra line - "check the free tier rate limits for three LLM providers,
+    researching" - that the same run alone never sends. It is not a record
+    outliving a run: it is the worker's first tool call landing before the
+    ack's record is written, so the milestone sees no progress line and sends
+    its own, a fragment of our own title (the REG-700 shape).
+
+    The first run warms everything up, so the second's worker always wins that
+    race - which is why the pair fails whichever test runs second, and why
+    either alone passes. The ack now announces itself in the store before it
+    is sent, and the milestone stays quiet while it is on its way.
+    """
+    from test_core import make_app
+
+    def one(tag):
+        d = tmp_path / tag
+        d.mkdir()
+        app, srv, texts, edits = _dogfood_weak_run(d)
+        srv.stop()
+        return app, texts
+
+    app1, texts1 = one("first")
+    app2, texts2 = one("second")
+    # the promise cannot outlive the ack it guards: after a run, the flag is
+    # cleared in that run's own store (each run has its own, so this is the
+    # assertion with teeth - the milestone_rec one was true by construction)
+    for tag, a in (("first", app1), ("second", app2)):
+        assert str(a.store.kv_get("ack_pending:1") or "") == "", tag
+    for tag, texts in (("first", texts1), ("second", texts2)):
+        assert not [t for t in texts if t.endswith(", researching")], \
+            (tag, texts)
+    assert texts1 == texts2, (texts1, texts2)
+
+
+def test_the_ack_promise_cannot_outlive_the_ack(tmp_path):
+    """A GUARD MUST NOT OUTLIVE THE THING IT GUARDS (gate 7, main 12-17).
+
+    _milestone stays quiet while an ack for the task is on its way, keyed on
+    ack_pending:<id>. Set at delegation and cleared by the ack and by its
+    failure - but not by a SKIP, so a task whose ack was dropped kept the flag
+    for the rest of its life and its progress line went quiet with it.
+
+    Driven exactly as gate 7 drove it: a task with an origin, the flag as
+    delegation sets it, _drop_ack, then _ack_task - which returns False at the
+    dropped check - and the flag must be gone.
+    """
+    import asyncio as aio
+    from test_core import make_app
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        tid = app.store.task_create("check the box", "b", origin_msg=7)
+        app.store.kv_set(f"ack_pending:{tid}", "1")   # as delegate() sets it
+        app._drop_ack(tid)                            # the answer is in hand
+        got = run(aio.wait_for(app._ack_task(tid, 7, "remind me to check"),
+                               timeout=10))
+        assert got is False, got
+        assert str(app.store.kv_get(f"ack_pending:{tid}") or "") == "", \
+            "the promise outlived the ack"
+    finally:
+        srv.stop()

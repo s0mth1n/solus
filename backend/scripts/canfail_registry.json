@@ -68,5 +68,138 @@
   "find": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if _ck is None:",
   "replace": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if False:  # mutation: boot resumes regardless",
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_boot_does_not_announce_a_resume_it_will_refuse"
+ },
+ {
+  "name": "a card never expires",
+  "file": "backend/solus/agent.py",
+  "find": "        if not exp or time.time() < exp:\n            return \"\"",
+  "replace": "        if True:\n            return \"\"",
+  "test": "tests/test_approval_flow.py::test_a_card_expires_and_nothing_happens"
+ },
+ {
+  "name": "a private key block leaves the device",
+  "file": "backend/solus/redact.py",
+  "find": "_PEM_BEGIN = re.compile(r\"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----\")",
+  "replace": "_PEM_BEGIN = re.compile(r\"(?!)\")",
+  "test": "tests/test_redact_wide.py::test_a_private_key_block_never_leaves_the_device"
+ },
+ {
+  "name": "the log redactor stops redacting",
+  "file": "backend/solus/redact.py",
+  "find": "def redact(text: str) -> str:\n    if not text:\n        return text",
+  "replace": "def redact(text: str) -> str:\n    return text",
+  "test": "tests/test_redact_breadth.py::test_every_class_is_redacted_in_a_log_line"
+ },
+ {
+  "name": "a refused brief spends the day",
+  "file": "backend/solus/agent.py",
+  "find": "        if not self._went_ok(_went):\n            self.trace(\"brief_not_sent\"",
+  "replace": "        if False:\n            self.trace(\"brief_not_sent\"",
+  "test": "tests/test_a_send_that_failed_is_not_recorded_as_sent.py::test_a_refused_brief_does_not_spend_the_day"
+ },
+ {
+  "name": "quiet hours never hold a watch fire",
+  "file": "backend/solus/quiet.py",
+  "find": "    if not in_window(hour, win):\n        return \"send\"",
+  "replace": "    if True:\n        return \"send\"",
+  "test": "tests/test_quiet_hours.py::test_a_watch_fire_at_three_am_is_held_then_batched_at_seven"
+ },
+ {
+  "name": "a reminder he set is held by quiet hours",
+  "file": "backend/solus/quiet.py",
+  "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
+  "replace": "NEVER_HELD = frozenset()",
+  "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+ },
+ {
+  "name": "an untrusted wrapper reaches him as prose",
+  "file": "backend/solus/outgoing.py",
+  "find": "    out = _UNTRUSTED_TAGS.sub(\"\", text or \"\")",
+  "replace": "    out = text or \"\"",
+  "test": "tests/test_outgoing_untrusted_tags.py::test_a_worker_report_carrying_a_wrapper_reaches_him_without_it"
+ },
+ {
+  "name": "the start line is not dropped when the answer came first",
+  "file": "backend/solus/agent.py",
+  "find": "the line never will.\"\"\"\n        if task_id is None:",
+  "replace": "the line never will.\"\"\"\n        return\n        if task_id is None:",
+  "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
+ },
+ {
+  "name": "a turn ends armed and silent",
+  "file": "backend/solus/agent.py",
+  "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
+  "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
+  "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
+ },
+ {
+  "name": "the tree after a step's tool results is never checkpointed",
+  "file": "backend/solus/agent.py",
+  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
+  "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
+  "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "a cleanup signals a pid it never started",
+  "file": "backend/solus/rehearsal.py",
+  "find": "        if not pid or want is None or _proc_start(int(pid)) != want:",
+  "replace": "        if False:  # mutation: signal whatever the pid file names",
+  "test": "tests/test_fixes.py::test_rehearsal_never_signals_a_pid_it_did_not_start"
+ },
+ {
+  "name": "the rehearsal cleanup stops nothing",
+  "file": "backend/solus/rehearsal.py",
+  "find": "    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
+  "replace": "    return []  # mutation: the cleanup stops nothing\n    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
+  "test": "tests/test_fixes.py::test_rehearsal_cleanup_stops_an_instance_it_did_not_start"
+ },
+ {
+  "name": "a new instruction is read as an answer to the pending question",
+  "file": "backend/solus/agent.py",
+  "find": "        if not idx:\n            return None\n        n = int(ask.get(\"n\") or 0)",
+  "replace": "        if not idx:\n            await self._ask_again(ask, mid)\n            return True\n        n = int(ask.get(\"n\") or 0)",
+  "test": "tests/test_ask_answers.py::test_a_new_instruction_is_not_swallowed_by_the_question"
+ },
+ {
+  "name": "a failed delivery takes the start line with it",
+  "file": "backend/solus/agent.py",
+  "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
+  "replace": "",
+  "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
+ },
+ {
+  "name": "a compacted summary is clipped like an ordinary ask",
+  "file": "backend/solus/llm.py",
+  "find": "    if _is_summary(text):",
+  "replace": "    if False:  # mutation: the summary is clipped like an ask",
+  "test": "tests/test_a_summary_survives_the_digest.py::test_a_fact_from_the_middle_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "the compaction prompt stops asking for preferences and conditions",
+  "file": "backend/solus/compact.py",
+  "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
+  "replace": "",
+  "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "his own words are dropped from the summary",
+  "file": "backend/solus/compact.py",
+  "find": "    words = _his_words(middle)\n    if words:",
+  "replace": "    words = []\n    if words:  # mutation: no verbatim section",
+  "test": "tests/test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "a long message is elided from the front only",
+  "file": "backend/solus/compact.py",
+  "find": "    return text[:head] + \" [...] \" + text[-tail:]",
+  "replace": "    return text[:head + tail] + \" [...]\"",
+  "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
+ },
+ {
+  "name": "the override line stops being the last line of the note",
+  "file": "backend/solus/compact.py",
+  "find": "        parts.append(VERBATIM_HEADING + \"\\n\" + \"\\n\\n\".join(words)\n                     + \"\\n\\n\" + OVERRIDE_LINE)",
+  "replace": "        parts.append(OVERRIDE_LINE + \"\\n\" + VERBATIM_HEADING + \"\\n\"\n                     + \"\\n\\n\".join(words))",
+  "test": "tests/test_compaction_keeps_his_words.py::test_the_override_line_is_the_last_line_of_the_note"
  }
 ]

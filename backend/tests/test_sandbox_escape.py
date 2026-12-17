@@ -33,6 +33,7 @@ exec "$@"
 
 def _go(cmd, cwd, **kw):
     with tempfile.TemporaryFile() as f:
+        kw.setdefault("data_dir", tempfile.mkdtemp())
         rc, note = shellrun.run(cmd, cwd, 10, f, **kw)
         f.seek(0)
         return rc, note, f.read().decode()
@@ -117,13 +118,20 @@ def test_without_require_it_runs_and_says_there_is_no_sandbox(monkeypatch):
         assert rc == 0 and "no sandbox" in note and "hi" in out
 
 
+# A data folder that is NOT under /tmp: these tests work in /tmp itself, and a
+# folder inside the working folder is covered by it, so the bind would be
+# refused before the argv this test is about exists.
+_APP_DATA = os.path.join(os.sep, "nonexistent-solus-data")
+
+
 def test_a_command_that_needs_the_network_loses_its_isolation(monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "passed", "reason": "",
                                  "launcher": "/bin/bwrap"})
-    assert "--unshare-net" in shellrun.bwrap_argv("ls", "/tmp", "/bin/sh", False)
+    assert "--unshare-net" in shellrun.bwrap_argv(
+        "ls", "/tmp", "/bin/sh", False, data_dir=_APP_DATA)
     assert "--unshare-net" not in shellrun.bwrap_argv(
-        "git push origin main", "/tmp", "/bin/sh", True)
+        "git push origin main", "/tmp", "/bin/sh", True, data_dir=_APP_DATA)
 
 
 def test_the_argv_starts_with_the_approved_launcher():
@@ -137,7 +145,8 @@ def test_no_launcher_means_no_sandboxed_argv(monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
-    assert shellrun.bwrap_argv("ls", "/tmp", "/bin/sh", False) == []
+    assert shellrun.bwrap_argv("ls", "/tmp", "/bin/sh", False,
+                               data_dir=tempfile.mkdtemp()) == []
 
 
 def test_a_symlink_out_of_the_workspace_is_refused(monkeypatch):
@@ -277,7 +286,9 @@ def test_the_note_is_on_every_run_that_has_no_proc(monkeypatch, tmp_path):
         "effective": "solus", "runs_as_shell_user": False})
     for _ in range(2):
         with tempfile.TemporaryFile("w+") as f:
-            rc, note = shellrun.run("true", str(tmp_path), 20, f, sandbox=True)
+            rc, note = shellrun.run("true", str(tmp_path), 20, f,
+                                    sandbox=True,
+                                    data_dir=tempfile.mkdtemp())
         assert "no /proc inside" in note, note
 
 

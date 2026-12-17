@@ -25,11 +25,14 @@ stays green under its own mutation, or when a manual entry's test does not
 carry its command. The tree is restored even when the run is interrupted.
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -73,6 +76,131 @@ def _docstring_of(test: str, root: str = "") -> str:
     return src[j:k] if k > 0 else ""
 
 
+_MUTATED = {}          # path -> its source, while a mutation is live
+
+
+def _restore_all() -> list:
+    """Put every live mutation back. Returns the paths it restored.
+
+    Called from the finally, from the signal handler, and from the exit check,
+    so the tree comes back whether the run ends, is interrupted, or is killed
+    with SIGTERM. A finally alone is not enough: `timeout` sends SIGTERM, and a
+    run killed between the write and the restore left a product file carrying
+    an entry's own mutation - the next run then measured a tree that was not
+    the code and called a live pin stale (12-17).
+    """
+    done = []
+    for path in list(_MUTATED):
+        src = _MUTATED.pop(path)
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(src)
+            shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
+                          ignore_errors=True)
+            done.append(path)
+        except OSError as e:
+            print("canfail: COULD NOT RESTORE %s: %s" % (path, e),
+                  file=sys.stderr)
+    return done
+
+
+def _journal_dir() -> str:
+    """Where a live mutation is written down before it is applied.
+
+    A signal handler cannot cover SIGKILL, and a killed bash call takes the
+    whole process group with it - that is exactly how a mutation outlived its
+    run (12-17). So the original bytes go to a journal on disk before the file
+    is touched: a run that never comes back leaves the journal behind, and the
+    next run puts the file back from it. It lives outside the tree so it can
+    never be committed and never shows up as a dirty file.
+    """
+    tag = hashlib.sha1(ROOT.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), "canfail-journal-" + tag)
+
+
+def _journal_write(path: str, src: str) -> None:
+    d = _journal_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+        name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+        tmp = os.path.join(d, name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"path": os.path.abspath(path), "src": src}, f)
+        os.replace(tmp, os.path.join(d, name + ".json"))
+    except OSError as e:
+        print("canfail: could not write the mutation journal: %s" % e,
+              file=sys.stderr)
+
+
+def _journal_clear(path: str) -> None:
+    name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+    try:
+        os.unlink(os.path.join(_journal_dir(), name + ".json"))
+    except OSError:
+        pass
+
+
+def recover_journal() -> list:
+    """Put back anything a killed run left mutated. Returns what it restored.
+
+    Loud on purpose: a file coming back from a journal means a run died with
+    the product carrying a mutation, and the person reading the output has to
+    know that before they trust anything measured after it.
+    """
+    d = _journal_dir()
+    done = []
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return done
+    for n in names:
+        full = os.path.join(d, n)
+        try:
+            with open(full, encoding="utf-8") as f:
+                got = json.load(f)
+            path, src = got["path"], got["src"]
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(src)
+            shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
+                          ignore_errors=True)
+            os.unlink(full)
+            done.append(path)
+            print("canfail: A PREVIOUS RUN WAS KILLED with %s mutated - put "
+                  "back from the journal. Nothing it measured is trustworthy."
+                  % os.path.relpath(path, ROOT), file=sys.stderr)
+        except (OSError, ValueError, KeyError) as e:
+            print("canfail: could not restore %s from the journal: %s"
+                  % (full, e), file=sys.stderr)
+    return done
+
+
+def _on_signal(signum, _frame):
+    done = _restore_all()
+    print("canfail: signal %d - restored %s"
+          % (signum, ", ".join(done) or "nothing"), file=sys.stderr)
+    raise SystemExit(3)
+
+
+def _git_dirty(rel: str, root: str = "") -> list:
+    """The paths among `rel` that git already reports as modified.
+
+    A run that starts on a dirty file cannot tell its own mutation from what
+    was there before, so it refuses instead of reporting a verdict about a tree
+    nobody can identify. Outside a git checkout there is nothing to ask, and
+    the check is skipped rather than failing the run.
+    """
+    where = root or ROOT
+    try:
+        proc = subprocess.run(["git", "-C", where, "status", "--porcelain",
+                               "--"] + list(rel),
+                              capture_output=True, text=True)
+    except OSError:
+        return []
+    if proc.returncode != 0:
+        return []
+    return [ln[3:] for ln in proc.stdout.splitlines() if ln.strip()]
+
+
 def run_entry(entry: dict, root: str = "") -> dict:
     """Apply one entry's mutation, run its test, restore. Returns what happened."""
     where = root or ROOT
@@ -114,12 +242,23 @@ def run_entry(entry: dict, root: str = "") -> dict:
         return {"name": name, "verdict": "bad_entry",
                 "why": "the mutation changes nothing, so no test could fail"}
     try:
+        _MUTATED[path] = src
+        _journal_write(path, src)
         with open(path, "w", encoding="utf-8") as f:
             f.write(src.replace(find, replace))
+        if os.environ.get("CANFAIL_SELFTEST_KILL"):
+            # a seam for the tests that prove the restore survives a signal
+            # and a kill: the mutation is on disk and the process dies here.
+            # 9 means SIGKILL, which no handler can catch - only the journal.
+            _how = os.environ.get("CANFAIL_SELFTEST_KILL")
+            os.kill(os.getpid(),
+                    signal.SIGKILL if _how == "9" else signal.SIGTERM)
         mutated = _pytest(test, where)
     finally:
+        _MUTATED.pop(path, None)
         with open(path, "w", encoding="utf-8") as f:
             f.write(src)
+        _journal_clear(path)
         # A same-size mutation inside one second leaves a .pyc that Python
         # still trusts (it compares mtime and size), so the clean run would
         # read the mutated bytecode and the entry would look unfalsifiable.
@@ -166,12 +305,33 @@ def main(argv=None) -> int:
     ap.add_argument("--registry", default="")
     args = ap.parse_args(argv)
     _require_pytest()
+    for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        try:
+            signal.signal(_sig, _on_signal)
+        except (ValueError, OSError):
+            pass
+    recovered = recover_journal()
+    if recovered:
+        print("canfail: restored %d file(s) a killed run left mutated"
+              % len(recovered), file=sys.stderr)
     entries = load(args.registry)
     if args.only:
         entries = [e for e in entries if args.only in (e.get("name") or "")]
     if not entries:
         print("no entries to check")
         return 1
+    # A DIRTY FILE CANNOT BE MEASURED (12-17): its mutation cannot be told
+    # from what was already there, so this refuses rather than reporting.
+    targets = sorted({str(e.get("file") or "") for e in entries
+                      if e.get("file") and not e.get("manual")})
+    dirty = _git_dirty(targets)
+    if dirty:
+        print("canfail: refusing to run - already modified: "
+              + ", ".join(dirty), file=sys.stderr)
+        print("  a mutation in a dirty file cannot be told from what was "
+              "already there. Restore it (git checkout -- <path>) or commit "
+              "it first.", file=sys.stderr)
+        return 2
     bad = 0
     for e in entries:
         got = run_entry(e)
@@ -181,6 +341,17 @@ def main(argv=None) -> int:
               % ("ok" if ok else "FAIL", got["name"][:44], got["verdict"],
                  got["why"][:90]))
     print("\n%d entries, %d could not be failed" % (len(entries), bad))
+    # THE TREE, WHATEVER HAPPENED (12-17): say which files were put back and
+    # refuse a green summary over a tree that is not the code.
+    left = _git_dirty(targets)
+    if left:
+        print("canfail: THE TREE IS NOT CLEAN after this run: "
+              + ", ".join(left), file=sys.stderr)
+        print("  restore them before measuring anything else.", file=sys.stderr)
+        return 3
+    if targets:
+        print("tree clean: %d file(s) checked, every mutation restored"
+              % len(targets))
     return 1 if bad else 0
 
 

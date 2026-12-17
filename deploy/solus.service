@@ -18,6 +18,14 @@ ExecStartPre=/opt/solus/venv/bin/python -m solus --check /etc/solus/config.yaml
 ExecStart=/opt/solus/venv/bin/python -m solus /etc/solus/config.yaml
 Restart=always
 RestartSec=5
+# A START THAT CANNOT RECOVER MUST STOP, NOT FLAP (main 12-17). The config
+# rollback is attempted once per start; if it does not help, systemd would
+# otherwise retry for ever and the box would be offline and churning instead
+# of offline and quiet. Five starts in five minutes is enough to ride out a
+# transient failure; after that the unit goes failed and stays there until
+# someone looks.
+StartLimitIntervalSec=300
+StartLimitBurst=5
 # a shutdown parks running tasks and aborts the long poll; give it room
 TimeoutStopSec=30
 # Nano host (one core / 512 MB): keep the agent from taking the whole

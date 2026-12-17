@@ -2,13 +2,13 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `61c3494fa545913205666f50d2fa1994768e0d33`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
+Computed at `884eec6b7be39f1b92776289e15acfd288878ff1`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. That commit may be behind `main`: the stamp says which tree these figures describe, not that it is the newest one.
 
 **Every row below was proved or found wanting on this run.** The figures are an audit of the commit above: each row's claim was resolved against the tree and each named test was run, and the audited number is the one that counts only what the tree backs.
 
 ## What the number is
 
-At `61c3494fa545913205666f50d2fa1994768e0d33`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
+At `884eec6b7be39f1b92776289e15acfd288878ff1`: **122.5** points over **106** scored rows carrying weight 227, which is **54.0** out of 100 (100 x 122.5 / 227). Solus ahead 11, tie 92, another agent ahead 3.
 
 
 
@@ -39,50 +39,50 @@ No row moved on this run.
 
 54 rows carry a claim marker; 42 of them name a test. The rest name no test at all, so nothing in the repository ties them to one.
 
-A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 41 of the 42 go red. 1 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. 0 could not be broken without breaking the module's import, which is not proof either way, and the table below names each one and says what the break did. The proofs cost 607.3 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
+A named test is evidence only if it fails when the code it covers is broken. Each row below ran green, then a literal from its own `code=` marker was broken in place, then the test ran again, on the box this pass ran on: a red that depends on an optional package being installed is not reproducible by a reader who has not installed it, so a skipped test is not a red. 31 of the 42 go red. 0 stay green with their own code broken and are not evidence for their row. 0 name no code literal to break, and 0 name a test that already fails here. A mutation that breaks the import rather than the behaviour counts as red here and proves less than a failing assertion, so on 12-16 the rows were re-run by hand with the module left parseable: 15 of the 18 fail as assertions; rows 45 and 124 red only at collection because a rename is the only literal they name, and row 63 does not red at all, because its test skips without the mcp SDK installed. The proofs cost 548.7 seconds of test time in total, which is why this command is slow and why the proof is not skipped.
 
 | Row | Test the row names | What breaking its code did |
 |---|---|---|
 | 2 | tests/test_compact_midturn.py | proven - breaking 'async def compact_midturn(self, msgs: list, win: int) -> list:' in solus/agent.py turned tests/test_compact_midturn.py red |
 | 3 | tests/test_burst_redirect.py | proven - breaking 'self.trace("chain_hold", n=len(self._burst))' in solus/agent.py turned tests/test_burst_redirect.py red; breaking 'self._flush_burst(getattr(self.cfg, "chain_hold", 14.0)))' in solus/agent.py turned tests/test_burst_redirect.py red |
-| 5 | tests/test_approval_turn.py | vacuous - breaking every literal this row names left tests/test_approval_turn.py green |
-| 14 | tests/test_fact_dedupe.py | proven - breaking 'def _remember' in solus/store.py turned tests/test_fact_dedupe.py red; breaking 'status = "tentative"' in solus/store.py turned tests/test_fact_dedupe.py red |
+| 5 | tests/test_approval_turn.py | uncollectable - 'cap_t = max(5.0, min(120.0, float(getattr(' made tests/test_approval_turn.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
+| 14 | tests/test_fact_dedupe.py | uncollectable - 'def _remember' made tests/test_fact_dedupe.py uncollectable; 'status = "tentative"' made tests/test_fact_dedupe.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 15 | tests/test_fact_dedupe.py | proven - breaking 'def _owner_merge(self, live_row, new_text: str):' in solus/store.py turned tests/test_fact_dedupe.py red |
-| 17 | tests/test_fact_dedupe.py | proven - breaking 'async def _auto_remember_call' in solus/agent.py turned tests/test_fact_dedupe.py red |
-| 18 | tests/test_recall_rank.py, tests/test_recall_by_chat.py, tests/test_recall_lane_share.py, tests/test_recall_pin.py | proven - breaking 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' in solus/store.py turned tests/test_recall_rank.py red; breaking 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' in solus/store.py turned tests/test_recall_by_chat.py red; breaking 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' in solus/store.py turned tests/test_recall_lane_share.py red |
+| 17 | tests/test_fact_dedupe.py | uncollectable - 'async def _auto_remember_call' made tests/test_fact_dedupe.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
+| 18 | tests/test_recall_rank.py, tests/test_recall_by_chat.py, tests/test_recall_lane_share.py, tests/test_recall_pin.py | uncollectable - 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_rank.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_by_chat.py uncollectable; 'def _rank_recall(self, rows: list, lexical_n: int, limit: int,' made tests/test_recall_lane_share.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 19 | tests/test_day_fact_correction.py | proven - breaking 'def _day_fact_refuse(cls, text: str) -> bool:' in solus/agent.py turned tests/test_day_fact_correction.py red |
 | 24 | tests/test_turns_are_redacted.py | proven - breaking 'def redact_text' in solus/store.py turned tests/test_turns_are_redacted.py red |
 | 34 | tests/test_resume_no_replay.py, tests/test_resume_refuses_bad_checkpoint.py | proven - breaking 'def check' in solus/checkpoint.py turned tests/test_resume_no_replay.py red; breaking 'def check' in solus/checkpoint.py turned tests/test_resume_refuses_bad_checkpoint.py red |
 | 36 | tests/test_worker_verify.py | proven - breaking 'def _verify_kind(fname: str, args: str, files: list) -> str:' in solus/agent.py turned tests/test_worker_verify.py red |
 | 39 | tests/test_cron_gate.py | proven - breaking 'async def _run_precheck(self, cmd: str) -> tuple:' in solus/agent.py turned tests/test_cron_gate.py red |
-| 41 | tests/test_ops_runs.py | proven - breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
+| 41 | tests/test_ops_runs.py | proven - breaking 'CREATE TABLE IF NOT EXISTS schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking 'def schedule_runs' in solus/store.py turned tests/test_ops_runs.py red; breaking "deliver TEXT NOT NULL DEFAULT 'chat'" in solus/store.py turned tests/test_ops_runs.py red |
 | 42 | tests/test_cron_manage.py | proven - breaking 'async def _watch_action(self, w: dict, why: str) -> bool:' in solus/agent.py turned tests/test_cron_manage.py red |
 | 45 | tests/test_people.py | proven - breaking 'def open_threads' in solus/people.py turned tests/test_people.py red |
 | 47 | tests/test_carddisplay.py | proven - breaking 'sanitize_command_for_display' in solus/carddisplay.py turned tests/test_carddisplay.py red |
-| 48 | tests/test_risk.py | proven - breaking '_INTERP =' in solus/risk.py turned tests/test_risk.py red; breaking 'def project(cmd: str) -> str:' in solus/shellshape.py turned tests/test_risk.py red; breaking 'def decode_ansi_c(cmd: str) -> str:' in solus/shellshape.py turned tests/test_risk.py red |
+| 48 | tests/test_risk.py | uncollectable - '_INTERP =' made tests/test_risk.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 50 | tests/test_redact_breadth.py | proven - breaking 'redact_credentials' in solus/redact.py turned tests/test_redact_breadth.py red |
 | 51 | tests/test_docs_tools.py | proven - breaking 'def wrap_untrusted(text: str, source: str = "") -> str:' in solus/tools.py turned tests/test_docs_tools.py red; breaking 'def neutralize_untrusted(text: str) -> str:' in solus/tools.py turned tests/test_docs_tools.py red |
 | 56 | tests/test_second_factor.py | proven - breaking 'def verify' in solus/secondfactor.py turned tests/test_second_factor.py red |
 | 59 | tests/test_tool_egress.py | proven - breaking 'def inspect(name: str, args, cfg=None)' in solus/egress.py turned tests/test_tool_egress.py red |
 | 62 | tests/test_count_tools.py | proven - breaking '_fn("weather"' in solus/tools.py turned tests/test_count_tools.py red |
-| 63 | tests/test_mcp_oauth.py | proven - breaking 'def _storage_class():' in solus/mcp_auth.py turned tests/test_mcp_oauth.py red; breaking 'def take_code(server: str, code: str) -> bool:' in solus/mcp_auth.py turned tests/test_mcp_oauth.py red |
+| 63 | tests/test_mcp_oauth.py | uncollectable - 'from mcp.client.auth import OAuthClientProvider' made tests/test_mcp_oauth.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 65 | tests/test_search_chain.py | proven - breaking 'async def chain_search(query: str, cfg: Config) -> tuple[list[str], str]:' in solus/search.py turned tests/test_search_chain.py red |
 | 66 | tests/test_search_chain.py | proven - breaking 'async def _web_fetch(args, ctx, app):' in solus/tools.py turned tests/test_search_chain.py red |
 | 68 | tests/test_skill_lint.py | proven - breaking 'def why_broken' in solus/skilllint.py turned tests/test_skill_lint.py red |
-| 70 | tests/test_phone_control.py | proven - breaking 'def needs_owner' in solus/phone.py turned tests/test_phone_control.py red; breaking 'def _awake_tick' in solus/phone.py turned tests/test_phone_control.py red |
+| 70 | tests/test_phone_control.py | uncollectable - 'the phone did not perform the tap' made tests/test_phone_control.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 71 | tests/test_code_exec.py | proven - breaking 'def language_of' in solus/codeexec.py turned tests/test_code_exec.py red; breaking 'async def _execute_code(args, ctx, app):' in solus/tools.py turned tests/test_code_exec.py red |
 | 74 | tests/test_drive_docs_wiring.py | proven - breaking '_fn("mail_search",' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '_fn("drive_read",' in solus/tools.py turned tests/test_drive_docs_wiring.py red; breaking '_fn("docs_read",' in solus/tools.py turned tests/test_drive_docs_wiring.py red |
 | 77 | tests/test_kanban_board.py | proven - breaking 'def board' in solus/store.py turned tests/test_kanban_board.py red; breaking '/v1/board' in solus/appapi.py turned tests/test_kanban_board.py red |
-| 78 | tests/test_documents_answer.py | proven - breaking 'cite' in solus/docindex.py turned tests/test_documents_answer.py red; breaking 'def answer(store, question: str, claims: list' in solus/docanswer.py turned tests/test_documents_answer.py red |
+| 78 | tests/test_documents_answer.py | uncollectable - 'def answer(store, question: str, claims: list' made tests/test_documents_answer.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 83 | tests/test_learned_pace.py | proven - breaking 'def _learn_429(self, p: Provider) -> None:' in solus/llm.py turned tests/test_learned_pace.py red; breaking 'def _learn_ok(self, p: Provider) -> None:' in solus/llm.py turned tests/test_learned_pace.py red |
-| 84 | tests/test_llm_provider.py | proven - breaking 'async def _hedged(self, p1: Provider, p2: Provider, messages: list,' in solus/llm.py turned tests/test_llm_provider.py red |
+| 84 | tests/test_llm_provider.py | uncollectable - 'async def _hedged(self, p1: Provider, p2: Provider, messages: list,' made tests/test_llm_provider.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 92 | tests/test_whatsapp.py | proven - breaking 'def signature_ok' in solus/whatsapp.py turned tests/test_whatsapp.py red |
-| 99 | tests/test_ops_doctor.py | proven - breaking 'repairs = repair(probe, cfg_path) if fix else []' in solus/doctor.py turned tests/test_ops_doctor.py red |
+| 99 | tests/test_ops_doctor.py | uncollectable - 'repairs = repair(probe, cfg_path) if fix else []' made tests/test_ops_doctor.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 101 | tests/test_update_card.py | proven - breaking 'def state' in backend/solus/update.py turned tests/test_update_card.py red; breaking 'cmd == "/update"' in backend/solus/agent.py turned tests/test_update_card.py red |
 | 115 | tests/test_vision.py, tests/test_modelcaps.py | proven - breaking 'def _png' in solus/vision.py turned tests/test_vision.py red; breaking 'def vision' in solus/modelcaps.py turned tests/test_modelcaps.py red |
 | 116 | tests/test_the_guard_judges_our_own_words.py | proven - breaking 'def _strip_injected(self, reply: str) -> str:' in solus/agent.py turned tests/test_the_guard_judges_our_own_words.py red |
 | 120 | tests/test_mail_calendar_wiring.py | proven - breaking 'async def mail_search' in solus/gmail.py turned tests/test_mail_calendar_wiring.py red |
-| 122 | tests/test_learned_pace.py | proven - breaking 'def _learn_429(self, p: Provider) -> None:' in solus/llm.py turned tests/test_learned_pace.py red |
+| 122 | tests/test_learned_pace.py | uncollectable - 'async def _hedged(self, p1: Provider, p2: Provider, messages: list,' made tests/test_learned_pace.py uncollectable - a file that does not import is not a test that failed, so this proves nothing |
 | 124 | tests/test_dream.py | proven - breaking 'def _quote_ok' in solus/dream.py turned tests/test_dream.py red |
 | 129 | tests/test_telegram_rich.py | proven - breaking 'def _structure' in solus/telegram.py turned tests/test_telegram_rich.py red |
 

@@ -227,10 +227,14 @@ class Config:
     jobs_poll_s: int = 60          # the one scheduler poll loop's cadence
     shell_timeout: int = 120
     shell_sandbox: bool = True         # bubblewrap when the host allows it
-    # ROW 49, NOT WIRED: refuse what a shell command may not do on a box with
-    # no sandbox and no drop. Default False and nothing sets it, so every path
-    # behaves as it did; solus/unconfined.py holds the rule and its tests.
-    unconfined_refuse: bool = False
+    # ROW 49, WIRED AND ON (12-17): on a box with no sandbox and no drop, a
+    # shell command that names an off-limits place, wants the network, dumps
+    # the environment or cannot be read is refused instead of run as the
+    # daemon. It was written inert behind a False default and called by
+    # nothing, which is why the row could not be scored closed. This is a
+    # floor, not a blanket: an ordinary command still runs, with the note.
+    # limits.unconfined_refuse: false is the way out for a development box.
+    unconfined_refuse: bool = True
     # ONE SWITCH (main 12-16): the sandbox is required when the environment
     # says so, and the environment is what systemd loads and what the installer
     # writes. The YAML key is read only as a fallback for a box with no env.
@@ -688,7 +692,7 @@ def load(path: str) -> Config:
         probe_min_rate=float(memsec.get("probe_min_rate", 0.6)),
         shell_timeout=int(limits.get("shell_timeout", 120)),
         shell_sandbox=bool(limits.get("shell_sandbox", True)),
-        unconfined_refuse=bool(limits.get("unconfined_refuse", False)),
+        unconfined_refuse=bool(limits.get("unconfined_refuse", True)),
         shell_sandbox_required=bool(limits.get("shell_sandbox_required", False)),
         shell_mem_mb=int(limits.get("shell_mem_mb", 256)),
         shell_env_pass=tuple(limits.get("shell_env_pass") or ()),

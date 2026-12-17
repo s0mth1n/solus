@@ -86,6 +86,13 @@ _EXEC_WRAPPERS = frozenset({
     "chrt",
     "strace",
     "softlimit",
+    # The wrappers Hermes's wrappers.py peels that our table did not carry
+    # (12-17). Each runs the words after its own arguments as a command.
+    "exec",
+    "xargs",
+    "flock",
+    "prlimit",
+    "unbuffer",
 })
 
 _DURATION_OR_NICE_ARG = re.compile(
@@ -141,6 +148,113 @@ _WRAPPER_OPTIONS_STR_ARG = {
     "chrt": {"-p", "--pid"},
     "strace": {"-e", "-p", "-o", "-s", "-S"},
     "softlimit": {"-a", "-c", "-d", "-f", "-l", "-m", "-n", "-r", "-s", "-t"},
+    "xargs": {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s",
+              "--arg-file", "--delimiter", "--max-args", "--max-procs",
+              "--max-chars", "--process-slot-var"},
+    "flock": {"-w", "-E", "--wait", "--timeout", "--conflict-exit-code"},
+    "prlimit": {"-p", "--pid", "-o", "--output"},
+    "exec": {"-a"},
+}
+
+# The invocation options a shell takes with a separate word, and the letters bash
+# accepts in a short bundle. `-c` is not an option that consumes the next word:
+# in `sh -c -x cmd` and `bash -c -o nounset cmd`, cmd is still the command
+# string. Ported from Hermes approval/detection/patterns.py (_BASH_OPTIONS_WITH_ARG,
+# _BASH_SHORT_OPTION_LETTERS, _bash_exec_payload).
+_SHELL_OPTIONS_WITH_ARG = {"-O", "+O", "-o", "+o", "--init-file", "--rcfile"}
+_SHELL_SHORT_LETTERS = frozenset("ilrsDcabefhkmnptuvxBCEHPTOo")
+
+# su / runuser: options that take a separate word, and the options carrying the
+# command itself (util-linux su-common.c). Ported from Hermes
+# approval/detection/wrappers.py (_SU_VALUE_SHORT, _SU_VALUE_LONG,
+# _SU_COMMAND_LONG, _su_command_payload).
+_SU_VALUE_SHORT = frozenset("sgGwu")
+_SU_VALUE_LONG = frozenset({"--shell", "--group", "--supp-group",
+                            "--whitelist-environment", "--user"})
+_SU_COMMAND_LONG = frozenset({"--command", "--session-command"})
+
+def _shell_command_payload(args: list[str]) -> str | None:
+    """The command string a shell's -c owns, or None when it runs no code string."""
+    index, found_c = 0, False
+    while index < len(args):
+        token = args[index]
+        if token == "--":
+            index += 1
+            break
+        if not token.startswith(("-", "+")):
+            break
+        if token in _SHELL_OPTIONS_WITH_ARG:
+            index += 2
+            continue
+        if token.startswith("--"):
+            index += 1
+            continue
+        chars = token[1:]
+        if not set(chars) <= _SHELL_SHORT_LETTERS:
+            index += 1
+            continue
+        found_c = found_c or "c" in chars       # `+c` is the command-string flag too
+        index += 1 + int("O" in chars or "o" in chars)
+    return args[index] if found_c and index < len(args) else None
+
+def _su_command_payload(args: list[str]) -> str | None:
+    """The -c / --command string of a su / runuser argv, which may follow the user name."""
+    index = 0
+    while index < len(args):
+        token = args[index]
+        index += 1
+        if token == "--":
+            return None
+        option, equals, value = token.partition("=")
+        if option in _SU_COMMAND_LONG:
+            return value if equals else (args[index] if index < len(args) else None)
+        if option in _SU_VALUE_LONG:
+            index += 0 if equals else 1
+            continue
+        if not re.fullmatch(r"-[a-zA-Z].*", token):
+            continue
+        for offset, char in enumerate(token[1:], start=2):
+            if char == "c":
+                return token[offset:] or (args[index] if index < len(args) else None)
+            if char in _SU_VALUE_SHORT:
+                index += 0 if token[offset:] else 1
+                break
+    return None
+
+def carried_payloads(argv: list[str]) -> list[str]:
+    """The literal command strings this argv would run as code, verb first.
+
+    A CARRIER'S ARGUMENT IS CODE, NOT AN ARGUMENT (12-17): `sh -c 'curl -s x'`
+    runs curl, and a classifier that reads the words of the command line sees a
+    shell and a string. Returns every payload it can read; the caller classifies
+    each as a command line of its own. `busybox sh -c ...` arrives here already
+    peeled to sh by command_after_wrappers.
+
+    Only literals: `sh -c "$(echo curl)"` and `echo curl | sh` build their code
+    at run time, and a static read of the words cannot see it. That limit is
+    the same one Hermes writes down for their carrier projection.
+    """
+    if not argv:
+        return []
+    base = _token_basename(argv[0])
+    args = argv[1:]
+    if base in _SHELL_INTERPRETERS:
+        payload = _shell_command_payload(args)
+        return [payload] if payload else []
+    if base == "eval":
+        words = args[1:] if args and args[0] == "--" else args
+        return [" ".join(words)] if words else []
+    if base in ("su", "runuser"):
+        payload = _su_command_payload(args)
+        return [payload] if payload else []
+    return []
+
+# Options that NAME a program without running it: `command -v curl` looks curl
+# up, `sudo -l curl` asks the policy about it. The peel stops there, and the
+# caller must read that as nothing to classify.
+_WRAPPER_QUERY_OPTIONS = {
+    "command": {"-v", "-V"},
+    "sudo": {"-l", "--list", "-v", "--validate", "-K", "--remove-timestamp"},
 }
 
 _WRAPPER_OPTIONS_NUM_ARG = {
@@ -217,6 +331,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
     token = argv[idx]
     if token.startswith("--"):
         option, has_value, value = token.partition("=")
+        if option in _WRAPPER_QUERY_OPTIONS.get(wrapper, ()):
+            return None
         if wrapper == "env" and option == "--split-string":
             if has_value:
                 return idx if _split_env_string(argv, idx, 1, value) else None
@@ -227,6 +343,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
         return idx + 1
     for pos in range(1, len(token)):
         option = "-" + token[pos]
+        if option in _WRAPPER_QUERY_OPTIONS.get(wrapper, ()):
+            return None
         if not _option_has_operand(wrapper, option):
             continue
         rest = token[pos + 1:]
@@ -246,6 +364,8 @@ def _skip_option(argv: list[str], idx: int, wrapper: str) -> int | None:
 # bare word is the duration; a wrong guess only shifts the peel by one token.
 _POSITIONAL_OPERAND = {
     "timeout": None,
+    # ``flock /tmp/x.lock curl`` locks the file first, then runs the command.
+    "flock": None,
     "timelimit": r"\d+(?:\.\d+)?",
     "chrt": r"\d+",
     # mask (0x3, ff) or cpu list (-c 0-3,8:2)
@@ -260,6 +380,30 @@ def _is_positional_operand(wrapper: str, token: str) -> bool:
 
 # Wrappers that take ``NAME=value`` words before the command (sudo(8) "VAR=value").
 _ASSIGNMENT_WRAPPERS = frozenset({"env", "sudo"})
+
+def command_after_wrappers(argv: list[str]) -> int:
+    """Index of the word a shell would run as the program, or len(argv) when none runs.
+
+    THE VERB IS NOT THE FIRST TOKEN (12-17). ``nohup curl https://x`` is a curl, and a floor
+    that reads ``argv[0]`` calls it a nohup. This is the peel validate_entry() already did for
+    a configured MCP entry, exposed for the shell floor, and it chains (``sudo nohup curl``)
+    and expands env's ``-S`` string in place (``env -S 'curl -s x'``) because
+    _skip_wrapper_args does.
+
+    Returns len(argv) when the wrapper runs no program at all - ``command -v curl`` looks curl
+    up, it does not run it - and the caller must read that as "nothing to classify".
+    """
+    idx = 0
+    while idx < len(argv):
+        base = _token_basename(argv[idx])
+        if base in _EXEC_WRAPPERS:
+            idx = _skip_wrapper_args(argv, idx + 1, base)
+            continue
+        if _is_env_assignment(argv[idx]):
+            idx += 1                      # ``A=1 curl``: the shell sets it and runs curl
+            continue
+        break
+    return idx
 
 def _skip_wrapper_args(argv: list[str], idx: int, wrapper: str) -> int:
     """Consume wrapper operands by arity, expanding env's command-bearing -S."""

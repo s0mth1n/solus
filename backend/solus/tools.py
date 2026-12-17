@@ -2806,6 +2806,28 @@ def _scratch_guard(ctx, path: str) -> str | None:
     return None
 
 
+_TOLD_NO_DROP = False
+
+
+def _note_no_drop(app) -> None:
+    """Say ONCE, in the trace, that this box runs commands as the app user.
+
+    A SECURITY CONTROL THAT SWITCHED ITSELF OFF HAS TO SAY SO (12-17). The
+    probe latches when this box can only confine without dropping to the shell
+    user, and from then on every command runs with the app's own identity -
+    which used to be invisible: the result note even claimed the drop had
+    happened. The fact is about the box, not about one command, so it is said
+    once per process, in the trace, at the point the first command runs.
+    """
+    global _TOLD_NO_DROP
+    from . import shellrun as _sr
+    if _TOLD_NO_DROP or not _sr.drop_off():
+        return
+    _TOLD_NO_DROP = True
+    if hasattr(app, "trace"):
+        app.trace("sandbox_no_drop", why=(_sr.drop_why() or "")[:160])
+
+
 async def _shell(args, ctx, app):
     import tempfile
     from . import shellrun
@@ -2843,6 +2865,7 @@ async def _shell(args, ctx, app):
     # path is left to the approval card. An absent bwrap with the sandbox on is
     # a misconfigured box and stays strict.
     _confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
     _bad = _sr.confine_cmd(cmd, cwd, confined=_confined)
     if _bad:
         _written, _real, _why = _bad[0]
@@ -2908,6 +2931,43 @@ async def _shell(args, ctx, app):
         return ("I didn't run that: it needs the network, and a command only "
                 "gets the network when that one call is approved. Nothing was "
                 "run and nothing was changed.")
+    # THE FLOOR UNDER A BOX WITH NO WALL (row 131, 12-17). AFTER the rules
+    # above, so a case they already answer keeps its own sentence - the
+    # network refusal names the way forward and this one would only repeat
+    # that the wall is missing. What it adds is the command that names an
+    # off-limits place in a spelling those rules read past, an environment
+    # dump, and a command whose structure cannot be read at all: on a box
+    # that cannot prove confinement those run as the daemon with his keys,
+    # and the note on the result reads as a success.
+    from . import unconfined as _unconfined
+    # THE WALL FIRST, THE FLOOR AS THE FALLBACK (row 131, 12-17). On a box
+    # where bwrap cannot prove itself but landlock can, the command runs
+    # inside a filesystem wall and the scanner arms below are not needed: the
+    # wall is on the path, not on the string, so a built path is stopped too.
+    # On a box with neither, the floor refuses what may not run.
+    from . import landlock as _landlock
+    _confined = _unconfined.will_be_confined(ctx.cfg)
+    _wall = None
+    if not _confined and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            # a wall around a folder that covers the store is not a wall: the
+            # module refuses to build one, and the command is refused rather
+            # than run without it
+            ctx.refusal_verbatim = str(e)
+            ctx.refusal_superseded = False
+            return str(e)
+    _floor = _unconfined.refusal(
+        cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
+        filesystem=not bool(_wall))
+    if _floor:
+        ctx.refusal_verbatim = _floor
+        ctx.refusal_superseded = False
+        if hasattr(app, "trace"):
+            from .redact import cut as _cut
+            app.trace("shell_unconfined_refused", cmd=_cut(cmd, 120))
+        return _floor
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
         # in a thread: a long command must never freeze the chat loop
         rc, note = await asyncio.to_thread(
@@ -2918,7 +2978,10 @@ async def _shell(args, ctx, app):
             sandbox=bool(getattr(ctx.cfg, "shell_sandbox", True)),
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             network_unsandboxed=bool(
-                getattr(ctx.cfg, "shell_network_unsandboxed", False)))
+                getattr(ctx.cfg, "shell_network_unsandboxed", False)),
+            landlock_allow=_wall,
+            landlock_deny_network=bool(_wall) and not net_ok,
+            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -3008,6 +3071,7 @@ async def _start_command(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
     data_dir = _bg_data_dir(ctx)
     from .agent import RISKY_SHELL
     tier = risk.classify_shell(cmd, RISKY_SHELL, data_dir)
@@ -3039,11 +3103,28 @@ async def _start_command(args, ctx, app):
                 "job cannot be shown on a card. Run it in the turn, where he "
                 "can approve that one command, and it gets the network "
                 "confined. Nothing was started.")
+    # THE SAME FLOOR, FOR A JOB (row 131, 12-17): a detached command has no
+    # card and outlives the turn, so the one thing it may not do is run as the
+    # daemon against a place that is off limits.
+    from . import unconfined as _unconfined
+    floor = _unconfined.refusal(
+        cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
+    if floor:
+        return floor.replace("Nothing was run.", "Nothing was started.")
+    from . import landlock as _landlock
+    from . import unconfined as _unconf
+    _wall = None
+    if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
-        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4)
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4,
+        landlock_allow=_wall, landlock_deny_network=bool(_wall))
     if rec.get("refused"):
         return str(rec["refused"])
     if hasattr(app, "trace"):
@@ -3075,7 +3156,13 @@ async def _stop_command(args, ctx, app):
     jid = str(args.get("id") or "").strip()
     if not bgjob.is_id(jid):
         return "error: give the id of a background command"
-    res = bgjob.stop(jid, data_dir=_bg_data_dir(ctx))
+    # OFF THE LOOP (ported from NousResearch/hermes-agent
+    # gateway/stop_processes.py, stop_chat_processes): bgjob.stop sends
+    # SIGTERM and then waits out a stop grace period, up to three seconds,
+    # inside an async function - so a stop by id froze the whole app for as
+    # long as the job took to die, which is the one moment he is watching it.
+    res = await asyncio.to_thread(bgjob.stop, jid,
+                                  data_dir=_bg_data_dir(ctx))
     if hasattr(app, "trace"):
         app.trace("bg_stopped", id=jid, status=res.get("status"))
     return bgjob.render(res)
@@ -3624,7 +3711,8 @@ async def _verify_code(args, ctx, app):
         sandbox=sandbox,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
-        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64))
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
+        data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
     line = codecheck.verdict(res, attempts=n)
     try:
         ctx.store.kv_set(_script_note_key(path), line)
@@ -3680,6 +3768,29 @@ async def _execute_code(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
+    # THE SAME FLOOR, FOR A SNIPPET (row 131, 12-17). A snippet is a command
+    # line in another form and reaches the same files, so it is refused on
+    # the same box for the same reasons. parse=False because the parse table
+    # is shell quoting: a python string holding "$(unclosed" is honest code.
+    from . import landlock as _landlock
+    from . import unconfined as _unconfined
+    _confined = _unconfined.will_be_confined(ctx.cfg)
+    _wall = None
+    if not _confined and _landlock.probe()["available"]:
+        try:
+            _wall = _landlock.allow_list(ctx.cfg, cwd)
+        except _landlock.UnsafeWorkspace as e:
+            return str(e)
+    _floor = _unconfined.refusal(
+        str(args.get("code") or ""), ctx.cfg,
+        confined=_confined,
+        network_allowed=_network_granted(ctx), parse=False,
+        filesystem=not bool(_wall))
+    if _floor:
+        if hasattr(app, "trace"):
+            app.trace("code_exec_unconfined_refused")
+        return _floor
     try:
         res = codeexec.run(
             str(args.get("language") or ""), args.get("code"), cwd,
@@ -3689,7 +3800,10 @@ async def _execute_code(args, ctx, app):
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
             nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
-            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()))
+            env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
+            landlock_allow=_wall,
+            landlock_deny_network=bool(_wall) and not _network_granted(ctx),
+            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
     except codeexec.CodeError as e:
         if hasattr(app, "trace"):
             app.trace("code_exec_refused", reason=e.reason)
@@ -8713,7 +8827,9 @@ def _wasm_tool(args, ctx, app):
         return deny
     path = ctx.data_path(raw) if not os.path.isabs(raw) else raw
     got = wasm.run_module(path, str(args.get("export") or ""),
-                          list(args.get("args") or []))
+                          list(args.get("args") or []),
+                          data_dir=str(getattr(ctx.cfg, "data_dir", "")
+                                       or ""))
     if got.get("error"):
         return "error: " + str(got["error"])
     return ("the module returned " + json.dumps(got.get("value")))

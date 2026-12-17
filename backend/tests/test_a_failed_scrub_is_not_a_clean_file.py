@@ -131,3 +131,41 @@ def test_a_failed_scrub_is_written_down_for_the_boot_notice(tmp_path,
         assert app.store.kv_get("log_scrub_failed") in ("", None)
     finally:
         srv.stop()
+
+
+def test_the_boot_notice_carries_the_scrub_failure(tmp_path, monkeypatch):
+    """The call site, not just the function.
+
+    A merge deleted `_scrub_failed_line` and left its two call sites behind,
+    so every start crashed with AttributeError before the notice went out. The
+    function is pinned above; this pins that the line he reads at boot carries
+    the sentence, which is what the call site's comment claims.
+    """
+    import asyncio
+
+    from test_core import make_app, run
+    from solus.telegram import NullTG
+
+    class Recording(NullTG):
+        def __init__(self):
+            super().__init__()
+            self.lines = []
+
+        async def send(self, text, reply_to=None, buttons=None):
+            self.lines.append(str(text))
+            return await super().send(text, reply_to=reply_to, buttons=buttons)
+
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    app.tg = tg = Recording()
+    app._boot_retry = 0
+    monkeypatch.setattr(app.store, "tasks_lost_at_boot",
+                        lambda: [{"id": 4, "title": "the report",
+                                  "brief": "make the report"}])
+    try:
+        app.store.kv_set("log_scrub_failed", "log.jsonl: Read-only file system")
+        run(asyncio.wait_for(app._boot_recovery(), 30))
+        said = "\n".join(tg.lines)
+        assert "may still hold something it should not" in said, tg.lines
+        assert app.store.kv_get("log_scrub_failed") == ""
+    finally:
+        srv.stop()

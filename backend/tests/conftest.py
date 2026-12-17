@@ -70,6 +70,37 @@ def _no_host_provider_keys(monkeypatch):
 
 
 @_pytest.fixture(autouse=True)
+def _no_inherited_environment():
+    """No test inherits another test's process environment.
+
+    THE APP PINS THE PROCESS ENVIRONMENT ON PURPOSE (12-17): the deployed unit
+    passes the config as argv[0] and `solus.__main__._pin_config_env` puts it
+    in os.environ so every reader sees it. A test that calls that function
+    leaves it behind, because monkeypatch cannot undo a write made after it
+    took its snapshot - measured: after tests/test_shell_isolation.py ran,
+    SOLUS_CONFIG still pointed at a temp config whose contents were
+    `limits: shell_sandbox_required: true`.
+
+    What that cost: every later test in the process had
+    `shellrun.require_sandbox()` True, so `shellrun.run(require=None)` computed
+    must=True and, on a box that cannot prove a sandbox, the command was
+    refused BEFORE it ran. The sentence went into `note`, the output file was
+    empty, and test_landlock_network::test_the_flag_is_what_decides_it - which
+    asserts on the output only - failed on an empty read for a reason nothing
+    in the failure named. It looked like a wall bug.
+
+    A test that needs a value sets it; nothing carries over.
+    """
+    before = dict(os.environ)
+    yield
+    for key in [k for k in os.environ if k not in before]:
+        del os.environ[key]
+    for key, value in before.items():
+        if os.environ.get(key) != value:
+            os.environ[key] = value
+
+
+@_pytest.fixture(autouse=True)
 def _restore_tool_impls():
     """Some tests stub tools._IMPLS entries; never let that leak."""
     from solus import tools as _t

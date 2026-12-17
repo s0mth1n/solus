@@ -57,7 +57,7 @@ def test_a_box_with_no_runtime_says_which_it_is(tmp_path, monkeypatch):
     _module(tmp_path)
     monkeypatch.setattr(wasm, "runtime", lambda: "")
     got = wasm.run_module(os.path.join(str(tmp_path), "add.wasm"), "add",
-                          [1, 1])
+                          [1, 1], data_dir=str(tmp_path))
     assert "no WebAssembly runtime" in got["error"], got
 
 

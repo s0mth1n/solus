@@ -181,3 +181,29 @@ def test_a_task_result_is_held_inside_the_window_and_goes_outside_it(
     assert "The second PDF is done" in said[0]
     assert "quiet_held" not in traces        # the window did not touch it
     srv.stop()
+
+
+def test_a_quiet_path_with_no_clock_says_so():
+    """THE WALL CLOCK IS NOT A DEFAULT (main 12-17). quiet.local_hour fell
+    back to time.localtime(now or time.time()) - the BOX's hour - so a caller
+    with no clock read the real time silently, and a test on that shape
+    passed or failed by the hour it ran at. That is the same defect the goals
+    window had, and the fallback is what hid it.
+
+    So: no clock and no instant raises, and an explicit instant is a clock of
+    its own - it needs a zone, not an app.
+    """
+    import pytest
+    from datetime import datetime as _dt
+    from types import SimpleNamespace as NS
+    from zoneinfo import ZoneInfo as _ZI
+    from solus import quiet as q
+    with pytest.raises(q.NoClock):
+        q.local_hour(NS())
+    three_am = _dt(2026, 12, 17, 3, 0, tzinfo=_ZI("Asia/Calcutta")).timestamp()
+    app = NS(cfg=NS(timezone="Asia/Calcutta"))
+    assert q.local_hour(app, now=three_am) == 3
+    # an app WITH a clock still answers through it
+    app2 = NS(_local_now=lambda ts=None: _dt(2026, 12, 17, 3, 0,
+                                             tzinfo=_ZI("Asia/Calcutta")))
+    assert q.local_hour(app2) == 3
