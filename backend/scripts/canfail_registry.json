@@ -273,6 +273,13 @@
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
  },
  {
+  "name": "the context breakdown is answered by the model",
+  "file": "backend/solus/agent.py",
+  "find": "        if cmd in (\"/context\", \"/ctx\"):",
+  "replace": "        if False:  # mutation: the command falls through to the model",
+  "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
+ },
+ {
   "name": "the egress record is never written to disk",
   "file": "backend/solus/egress.py",
   "find": "    _append_line(entry)",
@@ -306,6 +313,13 @@
   "find": "    if declared != actual:",
   "replace": "    if False:  # mutation: inflight may say anything",
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_an_inflight_field_the_tree_does_not_support_is_refused"
+ },
+ {
+  "name": "the inline picker is served to everyone",
+  "file": "backend/solus/telegram.py",
+  "find": "                if _frm.get(\"id\") in self.allowed:\n                    try:\n                        await self.answer_inline",
+  "replace": "                if True:  # CANFAIL\n                    try:\n                        await self.answer_inline",
+  "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
  },
  {
   "name": "the log redactor stops redacting",
