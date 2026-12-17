@@ -61,19 +61,37 @@ def test_the_reminder_ack_is_recorded_like_every_other_send(tmp_path):
 def test_a_goal_speaking_is_recorded_like_every_other_send(tmp_path):
     """The goals module builds its own send closure, which called the
     transport directly: a goal wrapping up reached him with no row, so
-    "did he hear about this goal?" had no answer."""
+    "did he hear about this goal?" had no answer.
+
+    A HELD LINE IS NOT A SEND (main 12-17). goals.send goes through
+    _autonomous_say now, so in his quiet window the line waits for morning -
+    and this test used to drive whatever hour the suite happened to run at,
+    which made it red before 07:00 and green after. Both halves are pinned
+    here instead: inside the window nothing is sent and nothing is recorded,
+    outside it the line is sent and recorded like every other send, which is
+    the funnel pin this file exists for."""
     from solus import goals as _goals
+    from solus import quiet as quiet_mod
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
+    app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
+    real = quiet_mod.local_hour
     try:
         _goals.register(app)
+        quiet_mod.local_hour = lambda _a: 3          # his night: held
         run(app.goals._finish({"status": "done", "id": 1,
                                "text": "ship the thing",
                                "note": "halfway"}))
+        assert _said(app) == [], _said(app)
+        assert _rows(app) == [], _rows(app)
+        assert app.store.held_all(), "the line was neither sent nor held"
+        quiet_mod.local_hour = lambda _a: 8          # his morning: sent
+        run(app._flush_held())
         sent = _said(app)
         assert len(sent) == 1, sent
         assert "ship the thing" in sent[0], sent[0]
         assert _rows(app) == sent, (_rows(app), sent)
     finally:
+        quiet_mod.local_hour = real
         srv.stop()
 
 
