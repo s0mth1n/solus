@@ -21,6 +21,7 @@ describing the capability there is today:
 3. no wasm run's working folder covers the app's data folder.
 """
 import re
+import tempfile
 
 import pytest
 
@@ -106,3 +107,100 @@ def test_a_wasm_run_never_works_in_the_data_folder(tmp_path, monkeypatch):
     assert landlock.covers_store(str(data), seen["cwd"]) == "", seen
     assert str(data / "add.wasm") not in seen["cmd"], seen["cmd"]
     assert str(data) not in seen["cwd"], seen["cwd"]
+
+
+# ---- the data folder, proved three ways ---------------------------------
+#
+# THE ROW'S CLAIM IS THREE THINGS, NOT ONE (12-17). A test that only reds when
+# the new code is removed proves the code binds, not that the property is
+# held. So the boundary is shown three ways here: the exposure is real when
+# the guard is taken out of the product (a real bwrap run reads the store),
+# the same run is refused with the guard in place, and both entry points -
+# run_module and the wasm_tool the model can reach - land in a scratch that
+# does not cover the store.
+
+def _data_with_a_store(tmp_path, monkeypatch):
+    """A data folder holding a store and a module, and a workspace that is not
+    it. The workspace root matters: bwrap judges the workspace as well as the
+    working folder, so a test that leaves it pointing at the data folder is
+    measuring a different refusal than the one it names."""
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "solus.db").write_text("HIS MEMORY\n")
+    (data / "add.wasm").write_bytes(ADD_WASM)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
+    return data
+
+
+def test_the_store_comes_back_when_the_bind_guard_is_taken_out(tmp_path,
+                                                               monkeypatch):
+    """PROOF 1, the exposure is real: with the guard removed, the run the
+    product would make binds the data folder and `cat solus.db` returns the
+    store. Measured here rather than argued from what bwrap says it binds."""
+    if not shellrun.bwrap_available():
+        pytest.skip("no bubblewrap on this box")
+    data = _data_with_a_store(tmp_path, monkeypatch)
+    monkeypatch.setattr(landlock, "covers_store", lambda *a, **k: "")
+    with tempfile.TemporaryFile("w+") as f:
+        rc, note = shellrun.run("cat solus.db", str(data), 20, f,
+                                sandbox=True, net=False, data_dir=str(data))
+        f.seek(0)
+        out = f.read()
+    assert rc == 0, (rc, note)
+    assert "HIS MEMORY" in out, (out, note)
+
+
+def test_the_same_run_is_refused_with_the_guard_in_place(tmp_path,
+                                                         monkeypatch):
+    """PROOF 2, the property held: the guard is what stops it, the sentence
+    names the folder, and the store does not come back."""
+    if not shellrun.bwrap_available():
+        pytest.skip("no bubblewrap on this box")
+    data = _data_with_a_store(tmp_path, monkeypatch)
+    with tempfile.TemporaryFile("w+") as f:
+        rc, note = shellrun.run("cat solus.db", str(data), 20, f,
+                                sandbox=True, net=False, data_dir=str(data))
+        f.seek(0)
+        out = f.read()
+    assert rc == 126, (rc, note)
+    assert "covers the app's own data folder" in note, note
+    assert "HIS MEMORY" not in out, out
+
+
+def test_both_entry_points_run_in_a_scratch_that_does_not_cover_the_store(
+        tmp_path, monkeypatch):
+    """PROOF 3, the second path: the library call and the tool the model can
+    reach both run a module that lives in the data folder, and the folder the
+    sandbox binds is the copy's. The wrapper records the working folder and
+    then calls the real run, so the run still happens and the folder measured
+    is the one bwrap was handed."""
+    if not wasm.runtime():
+        pytest.skip("no WebAssembly runtime on this box")
+    if not shellrun.bwrap_available():
+        pytest.skip("no bubblewrap on this box")
+    data = _data_with_a_store(tmp_path, monkeypatch)
+    seen = []
+    real = shellrun.run
+
+    def recording(cmd, cwd, timeout, out, **kw):
+        seen.append(str(cwd))
+        return real(cmd, cwd, timeout, out, **kw)
+
+    monkeypatch.setattr(shellrun, "run", recording)
+
+    got = wasm.run_module(str(data / "add.wasm"), "add", [1, 2],
+                          data_dir=str(data))
+    assert got.get("value") == 3, got
+
+    from test_egress import _ctx, _tool
+    ctx = _ctx(data)          # this app's data folder is the one with the store
+    out = _tool("wasm_tool", {"path": "add.wasm", "export": "add",
+                              "args": [2, 40]}, ctx)
+    assert "42" in out, out
+
+    assert len(seen) == 2, seen
+    for cwd in seen:
+        assert landlock.covers_store(str(data), cwd) == "", cwd
+        assert str(data) not in cwd, cwd
