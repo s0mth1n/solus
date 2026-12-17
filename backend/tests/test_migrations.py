@@ -308,28 +308,27 @@ def _trace_lines(app) -> list:
 
 
 def _assert_the_fast_delegate_acked_him(app) -> None:
-    """The ack the product gives on a fast delegate, told apart from the rest.
+    """The ack the product gives on a fast delegate, named by its emitter.
 
-    `assert app.tg.reacts` is not enough on its own: gate 3 removed both
-    reaction sites the fast-delegate path can use and the tests still passed,
-    because a third _react_pick fills the list (8-26). So this asserts the path
-    first - the trace holds fast_delegate for this turn - and then that a
-    reaction marked work_started was traced AFTER it, which is the delegate's
-    own ack rather than an arrival reaction.
+    `assert app.tg.reacts` is not enough: a reaction from any other path
+    satisfies it, and gate 3 showed that removing the two reaction sites the
+    fast-delegate path *looked* like it used left the list populated (8-26).
+    So this names the path and the emitter: the trace holds fast_delegate for
+    this turn, and a work_started reaction was traced with
+    site="_front_turn_body" - the line one above the delegate trace at
+    agent.py:21180, which is where the ack for this turn actually comes from.
+    Proximity was not enough either; the site is what identifies it.
     """
     lines = _trace_lines(app)
-    delegate = [i for i, ln in enumerate(lines) if '"fast_delegate"' in ln]
+    delegate = [ln for ln in lines if '"fast_delegate"' in ln]
     assert delegate, "the turn did not take the fast-delegate path: " + \
         str([ln[:80] for ln in lines[-6:]])
-    acked = [i for i, ln in enumerate(lines)
-             if '"reaction"' in ln and "work_started" in ln]
-    assert acked, "no work_started reaction was traced at all"
-    # the order is reaction then fast_delegate in the product's own trace
-    # (agent.py:21108 traces the delegate after _react_pick), so the pair is
-    # what identifies the ack, not their order
-    assert abs(acked[0] - delegate[0]) <= 2, (
-        "the work_started reaction and the delegate are not the same moment: "
-        f"reaction at {acked[0]}, delegate at {delegate[0]}")
+    acked = [ln for ln in lines
+             if '"reaction"' in ln and "work_started" in ln
+             and '"_front_turn_body"' in ln]
+    assert acked, (
+        "no work_started reaction from _front_turn_body was traced: the "
+        "delegate's ack is missing")
     assert app.tg.reacts, "the trace says acked and nothing was sent"
 
 
