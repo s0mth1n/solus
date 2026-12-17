@@ -118,6 +118,12 @@ def points_of(verdict: str):
         return 0.5
     if v.lower().endswith("ahead"):
         return 0.0
+    if v.lower() == "open":
+        # AN OPEN DECISION IS NOT A SCORED VERDICT (12-17): row 133 records
+        # work whose remainder is a product decision, so it carries weight 0
+        # and no points. Without this it would raise and stop the run, and
+        # calling it a Tie would claim we are level on something we are not.
+        return None
     # anything else is a verdict this script cannot read. Returning None
     # here dropped the row out of the average without a word: row 125's cell
     # read "Level: Bryti has both channels..." after a merge, and a weight-3
