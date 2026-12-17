@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import json
+import logging
 import base64
 import html
 import os
@@ -1641,6 +1642,41 @@ def _toolset_of(name: str) -> str | None:
     return None
 
 
+# WHAT NO TOOL MAY DO (row 57, 12-18). A deny list of tool-name globs, and
+# deny ONLY: a list that can take capability away cannot make the product do
+# something new on its own. The allow half of the peer's table (Moltis's six
+# policy layers, read at moltis-org/moltis crates/tools/src/policy.rs) is
+# deliberately not here - an empty allow list meaning permit-all widens as
+# easily as it narrows, and what the product may do on its own is the owner's
+# decision rather than a change to make overnight.
+#
+# Set once at startup from tools.policy.deny (Solus.__init__), and checked
+# before every other rule in this module: a deny that a group, a per-task pin
+# or the front's own dispatcher can step around is not a deny.
+_DENY: list[str] = []
+_DENY_RE: list[tuple[str, "re.Pattern"]] = []
+_LOG = logging.getLogger("solus.tools")
+
+
+def set_deny_policy(patterns) -> None:
+    """Install the deny list. `*` matches any run of characters and every
+    other character is literal, so a name is never a surprise pattern."""
+    global _DENY, _DENY_RE
+    _DENY = [str(p).strip() for p in (patterns or []) if str(p).strip()]
+    _DENY_RE = [(p, re.compile("^" + re.escape(p).replace(r"\*", ".*") + "$"))
+                for p in _DENY]
+
+
+def deny_reason(name: str):
+    """The pattern that refuses this name, or None. Returned rather than
+    logged so a refusal can say which line of the list refused it."""
+    for pat, rx in _DENY_RE:
+        if rx.match(name):
+            _LOG.debug("tools.policy: %s denied by %r", name, pat)
+            return pat
+    return None
+
+
 def tool_allowed(name: str, ctx) -> bool:
     """A tool runs when its group is enabled and not disabled for this
     task. Ungrouped tools run freely only while nothing is enabled or
@@ -1652,6 +1688,8 @@ def tool_allowed(name: str, ctx) -> bool:
     was None ("every group on"), so the check passed for delegate_task - a
     tool no worker can run - and the model got "unknown tool" back instead
     of a decision (row 37, 12-16)."""
+    if deny_reason(name) is not None:      # the owner's list, before any
+        return False                        # group or pin can speak
     offered = getattr(ctx, "offered", None) if ctx is not None else None
     if offered is not None and name not in offered:
         return False
@@ -1725,6 +1763,10 @@ def front_call_allowed(name: str, schema_names, ctx) -> bool:
       are not in FRONT_TOOLS, and refusing them here would refuse a call
       main runs today.
     """
+    if deny_reason(name) is not None:
+        # BEFORE the dispatcher branch: delegate_task is answered without a
+        # schema, so a deny below this line would never be read for it.
+        return False
     if name in FRONT_DISPATCH_NAMES:
         return True
     if name.startswith(FRONT_FAMILIES):
@@ -2235,6 +2277,11 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
                     "ran. Do this piece with the tools you have and report "
                     "it.")
         return f"error: unknown tool {name}"
+    hit = deny_reason(name)
+    if hit is not None:
+        return (f"error: {name} is denied by tools.policy ('{hit}'), which "
+                "the owner sets. Nothing ran, and no toolset or pin changes "
+                "it: do this piece another way and say what you could not do.")
     if not tool_allowed(name, ctx):
         group = _toolset_of(name)
         return (f"error: {name} is disabled for this task (toolset "

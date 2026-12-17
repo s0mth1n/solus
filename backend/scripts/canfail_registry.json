@@ -460,5 +460,19 @@
   "find": "                if getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
   "replace": "                if False and getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
   "test": "tests/test_stream_text_display.py::test_a_delegated_turn_streams_no_partial_text_to_the_app"
+ },
+ {
+  "name": "a denied tool is refused even with its group on",
+  "file": "backend/solus/tools.py",
+  "find": "    if deny_reason(name) is not None:      # the owner's list, before any\n        return False                        # group or pin can speak",
+  "replace": "    if False:                              # the owner's list, before any\n        return False                        # group or pin can speak",
+  "test": "tests/test_tool_policy_deny.py::test_a_denied_tool_is_refused_with_every_group_on"
+ },
+ {
+  "name": "the front door reads the deny list before the dispatcher",
+  "file": "backend/solus/tools.py",
+  "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
+  "replace": "    if False:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
+  "test": "tests/test_tool_policy_deny.py::test_the_front_door_refuses_a_name_it_answers_itself"
  }
 ]
