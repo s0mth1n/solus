@@ -15599,7 +15599,8 @@ class Solus:
                         == getattr(self.tg, "owner_id", None))
                 t = (_gtools.group_ask_line(item.get("from_name"),
                                             item.get("chat_title"),
-                                            from_owner=_own)
+                                            from_owner=_own,
+                                            from_id=item.get("from_id"))
                      + "\n" + t)
                 item["text"] = t
         except Exception:                 # noqa: BLE001 - never blocks a turn

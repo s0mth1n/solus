@@ -205,3 +205,30 @@ def test_a_group_title_cannot_forge_the_line(tmp_path):
     assert first.endswith("asks:"), first
     assert rest == "hello", got
     srv.stop()
+
+
+def test_a_member_with_no_name_still_says_whose_words_they_are(tmp_path):
+    """A channel post, a deleted account or a name made only of the
+    characters the line cuts leaves nothing: "In the group X,  asks:" is
+    worse than no line, so the sender falls back to its id and then to
+    "someone"."""
+    app, srv = _app(tmp_path)
+    got = _turn(app, srv, text="hello", from_name=None, from_id=RAHUL)
+    assert got.startswith("In the group Badminton, member 77 asks:"), got
+    srv.stop()
+
+
+def test_a_name_that_is_all_cut_away_falls_back_to_the_id(tmp_path):
+    app, srv = _app(tmp_path)
+    got = _turn(app, srv, text="hello", from_name='[]"<>|', from_id=RAHUL)
+    assert got.startswith("In the group Badminton, member 77 asks:"), got
+    srv.stop()
+
+
+def test_a_member_with_neither_a_name_nor_an_id_is_someone():
+    """The last fallback, on the function: a turn needs a sender id to get
+    through the group gate at all, so this case is only reachable here."""
+    assert tools.group_ask_line("", "Badminton", from_id=None) == \
+        "In the group Badminton, someone asks:"
+    assert tools.group_ask_line(None, None, from_id=None) == \
+        "In this group, someone asks:"
