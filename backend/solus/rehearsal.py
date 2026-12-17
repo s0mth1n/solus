@@ -83,7 +83,16 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
         p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
                            stderr=subprocess.STDOUT, timeout=timeout)
         f.seek(0)
-        return p.returncode, f.read()
+        out = f.read()
+    # AN INSTALL LAUNCHES AN AGENT THIS RUN OWNS (main 12-17): note the pid it
+    # started, with its start time, so the cleanup can tell that instance from
+    # a recycled pid. Every install step goes through here, so the record
+    # cannot be forgotten at a call site.
+    if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
+        root = (env or {}).get("SOLUS_ROOT")
+        if root:
+            _note_started(os.path.join(root, "var/lib/solus/data"))
+    return p.returncode, out
 
 
 
@@ -250,6 +259,35 @@ def _survivors(datadirs):
     return out
 
 
+#: pid -> the start time we saw when THIS run started it. A cleanup may only
+#: signal a pid it owns (main 12-17): a recycled pid whose cmdline happens to
+#: contain "solus" is unlikely, and a cleanup that can kill something it did
+#: not start is the wrong property to ship.
+_STARTED: dict = {}
+
+
+def _proc_start(pid: int):
+    """The process's start time, /proc/<pid>/stat field 22, or None."""
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        return fields[19]           # field 22 overall, 20th after the comm
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _note_started(datadir: str) -> None:
+    """Record the pid an install just started, with its start time."""
+    pid = _pid(datadir) or 0
+    if not pid:
+        return
+    if not _is_solus(int(pid)):
+        return
+    st = _proc_start(int(pid))
+    if st is not None:
+        _STARTED[int(pid)] = st
+
+
 def _stop_datadirs(datadirs, wait_s: float = 15.0):
     """Stop what each data dir's pid names and wait for those pids to be gone.
 
@@ -258,8 +296,15 @@ def _stop_datadirs(datadirs, wait_s: float = 15.0):
     instance alive on a temp data dir - the same orphan this cleanup exists to
     prevent, reintroduced on the other branch. Returns the survivors."""
     for datadir in datadirs:
-        if datadir and os.path.isdir(datadir):
-            _stop_pid(datadir)
+        if not (datadir and os.path.isdir(datadir)):
+            continue
+        pid = _pid(datadir) or 0
+        want = _STARTED.get(int(pid)) if pid else None
+        if not pid or want is None or _proc_start(int(pid)) != want:
+            # NOT OURS TO KILL: no record of starting it, or the pid now names
+            # a different process than the one this run started
+            continue
+        _stop_pid(datadir)
     deadline = time.time() + max(0.0, wait_s)
     while time.time() < deadline:
         if not _survivors(datadirs):
@@ -623,8 +668,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             rep.say(f"kept: {tmp}"
                     + (" - a process was still running in it" if survivors
                        else ""))
-        elif not _remove_root(tmp, (datadir,)):
-            rep.say(f"kept: {tmp} - it could not be removed")
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -1037,8 +1082,8 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
             rep.say(f"kept: {tmp}"
                     + (" - a process was still running in it" if survivors
                        else ""))
-        elif not _remove_root(tmp, (datadir,)):
-            rep.say(f"kept: {tmp} - it could not be removed")
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -1208,8 +1253,8 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
             rep.say(f"kept: {tmp}"
                     + (" - a process was still running in it" if survivors
                        else ""))
-        elif not _remove_root(tmp, (datadir,)):
-            rep.say(f"kept: {tmp} - it could not be removed")
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 

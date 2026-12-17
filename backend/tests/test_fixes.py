@@ -23113,6 +23113,7 @@ def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
     (datadir / "solus.pid").write_text(str(proc.pid))
+    rehearsal._note_started(str(datadir))
     try:
         removed = rehearsal._remove_root(str(root), (str(datadir),),
                                          wait_s=10.0)
@@ -23147,6 +23148,7 @@ def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
                       "import time; time.sleep(60)  # solus"],
                      start_new_session=True)
     (datadir / "solus.pid").write_text(str(proc.pid))
+    rehearsal._note_started(str(datadir))
     monkeypatch.setattr(rehearsal, "_stop_pid", lambda *a, **k: None)
     try:
         removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
@@ -23185,6 +23187,7 @@ def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch):
                               start_new_session=True)
                 with open(_os.path.join(dd, "solus.pid"), "w") as f:
                     f.write(str(p.pid))
+                rehearsal._note_started(dd)     # what _run does in production
                 spawned["pid"] = p.pid
                 spawned["root"] = root
                 return (1, "install failed on purpose")
@@ -23206,3 +23209,35 @@ def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch):
         if rehearsal._is_solus(pid):
             import signal as _sig
             _os.killpg(_os.getpgid(pid), _sig.SIGKILL)
+
+
+def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
+    """A cleanup may only kill what this run started.
+
+    THE OWNERSHIP CHECK (main 12-17): _stop_datadirs used to signal whatever
+    the pid file named as long as /proc/<pid>/cmdline contained "solus". A
+    recycled pid that happened to match would have been killed by a cleanup
+    that never started it. Now a pid is signalled only when its start time is
+    the one recorded when this run launched the installer; with no record it
+    is reported, and the root is kept.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))     # no record taken
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
+        assert removed is False, "the root went while a stranger held it"
+        assert root.exists(), "the root was removed under an unowned pid"
+        assert proc.poll() is None, "a pid this run did not start was killed"
+    finally:
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+        proc.wait(timeout=10)
