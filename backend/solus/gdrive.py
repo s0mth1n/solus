@@ -293,7 +293,12 @@ async def drive_search(args, ctx, app=None) -> str:
         return flag_incomplete(f'no files match "{query}"', got)
     head = (f'{len(items)} file{"" if len(items) == 1 else "s"} for '
             f'"{query}":')
-    out = [head] + [_line(i, ctx) for i in items]
+    # A FILE NAME IS WORLD TEXT HE DID NOT WRITE (12-17): anyone who can
+    # share a file names it. drive_read wrapped the body; these two wrap the
+    # records. The count and the query stay outside.
+    from . import tools as _t
+    out = [head, _t.wrap_untrusted("\n".join(_line(i, ctx) for i in items),
+                                   f"drive files for {query}"[:120])]
     if got.get("nextPageToken"):
         out.append(f"more: page_token={got['nextPageToken']}")
     return flag_incomplete("\n".join(out), got)
@@ -316,7 +321,12 @@ async def drive_list(args, ctx, app=None) -> str:
         return flag_incomplete(f"no items in folder {folder}", got)
     head = (f'{len(items)} item{"" if len(items) == 1 else "s"} in folder '
             f'{folder}:')
-    out = [head] + [_line(i, ctx) for i in items]
+    # A FILE NAME IS WORLD TEXT HE DID NOT WRITE (12-17): anyone who can
+    # share a file names it. drive_read wrapped the body; these two wrap the
+    # records. The count and the query stay outside.
+    from . import tools as _t
+    out = [head, _t.wrap_untrusted("\n".join(_line(i, ctx) for i in items),
+                                   f"drive files for {query}"[:120])]
     if got.get("nextPageToken"):
         out.append(f"more: page_token={got['nextPageToken']}")
     return flag_incomplete("\n".join(out), got)
