@@ -9620,7 +9620,28 @@ class Solus:
                     _out = self._task_last_outcome(tid) if tid else ""
                     if _out:
                         self.trace("failure_reason_captured", id=tid)
-                    reason = _stopped_line(_t, _out)
+                    # AN EMPTY RUN SAYS WHAT IT IS (row 33, 12-17): the runner
+                    # now calls a run that produced nothing a failure with
+                    # stop_reason empty_final_response, and "stopped partway"
+                    # would lose the one fact that matters - there was no
+                    # answer and no file. The words are the empty-delivery
+                    # sentence's, so the two paths cannot drift apart.
+                    _oc = {}
+                    try:
+                        _oc = json.loads(
+                            self.store.kv_get(f"task_outcome:{tid}")
+                            or "{}") if tid else {}
+                    except Exception:      # noqa: BLE001 - a line, not a crash
+                        _oc = {}
+                    if _oc.get("stop_reason") == _EMPTY_FINAL:
+                        # the empty-delivery sentence, whole: this path uses
+                        # the reason verbatim, so a bare clause would reach
+                        # him without the retry offer
+                        reason = ("Couldn't finish: the work came back with "
+                                  "no answer and no file. Say the word and "
+                                  "I'll try another way.")
+                    else:
+                        reason = _stopped_line(_t, _out)
                 if len(reason.split()) >= 5 and not _CRASH_ERROR.search(reason) \
                         and not _claim_only:
                     # a report that is nothing but a claim to have made
@@ -29680,6 +29701,31 @@ class Solus:
             if _declared and _declared != status:
                 self.trace("verdict_reconciled", id=task_id,
                            declared=_declared, stored=status)
+            # THE RUNNER'S VERDICT, SEALED ONCE (row 33, 12-17). The child's
+            # STATUS line has already had its say and can only lower; what is
+            # added here is what only the runner knows - how the loop ended,
+            # and whether anything came out of it. A run with no text, no file
+            # and no row is not a success, and a run a cap stopped is partial
+            # when it has something to hand over.
+            try:
+                status, _stop_reason, _partial = _sealed_outcome(
+                    status, text, stop_reason=locals().get("force_reason"),
+                    produced=bool(locals().get("real") or _has_rows),
+                    declared=_declared)
+                self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
+                    {"state": status, "stop_reason": _stop_reason,
+                     "partial": _partial}))
+                # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
+                # already has one for an empty run - "the work came back with
+                # no answer and no file" - and writing a second one into
+                # task_stop:<id> replaced it with a worse line
+                # (test_never_silent caught exactly that). The state is what
+                # this adds; the words stay where they were tested.
+                if _partial or _stop_reason:
+                    self.trace("worker_outcome", id=task_id, state=status,
+                               stop_reason=_stop_reason, partial=_partial)
+            except Exception:             # noqa: BLE001 - never blocks a finish
+                pass
             if status == "blocked" and _declared == "blocked":
                 _, text = self._blocked_worker_result(task_id, ctx, text)
             # REG-246: the run talking about itself is not the answer
@@ -36686,6 +36732,53 @@ def _split_status(text: str) -> tuple[str | None, str]:
             m.group(2) or ""):
         declared = "partial"
     return declared, (text[:m.start()] + text[m.end():]).strip()
+
+
+# ---- the runner's own verdict for a worker run (row 33, 12-17) ------------
+# PORTED FROM HKUDS/nanobot main, agent/subagent.py: _SubagentOutcome, the
+# mapping at the tail of _run_admitted_subagent, and _SubagentTask.decide /
+# _SubagentTask.finish. Their announcement carries the runner's state and stop
+# reason rather than the child's words, and the state is sealed once so a late
+# "done" cannot overwrite a crash. What we took is the mechanism; their
+# template file does not match their own call site at that ref (it renders
+# title/state/session_key while _announce_result passes label/status_text/task),
+# so the wording here is ours and no claim is made about their template.
+#
+# WHAT WE ALREADY HAD, so nobody looks for a second copy: the step cap, the
+# clock and the error streak were already recorded as task_stop:<id> at
+# _forced_final, under their own names. What was missing is the state for a run
+# that ended with NOTHING - no text, no file, no row - which used to fall
+# through to whatever the report path made of an empty string.
+_EMPTY_FINAL = "empty_final_response"
+_HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
+_SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
+
+
+def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
+                    produced: bool = False,
+                    declared: str | None = None) -> tuple:
+    """The runner's verdict for one worker run: (status, stop_reason, partial).
+
+    THE RUNNER KNOWS THINGS THE CHILD DOES NOT (12-17): whether the loop ended
+    normally, ran out of steps, or produced nothing at all. A run that ends with
+    no text and no artefact is not a success just because nothing failed, and a
+    run the framework stopped is not done because its own closing words say so.
+
+    Sealed once, by being computed here and written once per task: a later
+    finish cannot raise the state it produced, which is what nanobot's
+    decide()/raise_if_stopping() pair buys on their side.
+    """
+    text = str(text or "")
+    if stop_reason in _HARD_STOPS:
+        return "failed", stop_reason, False
+    if stop_reason in _SOFT_STOPS:
+        # stopped early: partial when there is something to hand over, failed
+        # when there is nothing
+        return ("partial" if produced or text.strip() else "failed",
+                stop_reason, bool(produced or text.strip()))
+    if status == "done" and not text.strip() and not produced:
+        return "failed", _EMPTY_FINAL, False
+    return status, stop_reason, status != "done"
 
 
 def _one_verdict(status: str, text: str) -> tuple:
