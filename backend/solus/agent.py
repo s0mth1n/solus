@@ -35388,6 +35388,14 @@ def _wants_file(title: str, brief: str) -> bool:
     """The brief names a file deliverable ('to a text file', 'save as a
     csv'): a done with no file at all is a failure, not a delivery."""
     t = f"{title} {brief}"
+    if _wants_spreadsheet(title, brief):
+        # A WORKBOOK IS A FILE (row 67, main 12-17). "make me a spreadsheet of
+        # this month's expenses" does not match _FILE_ASK, which wants the
+        # format word straight after the verb and so misses the "me": a done
+        # with no file at all would have been accepted for a spreadsheet ask.
+        # Narrow on purpose: the same gap exists for "make me a pdf", and that
+        # is the ask-routing lane's row, not this one.
+        return True
     return bool(_FILE_ASK.search(t) or re.search(
         r"(?i)\b(write|make|create|save|give|send|put)\b[^.?!\n]{0,40}"
         r"\bfile\b", t))
@@ -38173,6 +38181,22 @@ _NO_FILES_SCOPE = re.compile(r"Scope: do exactly what he asked and nothing "
                              r"else\. No extra files, PDFs")
 
 
+_XLSX_ASK = re.compile(r"(?i)\b(spreadsheets?|xlsx)\b")
+
+
+def _wants_spreadsheet(title: str, brief: str) -> bool:
+    """A workbook is its own deliverable: an .xlsx file, not a PDF of a table.
+
+    Read off the owner's words with the same negation strip the other file asks
+    use, and never true when he also named a pdf - "put it in a spreadsheet and
+    send a pdf" is a PDF ask with a spreadsheet mentioned.
+    """
+    t = file_ask_probe(re.split(r"\n\s*Scope:", f"{title} {brief}")[0])
+    if re.search(r"(?i)\bpdf\b", t):
+        return False
+    return bool(_XLSX_ASK.search(t))
+
+
 def _wants_pdf(title: str, brief: str) -> bool:
     """Document-type work always ends in a file; a text-only 'done' for it
     is a failure, not a delivery."""
@@ -38186,6 +38210,12 @@ def _wants_pdf(title: str, brief: str) -> bool:
         # he named a file word only to deny it ("in text, not a pdf"): that is
         # a text answer, and nothing on this path may read the denied word as
         # the ask
+        return False
+    if _wants_spreadsheet(title, brief):
+        # A WORKBOOK IS NOT A PDF (docs/COMPARISON.md row 67, main 12-17).
+        # "spreadsheet" is one of this function's document words, so a request
+        # for one used to be answered with a PDF of a table: a file, it opens,
+        # and it is the wrong file. The spreadsheet tool owns that deliverable.
         return False
     if _NO_FILES_SCOPE.search(brief or "") and not re.search(
             r"(?i)\bpdf\b", t):

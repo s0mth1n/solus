@@ -889,6 +889,18 @@ WORKER_TOOLS = [
          "queries": {"type": "array", "items": {"type": "string"}},
          "max_pages": {"type": "integer"}},
         ["question"]),
+    _fn("spreadsheet",
+        "Write a spreadsheet FILE (.xlsx) and hand it over: rows is a list of "
+        "rows, each a list of cells (text, numbers or true/false), and the "
+        "first row is the header. Use this for a spreadsheet he asked for as a "
+        "file: it needs no account and no connection, unlike sheet_create, "
+        "which makes a Google Sheet and needs the write permission. One sheet, "
+        "no styling. Read the file back before you say it is there.",
+        {"title": {"type": "string"},
+         "rows": {"type": "array"},
+         "filename": {"type": "string",
+                      "description": "optional; derived from the title"}},
+        ["rows"]),
     _fn("pdf", "Build a polished PDF brief. Set kind='table' for a table of "
         "flights, fares or options and send it as 'rows' - never as a pipe "
         "table in the body, which is a table document without rows and is "
@@ -1305,7 +1317,8 @@ TOOLSETS = {
               "expense_sheet", "expense_total", "receipt_currency",
               "write_file",
               "list_files", "search_files", "documents", "project_map",
-              "pdf", "image_generate", "restore_file", "file_done",
+              "pdf", "spreadsheet", "image_generate", "restore_file",
+              "file_done",
               "send_download", "verify_code"},
     "shell": {"shell", "execute_code", "start_command",
               "command_status", "stop_command", "list_commands", "verify",
@@ -1493,7 +1506,8 @@ def tool_allowed(name: str, ctx) -> bool:
 
 # a read-only ask (list, show, check, how many...) with no document asked
 # gets no plan, PDF or file hand-off tool
-READ_ONLY_OFF = {"plan_update", "pdf", "image_generate", "file_done",
+READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "image_generate",
+                 "file_done",
                  "send_download"}
 # a worker names the access it lacks; the front never does (keeps the
 # front schema lean)
@@ -8165,6 +8179,34 @@ def _checkpoint_before_mutation(ctx) -> str:
     return ""
 
 
+def _spreadsheet(args, ctx, app):
+    """A local .xlsx: the file path with nothing connected (row 67).
+
+    Deliberately small next to _pdf: no brief, no sources, no title figures.
+    The rows are what he asked for, and the file is the deliverable.
+    """
+    from . import docread, sheetwrite
+    rows = args.get("rows") or []
+    title = str(args.get("title") or "").strip()
+    name = str(args.get("filename") or "").strip()
+    if not name:
+        stem = re.sub(r"[^A-Za-z0-9 ._-]+", " ", title).strip()[:60]
+        stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or "sheet"
+        name = stem if stem.lower().endswith(".xlsx") else stem + ".xlsx"
+    elif not name.lower().endswith(".xlsx"):
+        name += ".xlsx"
+    path = _write_root(ctx, ctx.data_path(os.path.join("out", name)))
+    got = sheetwrite.write_xlsx(path, rows, sheet=title[:31] or "Sheet1")
+    if not got.get("ok"):
+        return got.get("error") or "the spreadsheet could not be written"
+    # read it back through the reader that predates the writer, so "it is
+    # there" is a fact about the file and not about the call
+    back = docread.extract_text(path)
+    head = "\n".join(back.splitlines()[:3])
+    return (f"Written: {os.path.basename(path)} ({got['rows']} rows, "
+            f"{got['columns']} columns). Read back:\n{head}")
+
+
 def _pdf(args, ctx, app):
     from . import docgen as _dg
     try:
@@ -11967,6 +12009,7 @@ _IMPLS = {
     "web_research": _web_research,
     "image_generate": _image_generate,
     "pdf": _pdf,
+    "spreadsheet": _spreadsheet,
     "restore_file": _restore_file,
     "file_done": _file_done,
     "wasm_tool": _wasm_tool,
