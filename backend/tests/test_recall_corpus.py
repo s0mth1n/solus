@@ -2,8 +2,8 @@
 
 Harvested (main f081063e, 12-17) by wrapping Store.recall while the suite ran -
 see tests/fixtures/recall_decisions.json, which carries the whole harvest: the
-query, the memory store it was asked against (every live row and every retired
-one, since bm25 is relative to the whole index), and the fact that came back
+call and its arguments, the memory store it was asked against, the people
+table, the recall knobs as the store had them, and the fact that came back
 first. The instrument is a plugin, not this file, because the behaviour has to
 be recorded while the real tests drive it rather than re-created here.
 
@@ -14,44 +14,53 @@ them, and asks the same question with the same clock. Anything less would
 measure a corpus of one row per question, which is green whatever the ranker
 does.
 
-WHAT IS NOT HERE. 263 calls were harvested. 38 returned nothing, 64 were asked
-against a store of fewer than 2 or more than 30 facts (no choice to make, or a
-store too big for this file), and 20 were answered from something other than a
-memory row, or were answered from a row that a merge or a link rewrote. Of the
-rest, 90 were distinct and 84 replay to the same top row. The 6 that do not
-were adjudicated one by one (main 12-17) and every one is a gap in the
-instrument, not a defect in recall:
-  two were asked with a chat named ("what did I tell you on telegram about the
-    flat") and the instrument did not record the chat a fact was said in, so
-    the chat filter - a real part of recall - had nothing to filter on;
-  two were recall(merge=False) calls made by recall_answer(full=True), and the
-    instrument did not record the argument, so the replay merged the facts the
-    harvest had served separately;
-  one was made with RECALL_PIN_FULL_RECENCY turned off at runtime, which no
-    row in the database shows, so the replay used the default;
-  one needed the people table (the relation lane: "who is the shopkeeper"),
-    which the instrument did not record.
-They are dropped rather than kept with a looser assertion, because a case that
-only passes when the check is weakened is not evidence about the ranker, and
-they are not rewritten to pass either: the fix, if it is wanted, is to record
-more of what really happened.
+THE KNOBS ARE PART OF THE CALL, and this is the case that proves it. One of
+these 94 was made with RECALL_PIN_FULL_RECENCY turned off on the instance by a
+test that turns the knob off on purpose. The same store, the same two facts,
+the same clock gives "passport number is Z1234567" first with the knob on and
+"passport office is in pune" first with it off. Both orders are correct for
+their call, and the knob leaves no row in the database. A replay that carries
+only the rows therefore serves two contradictory answers for what looks like
+one question and reads as a flaky corpus. That is why `knobs` is a field on a
+case and not a footnote.
 
-WHAT IT BITES, measured rather than assumed (main 12-17): breaking one rule at a
-time and re-running the 84 - the instrument is a plugin, the counts are what
-pytest reported.
-  serve the search order, no fusion at all            3 of 84 lose their top row
-  newest first, no relevance                         11
-  recency flattened (half-life 1e12 days)             2
-  source trust flattened                              0
-  the conflict pass off                              11
-  the numbered-set filter off                         2
-  pinned rows no longer keep full recency             1
+WHAT IS NOT HERE, and the arithmetic that says so (the counts in the fixture
+are written by the builder, and the test below checks they produce the case
+count): 263 calls were harvested. 38 returned nothing, 64 were asked against a
+store of fewer than 2 or more than 30 facts (no choice to make, or a store too
+big to sit in this file), 20 were answered from something other than a memory
+row - a merged person line, a linked page, a semantic hit. 141 remained, 94
+were distinct, and all 94 replay to the same top row.
 
-TWO GAPS THE PROFILE SHOWS, so nobody reads more into it than it holds. No case
-turns on source trust: a change to _TRUST_WEIGHT has to be caught by its own
-tests, this corpus will not see it. And 42 of the 84 are two-fact stores -
-that is what the suite's usage actually looks like - so a change that only
-misorders among five or more rows can pass here.
+RETIRED ROWS ARE NOT CARRIED, and this was measured rather than assumed. The
+harvest records the retired rows too, because bm25 is relative to the whole
+index and they are in it. Seeding them changes the answer in ZERO of the 94
+cases: exactly one case has a retired row in its harvest ("wifi password"), and
+it replays identically with and without it. So the field was dropped rather
+than shipped as a mechanism that never fires. If a future case does depend on a
+retired row, the harvest has it and the field comes back with a case that needs
+it. An earlier version of this file implied the mechanism was load-bearing: the
+case that looked like evidence for it was the passport one, and that turned out
+to be the knob below, not the rows.
+
+WHAT IT BITES, measured rather than assumed (main 12-17): breaking one rule at
+a time and re-running the 94.
+  serve the search order, no fusion at all           5 of 94 lose their top row
+  newest first, no relevance                        12
+  recency flattened (half-life 1e12 days)            4
+  the conflict pass off                             11
+  the numbered-set filter off                        2
+  pinned rows no longer keep full recency            1
+  source trust flattened                             0
+
+TRUST IS NOT HELD ANYWHERE, which is worse than the line above suggests and is
+worth stating plainly. Flattening _TRUST_WEIGHT to 1.0 leaves this corpus green
+AND leaves every neighbouring recall file green (test_recall_rank 4 passed,
+test_recall_pin 9, test_recall_by_chat 5, test_recall_lane_share 6, all run
+under the mutation). So no test in the tree currently fails if source trust
+stops being used, and this corpus does not change that: the cases that carry a
+mixed-trust store were decided by something else. Trust needs its own test;
+this file cannot stand in for one.
 """
 import json
 import pathlib
@@ -63,37 +72,50 @@ from solus.store import Store
 FIXTURE = pathlib.Path(__file__).parent / "fixtures" / "recall_decisions.json"
 DOC = json.loads(FIXTURE.read_text())
 CASES = DOC["cases"]
+COUNTS = DOC["counts"]
 
 
-def _insert(st, f, superseded_by=None):
+def _insert(st, f):
     """Raw insert, in harvest order: ids keep their relative order, and the
     write path - which would supersede a seeded row on its own - stays out of
     the way. The FTS row goes in by hand for the same reason."""
     cur = st.db.execute(
         "INSERT INTO memory (kind, status, text, ts, source, trust, pinned, "
-        "superseded_by) VALUES (?,?,?,?,?,?,?,?)",
+        "superseded_by, chat_id) VALUES (?,?,?,?,?,?,?,?,?)",
         (f.get("kind") or "fact", f.get("status") or "confirmed", f["text"],
-         f.get("ts"), "chat", f.get("trust"), int(f.get("pinned") or 0),
-         superseded_by))
+         f.get("ts"), f.get("source"), f.get("trust"),
+         int(f.get("pinned") or 0), None, f.get("chat_id")))
     st.vault_fts_add("memory", str(cur.lastrowid), f["text"])
 
 
 def _ask(st, case):
     for f in case["facts"]:
         _insert(st, f)
-    for f in case.get("retired") or ():
-        _insert(st, f, superseded_by=f.get("superseded_by") or -1)
+    now = case["args"]["now"]
+    for p in case.get("people") or ():
+        st.db.execute(
+            "INSERT INTO people (name, relation, notes, trust, source, "
+            "last_spoke, merged_into, created, updated) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (p["name"], p.get("relation"), p.get("notes"), p.get("trust"),
+             p.get("source"), p.get("last_spoke"), p.get("merged_into"),
+             now, now))
     st.db.commit()
-    kw = {}
-    if case.get("now") is not None:
-        kw["now"] = case["now"]
-    if case.get("limit"):
-        kw["limit"] = case["limit"]
-    return [str(x) for x in st.recall(case["query"], **kw)]
+    # the knobs the call was made under, which no row can show
+    for k, v in (case.get("knobs") or {}).items():
+        setattr(st, k, v)
+    a = case["args"]
+    kw = {"now": a["now"], "dated": a.get("dated", True),
+          "merge": a.get("merge", True)}
+    if a.get("limit"):
+        kw["limit"] = a["limit"]
+    if a.get("chat_id"):
+        kw["chat_id"] = a["chat_id"]
+    return [str(x) for x in st.recall(a["query"], **kw)]
 
 
 @pytest.mark.parametrize("case", CASES,
-                         ids=["%02d %s" % (i, c["query"][:40])
+                         ids=["%02d %s" % (i, c["args"]["query"][:40])
                               for i, c in enumerate(CASES)])
 def test_the_fact_he_asked_for_comes_back_first(tmp_path, case):
     st = Store(str(tmp_path))
@@ -101,26 +123,46 @@ def test_the_fact_he_asked_for_comes_back_first(tmp_path, case):
         got = _ask(st, case)
     finally:
         st.db.close()
-    assert got, f"nothing came back for {case['query']!r}"
+    assert got, f"nothing came back for {case['args']['query']!r}"
     assert got[0].startswith(case["expect"]) or case["expect"] in got[0], (
-        f"asked {case['query']!r} against {len(case['facts'])} facts, wanted "
-        f"{case['expect']!r} first, got {got[0]!r}")
+        f"asked {case['args']['query']!r} against {len(case['facts'])} facts, "
+        f"wanted {case['expect']!r} first, got {got[0]!r}")
 
 
-def test_the_corpus_is_whole_and_every_case_is_a_real_choice():
-    """A corpus that quietly loses cases stops being evidence."""
-    assert len(CASES) == 84, len(CASES)
+def test_the_stored_provenance_adds_up_to_the_stored_cases():
+    """One harvest, one set of numbers, and they produce this file.
+
+    The corpus is only auditable if the counts in it describe the cases in it:
+    a fixture whose history says 84 while it holds 94 is a fixture nobody can
+    check.
+    """
+    assert COUNTS["calls"] == (COUNTS["returned_nothing"]
+                               + COUNTS["store_out_of_range"]
+                               + COUNTS["not_a_memory_row"]
+                               + COUNTS["candidates"]), COUNTS
+    assert COUNTS["candidates"] >= COUNTS["distinct"], COUNTS
+    assert COUNTS["distinct"] - COUNTS["did_not_replay"] == COUNTS["cases"], (
+        COUNTS)
+    assert COUNTS["cases"] == len(CASES), (COUNTS["cases"], len(CASES))
+    assert len(DOC["did_not_replay"]) == COUNTS["did_not_replay"], DOC[
+        "did_not_replay"]
+
+
+def test_every_case_is_a_real_choice_with_its_own_inputs():
     keys = set()
     for case in CASES:
-        assert case["query"].strip(), case
+        a = case["args"]
+        assert a["query"].strip(), case
         texts = [f["text"] for f in case["facts"]]
         assert len(texts) >= 2, ("a store with one fact asks no question of "
-                                 "the ranker: %r" % case["query"])
-        assert len(texts) == len(set(texts)), case["query"]
+                                 "the ranker: %r" % a["query"])
+        assert len(texts) == len(set(texts)), a["query"]
         assert case["expect"] in texts, (
             "the expected fact is not one of the rows the store held: %r"
             % case["expect"])
-        key = (case["query"], case["expect"], tuple(texts),
-               tuple(f["text"] for f in case.get("retired") or ()))
-        assert key not in keys, f"the same case twice: {case['query']!r}"
+        assert a["now"], case
+        key = (a["query"], case["expect"], tuple(texts),
+               tuple(sorted(case.get("knobs") or {})), a.get("merge"),
+               a.get("chat_id"))
+        assert key not in keys, f"the same case twice: {a['query']!r}"
         keys.add(key)
