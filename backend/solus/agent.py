@@ -31685,6 +31685,10 @@ class Solus:
             self.trace("task_ack_failed", id=task_id,
                        err=type(e).__name__)
             try:
+                self.store.kv_set(f"ack_sending:{task_id}", "")
+            except Exception:      # noqa: BLE001
+                pass
+            try:
                 self.store.kv_set(f"ack_pending:{task_id}", "")
             except Exception:  # noqa: BLE001
                 pass
@@ -31697,6 +31701,17 @@ class Solus:
             # be lost for good - and on a group delegation every sibling is
             # marked told on the strength of this same line.
             self.trace("task_ack_not_sent", id=task_id)
+            # THE CLAIM IS RELEASED WHEN THE SEND FAILED (12-18). Its job is to
+            # exclude a second caller in the same moment, not to bound the
+            # retries - the bound already has an owner in the tries counter
+            # below, and two things bounding one thing is how a claim left
+            # behind by a refusal blocked every sweep pass for two minutes,
+            # kept the counter from ever reaching its bound, and silenced the
+            # ack for good.
+            try:
+                self.store.kv_set(f"ack_sending:{task_id}", "")
+            except Exception:      # noqa: BLE001
+                pass
             # THE COUNT THAT MAKES THE SWEEP STOP (12-18). One refused send is
             # worth another try: a channel comes back. A channel that has
             # refused ACK_TRIES_MAX times is not coming back within this task's
