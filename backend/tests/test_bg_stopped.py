@@ -5,9 +5,24 @@ its way out, so the exit file won: the app said "Finished. Exit -15." about a
 command he had just stopped. The registry and the exit file are two records of
 the same job; the precedence between them belongs in one place.
 """
+import os
 import time
 
 from solus import bgjob
+
+
+def _ws(store: str) -> str:
+    """A working folder BELOW the store, never the store itself.
+
+    A job whose cwd is the data dir is refused on purpose (12-17): that bind
+    would put the store and the secrets file inside the sandbox. These tests
+    predate the refusal and used the store as the workspace by accident -
+    which also let the child write its exit file by accident, hiding the bug
+    that the exit file's own folder was not in the sandbox at all (main
+    12-18)."""
+    p = os.path.join(store, "ws")
+    os.makedirs(p, exist_ok=True)
+    return p
 
 
 def _wait_status(jid, data_dir, want, seconds=5.0):
@@ -21,7 +36,7 @@ def _wait_status(jid, data_dir, want, seconds=5.0):
 
 
 def test_a_stopped_job_reports_stopped(tmp_path):
-    rec = bgjob.start("sleep 30", data_dir=str(tmp_path), cwd=str(tmp_path))
+    rec = bgjob.start("sleep 30", data_dir=str(tmp_path), cwd=_ws(str(tmp_path)))
     jid = rec["id"]
     _wait_status(jid, str(tmp_path), "running")
     bgjob.stop(jid, data_dir=str(tmp_path))
@@ -34,7 +49,7 @@ def test_a_stopped_job_reports_stopped(tmp_path):
 
 
 def test_a_job_that_really_finished_still_says_finished(tmp_path):
-    rec = bgjob.start("echo done", data_dir=str(tmp_path), cwd=str(tmp_path))
+    rec = bgjob.start("echo done", data_dir=str(tmp_path), cwd=_ws(str(tmp_path)))
     jid = rec["id"]
     st = _wait_status(jid, str(tmp_path), "finished")
     assert st["status"] == "finished", st
@@ -53,7 +68,7 @@ def test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code(
     here is that change, without the change.
     """
     d = str(tmp_path)
-    rec = bgjob.start("sleep 30", data_dir=d, cwd=d)
+    rec = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
     jid = rec["id"]
     _wait_status(jid, d, "running")
     bgjob.stop(jid, data_dir=d)

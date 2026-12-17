@@ -17,6 +17,20 @@ from solus import bgjob, tools
 from test_core import make_app, run
 
 
+def _ws(store: str) -> str:
+    """A working folder BELOW the store, never the store itself.
+
+    A job whose cwd is the data dir is refused on purpose (12-17): that bind
+    would put the store and the secrets file inside the sandbox. These tests
+    predate the refusal and used the store as the workspace by accident -
+    which also let the child write its exit file by accident, hiding the bug
+    that the exit file's own folder was not in the sandbox at all (main
+    12-18)."""
+    p = os.path.join(store, "ws")
+    os.makedirs(p, exist_ok=True)
+    return p
+
+
 def _wait(jid, data_dir, want, seconds=6.0):
     end = time.time() + seconds
     while time.time() < end:
@@ -29,8 +43,8 @@ def _wait(jid, data_dir, want, seconds=6.0):
 
 def test_the_list_names_what_is_running_with_its_own_state(tmp_path):
     d = str(tmp_path)
-    live = bgjob.start("sleep 30", data_dir=d, cwd=d)
-    done = bgjob.start("echo done", data_dir=d, cwd=d)
+    live = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
+    done = bgjob.start("echo done", data_dir=d, cwd=_ws(d))
     try:
         _wait(live["id"], d, "running")
         _wait(done["id"], d, "finished")
@@ -50,8 +64,8 @@ def test_the_list_names_what_is_running_with_its_own_state(tmp_path):
 
 def test_stopping_one_leaves_the_other_running(tmp_path):
     d = str(tmp_path)
-    one = bgjob.start("sleep 30", data_dir=d, cwd=d)
-    two = bgjob.start("sleep 40", data_dir=d, cwd=d)
+    one = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
+    two = bgjob.start("sleep 40", data_dir=d, cwd=_ws(d))
     try:
         _wait(one["id"], d, "running")
         _wait(two["id"], d, "running")
@@ -70,7 +84,7 @@ def test_stopping_one_leaves_the_other_running(tmp_path):
 
 def test_a_job_killed_by_a_signal_says_why(tmp_path):
     d = str(tmp_path)
-    rec = bgjob.start("sh -c 'kill -9 $$'", data_dir=d, cwd=d)
+    rec = bgjob.start("sh -c 'kill -9 $$'", data_dir=d, cwd=_ws(d))
     st = _wait(rec["id"], d, "finished")
     assert st["exit_code"] == 137, st
     note = bgjob.render(st)
@@ -91,7 +105,7 @@ def test_a_plain_exit_code_gets_no_invented_reason():
 
 def test_the_list_survives_a_restart_and_does_not_claim_a_dead_job(tmp_path):
     d = str(tmp_path)
-    rec = bgjob.start("sleep 30", data_dir=d, cwd=d)
+    rec = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
     _wait(rec["id"], d, "running")
     pid = bgjob.status(rec["id"], data_dir=d)["pid"]
     # the box went away under it: the process is gone and no exit file was
@@ -112,7 +126,13 @@ def test_the_tool_answers_what_is_running(tmp_path):
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     d = str(app.cfg.data_dir)
-    rec = bgjob.start("sleep 30", data_dir=d, cwd=d)
+    # THE COUNT IS THE ASSERTION, SO THE REGISTRY STARTS EMPTY (main 12-18):
+    # earlier tests in this file leave their own sleepers in the same data
+    # dir, and before the exit-file bind was fixed those jobs never actually
+    # started, so "1 running." was true by accident.
+    for _row in bgjob.overview(d):
+        bgjob.stop(_row["id"], data_dir=d)
+    rec = bgjob.start("sleep 30", data_dir=d, cwd=_ws(d))
     try:
         _wait(rec["id"], d, "running")
         ctx = tools.ToolContext(app.cfg, app.store)

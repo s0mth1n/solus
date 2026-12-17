@@ -156,8 +156,15 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     if sandbox and _proven:
         from . import landlock as _landlock
         try:
+            # THE CHILD WRITES ITS OWN EXIT FILE, SO ITS FOLDER IS BOUND
+            # (main 12-18). The wrapped command ends by writing $? into the
+            # log folder, and the sandbox's only writable bind was the
+            # workspace - so the printf failed with "Directory nonexistent",
+            # no exit file was ever written, and status() read a missing file
+            # as gone/lost for every job that ended. The log file looked fine
+            # because the parent captures stdout into it.
             argv = shellrun.bwrap_argv(wrapped, cwd, shell, net,
-                                       data_dir=data_dir)
+                                       data_dir=data_dir, extra_rw=[logs])
         except _landlock.UnsafeWorkspace as e:
             # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
             # bwrap binds whatever it is handed, and a job outlives the turn,

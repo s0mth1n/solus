@@ -1344,7 +1344,7 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
 
 
 def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
-               proc: bool = True, data_dir: str) -> list:
+               proc: bool = True, data_dir: str, extra_rw=()) -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
@@ -1372,12 +1372,22 @@ def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool, *,
         return []
     ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
     from . import landlock as _landlock
-    for _folder in (ws, cwd):
+    for _folder in (ws, cwd, *(extra_rw or ())):
+        # AN EXTRA WRITABLE BIND IS JUDGED TOO (main 12-18): the workspace and
+        # the working folder were the only folders this guard looked at, so a
+        # caller asking for one more rw bind could hand bwrap the store
+        # itself. The exit-file folder a background job needs lives inside the
+        # data dir and is not a cover of it; the data dir itself is.
         _why = _landlock.covers_store(data_dir, _folder)
         if _why:
             raise _landlock.UnsafeWorkspace(_why)
+    # EXTRA WRITABLE BINDS REACH THE SANDBOX (main 12-18). build_argv has
+    # taken extra_rw for a while and this function did not pass it, so a
+    # caller that needed one more writable folder - a background job writing
+    # its own exit status - had no way to ask for it and failed silently
+    # inside the namespace.
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
-                               shell=shell, proc=proc)
+                               shell=shell, proc=proc, extra_rw=extra_rw)
 
 
 def task_count() -> int:
