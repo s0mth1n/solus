@@ -88,3 +88,37 @@ def test_no_engine_still_answers_in_text(tmp_path, monkeypatch):
         srv.stop()
     assert spoken == [], spoken
     assert [t for t in texts if "MODEL ANSWER" in t], texts
+
+
+def test_a_synthesis_that_returns_nothing_still_sends_the_text(
+        tmp_path, monkeypatch):
+    """Silence is the failure this lane exists to prevent: no audio means
+    the words go out as text, not nothing at all."""
+    async def fake(text, cfg, trace=None):
+        return None
+    monkeypatch.setattr(TTS, "synthesize", fake)
+    app, srv, spoken, texts = _app(tmp_path)
+    try:
+        _drive(app)
+    finally:
+        srv.stop()
+    assert spoken == [], spoken
+    assert [t for t in texts if "MODEL ANSWER" in t], texts
+
+
+def test_a_synthesis_that_raises_traces_and_still_sends_the_text(
+        tmp_path, monkeypatch):
+    async def fake(text, cfg, trace=None):
+        raise RuntimeError("tts down")
+    monkeypatch.setattr(TTS, "synthesize", fake)
+    app, srv, spoken, texts = _app(tmp_path)
+    traced = []
+    orig = app.trace
+    app.trace = lambda name, **kw: (traced.append(name), orig(name, **kw))[1]
+    try:
+        _drive(app)
+    finally:
+        srv.stop()
+    assert spoken == [], spoken
+    assert "voice_backstop_failed" in traced, traced
+    assert [t for t in texts if "MODEL ANSWER" in t], texts
