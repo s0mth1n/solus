@@ -719,7 +719,11 @@ def _depth_refusal(depth: int) -> str:
 
 
 def effective_workers(cfg) -> int:
-    """Worker count; 0 means no fixed cap (the default). With a cap set in
+    """Worker count; the default is a cap of 4 (config.py's dataclass default
+    and the loader's limits.workers default are the same number, so which of
+    them you read does not matter), and 0 means no fixed cap - an opt-out, not
+    the default (row 31, 12-17: this sentence said "0 means no fixed cap (the
+    default)" while both config paths shipped 4). With a cap set in
     config (limits.workers >= 1) it is that cap; once the NIM multi-key
     pool exists (2+ NIM accounts configured), a capped count scales with
     its total free-tier RPM: rpm_total // 6, never below the cap, limited

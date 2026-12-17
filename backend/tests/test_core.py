@@ -3346,7 +3346,7 @@ def test_workers_autoscale_with_nim_pool(tmp_path, monkeypatch):
     base = make_cfg(tmp_path, [Provider(name="p1", base_url="https://x",
                                         api_key_env="K1", model="m")])
     base.max_workers = 0
-    assert effective_workers(base) == 0          # default: no fixed cap
+    assert effective_workers(base) == 0          # 0 set above: no fixed cap
     base.max_workers = 2                         # an explicit cap of 2
     assert effective_workers(base) == 2          # no pool: keep 2
 
