@@ -5030,6 +5030,27 @@ class Solus:
                     _why = self._sending_evidence(row)
                     self.store.turn_close(row["id"], "answered")
                     self.trace("turn_closed_sending", id=row["id"], why=_why)
+                    if _why == "no_record":
+                        # SILENCE ABOUT A POSSIBLY-LOST REPLY IS THE WORSE
+                        # FAILURE (main 12-17). The row is closed quietly
+                        # because a reply that did arrive must never be
+                        # announced as unfinished - but he asked a question
+                        # and the answer may be gone, so he is told the one
+                        # thing that is true either way. Said only when the
+                        # ledger has nothing: a said row is evidence, and a
+                        # said row with no transport id is a line that landed.
+                        _m = (row["text"] or "").strip()
+                        _line = (f'I restarted while my reply to "{_clip(_m, 60)}"'
+                                 " was going out, and nothing in the record "
+                                 "says it arrived. If you did not get it, say "
+                                 "retry.")
+                        try:
+                            self.store.add_message(CHAT_SESSION, "assistant",
+                                                   _line)
+                        except Exception:       # noqa: BLE001
+                            pass
+                        await self._say(_line)
+                        self.trace("turn_sending_unknown_said", id=row["id"])
                     continue
                 _age = max(0.0, time.time() - float(row["ts"] or 0))
                 if _age > TURN_CUT_MAX_AGE_S:

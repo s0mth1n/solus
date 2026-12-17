@@ -80,6 +80,9 @@ def test_a_sending_turn_with_a_said_row_is_closed_on_evidence(tmp_path):
         assert _stage(app, tid) == "answered"
         log = open(app._log_path).read()
         assert '"why": "recorded"' in log, log[-2000:]
+        # evidence means no hedge: the line is not said when the ledger knows
+        assert not [t for t in _texts(app) if "nothing in the record" in t], \
+            _texts(app)
     finally:
         srv.stop()
 
@@ -93,10 +96,15 @@ def test_a_sending_turn_with_no_record_says_the_record_could_not_answer(
                              (tid,))
         app.store.db.commit()
         run(app._boot_recovery())
-        # still closed quietly - a reply that did arrive must never be
-        # announced as unfinished - but the log does not pretend it knew
+        # the row is closed (a reply that did arrive must never be announced
+        # as unfinished) and the log does not pretend it knew - and he is told
+        # the one thing that is true either way, because silence about a
+        # possibly-lost reply leaves him believing he was answered
         assert _stage(app, tid) == "answered"
         log = open(app._log_path).read()
         assert '"why": "no_record"' in log, log[-2000:]
+        said = _texts(app)
+        assert said and "nothing in the record says it arrived" in said[-1], said
+        assert "If you did not get it, say retry." in said[-1], said[-1]
     finally:
         srv.stop()
