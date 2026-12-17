@@ -13172,7 +13172,8 @@ class Solus:
             light=True, task="compression", background=True)
         return (out.get("content") or "").strip()
 
-    async def compact_midturn(self, msgs: list, win: int) -> list:
+    async def compact_midturn(self, msgs: list, win: int, *,
+                              provider_capped: bool = False) -> list:
         """Row 2: a worker loop that hits the context cap summarises its
         middle instead of dropping the turn it is working on.
 
@@ -13184,15 +13185,15 @@ class Solus:
         is meant to keep are already gone: the peer prunes the request
         copy first and still summarises their original turns.
 
-        A failed or unusable summary falls back to pruning tool output,
-        which is free, and leaves the deterministic trim to the caller -
-        it runs after this either way."""
-        if win <= 0 or _compact.est_tokens(msgs) \
-                <= win * _compact.TRIGGER_FRAC:
-            return msgs          # it fits: nothing to summarise
+        A provider rejection overrides the local pressure estimate. If the
+        summary is unusable, prune tool output and leave any further trim to
+        the caller."""
+        if not provider_capped and (win <= 0 or _compact.est_tokens(msgs)
+                                    <= win * _compact.TRIGGER_FRAC):
+            return msgs          # no evidence of context pressure
         try:
-            out, did = await _compact.compact(msgs, win,
-                                              self._summarize_light)
+            out, did = await _compact.compact(msgs, win, self._summarize_light,
+                                              capped_worker=provider_capped)
             if did:
                 self.trace("worker_compact_midturn", summarised=True,
                            pruned_only=False, before=len(msgs),
@@ -30227,9 +30228,11 @@ class Solus:
                         # middle first, and trim only if that came back
                         # unusable (row 2, 12-16)
                         win = self._context_window()
-                        msgs = await self.compact_midturn(msgs, win)
-                        if not win or _compact.est_tokens(msgs) \
-                                > win * _compact.TRIGGER_FRAC:
+                        before = _compact.est_tokens(msgs)
+                        msgs = await self.compact_midturn(
+                            msgs, win, provider_capped=True)
+                        after = _compact.est_tokens(msgs)
+                        if after >= before or (win and after >= win):
                             msgs = _trim_worker(msgs)
                         continue
                     except BudgetPaused:

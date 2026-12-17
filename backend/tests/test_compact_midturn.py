@@ -167,3 +167,81 @@ def test_the_tail_is_a_fifth_of_the_window_and_the_brief_is_the_head():
     assert head == msgs[:2], "the system prompt and the brief are the head"
     assert compact.est_tokens(tail) <= 8000 * compact.TAIL_FRAC + 400
     assert compact.TAIL_FRAC == 0.20
+
+
+def test_capped_worker_carries_early_finding_into_retry(tmp_path):
+    """Two large tool rounds can hit a smaller-than-declared provider window."""
+    from test_core import make_app, run
+
+    brief = "Compare the two verified quotes for trip-202 and report the cheaper one."
+    fact = "Verified quote: INR 8427, reference trip-202"
+    latest = "Second quote: INR 9180"
+    script = {"worker": [{"tool_calls": [("read_file", {"path": "first.txt"})]},
+                         {"tool_calls": [("read_file", {"path": "second.txt"})]},
+                         {"content": "The lower quote is INR 8427, reference trip-202."}],
+              "front": []}
+    app, srv = make_app(tmp_path, script)
+    try:
+        for p in app.cfg.providers:
+            p.context = 32000
+        tid = app.store.task_create("trip", brief)
+        scratch = tmp_path / "out" / f"w{tid}"
+        scratch.mkdir(parents=True, exist_ok=True)
+        (scratch / "first.txt").write_text("x" * 2500 + "\n" + fact)
+        (scratch / "second.txt").write_text(latest + "\n" + "y" * 2500)
+        prompts, attempts = [], []
+        real_chat = app.llm.chat
+
+        async def summarize(prompt):
+            prompts.append(prompt)
+            if fact not in prompt:
+                return ""
+            return SUMMARY.replace("cheapest Rs 8,420 on IndiGo 6E-202", fact)
+
+        async def capped(msgs, **kwargs):
+            if kwargs.get("pin_head"):
+                attempts.append(msgs)
+                if len(attempts) == 3:
+                    raise llm._ContextTooLong("p1")
+            return await real_chat(msgs, **kwargs)
+
+        app._summarize_light = summarize
+        app.llm.chat = capped
+        run(app._worker_run(tid, "trip", brief))
+        assert len(attempts) >= 4, "the worker did not retry after the cap"
+        assert brief in attempts[3][1]["content"]
+        assert any(fact in m.get("content", "")
+                   for m in attempts[2] if m.get("role") == "tool"), \
+            "the first read did not provide the finding before the cap"
+        assert any(fact in p for p in prompts), \
+            "provider overflow bypassed compaction of the original finding"
+        note = next(m for m in attempts[3] if m.get("role") == "user"
+                    and "## Facts" in m.get("content", ""))
+        assert fact in note["content"]
+        assert any(note["content"] == m.get("content")
+                   for req in srv.requests for m in req["messages"])
+        call, result = attempts[3][-2:]
+        assert result["tool_call_id"] == call["tool_calls"][0]["id"]
+        assert latest in result["content"]
+        assert compact.est_tokens(attempts[3]) < compact.est_tokens(attempts[2])
+        assert app.store.task_get(tid)["status"] == "done"
+    finally:
+        srv.stop()
+
+
+def test_capped_worker_keeps_latest_parallel_batch_and_previous_checkpoint():
+    msgs = _worker_msgs(rounds=3, big=5000)
+    previous = {"role": "user", "content":
+                "[earlier steps, summarised to fit the context; checkpoint]\n"
+                "## Facts\n" + "prior detail " * 100 + "confirmed old quote INR 8444"}
+    msgs.insert(2, previous)
+    msgs[-2]["tool_calls"].append({"id": "c3", "function": {
+        "name": "web_fetch", "arguments": '{"url": "https://x.io/3"}'}})
+    msgs.append({"role": "tool", "tool_call_id": "c3", "content": "latest"})
+    msgs.append({"role": "user", "content": "[plan checkpoint] remaining work"})
+    head, middle, tail = compact.split(msgs, 0, capped_worker=True)
+    assert head == msgs[:2]
+    assert tail == msgs[-4:]
+    source = compact.render(middle, cap=2000, capped_worker=True)
+    assert len(source) <= 2000
+    assert "confirmed old quote INR 8444" in source

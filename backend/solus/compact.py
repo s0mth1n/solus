@@ -128,7 +128,7 @@ def needs_compaction(msgs: list, window: int) -> bool:
         and est_tokens(msgs) > window * TRIGGER_FRAC
 
 
-def split(msgs: list, window: int):
+def split(msgs: list, window: int, *, capped_worker: bool = False):
     """(head, middle, tail): head = the system prompt AND the task (the
     first user turn), which a worker must never lose; tail = the newest
     messages within TAIL_FRAC of the window, never starting on a tool
@@ -140,6 +140,9 @@ def split(msgs: list, window: int):
             break
     head = msgs[:head_end]
     rest = msgs[head_end:]
+    if capped_worker:
+        cut = _capped_worker_cut(rest, window)
+        return head, rest[:cut], rest[cut:]
     budget = int(window * TAIL_FRAC)
     used, cut = 0, len(rest)
     for i in range(len(rest) - 1, -1, -1):
@@ -155,36 +158,93 @@ def split(msgs: list, window: int):
     return head, rest[:cut], rest[cut:]
 
 
-def render(middle: list, cap: int = 9000) -> str:
-    by_id, lines = {}, []
+def _capped_worker_cut(rest: list, window: int) -> int:
+    """Keep the newest complete tool batch, then fill a token-bounded suffix.
+
+    A provider rejection outranks the declared window. The suffix is also
+    bounded by the rejected turn's size so an optimistic window cannot make
+    the whole turn its own tail. Adapted from Hermes e84079c3's tail walk and
+    tool-boundary alignment (agent/context_compressor.py).
+    """
+    if not rest:
+        return 0
+    prices = [est_tokens([m]) for m in rest]
+    budget = sum(prices) // 2
+    if window > 0:
+        budget = min(budget, int(window * TAIL_FRAC))
+    # Keep the last batch together, even with owner notes after its results.
+    cut = next((i for i in range(len(rest) - 1, -1, -1)
+                if rest[i].get("role") == "assistant" and
+                rest[i].get("tool_calls")), len(rest) - 1)
+    used = sum(prices[cut:])
+    while cut > 0:
+        start = cut - 1
+        while start > 0 and rest[start].get("role") == "tool":
+            start -= 1
+        extra = sum(prices[start:cut])
+        if used + extra > budget:
+            break
+        cut, used = start, used + extra
+    return cut
+
+
+def render(middle: list, cap: int = 9000, *, capped_worker: bool = False) -> str:
+    from .redact import redact
+    by_id, lines, previous = {}, [], ""
     for m in middle:
         role = m.get("role")
         c = m.get("content")
         c = c if isinstance(c, str) else json.dumps(c, default=str)
+        # Redact before cutting, while delimited secrets still match whole.
+        if capped_worker:
+            c = redact(c)
+            if role == "user" and c.startswith(
+                    "[earlier steps, summarised to fit the context;"):
+                previous = c
+                continue
         for tc in m.get("tool_calls") or []:
             f = tc.get("function") or {}
             by_id[tc.get("id")] = f.get("name", "?")
-            lines.append(f"CALL {f.get('name', '?')}("
-                         f"{str(f.get('arguments', ''))[:200]})")
+            args = str(f.get("arguments", ""))
+            if capped_worker:
+                args = redact(args)
+            lines.append(f"CALL {f.get('name', '?')}({args[:200]})")
         if role == "tool":
+            # Hermes keeps a bounded head and tail from each original result.
+            result = " ".join(c.split())
+            result = (_elide_middle(result, 3000) if capped_worker
+                      else result[:500])
             lines.append(f"RESULT {by_id.get(m.get('tool_call_id'), '?')}: "
-                         + " ".join(c.split())[:500])
+                         + result)
         elif c.strip():
             lines.append(f"{role}: " + " ".join(c.split())[:500])
     text = "\n".join(lines)
+    if previous and cap >= 160:
+        # Reserve separate space for the prior summary, as Hermes does for
+        # iterative compaction. A large new tool result cannot crowd it out.
+        prefix = ("Previous checkpoint (keep its still-relevant facts):\n"
+                  + _elide_middle(previous, cap // 2) + "\n\nNew steps:\n")
+        return prefix + text[-(cap - len(prefix)):]
     return text[-cap:]
 
 
-async def compact(msgs: list, window: int, summarize) -> tuple:
+async def compact(msgs: list, window: int, summarize, *,
+                  capped_worker: bool = False) -> tuple:
     """Returns (new_msgs, summarised: bool). `summarize` is an async
     callable taking the prompt text and returning the summary or ""."""
     from .llm import _sanitize_tool_pairs
     from .redact import redact
-    head, middle, tail = split(msgs, window)
-    if len(middle) < 4:
+    head, middle, tail = split(msgs, window, capped_worker=capped_worker)
+    if capped_worker:
+        # One completed tool round is enough after a provider rejection;
+        # don't spend a model call re-summarizing only a previous checkpoint.
+        if not any(m.get("role") == "tool" for m in middle):
+            return msgs, False
+    elif len(middle) < 4:
         return msgs, False
     try:
-        out = (await summarize(PROMPT + render(middle)) or "").strip()
+        source = render(middle, capped_worker=capped_worker)
+        out = (await summarize(PROMPT + source) or "").strip()
     except Exception:
         out = ""
     if len(out) < 60 or not re.search(r"(?i)##\s*goal", out):
@@ -197,7 +257,10 @@ async def compact(msgs: list, window: int, summarize) -> tuple:
         parts.append(VERBATIM_HEADING + "\n" + "\n\n".join(words)
                      + "\n\n" + OVERRIDE_LINE)
     note = {"role": "user", "content": "\n\n".join(parts)}
-    return head + [note] + _sanitize_tool_pairs(tail), True
+    result = head + [note] + _sanitize_tool_pairs(tail)
+    if capped_worker and est_tokens(result) >= est_tokens(msgs):
+        return msgs, False
+    return result, True
 
 
 def split_turn(msgs: list, window: int, tail_max: int | None = None):
