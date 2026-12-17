@@ -702,7 +702,16 @@ def test_fetch_error_is_clear(monkeypatch):
     monkeypatch.setattr(tools, "_RETRY_DELAYS", (0,))
     _mock_get(monkeypatch, {}, [])
     out = run(tools._web_fetch({"url": "https://x.test"}, None, None))
-    assert out.startswith("error") and "Do not install" in out
+    # THE ADDRESS GUARD ANSWERS BEFORE THE FETCH DOES (12-17). x.test does
+    # not resolve, so the egress check refuses it before any request is made:
+    # "denied: I did not connect: x.test could not pin the address it
+    # resolved to." The old expectation ("error" plus "Do not install
+    # anything...") is the network-error path, which this host no longer
+    # reaches - the branch moved, it was not lost. The property is that the
+    # refusal is explicit and names what it refused.
+    assert out.startswith("denied"), out
+    assert "did not connect" in out, out
+    assert "x.test" in out, out
 
 
 # ---------- replies quote their own task's origin message ----------
