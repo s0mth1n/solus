@@ -10,6 +10,7 @@ box.
 """
 
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -147,6 +148,28 @@ def test_a_service_that_keeps_answering_passes(tmp_path):
     assert "still answering" in p.stdout, p.stdout
 
 
+def _soak_result_line(lines):
+    """Where soak_check reports its own result: the printf immediately before
+    the function's final `return 0`.
+
+    FOUND BY STRUCTURE, NOT BY ITS WORDING (main 12-17). The first version of
+    this test anchored on the exact sentence the installer printed and broke
+    the moment the fix changed the variable that sentence interpolates - a
+    change of no interest to this test. What the test needs is a line that runs
+    on the healthy path, and by position the success printf is exactly that:
+    the last thing soak_check prints before it returns 0.
+    """
+    start = next(i for i, ln in enumerate(lines)
+                 if ln.startswith("soak_check() {"))
+    end = next(j for j in range(start + 1, len(lines)) if lines[j] == "}")
+    rets = [i for i in range(start, end) if lines[i].strip() == "return 0"]
+    assert rets, "soak_check no longer returns 0 on the healthy path"
+    prints = [i for i in range(start, rets[-1])
+              if lines[i].lstrip().startswith("printf ")]
+    assert prints, "soak_check prints nothing before its final return 0"
+    return prints[-1]
+
+
 def test_a_change_in_the_installer_comes_through(tmp_path):
     """A MUTATION, NOT A SUBSTRING CHECK (main 12-16).
 
@@ -154,13 +177,20 @@ def test_a_change_in_the_installer_comes_through(tmp_path):
     change to come out of the run. If this fixture ever restates the function
     instead of extracting it, the mutation cannot appear and this fails - which
     is the scenario the old version of this test could not detect.
+
+    Only the format string of that line is replaced, so the arguments it
+    interpolates stay the installer's own, and the line is chosen by position
+    rather than by its text: editing the sentence, or the variable in it, does
+    not move the line this test edits.
     """
-    src = INSTALL.read_text(encoding="utf-8")
-    marker = "  printf '  still answering %ss after it started\\n' \"$soak\""
-    assert marker in src, "the line this mutation edits has moved"
+    lines = INSTALL.read_text(encoding="utf-8").splitlines()
+    i = _soak_result_line(lines)
+    m = re.match(r"(\s*printf\s+)'([^']*)'(.*)$", lines[i])
+    assert m, ("the soak's result line is no longer a printf with a quoted "
+               f"format string: {lines[i]!r}")
+    lines[i] = m.group(1) + "'  MUTATED MARKER %ss\\n'" + m.group(3)
     copy = tmp_path / "install.sh"
-    copy.write_text(src.replace(marker,
-                                "  printf '  MUTATED MARKER %ss\\n' \"$soak\"", 1))
+    copy.write_text("\n".join(lines) + "\n", encoding="utf-8")
     p = _run(tmp_path, answers_then_hangs=False, install=copy)
     assert p.returncode == 0, (p.returncode, p.stdout, p.stderr)
     assert "MUTATED MARKER" in p.stdout, p.stdout
