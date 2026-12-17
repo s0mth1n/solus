@@ -8758,8 +8758,25 @@ class Solus:
             parent = os.path.dirname(target)
             if parent:
                 os.makedirs(parent, exist_ok=True)
-            with open(target, "wb") as fh:
-                fh.write(data)
+            # ATOMIC REPLACE (main 12-17). Writing over the target truncates
+            # it first, so a failure part-way - a full disk is the common one
+            # - left a half-written file with the old one gone, while the
+            # sentence below said "was not changed". Measured: 55 bytes of the
+            # new text on disk, the original destroyed, and a message claiming
+            # nothing had changed. Write beside it and rename instead: the
+            # rename is atomic, so either the whole new file lands or his file
+            # is exactly as it was.
+            tmp_path = target + ".solus-tmp"
+            try:
+                with open(tmp_path, "wb") as fh:
+                    fh.write(data)
+                os.replace(tmp_path, target)
+            except OSError:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise
             after = open(target, "rb").read()
         except OSError as e:
             # THE ERROR'S OWN WORDS, NOT JUST ITS CLASS (main 12-17): disk full,
