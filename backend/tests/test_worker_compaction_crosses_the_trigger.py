@@ -33,6 +33,9 @@ def test_the_worker_crosses_the_trigger_and_summarises(tmp_path):
     app, srv = make_app(tmp_path, script)
     for p in app.cfg.providers:
         p.context = WINDOW
+    # and it is really there: a window of 0 means nothing compacts and this
+    # test would pass while measuring nothing
+    assert app._context_window() == WINDOW
     asked = []
 
     async def fake(prompt):
