@@ -9376,6 +9376,11 @@ async def _speak(args, ctx, app):
     if not _tts.engine(app.cfg):
         return ("error: no speech engine is set up on this host, so nothing "
                 "can be spoken. Reply in text and say voice is not set up.")
+    # the words go through the guard chain before they are spoken, for the
+    # same reason the backstop does it: a note cannot be edited afterwards,
+    # and _say_voice only guards a caption (12-17)
+    mid = getattr(app, "_current_msg_id", None)
+    text = app._guard_spoken(text, mid, where="speak")
     got = await _tts.synthesize(text, app.cfg, trace=app.trace)
     if got:
         # the turn spoke, so the voice backstop must not speak it again
@@ -9384,7 +9389,6 @@ async def _speak(args, ctx, app):
         return ("error: the voice note could not be made. Reply in text, and "
                 "say the voice note failed.")
     audio, ext = got
-    mid = getattr(app, "_current_msg_id", None)
     # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this called
     # the transport itself, so the only way a voice note could carry words
     # was a caption that never met the caption guard.
