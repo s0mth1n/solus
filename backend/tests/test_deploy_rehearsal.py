@@ -22,6 +22,18 @@ HERE = os.path.dirname(os.path.abspath(__file__))   # backend/tests
 REPO = os.path.dirname(os.path.dirname(HERE))       # the checkout
 SCRIPT = os.path.join(REPO, "deploy", "install.sh")
 
+# GIT MUST BE ALLOWED TO READ THE CHECKOUT THIS TEST MADE (12-17). install.sh
+# clones the source tree as the user running the test; when the tree is owned by
+# another user (a root-owned checkout, or the test run as a different user) git
+# refuses with "detected dubious ownership" and exits 128 - which reads in the
+# summary as an installer failure and is not one. Gate 7 hit that and read it as
+# a root problem; it is git's ownership check, not install.sh's root check.
+_SAFE_GIT = {
+    "GIT_CONFIG_COUNT": "1",
+    "GIT_CONFIG_KEY_0": "safe.directory",
+    "GIT_CONFIG_VALUE_0": "*",
+}
+
 
 def _have_git():
     return shutil.which("git") is not None
@@ -60,6 +72,7 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
     """The planted failure: no bot token, so the preflight must refuse."""
     pytest.importorskip("yaml")
     env = dict(os.environ)
+    env.update(_SAFE_GIT)
     env.update({
         "SOLUS_ROOT": str(tmp_path / "root"),
         "SOLUS_REPO": REPO,
@@ -101,6 +114,7 @@ def test_the_install_leaves_no_installer_process_behind(tmp_path):
     root = tmp_path / "root"
     root.mkdir()
     env = dict(os.environ)
+    env.update(_SAFE_GIT)
     env.update({
         "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
         "SOLUS_NO_SYSTEMD": "1", "SOLUS_TEST_FAST": "1",
