@@ -44,17 +44,20 @@ def test_a_reply_arrives_while_a_long_job_is_still_running(tmp_path):
         run(app.handle({"text": "is that job still going?", "message_id": 1}))
         waited = time.time() - began
 
+        # NO CLOCK ASSERTION (12-17). There was one - 5s, then 8s - and it
+        # measured the wrong thing: a cold process pays the comparison import
+        # and the module load inside this window (4.0s warm, over 8s cold on
+        # this box), so the threshold went red on the first run after every
+        # clone or deploy, which is exactly when someone is watching. The
+        # number is still printed, because it is worth seeing; it is not a
+        # claim.
         print("FRONT ANSWERED IN %.3fs while a 20s job ran" % waited)
         assert _texts(app), "the front said nothing while the job ran"
-        # EIGHT SECONDS AGAINST A TWENTY-SECOND JOB, not five: the first
-        # version said five and went red once on a cold pair of files, which
-        # is the test measuring the box rather than the product. The margin is
-        # still the whole point - a blocked front cannot answer inside the
-        # job's own lifetime.
-        assert waited < 8.0, (
-            f"the front took {waited:.1f}s to answer while a 20s job ran")
-        # the overlap is the point: if the job had finished, nothing was
-        # being blocked and this test would prove nothing
+        # THE OVERLAP IS THE PROPERTY, AND IT IS ASSERTED. If the front had
+        # waited on the work, this job would have finished before the status
+        # was asked - a blocked front cannot answer inside the job's own
+        # lifetime, so the reply existing while the job still runs is the
+        # measurement. No threshold can add to it.
         status = _tool(app, "command_status", {"id": jid})
         assert "running" in status.lower(), status
     finally:
