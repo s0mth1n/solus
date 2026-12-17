@@ -10,3 +10,7 @@ solus/BUILD
 # data/ (already ignored above), and a test or a run with its data dir
 # pointed at the tree leaves one behind
 consent.db
+
+# his own conversation export: the corpus for behaviour parity, kept on the box
+# and never published (12-17). Nothing at runtime reads it.
+docs/chats/INS-CHATS.md
