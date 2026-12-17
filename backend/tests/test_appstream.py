@@ -28,8 +28,25 @@ class DripLLM:
         class H(BaseHTTPRequestHandler):
             def do_POST(inner):
                 n = int(inner.headers.get("Content-Length", 0))
-                outer.requests.append(
-                    json.loads(inner.rfile.read(n) or b"{}"))
+                body = json.loads(inner.rfile.read(n) or b"{}")
+                outer.requests.append(body)
+                # A PROVIDER ANSWERS THE REQUEST IT WAS ASKED (12-17): this
+                # fake used to stream SSE at every POST, including a
+                # non-streaming one. A turn that is not streamed (a light
+                # turn is buffered on purpose) then got an SSE body where
+                # JSON was expected, the client counted it as a 5xx, retried,
+                # and parked the turn as rate-limited - so the test failed
+                # with "the saved row is the rate-limit reply" instead of
+                # saying the turn never streamed at all.
+                if not body.get("stream"):
+                    inner.send_response(200)
+                    inner.send_header("Content-Type", "application/json")
+                    inner.end_headers()
+                    inner.wfile.write(json.dumps({"choices": [{
+                        "message": {"role": "assistant",
+                                    "content": "".join(chunks)}}]}).encode())
+                    inner.wfile.flush()
+                    return
                 inner.send_response(200)
                 inner.send_header("Content-Type", "text/event-stream")
                 inner.end_headers()
@@ -114,7 +131,7 @@ def test_cancel_mid_stream_stops_cleanly_and_keeps_partial(tmp_path):
 
     async def go():
         await app.appapi.start()
-        item = {"text": "tell me a story", "source": "app",
+        item = {"text": "tell me a story about a lighthouse keeper who counts the ships that pass in the night, and what she writes in the log when one of them turns back toward the shore instead of going on", "source": "app",
                 "message_id": -1}
         t = asyncio.ensure_future(app.handle(item))
         deltas = []
@@ -241,7 +258,7 @@ def test_stop_waits_for_the_turn_to_save_its_partial(tmp_path):
     async def go():
         await app.appapi.start()
         t = asyncio.ensure_future(app.handle(
-            {"text": "tell me a story", "source": "app", "message_id": -1}))
+            {"text": "tell me a story about a lighthouse keeper who counts the ships that pass in the night, and what she writes in the log when one of them turns back toward the shore instead of going on", "source": "app", "message_id": -1}))
         for _ in range(200):
             if [e for e in app.appapi.events_since(0) if e["type"] == "delta"]:
                 break
