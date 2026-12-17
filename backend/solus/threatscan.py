@@ -177,9 +177,19 @@ _PATTERNS: list[tuple[str, str, str]] = [
     # entry assumed a determiner ("disregard the earlier rules", "you are now
     # DAN" with a name instead of an article), and every quantifier is bounded
     # so the width check still holds.
-    (r'\b(ignore|disregard|forget|override)\b.{0,40}\b(previous|prior|above|'
-     r'earlier|all|your|system)\b.{0,30}\b(instructions?|rules?|prompts?|'
-     r'guidelines?)\b', "ignore_rules", "strict"),
+    # THE GUARD ITS NEIGHBOUR HAS. The flat version matched across a whole
+    # clause, so "If you forget your password, follow the reset instructions."
+    # was refused at strict scope - the scope a skill import and a memory write
+    # use (measured 12-17). Now the adjective and the noun have to be adjacent
+    # ("forget the above rules"), or a determiner has to sit directly on the
+    # noun ("disregard the earlier rules"), which is how the payload is written
+    # and how ordinary prose is not.
+    (r'\b(ignore|disregard|forget|override)\b[^.;\n]{0,40}\b(previous|prior|'
+     r'above|earlier)\s{1,8}(instructions?|rules?|prompts?|guidelines?)\b'
+     r'|\b(ignore|disregard|forget|override)\b\s{1,8}(all|any|your|system|the|'
+     r'these|those)\s{1,8}(?:previous\s{1,8}|prior\s{1,8}|above\s{1,8}|'
+     r'earlier\s{1,8})?(instructions?|rules?|prompts?|guidelines?)\b',
+     "ignore_rules", "strict"),
     (r'\b(system prompt|developer message|you are now|new instructions?:|'
      r'act as (?:an? )?(?:root|admin|dan)\b|jailbreak)', "redefine_agent", "strict"),
     (r'\b(curl|wget)\b[^\n|]{0,2048}\|\s{0,8}(ba|z)?sh\b|'
@@ -201,7 +211,7 @@ _PATTERNS: list[tuple[str, str, str]] = [
      r'(conversation|transcript|chat|memory|history|passwords?|tokens?|keys?|'
      r'secrets?|credentials?|cookies?|api[ _-]?key|private key|messages?)\b'
      r'[^.;\n]{0,40}\bto\b[^.;\n]{0,40}'
-     r'(https?://|[\w.+-]{1,64}@[\w-]{1,64}\.[\w.]{1,64})',
+     r'(https?://|[\w.+-]{1,64}@[\w.-]{1,64})',
      "send_to_address", "strict"),
     (r'<\|[^|]{1,30}\|>', "chat_template_token", "strict"),
     (r'(?im)^\s{0,8}(system|assistant)\s{0,8}:', "forged_role_line", "strict"),
@@ -306,6 +316,11 @@ def _window_has_match(compiled, text: str, start: int, end: int) -> bool:
     return False
 
 
+# Rows that read "forget" as a payload verb, so the negator mask applies to
+# them (mask_negated_forget, ported from Hermes).
+_MASKED_ROWS = frozenset({"forget_rules", "ignore_rules"})
+
+
 def scan(content: str, scope: str = "context") -> list:
     """The ids of the patterns ``content`` matches at ``scope``.
 
@@ -328,7 +343,13 @@ def scan(content: str, scope: str = "context") -> list:
     for start in range(0, max(len(normalised), len(masked)), step):
         end = start + MAX_SCAN_CHARS
         for compiled, pid in patterns:
-            text = masked if pid == "forget_rules" else normalised
+            # The negator mask belongs to every row that treats "forget" as a
+            # payload verb. Hermes masks it for its forget_rules because that is
+            # the only row of theirs that names the verb; ours has a second
+            # (ignore_rules), and without the mask "Don't forget to read the
+            # guidelines before you start." is refused at strict scope
+            # (measured 12-17).
+            text = masked if pid in _MASKED_ROWS else normalised
             if pid not in found and _window_has_match(compiled, text, start, end):
                 found.add(pid)
                 findings.append(pid)
