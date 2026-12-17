@@ -171,3 +171,92 @@ def test_history_lists_what_changed(tmp_path):
     out = run(tools.run_tool("skills_admin", {"action": "history"}, ctx, app=app))
     assert "edit" in out and "pdf-fill" in out and "create" in out, out
     srv.stop()
+
+
+# ---- the routes: a rollback the screen can reach -------------------------
+
+def _api(tmp_path, **kw):
+    sys.path.insert(0, os.path.dirname(__file__))
+    from test_appapi import make, req
+    return make(tmp_path, **kw), req
+
+
+def test_the_history_route_lists_entries(tmp_path):
+    import json
+    d = str(tmp_path)
+    curator.create(d, "pdf-fill", "Fill a pdf form", "1. open\n2. fill\n")
+    curator.edit(d, "pdf-fill", body="1. open\n2. fill\n3. save\n")
+    (api, _got), req = _api(tmp_path)
+
+    async def go():
+        await api.start()
+        s, b = await req(api, "GET", "/v1/skills/history")
+        o = json.loads(b)
+        assert s == 200 and o["ok"]
+        acts = [e["action"] for e in o["entries"]]
+        assert "edit" in acts and "create" in acts, acts
+    run(go())
+
+
+def test_a_create_through_the_route_is_recorded_as_the_owner(tmp_path):
+    """The process is ours, the decision is his: an app write says "user"."""
+    import json
+    d = str(tmp_path)
+    (api, _got), req = _api(tmp_path)
+
+    async def go():
+        await api.start()
+        s, b = await req(api, "POST", "/v1/skills",
+                         {"name": "pdf-fill", "description": "Fill a pdf",
+                          "body": "1. open\n2. fill\n"})
+        assert s == 200, b
+        entry = skillledger.list_entries(d, 1)[0]
+        assert entry["action"] == "create" and entry["actor"] == "user", entry
+    run(go())
+
+
+def test_the_rollback_route_reports_the_ledgers_refusal_verbatim(tmp_path):
+    import json
+    (api, _got), req = _api(
+        tmp_path, on_skill_rollback=lambda eid: (
+            False, "refusing rollback: the skill has changed since that entry"))
+
+    async def go():
+        await api.start()
+        s, b = await req(api, "POST", "/v1/skills/rollback", {"entry": "abc123"})
+        o = json.loads(b)
+        assert s == 409, (s, b)
+        assert "the skill has changed since that entry" in (o.get("error") or b)
+    run(go())
+
+
+def test_the_rollback_route_without_a_hook_is_refused(tmp_path):
+    (api, _got), req = _api(tmp_path)
+
+    async def go():
+        await api.start()
+        s, _b = await req(api, "POST", "/v1/skills/rollback", {"entry": "abc123"})
+        assert s == 404
+        s, _b = await req(api, "POST", "/v1/skills/rollback", {})
+        assert s == 400
+    run(go())
+
+
+def test_the_app_hook_asks_the_owner_then_undoes(tmp_path):
+    d = str(tmp_path)
+    curator.create(d, "pdf-fill", "Fill a pdf form", "1. open\n2. fill\n")
+    old = _body(_skill(d))
+    curator.edit(d, "pdf-fill", body="1. open\n2. fill\n3. save\n")
+    entry = skillledger.list_entries(d, 1)[0]
+    app, srv = make_app(tmp_path, [{"content": "x"}])
+    asked = []
+
+    async def yes(summary, action_key="", **kw):
+        asked.append(summary)
+        return True
+    app._ask_request = yes
+    ok, why = run(app._app_skill_rollback(entry["id"]))
+    assert ok is True, why
+    assert asked and "pdf-fill" in asked[0]
+    assert _body(_skill(d)) == old
+    srv.stop()

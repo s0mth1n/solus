@@ -28,6 +28,7 @@ closed is rollback_entry: a missing blob, a changed tree, a path outside the
 skills tree, or a safety capture that cannot be written means nothing is
 written at all.
 """
+import contextvars
 import hashlib
 import json
 import logging
@@ -45,6 +46,20 @@ VALID_ACTORS = ("curator", "agent", "user")
 # must not become a write-anywhere primitive.
 _REL = re.compile(r"^(drafts|learned)/[a-z0-9][a-z0-9-]{0,63}\.md$")
 _TRIM = 200 * 1024                       # keep this much of the newest tail
+
+
+# WHO did it, when the caller is not a tool call. The owner acting in the app
+# is "user" even though the write happens in the server process, so the API
+# binds that here rather than every curator call taking an actor argument.
+_actor = contextvars.ContextVar("skill_ledger_actor", default=None)
+
+
+def set_actor(actor: str):
+    return _actor.set(actor if actor in VALID_ACTORS else None)
+
+
+def reset_actor(token) -> None:
+    _actor.reset(token)
 
 
 def root(data_dir: str) -> str:
@@ -149,7 +164,8 @@ def append_entry(data_dir: str, action: str, skill: str, before=None,
         entry = {
             "id": uuid.uuid4().hex[:12],
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            "actor": actor if actor in VALID_ACTORS else "agent",
+            "actor": (actor if actor in VALID_ACTORS
+                      else _actor.get() or "agent"),
             "action": action, "skill": skill, "evidence": evidence or {},
             "before": list(before or []), "after": list(after or []),
         }
