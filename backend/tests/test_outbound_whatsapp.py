@@ -13,6 +13,15 @@ package (manifest.py, runtime.py, validation.py, and a whatsapp package beside
 telegram and email), and contracts.py types those per-channel contracts. Their
 shape is discovery over packages; ours is a static dict and the gap was one
 entry in it, so nothing was ported here and the commit says so.
+
+HOW MUCH OF THOSE TWO FILES WAS READ, measured with wc on the clone after the
+commit that first cited them: registry.py is 117 lines and contracts.py is 674,
+and what was read was the first 45 and the first 40. The claims above come from
+the part that was read and from `ls` of the channel packages, which is complete;
+the rest of both files was not read, and the earlier commit described a partial
+read as a read. Nothing in the port depends on the unread part - the change is
+one entry in our own registry - but the record should not claim more than it
+did.
 """
 import asyncio
 import types
