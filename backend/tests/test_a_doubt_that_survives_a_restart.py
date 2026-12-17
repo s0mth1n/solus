@@ -139,3 +139,55 @@ def test_the_words_are_never_resent_across_the_restart(tmp_path):
     assert not [t for t in wire.sent if WORDS in t], (
         "a doubt is not a retry: " + repr(wire.sent))
     assert second.undelivered() == 0
+
+
+def _plant(wire, n, age=0.0):
+    """Rows as an older store would hold them: unconfirmed, nobody told."""
+    import time as _time
+    ids = []
+    for i in range(n):
+        did = wire.store.delivery_add("telegram", "text",
+                                      f"message {i} he waited for")
+        wire.store.delivery_unconfirmed(did, "network down")
+        if age:
+            wire.store.db.execute("UPDATE delivery SET ts=? WHERE id=?",
+                                  (_time.time() - age, did))
+            wire.store.db.commit()
+        ids.append(did)
+    return ids
+
+
+def test_a_whole_load_of_doubts_is_one_sentence_naming_how_many(tmp_path):
+    """An older store gains the column as NULL, so the first start can find a
+    dozen doubts at once. A sweep is not a person: one sentence, once, and it
+    says how many."""
+    wire = _Wire(tmp_path)
+    ids = _plant(wire, 3)
+    tg = wire.boot()
+    assert len(tg._unconfirmed) == 3, tg._unconfirmed
+
+    asyncio.run(tg.send("here is something else"))
+    doubts = [t for t in wire.sent
+              if Telegram.UNCONFIRMED_LINE in t
+              or "3 messages may not have gone through" in t]
+    assert len(doubts) == 1, ("one sentence, not one per row", wire.sent)
+    assert "3 messages" in doubts[0], doubts[0]
+
+    rows = {r["id"]: r for r in wire.store.delivery_rows(limit=20)}
+    assert all(rows[i]["told_at"] is not None for i in ids), (
+        "the whole load is told at that moment", rows)
+    assert wire.boot()._unconfirmed == []
+
+
+def test_a_doubt_from_weeks_ago_is_a_gap_not_a_doubt(tmp_path):
+    """The sentence offers to repeat a message he asked about minutes ago. A
+    weeks-old row is a gap, and the gap has its own line."""
+    wire = _Wire(tmp_path)
+    ids = _plant(wire, 2, age=14 * 24 * 3600)
+    tg = wire.boot()
+    assert tg._unconfirmed == [], tg._unconfirmed
+    rows = {r["id"]: r for r in wire.store.delivery_rows(limit=20)}
+    assert all(rows[i]["state"] == "stale" for i in ids), rows
+    assert all(rows[i]["told_at"] is not None for i in ids), rows
+    asyncio.run(tg._announce_gap())
+    assert any("went stale" in t for t in wire.sent), wire.sent

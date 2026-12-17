@@ -1263,22 +1263,47 @@ class Telegram:
 
         Read from the store, not remembered: 'said once' has to mean once
         across restarts. A row leaves this list by being told (told_at), not by
-        the process ending."""
+        the process ending.
+
+        ONE SENTENCE FOR THE WHOLE LOAD, AND NONE FOR THE OLD ONES (main 12-17).
+        An older store gains the column as NULL, so the first start after this
+        deploys can find a dozen doubts at once - and a sweep is not a person,
+        so it does not speak per row. They are said together, once, by the next
+        send that works, and the sentence names how many.
+
+        A doubt from past the sendable window is not a doubt any more: the
+        sentence offers to repeat a message he asked about minutes ago, and a
+        weeks-old one is a gap, which already has a line of its own - the
+        recovery announcement counts stale rows. So those are turned stale and
+        marked told here, and the gap line carries them."""
         if not self._store:
             return
         try:
             rows = self._store.delivery_untold()
         except Exception:          # noqa: BLE001 - never block a boot
             return
+        cutoff = time.time() - OUTBOX_STALE
+        fresh = []
         for r in rows:
+            if float(r.get("ts") or 0.0) < cutoff:
+                try:
+                    self._store.delivery_stale(
+                        r["id"], "an old doubt: the gap line counts it")
+                    self._store.delivery_told(r["id"])
+                except Exception:      # noqa: BLE001
+                    pass
+                continue
+            fresh.append(r)
+        for r in fresh:
             self._unconfirmed.append({
                 "text": str(r.get("summary") or "")[:60],
                 "why": str(r.get("error") or "")[:200],
                 "id": r["id"], "ts": float(r.get("ts") or 0.0),
                 "told": False})
         if rows:
-            print(f"[send] {len(rows)} doubt(s) from before this start, "
-                  "said on the next send that works", flush=True)
+            print(f"[send] {len(fresh)} doubt(s) from before this start, "
+                  f"{len(rows) - len(fresh)} too old and counted as a gap; "
+                  "said once on the next send that works", flush=True)
 
     def _sweep_stale(self) -> None:
         """Abandon the stale rows that are never coming back.
@@ -1451,6 +1476,11 @@ class Telegram:
     UNCONFIRMED_LINE = ("That message may not have gone through, and I'm not "
                         "sending it again in case it did. If you didn't get "
                         "it, ask me and I'll repeat it.")
+    #: the same sentence for more than one, because a start can find a dozen
+    #: at once and saying the singular a dozen times is a sweep talking (12-17)
+    UNCONFIRMED_MANY = ("{n} messages may not have gone through, and I'm not "
+                        "sending them again in case they did. If you didn't "
+                        "get them, ask me and I'll repeat them.")
 
     async def _report_unconfirmed(self) -> None:
         """Say the one sentence, on the next send that works, and once.
@@ -1464,11 +1494,13 @@ class Telegram:
         due = [u for u in self._unconfirmed if not u.get("told")]
         if not due or self.chat_id is None:
             return
+        line = (self.UNCONFIRMED_LINE if len(due) == 1
+                else self.UNCONFIRMED_MANY.format(n=len(due)))
         try:
             res = await self._post_quiet(
                 "sendMessage", exactly_once=True,
                 json=self._threaded({"chat_id": self.chat_id,
-                                     "text": self.UNCONFIRMED_LINE}))
+                                     "text": line}))
         except Exception:              # noqa: BLE001 - never block a reply
             return
         if res is None and not self._last_ambiguous:
