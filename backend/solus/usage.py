@@ -1,9 +1,14 @@
 """Token and cost accounting, per day, provider and task, plus a daily
 budget cap.
 
-Every successful model call is recorded (tokens in/out, calls, cost from the
-provider's price_in / price_out per million tokens; 0 when unpriced). The
-cap is a daily limit in USD and/or tokens, set with POST /v1/usage/budget.
+Every successful model call is recorded (tokens in/out, calls, cost per
+million tokens). A price has three states, and they are not the same fact:
+PRICED, where the config names it or the catalog (solus/pricing.py) does;
+FREE BY CONFIG, where the provider sets `price_from_catalog: false` and its
+0 is the price the owner chose; and UNKNOWN, where nothing knows the rate, so
+the call is recorded unpriced and a USD cap cannot see it. Only the third is
+reported as unpriced. The cap is a daily limit in USD and/or tokens, set with
+POST /v1/usage/budget.
 Once today's total reaches it, work the owner did not start (background
 jobs, scheduled and heartbeat tasks) is paused; the owner's own chat and the
 tasks started from their messages keep running. 0 means no cap.
@@ -11,8 +16,10 @@ tasks started from their messages keep running. 0 means no cap.
 The cap is checked before each model call, not during one: calls already
 in flight when it is hit still finish, and other tasks that started just
 before can each add one more call, so spend can overshoot by a few calls.
-Calls to providers with no price set cost 0, so a USD cap does not see
-them; use a token cap there."""
+Calls whose price is UNKNOWN cost 0 in the total, so a USD cap does not
+see them; use a token cap there. A route the owner has marked free is not
+that case: it is priced at zero, deliberately, and is never reported as
+unknown."""
 import contextvars
 import json
 import math
@@ -240,6 +247,24 @@ def blind_providers(cfg) -> list:
     return out
 
 
+def free_by_config(cfg) -> list:
+    """Enabled providers the owner has said cost nothing.
+
+    A third state beside "priced" and "unknown": `price_from_catalog: false`
+    means the 0 is his price, not a gap in what we know. Nothing may report
+    these as unpriced - the cap is right to ignore them, and he is right that
+    they are free, and a line that called them unknown would send him looking
+    for a price that does not exist.
+    """
+    out = []
+    for p in getattr(cfg, "providers", None) or []:
+        if getattr(p, "price_from_catalog", True):
+            continue
+        if not (getattr(p, "price_in", 0) or getattr(p, "price_out", 0)):
+            out.append(p.name)
+    return out
+
+
 def blind_warning(store, cfg) -> str:
     """One plain line when a USD cap is set and an enabled provider is
     unpriced; empty otherwise."""
@@ -315,4 +340,11 @@ def report(store, cfg=None) -> str:
     blind = blind_providers(cfg) if cfg is not None else []
     if blind:
         lines.append("No usage reported by: " + ", ".join(blind))
+    # A FREE ROUTE IS NOT AN UNKNOWN ONE (12-17): `price_from_catalog: false`
+    # is the owner's own price, so it is named as his choice rather than
+    # left to read as "nobody knows what this costs".
+    free = free_by_config(cfg) if cfg is not None else []
+    if free:
+        lines.append("Free by your config: " + ", ".join(free)
+                     + " (counted at zero, not unknown)")
     return "\n".join(lines)

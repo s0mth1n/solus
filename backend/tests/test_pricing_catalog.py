@@ -112,6 +112,29 @@ def test_a_route_marked_free_is_never_priced_from_the_catalog(tmp_path):
     assert usage.blind_providers(cfg) == []   # free is not blind
 
 
+def test_a_free_route_is_named_as_his_choice_not_as_unknown(tmp_path):
+    """The three states must not print as one.
+
+    A route marked `price_from_catalog: false` is priced at zero because he
+    said so. Reporting it as unpriced, or leaving it out entirely, is the
+    sentence that would send him looking for a price that does not exist.
+    """
+    from solus.store import Store
+    pricing.set_snapshot(_catalog())
+    os.environ["K"] = "x"
+    free = _prov(name="nim-free", price_from_catalog=False)
+    unknown = _prov(name="mystery", model="a-model-nobody-prices")
+    cfg = Config(telegram_token_env="T", allowed_users=[1],
+                 providers=[free, unknown], data_dir=str(tmp_path))
+    assert usage.free_by_config(cfg) == ["nim-free"]
+    assert usage.blind_providers(cfg) == ["mystery"]
+    line = usage.report(Store(str(tmp_path)), cfg)
+    assert "Free by your config: nim-free" in line
+    assert "No usage reported by: mystery" in line
+    # the free route is not described as unpriced anywhere
+    assert "nim-free" not in line.split("Free by your config")[0]
+
+
 def test_the_override_defaults_to_consulting_the_catalog():
     assert _prov().price_from_catalog is True
     pricing.set_snapshot(_catalog())
