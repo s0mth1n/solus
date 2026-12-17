@@ -84,9 +84,19 @@ def test_a_fresh_process_does_not_repeat_the_milestone(tmp_path):
         return first, again, other
     first, again, other = run(go())
     srv.stop()
+    # THE LATER MILESTONE EDITS THE MESSAGE, IT DOES NOT SEND A SECOND ONE
+    # (main 12-13). This assertion used to expect two texts, which pinned the
+    # older shape while the comment two lines below describes the newer one -
+    # the test disagreeing with itself. Measured: one text, one edit, and all
+    # three calls return the same id.
     lines = [b for k, b in app.tg.sent if k == "text"]
-    assert lines == ["Free LLM providers comparison, researching",
-                     "Free LLM providers comparison, writing the PDF"], lines
+    assert lines == ["Free LLM providers comparison, researching"], lines
+    edits = [b for k, b in app.tg.sent if k == "edit"]
+    assert edits == ["Free LLM providers comparison, writing the PDF"], edits
+    # AND IT EDITS THAT MESSAGE: the same id the first call returned, which is
+    # the property - an edit that landed on some other message would satisfy
+    # the bodies above and be a different defect.
+    assert app.tg.edits == [(first, edits[0])], app.tg.edits
     # THE REPEAT HANDS BACK THE LINE IT ALREADY SENT, NOT None (main 12-15).
     # This clause used to read `again is None`, which was true when the
     # dedupe only suppressed. Since 12-13 a repeat returns the existing
@@ -95,8 +105,12 @@ def test_a_fresh_process_does_not_repeat_the_milestone(tmp_path):
     # None would tell the caller nothing exists. The outcome this test is
     # named for is the line above - one "researching" line for one task
     # across a fresh process - and it still holds.
-    assert first and again == first and other and other != first, (
-        first, again, other)
+    # AND THE LATER MILESTONE HANDS BACK THE SAME MESSAGE, because that is the
+    # message it edited. This clause used to require other != first, from the
+    # days when the later milestone sent its own message; with the edit it is
+    # the same id, and requiring a different one would fail the very behaviour
+    # the assertion above now pins.
+    assert first and again == first and other == first, (first, again, other)
 
 
 def test_d1_retry_never_resends_the_same_milestone(tmp_path):
