@@ -24954,6 +24954,14 @@ class Solus:
         if _ok and _record:
             self._record_said(text, card=bool(kw.get("buttons")),
                               mid=(_went if _went else None))
+        elif not _ok:
+            # A LINE THAT NEVER WENT OUT LEAVES NO ROW (main 12-17). Forty
+            # call sites write the row themselves and then send; when the
+            # send comes back with nothing the row stayed, and the record
+            # held a message he never got. The funnel is the one place that
+            # knows the send failed, so it takes the row back here rather
+            # than at each site - and a site added tomorrow cannot forget it.
+            self._drop_unsent_row(text)
         try:
             if _row:
                 self.store.turn_close(_row, "answered" if _ok else "running")
@@ -24977,6 +24985,59 @@ class Solus:
         send that has no id is how a made-up id reaches a record or an edit.
         """
         return bool(went) or not _reports_ids(self.tg)
+
+    def _drop_unsent_row(self, text) -> None:
+        """Remove the row this turn wrote for a line the transport refused.
+
+        What it looks for, and nothing else: an assistant row in his own
+        session, with exactly this text, and with no said row pointing at it.
+        A row a send owns is a line that landed; an older identical row is
+        something he was told once already, and this turn's send is not
+        entitled to remove it.
+
+        A group turn is left alone: its rows live under the group's session,
+        and a group's record is the group's.
+
+        What reads these rows between the write and here: nothing on this
+        path. The guards, the date-conflict ask and _with_read_note read
+        their own state, not the messages table, and add_message's dedupe -
+        the one reader of the newest assistant row - runs on the success
+        path, after the send, so it never sees the row this drops. Readers
+        outside the path (the app poll, _recent_turns, budget, dream) could
+        interleave at the transport await; if one did, it saw a line that
+        never went out, which is the thing being removed."""
+        body = str(text or "")
+        if not body.strip():
+            return
+        try:
+            from . import groups as _grp
+            if _grp.current():
+                return
+        except Exception:       # noqa: BLE001 - never lose a reply to this
+            pass
+        try:
+            row = self.store.db.execute(
+                "SELECT id, ts FROM messages WHERE session=? AND"
+                " role='assistant' AND content=? ORDER BY id DESC LIMIT 1",
+                (CHAT_SESSION, body)).fetchone()
+            if not row:
+                return
+            rid, ts = int(row[0]), float(row[1])
+            # A LANDED SEND OWNS ITS ROW, and the row_id alone cannot say so:
+            # add_message's dedupe drops the funnel's second write, so the
+            # row that went out is the call site's and the said row for it
+            # carries a null row_id. What identifies ownership is a send for
+            # these words at or after this row - that row was the line that
+            # landed, and it is not this turn's to remove.
+            if self.store.db.execute(
+                    "SELECT 1 FROM said WHERE mid IS NOT NULL AND text=?"
+                    " AND ts >= ? LIMIT 1", (body, ts - 1.0)).fetchone():
+                return
+            if self.store.drop_message(rid):
+                self.trace("unsent_row_dropped", row=rid, text=body[:40],
+                           chars=len(body))
+        except Exception as e:  # noqa: BLE001 - never lose a reply to this
+            self.trace("unsent_row_drop_failed", err=type(e).__name__)
 
     def _record_said(self, text, card: bool = False, mid=None) -> None:
         """EVERY USER-FACING SEND LEAVES A ROW (main 12-16).
@@ -27210,14 +27271,23 @@ class Solus:
         # the first thing he saw was a tool step or the result itself, and
         # it was the one delegate path that never said the work had started
         if mid:
-            await self._ack_task(ids[0], mid, goal)
-            for tid in ids[1:]:
-                # that one line covers every sibling: the rest are marked
-                # told so no sibling sends a second line of its own
-                try:
-                    self.store.task_mark_acked(tid)
-                except Exception:      # noqa: BLE001 - an ack is best-effort
-                    pass
+            _told = await self._ack_task(ids[0], mid, goal)
+            if _told:
+                for tid in ids[1:]:
+                    # that one line covers every sibling: the rest are marked
+                    # told so no sibling sends a second line of its own
+                    try:
+                        self.store.task_mark_acked(tid)
+                    except Exception:  # noqa: BLE001 - an ack is best-effort
+                        pass
+            else:
+                # THE LINE THAT COVERS THEM DID NOT GO OUT (main 12-17): the
+                # siblings used to be marked told anyway, so a refused group
+                # ack left every sibling silent for good - the same defect as
+                # the one line away, on the group path. Unmarked, the sweep
+                # speaks for each of them, which is what should happen when
+                # nothing was said.
+                self.trace("group_ack_not_sent", gid=gid, tasks=len(ids))
         for tid, (title, _, _), gbrief in zip(ids, members, briefs):
             self._start_worker(tid, title, gbrief)
         if mid:
@@ -29667,12 +29737,13 @@ class Solus:
             except Exception:  # noqa: BLE001
                 pass
             return False
-        if not mid:
+        if not self._went_ok(mid):
             # NOTHING WENT OUT, SO NOTHING IS MARKED (main 12-17): a send that
-            # came back with no id was not delivered, and marking the task
-            # acked would record an ack he never got - the ack is never retried
-            # once it is marked, so the one line that says the work started
-            # would be lost for good.
+            # came back with nothing did not deliver, and marking the task
+            # acked records an ack he never got. The ack is never retried once
+            # it is marked, so the one line that says the work started would
+            # be lost for good - and on a group delegation every sibling is
+            # marked told on the strength of this same line.
             self.trace("task_ack_not_sent", id=task_id)
             return False
         try:

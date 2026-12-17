@@ -2483,6 +2483,23 @@ class Store:
         # a card is marked, and the inline-artefact picker skips it (12-16)
         return int(cur.lastrowid)
 
+    def drop_message(self, row_id: int) -> bool:
+        """Take a row back out of the log, with its index entry.
+
+        A line that never went out must not stay in the record as if it had
+        (main 12-17). The row and its vault_fts entry go together here rather
+        than at the caller, because a message gone from the table and still
+        in the index is a search hit for something he was never told."""
+        try:
+            rid = int(row_id)
+        except (TypeError, ValueError):
+            return False
+        cur = self.db.execute("DELETE FROM messages WHERE id=?", (rid,))
+        self.db.execute("DELETE FROM vault_fts WHERE source='message'"
+                        " AND ref=?", (str(rid),))
+        self.db.commit()
+        return bool(cur.rowcount)
+
     def history(self, session: str, limit: int) -> list:
         return self.db.execute(
             "SELECT role, content FROM (SELECT * FROM messages WHERE session=? "
