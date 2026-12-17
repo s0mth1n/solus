@@ -208,6 +208,8 @@ class Telegram:
         # send hands to whoever queues or doubts it (main 12-17)
         self._open_obligation: int | None = None
         self._last_obligation: int | None = None
+        # the client proved the request was never written (main 12-17)
+        self._last_never_left = False
         #: sends that may have landed and are never retried, so the next turn
         #: that reaches him can say so once (12-17). A ledger row is not a
         #: message: he reads the chat, not /deliveries.
@@ -313,7 +315,23 @@ class Telegram:
         return f"{API}/bot{self.token}/{method}"
 
     async def _post(self, method: str, **kwargs) -> dict:
-        r = await self._client.post(self._url(method), **kwargs)
+        # A CONNECTION THAT WAS NEVER MADE IS NOT A SEND IN DOUBT (main 12-17).
+        # The client raises these before a single byte of the request has
+        # been written: no connection, no DNS answer, no TLS handshake, no
+        # route. Nothing can have reached the platform, so the failure is a
+        # plain retry rather than "it may have landed" - the other reading
+        # leaves a box with no network retrying nothing and telling nobody.
+        # Every other error stays in doubt: a read timeout after the request
+        # was accepted proves nothing.
+        try:
+            r = await self._client.post(self._url(method), **kwargs)
+        except (httpx.ConnectError, httpx.ConnectTimeout,
+                httpx.ProxyError):
+            self._last_never_left = True
+            raise
+        except httpx.HTTPError:
+            self._last_never_left = False
+            raise
         data = r.json()
         if not data.get("ok"):
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
@@ -853,6 +871,7 @@ class Telegram:
         # the record of "what landed, what is still owed". A single-piece
         # send - almost all of them - opens its row here, before the attempt.
         _did = self._obligation_open(method, kwargs) if obligation else None
+        self._last_never_left = False
         delay = 1.0
         for attempt in range(tries):
             try:
@@ -864,6 +883,10 @@ class Telegram:
             except Exception as e:
                 self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
                 self._last_ambiguous = may_have_landed(self._last_error)
+                if getattr(self, "_last_never_left", False):
+                    # the client proved the request was never written, which
+                    # outranks a string nobody recognises
+                    self._last_ambiguous = False
                 if "can't parse" in str(e).lower():
                     print(f"[send] {method} markup rejected: {e}", flush=True)
                     self._last_ambiguous = False   # nothing was ever sent
@@ -2462,7 +2485,8 @@ NEVER_LEFT_SIGNS = (
     "connecterror", "connect timeout", "connecttimeout", "connection refused",
     "name or service not known", "nodename nor servname",
     "temporary failure in name", "getaddrinfo", "certificate", "ssl",
-    "unreachable")
+    "unreachable", "network down", "network is down", "no route to host",
+    "network is unreachable", "network unreachable")
 
 
 def may_have_landed(error: str) -> bool:
