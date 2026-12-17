@@ -7760,21 +7760,6 @@ class Solus:
         """
         return bool(getattr(self, "_reminder_ack_mids", None))
 
-    @_reminder_acked.setter
-    def _reminder_acked(self, value) -> None:
-        """The older writers, kept working (12-17).
-
-        tools.py sets this when the tool itself sent the ack and the turn
-        reset clears it; neither site knows a message id. So the setter
-        clears the set on False and keys True on the message the turn is
-        about, which is the same state the backstop and the reply path write
-        by id. Reading stays the property above.
-        """
-        mids = self.__dict__.setdefault("_reminder_ack_mids", set())
-        if value:
-            mids.add(getattr(self, "_current_msg_id", None))
-        else:
-            mids.clear()
 
     async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set

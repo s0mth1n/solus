@@ -9737,7 +9737,11 @@ async def _set_reminder(args, ctx, app):
             # record that he was told it was set.
             await app._say(
                 _line, reply_to=getattr(app, "_current_msg_id", None))
-            app._reminder_acked = True
+            # THE ACK IS KEYED ON THE MESSAGE (12-17): the set is what the
+            # reply path reads to find the line under its own id, so the tool
+            # names the message it answered instead of setting a flag.
+            app.__dict__.setdefault("_reminder_ack_mids", set()).add(
+                getattr(app, "_current_msg_id", None))
         except Exception:
             pass
     out = f"reminder {rid} set for {minutes:g} min; the ack is sent"

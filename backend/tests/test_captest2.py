@@ -49,7 +49,7 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
         tg=SimpleNamespace(send=lambda text, reply_to=None:
                            sent.append((text, reply_to)) or _noop()),
         _current_msg_id=7,
-        _reminder_acked=False)
+        _reminder_ack_mids=set())
 
     async def go():
         app.tg.send = _async_send(sent)
@@ -78,7 +78,7 @@ def test_reminder_ack_sent_at_schedule_time(tmp_path):
     assert text == f"Reminder set for {clock} (in 2 minutes): drink water", text
     assert re.match(r"^Reminder set for \d{1,2}:\d{2} (?:AM|PM) "
                     r"\(in 2 minutes\): drink water$", text), text
-    assert app._reminder_acked is True
+    assert app._reminder_ack_mids == {7}
     assert "ack is sent" in out
     assert row["text"] == "drink water"
 

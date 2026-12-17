@@ -44,14 +44,14 @@ def test_the_reminder_ack_is_recorded_like_every_other_send(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     try:
         app._current_msg_id = 7
-        app._reminder_acked = False
+        app._reminder_ack_mids = set()
         run(tools._set_reminder({"minutes": 2, "text": "drink water"},
                                 _ctx(app.store), app))
         sent = _said(app)
         assert len(sent) == 1, sent
         assert "drink water" in sent[0], sent[0]
         assert _rows(app) == sent, (_rows(app), sent)
-        assert app._reminder_acked is True
+        assert app._reminder_ack_mids == {7}
     finally:
         srv.stop()
 
