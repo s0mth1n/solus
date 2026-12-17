@@ -29182,6 +29182,10 @@ class Solus:
             step_n = 0
             verify_nudged = False
             status_nudged = False
+            # the worker never said whether it finished (vs said PARTIAL):
+            # the two produce different sentences, and only one of them is a
+            # claim about the work
+            undeclared = False
             first_report: str | None = None
             phone_failed = 0
             progress_id: int | None = None   # Q: one edited progress msg
@@ -29527,6 +29531,17 @@ class Solus:
                         if declared0:
                             declared, text = _split_status(text)
                         else:
+                            # THE WORKER DID NOT SAY, WHICH IS NOT THE SAME AS
+                            # SAYING PART OF IT IS UNFINISHED (main 12-17). A
+                            # report with no STATUS line fell back to
+                            # "partial", and a partial that does not itself
+                            # say partial got "(Part of this is unfinished.)"
+                            # appended - an assertion about the work that
+                            # nothing in the run established. The default
+                            # stays conservative (never claim done on no
+                            # evidence); the SENTENCE now names what is
+                            # actually missing.
+                            undeclared = True
                             declared = "partial"
                             if first_report is not None and \
                                     len((text or "").strip()) <= \
@@ -29542,6 +29557,7 @@ class Solus:
                                 _d, _t = _split_status(first_report)
                                 if _d:
                                     declared, text = _d, _t
+                                    undeclared = False
                         if declared in ("done", "partial") \
                                 and _BLOCKED_WORD.search(text or "") \
                                 and _access_label_from(text or ""):
@@ -29559,8 +29575,10 @@ class Solus:
                             if not re.search(r"(?i)partial|unfinished|"
                                              r"could not verify|couldn't",
                                              text or ""):
-                                text = (text.rstrip()
-                                        + "\n(Part of this is unfinished.)")
+                                text = (text.rstrip() + (
+                                    "\n(The worker did not report whether "
+                                    "it finished.)" if undeclared else
+                                    "\n(Part of this is unfinished.)"))
                         break
                     msgs.append({"role": "assistant", "content": msg["content"],
                                  "tool_calls": msg["tool_calls"]})
