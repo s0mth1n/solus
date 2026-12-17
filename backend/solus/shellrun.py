@@ -48,9 +48,26 @@ _PRINT_ONLY = {"--version", "-V", "--help", "-h", "-v", "help", "version"}
 # GIT'S GLOBAL OPTIONS SIT BETWEEN THE VERB AND THE SUBCOMMAND (12-17), and
 # the rule read positions instead of the subcommand: `git -C /repo pull` was
 # not a network command, so a push with a path would have been allowed as one.
-# These are the ones that take an argument; the rest are flags.
+#
+# TWO LISTS, BECAUSE THE ARGUMENT IS WHAT SWALLOWS THE SUBCOMMAND. An option
+# that takes a following word eats it, so `git --shallow-file /tmp/x push`
+# reads as `git <path>` unless the option is known to take the path; an option
+# that takes no argument leaves the next word as the subcommand. Every entry
+# here was checked against the real binary, and test_git_global_options.py
+# walks both lists against git itself so a wrong side fails loudly. That test
+# exists because this list is hand-written and git's option set drifts: the
+# first version of it was missing --shallow-file, which git does take with a
+# space, so a push could hide behind it.
 _GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                 "--exec-path", "--config-env"}
+                 "--config-env", "--shallow-file", "--super-prefix"}
+#: No argument: the next word is the subcommand. --exec-path belongs here
+#: rather than above: `git --exec-path /tmp status` prints the exec path and
+#: exits, it does not consume /tmp.
+_GIT_FLAGS = {"--version", "-v", "--help", "-h", "--html-path", "--man-path",
+              "--info-path", "-p", "--paginate", "-P", "--no-pager",
+              "--no-replace-objects", "--bare", "--literal-pathspecs",
+              "--glob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+              "--exec-path"}
 
 
 def _git_subcommand(args) -> str:
@@ -82,7 +99,21 @@ def scrub_env(extra=()) -> dict:
 
 def wants_network(cmd: str) -> bool:
     """True when a command word is a known network tool. Everything else
-    runs with the network unshared where bubblewrap is available."""
+    runs with the network unshared where bubblewrap is available.
+
+    THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on an old box it is
+    the ONLY line. It reads the words of a command, so anything that reaches
+    the network without looking like a network command gets past it - a
+    python one-liner opening a socket, a host built at run time, a git
+    subcommand hidden behind an option this rule does not know. On a box with
+    landlock at ABI 4 or above the wall catches all of those: an unapproved
+    command's TCP connect is refused by the kernel whatever the words said.
+    On a box with no landlock, nothing does. Two shapes are known to get
+    through this rule today - `git -c x=1 push` was one until 12-17 and
+    `git --shallow-file /tmp/x push` was another - and the lesson is that the
+    list will always lag git, which is why the option lists are tested
+    against the binary rather than trusted.
+    """
     for seg in re.split(r"[;&|\n]+|&&|\|\|", cmd or ""):
         try:
             toks = shlex.split(seg)
@@ -92,7 +123,16 @@ def wants_network(cmd: str) -> bool:
         # dropped any token with an "=" in it, so `git -c user.name=x fetch`
         # lost the value, -c ate the subcommand, and a fetch read as a local
         # command.
-        toks = [t for t in toks if not _ENV_ASSIGN.match(t)]
+        #
+        # LEADING, AND ONLY LEADING. The first fix for that dropped every
+        # token that looked like NAME=value wherever it sat, which ate the
+        # ARGUMENT of `git -c a=b push`: -c then swallowed the subcommand and
+        # a real push read as local. `git -c user.name=x push` survived only
+        # because the dot makes it not look like an assignment, which is
+        # exactly why the hole was invisible - the pair is pinned in
+        # test_git_global_options.py so the next person sees both.
+        while toks and _ENV_ASSIGN.match(toks[0]):
+            toks = toks[1:]
         if not toks:
             continue
         verb = os.path.basename(toks[0])
