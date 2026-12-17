@@ -75,5 +75,12 @@
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
   "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
   "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "a cleanup signals a pid it never started",
+  "file": "backend/solus/rehearsal.py",
+  "find": "        if not pid or want is None or _proc_start(int(pid)) != want:",
+  "replace": "        if False:  # mutation: signal whatever the pid file names",
+  "test": "tests/test_fixes.py::test_rehearsal_never_signals_a_pid_it_did_not_start"
  }
 ]
