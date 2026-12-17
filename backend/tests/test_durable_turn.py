@@ -195,18 +195,25 @@ def test_a_reply_that_never_went_out_leaves_the_turn_open(tmp_path):
     assert [r["stage"] for r in _turns(app2)] == ["interrupted"], _turns(app2)
 
 
-def test_a_row_caught_mid_send_is_closed_quietly(tmp_path):
+def test_a_row_caught_mid_send_is_closed_and_he_is_told(tmp_path):
     """The other window: the process dies between the send and the close, so
     the row is left in 'sending'.
 
     This was first written against turn_answered, which counted any assistant
-    message after the row opened. That could not tell a reply from an
-    acknowledgement written in the same turn - a turn whose send was refused
-    still had an assistant row and read as answered, which would have lost the
-    ask this branch exists to keep. The stage the funnel writes is the fact
-    instead: 'sending' means the transport was called, so the reply may have
-    arrived and the sweep closes it quietly; 'running' means nothing was sent
-    and the sweep reports it (main 12-16)."""
+    message after the row opened - it could not tell a reply from an
+    acknowledgement written in the same turn. The stage the funnel writes is
+    the fact instead: 'sending' means the transport was called, so the reply
+    may have arrived.
+
+    RE-BASELINED 12-18. This asserted that the sweep says nothing, which was
+    the rule before 0d339f5f ("a reply that may be gone is said, not
+    assumed"): the row is still closed as answered - a reply that did arrive
+    is never announced as unfinished - but he is told the one thing that is
+    true either way, because silence leaves him believing a reply that may be
+    gone is still coming. The sentence hedges on the record ("nothing in the
+    record says it arrived"), never on what happened, so it does not tell him
+    the reply failed.
+    """
     app, srv = _app(tmp_path, {"front": [], "worker": []})
     tid = app.store.turn_begin("tg:555", "book the blue door for two", 13)
     app.store.turn_close(tid, "sending")     # died with the send in flight
@@ -214,5 +221,11 @@ def test_a_row_caught_mid_send_is_closed_quietly(tmp_path):
     app2, srv2 = _app(tmp_path)
     run(app2._boot_recovery())
     srv2.stop()
-    assert not _texts(app2), _texts(app2)
+    texts = _texts(app2)
+    assert len(texts) == 1, texts
+    line = texts[0]
+    assert "book the blue door for two" in line, line
+    assert "nothing in the record says it arrived" in line, line
+    assert "say retry" in line, line
+    # the row is closed, not left in flight, and never reopened as a reply
     assert [r["stage"] for r in _turns(app2)] == ["answered"], _turns(app2)

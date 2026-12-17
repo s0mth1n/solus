@@ -5267,10 +5267,11 @@ class Solus:
                     # the one direction where being wrong is invisible to him.
                     # The turn row carries since_msg (the last messages.id when
                     # the turn opened), so an assistant row written after it is
-                    # evidence the line landed; without one the close stays
-                    # quiet - a reply that did arrive must not be announced as
-                    # unfinished - but the trace says the record could not
-                    # answer it, instead of a comment asserting it did.
+                    # evidence the line landed. With no evidence the row is
+                    # still closed - a reply that did arrive must never be
+                    # announced as unfinished - and he is told the one thing
+                    # true either way (0d339f5f, below), because silence leaves
+                    # him waiting on an answer that may be gone.
                     _why = self._sending_evidence(row)
                     self.store.turn_close(row["id"], "answered")
                     self.trace("turn_closed_sending", id=row["id"], why=_why)
