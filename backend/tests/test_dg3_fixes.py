@@ -369,8 +369,13 @@ def test_sb4b_queued_quick_question_is_answered(tmp_path):
     When the side lane declines (DEFER, or a timeout on a wedged chain),
     the queued turn must still run and answer when its turn comes."""
     app, srv = make_app(tmp_path, {
-        "front": [{"delay": 15, "content": "essay done"},
-                  {"content": "It fell in 1989."}],
+        # KEYED (12-17): "essay done" trips the claim-without-call retry, so
+        # the essay turn makes two calls. As one list, its retry ate the 1989
+        # answer written for the queued question and that turn got the step
+        # repeated - green only because the repeated text was the right text.
+        "front": {1: [{"delay": 15, "content": "essay done"},
+                      {"content": "essay done"}],
+                  2: [{"content": "It fell in 1989."}]},
         "quick": [{"content": "DEFER"}],   # the lane declines: wedged chain
         "briefs": [{"content": "b"}]})
     app.cfg.burst_debounce = 1

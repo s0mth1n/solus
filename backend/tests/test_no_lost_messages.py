@@ -9,17 +9,27 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def test_three_messages_during_a_slow_turn_all_handled(tmp_path):
     app, srv = make_app(tmp_path, {
-        "front": [
-            {"delay": 8, "content": "explain done"},
-            {"tool_calls": [("delegate_task", {
-                "title": "pune weather",
-                "brief": "check the weather in pune and save it to "
-                         "weather.txt"})]},
-            {"content": "on it, weather task started"}],
+        # ANSWERS KEYED BY THE MESSAGE THEY ANSWER (12-17). This fixture used
+        # to be one front list of three steps: "explain done", the weather
+        # delegate, and its ack. The first answer trips the claim-without-call
+        # retry, so message 1's turn made a second call and took the delegate
+        # step written for message 2 - the weather task started before he asked
+        # for it, and he never got his answer. Keyed, message 1's turn owns the
+        # retry's second answer and message 2's turn owns the delegate.
+        "front": {
+            1: [{"delay": 8, "content": "explain done"},
+                {"content": "explain done"}],
+            2: [{"tool_calls": [("delegate_task", {
+                    "title": "pune weather",
+                    "brief": "check the weather in pune and save it to "
+                             "weather.txt"})]},
+                {"content": "on it, weather task started"}],
+        },
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -72,6 +82,11 @@ def test_three_messages_during_a_slow_turn_all_handled(tmp_path):
         and "thanks" in bodies, bodies
     # no internal burst label ever reaches the owner
     assert not any("handle each" in t for t in texts), texts
+    # ONE CALL COUNT PER TURN, which is the property the shared list could not
+    # express: message 1's turn is the slow answer plus the retry's second
+    # answer, message 2's is the delegate and its ack. Before the answers were
+    # keyed this was {1: 2, 2: 1} - message 2's step spent on message 1.
+    assert turns_called(srv) == {1: 2, 2: 2}, turns_called(srv)
     # THE QUEUED NOTICE IS A TIMER NOW (12-15), not an immediate send: it
     # fires only if the message is still waiting 4s after it was queued.
     # Message 2 is queued at +5s behind a turn that ends at +9s, so its
@@ -90,8 +105,11 @@ def test_queued_notice_fires_when_the_wait_outlasts_the_timer(tmp_path):
     message and the running job. Before 12-15 it went out at +5s, the
     instant the lock was found held."""
     app, srv = make_app(tmp_path, {
-        "front": [{"delay": 14, "content": "essay done"},
-                  {"content": "on it, weather task started"}],
+        # keyed: the essay answer trips the claim retry, so its turn makes two
+        # calls and message 2's turn keeps its own answer (12-17)
+        "front": {1: [{"delay": 14, "content": "essay done"},
+                     {"content": "essay done"}],
+                  2: [{"content": "on it, weather task started"}]},
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -119,6 +137,10 @@ def test_queued_notice_fires_when_the_wait_outlasts_the_timer(tmp_path):
     assert notice.startswith(
         "Queued: check the weather in pune and save it to weather.txt"), notice
     assert "Running: explain the history of rivers" in notice, notice
+    # no call count here on purpose: this test stops waiting the moment the
+    # notice appears (+9s) while the essay turn runs to +14s, so what it can
+    # see is a turn still in flight. The count belongs to the test that waits
+    # for the answer (12-17)
 
 
 def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
@@ -129,8 +151,9 @@ def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
     notice is cancelled, so no "Queued:" line reaches the owner. Before
     12-15 the notice went out the instant the lock was found held."""
     app, srv = make_app(tmp_path, {
-        "front": [{"delay": 12, "content": "essay done"},
-                  {"content": "on it"}],
+        "front": {1: [{"delay": 12, "content": "essay done"},
+                     {"content": "essay done"}],
+                  2: [{"content": "on it"}]},
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -157,3 +180,4 @@ def test_queued_notice_is_absent_when_the_turn_starts_inside_the_timer(
     srv.stop()
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any(t.startswith("Queued") for t in texts), texts
+    assert turns_called(srv) == {1: 2, 2: 1}, turns_called(srv)

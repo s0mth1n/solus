@@ -52,8 +52,16 @@ def test_a_later_turn_is_still_never_silent(tmp_path, monkeypatch):
     the process, so a flag-shaped guard would go quiet here - the first voice
     note of the day would silence the never-silent line for every turn after
     it. The next message, which nobody answered, must still get its line."""
-    app, srv = make_app(tmp_path, {"front": [{"content": ANSWER},
-                                             {"content": ""}]})
+    # KEYED (12-17), and message 2's answer is a CALLABLE on purpose: that
+    # turn answers nothing, and the product retries an empty completion before
+    # it gives up, so how many calls it takes is the product's number, not
+    # this fixture's. With one shared list the empty step was repeated until
+    # the turn gave up - measured 12 calls - and the test was green through
+    # that loop rather than through the line it exists to check.
+    app, srv = make_app(tmp_path, {"front": {
+        1: [{"content": ANSWER}],
+        2: [lambda body: {"content": ""}],
+    }})
     app.cfg.asr = types.SimpleNamespace(api_key=lambda: "k", base_url="",
                                         model="", name="groq")
 
