@@ -16320,6 +16320,12 @@ class Solus:
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         # the hedge is his uncertainty, never part of the subject
         subject = _HEDGE.sub("", subject).strip(" .,'")
+        # the clock is not part of the subject either: "the shoot is at 5pm on
+        # friday" composed "the shoot at 5pm is on Friday", a subject no later
+        # correction of "the shoot" could ever match (12-17)
+        subject = _CLOCK_TAIL.sub("", subject).strip(" .,'")
+        _clk = _clock_in(q)
+        _at = f" at {_clk}" if _clk else ""
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
         if re.search(r"(?i)\bremind", subject):
@@ -16346,7 +16352,7 @@ class Solus:
             # the fact with the day resolved. No invented article and no
             # second verb - "I'm flying to Delhi on Friday 18 Dec 2026",
             # never "the I'm flying to Delhi is on Friday" (12-16).
-            line = f"{_fp} on {day.title()} {when}"
+            line = f"{_fp} on {day.title()} {when}{_at}"
         else:
             # the number belongs to the HEAD of the phrase, not its last word:
             # "the keys to the flat are on friday" is plural, "the rent for the
@@ -16392,10 +16398,10 @@ class Solus:
                 r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
                 r"leaves?|flies|flying|lands?)\b", subject))
             if _has_verb:
-                line = f"{_art}{subject} on {day.title()} {when}"
+                line = f"{_art}{subject} on {day.title()} {when}{_at}"
             else:
                 line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
-                        f"{day.title()} {when}")
+                        f"{day.title()} {when}{_at}")
         _hedged = bool(_HEDGE.search(q))
         new_id = self.store.remember(
             "fact", line, source="chat", log_action=True,
@@ -41352,6 +41358,19 @@ _FRONTED_DAY = re.compile(
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+# A CLOCK IN THE SAME SENTENCE IS PART OF THE FACT (12-17): "the shoot is on
+# friday at 5pm" stored the day and dropped the hour, so weeks later he asks
+# when the shoot is, gets Friday, and nothing in the answer says the time was
+# dropped - a half-fact he cannot act on, which is worse than a refusal. The
+# clock is read here and written in the shape _time_fact already uses; the
+# reminder phrasing stays an instruction and is refused before this is
+# reached (an instruction is not a fact about the world).
+_CLOCK_IN = re.compile(
+    r"(?i)\b(?:at|by|around|about)\s+"
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))\b")
+_CLOCK_TAIL = re.compile(
+    r"(?i)\s+(?:is|was|are|were)?\s*(?:at|by|around|about)\s+"
+    r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)\s*$")
 _TIME_ONLY = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+"
@@ -41969,6 +41988,17 @@ def _first_token(text: str) -> str:
     tok = re.sub(r"n'?t$", "", tok)
     tok = re.sub(r"'?(?:s|m|re|ve|ll|d)$", "", tok)
     return tok
+
+
+def _clock_in(text: str) -> str:
+    """"the shoot is on friday at 5pm" -> "5pm": the clock he named, in the
+    shape _time_fact already writes. Empty when the sentence carries none, so
+    a day with no clock stores a day with no clock."""
+    m = _CLOCK_IN.search(text or "")
+    if not m:
+        return ""
+    got = re.sub(r"(?i)\s*(a|p)\.m\.", r"\1m", m.group(1))
+    return re.sub(r"\s+", "", got).lower()
 
 
 def _day_of_phrase(phrase: str, today) -> tuple:
