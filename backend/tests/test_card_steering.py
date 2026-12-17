@@ -140,9 +140,23 @@ def test_correction_to_pending_card_amends_it(tmp_path):
     assert len(live) == 1, [dict(r) for r in rows]
     local = time.strftime("%H:%M", time.localtime(live[0]["next_due"]))
     assert local == "22:00", local
-    # the correction was answered, not dropped
+    # THE APPROVAL IS CONFIRMED FROM THE ROW (main 12-17). This used to assert
+    # the front model's own sentence, and approving the corrected card produced
+    # the reminder and then SILENCE - the card was the answer to his correction
+    # and nothing said the thing he approved had happened. The line he gets is
+    # the reminder ack this app already uses, composed from the schedule row,
+    # so it names the time the row will keep and not the time in the card text.
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("moved it to 10pm" in t for t in texts)
+    assert any("Reminder set for" in t and "10:00 PM" in t
+               for t in texts), texts
+    # AND THE CORRECTION IS NOT TOLD IT WAS "ANYTHING ELSE": the message that
+    # raised the second card WAS the correction, so the line about other
+    # messages being handled is false about it.
+    _waits = [t for t in texts if "Waiting for your OK" in t]
+    assert len(_waits) == 2, _waits
+    assert "Anything else you send meanwhile" in _waits[0], _waits
+    assert "Anything else you send meanwhile" not in _waits[1], _waits
+    assert "corrected card" in _waits[1], _waits
     # no stale pending messages survive
     assert app._pending("get") == {}
     # the correction is one user row, not two

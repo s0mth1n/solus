@@ -7781,6 +7781,46 @@ class Solus:
             # reply must not carry it (live g1 12-09: "Reminder set..."
             # followed by "One thing did not go through")
             self._approved_tool_failure = None
+            # THE APPROVAL IS CONFIRMED IN WORDS, FROM THE ROW (main 12-17).
+            # Approving a corrected card produced the reminder and then
+            # SILENCE: the corrected card was the answer to his correction and
+            # nothing said the thing he approved had happened. The line is the
+            # reminder ack this app already uses, composed from the schedule
+            # row that was just written - the time the row will actually keep,
+            # never the time in the card's text - and the model is told to stay
+            # out of the way so he gets one message and not two.
+            _sid = re.search(r"scheduled #(\d+)", out)
+            _said = False
+            if _sid:
+                try:
+                    _row = self.store.db.execute(
+                        "SELECT next_due, text FROM schedules WHERE id=?",
+                        (int(_sid.group(1)),)).fetchone()
+                except Exception:      # noqa: BLE001 - the row is the truth
+                    _row = None
+                if _row is not None:
+                    try:
+                        _due = float(_row["next_due"])
+                        _clock = _tz_dt(_due, self.cfg.timezone).strftime(
+                            "%-I:%M %p")
+                        _day = _tz_dt(_due, self.cfg.timezone).strftime(
+                            "%a %d %b")
+                        _line = (f"Reminder set for {_day}, {_clock}: "
+                                 + str(_row["text"] or text)[:80])
+                        self.store.add_message(CHAT_SESSION, "assistant",
+                                               _line)
+                        await self._say(
+                            _line,
+                            reply_to=getattr(self, "_current_msg_id", None))
+                        self.trace("approved_schedule_acked",
+                                   id=int(_sid.group(1)), clock=_clock)
+                        _said = True
+                    except Exception as e:   # noqa: BLE001
+                        self.trace("approved_schedule_ack_failed",
+                                   err=type(e).__name__)
+            if _said:
+                out += (" I have already told him this in my own line; "
+                        "reply with exactly NOTHING.")
             out += (" It runs with reduced tools (not read-only: it can "
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
@@ -19638,9 +19678,18 @@ class Solus:
                 # borrows its details (live m6 12-09: the visa card's
                 # 'tomorrow evening' rode the milk reminder and the
                 # 15%-of-240 answer)
-                _wait_line = ("Waiting for your OK on that card. "
-                              "Anything else you send meanwhile is "
-                              "handled.")
+                # A CORRECTION IS NOT "ANYTHING ELSE" (main 12-17): when
+                # the message that raised this card was itself the amendment
+                # of the card before it, telling him "anything else you send
+                # meanwhile is handled" is false about the message he just
+                # sent - it was the correction, and it was handled.
+                if getattr(self, "_card_corrected_this_turn", False):
+                    _wait_line = ("Waiting for your OK on the corrected "
+                                  "card. That replaces the one before it.")
+                else:
+                    _wait_line = ("Waiting for your OK on that card. "
+                                  "Anything else you send meanwhile is "
+                                  "handled.")
                 self.store.add_message(CHAT_SESSION, "assistant",
                                        _wait_line)
                 await self._say(_wait_line, reply_to=mid)
@@ -19790,6 +19839,7 @@ class Solus:
         except Exception:
             return False
         self._superseded_by_text = text or ""
+        self._card_corrected_this_turn = True
         n = await self._supersede_pending_cards()
         self.trace("card_superseded", n=n, text=text[:80])
         return n > 0
