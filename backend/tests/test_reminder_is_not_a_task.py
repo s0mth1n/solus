@@ -79,8 +79,12 @@ def test_the_reminder_lands_when_the_model_sets_it(tmp_path):
     # THIS TEST NEEDS THE MODEL'S TURN, so its ask carries a time and no
     # cadence word: the product sets a cadence with a resolved time itself
     # now, and a test of the model's own call has to be a turn the model gets.
-    names, app, said = _offered(tmp_path, "remind me to check the box "
-                                "tomorrow at 12:30 am", steps)
+    # main 12-17: a cadence is his or it is not set, so a test of the
+    # model's own call needs a turn that carries the cadence he wants set.
+    # The old ask named a time and no cadence, and the model's "daily"
+    # was refused - correctly - as an invented cadence.
+    names, app, said = _offered(tmp_path, "remind me every day at 12:30 am "
+                                "to check the box", steps)
     rows = app.store.schedules_all()
     assert len(rows) == 1, rows
     assert rows[0]["cron"] == "30 0 * * *", rows[0]["cron"]
