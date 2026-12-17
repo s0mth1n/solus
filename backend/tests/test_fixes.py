@@ -22751,3 +22751,41 @@ def test_a_semantic_row_scores_on_its_cosine_share():
     # the strong lexical row leads, then the best semantic row, then the
     # weaker semantic row above the weak lexical one
     assert order == [1, 4, 3, 2], order
+
+def test_migration_backup_opens_the_live_store_read_only(tmp_path, monkeypatch):
+    """The pre-migration backup must open the live store read-only.
+
+    IT RUNS ON THE LIVE DATA DIR (main 12-17): install.sh runs --migrate
+    before the unit restarts, so this copy is taken while the agent may still
+    be running on the file. Every other inspector - the snapshot, the upgrade
+    preflight, --health, the doctor - opens the live store read-only; this one
+    opened it read-write and closed it. The assertion is the mode the source
+    connection is opened with, because that is the difference: sqlite falls
+    back to read-only on its own when the filesystem refuses a write, so a
+    permission trick cannot tell the two apart.
+    """
+    import sqlite3 as _sq
+    from solus import migrations
+    live = tmp_path / "data"
+    live.mkdir()
+    db = live / "solus.db"
+    con = _sq.connect(str(db))
+    con.execute("CREATE TABLE t(x)")
+    con.execute("INSERT INTO t VALUES (1)")
+    con.commit()
+    con.close()
+
+    seen = []
+    real = migrations.sqlite3.connect
+
+    def spy(*a, **kw):
+        seen.append((a[0] if a else "", kw.get("uri", False)))
+        return real(*a, **kw)
+
+    monkeypatch.setattr(migrations.sqlite3, "connect", spy)
+    out = migrations.backup(str(db), str(live), "ro")
+    assert out, "the backup was not taken at all"
+    assert seen, "no connection was opened"
+    first, uri = seen[0]
+    assert uri and "mode=ro" in str(first), (
+        f"the live store was opened read-write: {first!r}")
