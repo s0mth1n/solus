@@ -127,13 +127,34 @@ def pytest_configure(config):
                    "default run, runnable by name or with SOLUS_RUN_SLOW=1")
 
 
+def _named_this_run(config, item) -> bool:
+    """True only when the run named THIS item's file, or this item by id.
+
+    A substring of the joined arguments is not the same question (main 12-17):
+    "rehearsal" is in tests/test_rollback_rehearsal.py, so selecting that file
+    used to un-skip every slow test in the run - and that is exactly the file a
+    gate selects while it is already fighting the soak's wall clock. A path
+    names the slow test only when it IS the slow test's file; a directory names
+    nothing in particular, and a node id names the item it starts with.
+    """
+    path = os.path.abspath(str(getattr(item, "path", "") or
+                               getattr(item, "fspath", "") or ""))
+    nodeid = str(getattr(item, "nodeid", "") or "")
+    for arg in (config.args or []):
+        node = str(arg).split("::")[0]
+        if os.path.exists(node):
+            if os.path.isfile(node) and os.path.abspath(node) == path:
+                return True
+            continue          # a directory names no single test
+        if nodeid and (nodeid == str(arg) or nodeid.startswith(str(arg) + "::")):
+            return True
+    return False
+
+
 def pytest_collection_modifyitems(config, items):
     if os.environ.get("SOLUS_RUN_SLOW") == "1":
         return
-    named = " ".join(config.args or [])
-    if "slow" in named or "soak" in named or "rehearsal" in named:
-        return
     skip = _pytest.mark.skip(reason="slow: name it, or set SOLUS_RUN_SLOW=1")
     for item in items:
-        if "slow" in item.keywords:
+        if "slow" in item.keywords and not _named_this_run(config, item):
             item.add_marker(skip)
