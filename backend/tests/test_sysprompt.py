@@ -215,3 +215,4 @@ def test_every_lane_that_builds_a_system_message_fits_it():
     assert text.count("system = _sysp.Recorder()") == 1
     assert text.count("_sysp.assemble(system.parts, _win)") == 1
     assert text.count("self._system_parts(") == 3
+
