@@ -429,3 +429,116 @@ def test_a_slow_task_acks_then_answers_and_never_acks_after(tmp_path):
         assert app.store.task_get(1)["delivered"] == 1
     finally:
         srv.stop()
+
+
+def test_a_task_that_outlasts_the_grace_still_gets_its_ack(tmp_path):
+    """THE GRACE, NOT THE HOLD (gate 7, main 12-17).
+
+    The slow test above pins cfg.ack_delay_s: it sets the hold short and makes
+    the worker slower than it. This pins the OTHER timer - _ACK_FLUSH_GRACE_S
+    (1.5s), which re-arms the line at turn end so a task that outlasts the turn
+    still gets its ack rather than waiting out the full armed delay. Gate 7
+    showed the difference by measurement: setting the grace to 0.0 left the
+    ack_delay test passing, because that test never reaches it.
+
+    2.2s: past turn end, past the 1.5s grace, past the harness's 0.05s
+    ack_delay_s - and still short enough not to slow the suite.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Slow answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(2.2)
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts == [ACK, "Slow answer."], texts
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
+
+
+def test_the_fragment_flow_gets_its_ack_when_the_work_outlasts_the_grace(
+        tmp_path):
+    """THE SAME GRACE, IN THE TWO-MESSAGE FLOW (gate 7, main 12-17).
+
+    The opener is answered by the front lane and the fragment it introduces is
+    delegated. When that work outlasts the grace, the fragment's ack must go
+    out before the answer - and exactly once. Gate 7 had not driven this shape
+    and nothing pinned it.
+    """
+    script = {"front": [{"content": "Comparing what?"}],
+              "worker": [{"content": "A three-line comparison.\n"
+                                     "STATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(2.2)
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
+
+    async def go():
+        delivery = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "i want a comparison of llms",
+                              "message_id": 1})
+            await asyncio.sleep(0.2)
+            await app.handle({"text": "compare the top three llms",
+                              "message_id": 2})
+            await _await_finished(app)
+            await asyncio.sleep(0.6)
+        finally:
+            delivery.cancel()
+
+    try:
+        run(asyncio.wait_for(go(), timeout=90))
+        texts = _texts(app)
+        assert texts[0] == "Comparing what?", texts
+        assert texts[-1] == "A three-line comparison.", texts
+        assert texts.count(
+            "Comparing that now. I'll send you the result when it's done."
+        ) == 1, texts
+        assert texts.index(
+            "Comparing that now. I'll send you the result when it's done."
+        ) < texts.index("A three-line comparison."), texts
+    finally:
+        srv.stop()
+
+
+def test_a_task_that_answers_inside_the_grace_costs_one_message(tmp_path):
+    """WHAT THE GRACE IS FOR (gate 7, main 12-17).
+
+    The grace (1.5s after turn end) re-arms the line so a task that outlasts
+    the turn still gets its ack - but a task that answers INSIDE the grace must
+    still cost one message, because the answer beats the re-armed line and the
+    line is dropped.
+
+    This is the case that tells the two timers apart. With the grace set to
+    0.0 the line fires the instant the turn ends, so a 0.5s worker reads an ack
+    and then an answer - two messages for work that answered in half a second.
+    With the grace in place, the answer wins and he reads one line.
+    """
+    script = {"front": _quiet_front(),
+              "worker": [{"content": "Quick answer.\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    real = type(app)._worker_run
+
+    async def slowish(*a, **k):
+        await asyncio.sleep(0.5)      # past turn end, inside the grace
+        return await real(app, *a, **k)
+
+    app._worker_run = slowish
+    try:
+        _drive(app, ASK)
+        texts = _texts(app)
+        assert texts == ["Quick answer."], texts
+        assert app.store.task_get(1)["delivered"] == 1
+    finally:
+        srv.stop()
