@@ -2366,6 +2366,7 @@ class Solus:
         self.llm._caps_lookup = lambda m: modelcaps.vision(self.store, m)
         self._spawn(self._probe_model_caps())
         self._spawn(self._say_boot_disk())
+        self._spawn(self._say_boot_window())
         self._spawn(self._say_boot_backup())
         # WHAT A TOKEN COSTS (row 86, 12-17): the on-disk catalog loads first
         # so the cap counts spend from the first turn, and the refresh runs
@@ -2949,6 +2950,8 @@ class Solus:
                 self.trace("disk_boot", line=line[:200])
         except Exception as e:      # noqa: BLE001
             self.trace("disk_boot_error", err=str(e)[:100])
+        # A BOX THAT CANNOT HOLD ITS OWN RULES SAYS SO ONCE (main 12-18).
+        self._note_window_floor()
         watch.register(self)
         goals.register(self)
         self.mcp = None
@@ -7677,6 +7680,65 @@ class Solus:
         if not line:
             return
         self._boot_disk_line = ""
+        try:
+            await self._say(line, proactive=True)
+        except Exception:       # noqa: BLE001
+            pass
+
+    def _note_window_floor(self) -> None:
+        """Measure the floor once and, when the window cannot hold it, leave
+        one line naming the numbers and the setting to change.
+
+        The floor is the same on every turn - the typed rules and the tool
+        schemas do not change between messages - so a box configured below it
+        used to spend every message rediscovering the same number and never
+        say what would fix it (main 12-18). The turn that hits the wall
+        afterwards points back at this line instead of repeating it.
+
+        The window used is the smallest among the enabled providers, because
+        that is the one that binds: the front may be served by any of them."""
+        try:
+            from . import sysprompt as _sysp_w
+            win = int(self._context_window() or 0)
+            if win <= 0:            # no declared window: nothing to measure
+                return
+            tools = int(self._tool_block_chars() or 0)
+            _prev_floor = getattr(self.llm, "min_context", 0)
+            try:
+                try:
+                    text = self._system_parts("", lane="front", summ={}) or ""
+                    floor_chars = len(text)
+                except PromptDoesNotFit as nf:
+                    floor_chars = int(getattr(nf, "floor", 0) or 0)
+            finally:
+                self.llm.min_context = _prev_floor
+            need = int(_sysp_w.min_window(floor_chars, tools) or 0)
+            tools_floor = int(_sysp_w.min_window(1, tools) or 0)
+            entry = ""
+            try:
+                entry = min((p for p in self.cfg.providers
+                             if p.enabled and getattr(p, "context", 0)),
+                            key=lambda p: int(p.context)).name
+            except Exception:       # noqa: BLE001 - the name is a nicety
+                entry = ""
+            from . import windowcheck
+            line = windowcheck.line(need, entry, win, tools_floor)
+            if line:
+                self._boot_window_line = line
+                self._window_short = True
+                self.trace("window_too_small", window=win, needs=need,
+                           entry=entry, have=win, tools_floor=tools_floor)
+        except Exception as e:      # noqa: BLE001 - boot never stops for this
+            self.trace("window_check_error", err=str(e)[:100])
+
+    async def _say_boot_window(self) -> None:
+        """The one boot line about a window too small for the rules and the
+        tool schemas. Said once, and not again on the next restart while it
+        is still too small."""
+        line = getattr(self, "_boot_window_line", "")
+        if not line:
+            return
+        self._boot_window_line = ""
         try:
             await self._say(line, proactive=True)
         except Exception:       # noqa: BLE001
@@ -25438,6 +25500,14 @@ class Solus:
             self.trace("turn_refused_over_window", window=_nf.window,
                        chars=_nf.floor, room=_nf.room,
                        needs_window=_nf.needs)
+            if getattr(self, "_window_short", False):
+                # SAID ONCE, AT BOOT (main 12-18): the numbers and the setting
+                # to change are in the startup line, so a turn that hits the
+                # same wall points at it rather than spending a paragraph on
+                # the same arithmetic.
+                return ("Still nothing sent: the window is still too small for "
+                        f"the rules and tools (about {_nf.needs} tokens). The "
+                        "startup note names the setting to change.")
             return _nf.say()
         finally:
             self.llm.on_wait = None
