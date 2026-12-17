@@ -2069,6 +2069,26 @@ def document_numbers(doc: str) -> dict:
                     and cells(l)[0].isdigit()]
     marked = {cells(l)[0] for l in marked_lines}
     markers = sum(l.count("<!--claim:") for l in marked_lines)
+    # a row may carry more than one marker: each one is a separate claim, and
+    # a stronger claim (this row was validated by a checkpoint) is not the
+    # same sentence as a weaker one (this row never replays a call). So the
+    # counts are reported rather than forced equal, and what is checked is
+    # that every marker names a row that exists and sits on that row.
+    table_ids = {r[0] for r in rows}
+    named_rows, off_their_row = set(), []
+    for l in marked_lines:
+        here = cells(l)[0]
+        for name in re.findall(r"<!--claim:\s*([A-Za-z0-9_]+)", l):
+            m = re.match(r"row_(\d+)", name)
+            if not m:
+                off_their_row.append((name, here, "the name does not start "
+                                                  "with row_<n>"))
+                continue
+            named_rows.add(m.group(1))
+            if m.group(1) != here:
+                off_their_row.append((name, here, "the name says row %s"
+                                      % m.group(1)))
+    orphan_markers = sorted(named_rows - table_ids)
     scored_ids = {r["row"] for r in out["rows"]
                   if r["w"] and r["points"] is not None}
     return {
@@ -2078,4 +2098,6 @@ def document_numbers(doc: str) -> dict:
         "marker_rows": len(marked),
         "scored_with_marker": len(scored_ids & marked),
         "markers_on_unscored": len(marked - scored_ids),
+        "orphan_markers": orphan_markers,
+        "markers_off_their_row": off_their_row,
     }
