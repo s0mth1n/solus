@@ -383,5 +383,12 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "the day resolver is asked about the clock instead of the arrival",
+  "file": "backend/solus/agent.py",
+  "find": "        day, when = _day_of_phrase(\n            m.group(2),\n            self._local_now(getattr(self, \"_arrived_at\", None)).date())",
+  "replace": "        day, when = _day_of_phrase(\n            m.group(2),\n            self._local_now().date())",
+  "test": "tests/test_day_fact_relative_days.py::test_tomorrow_is_anchored_on_arrival_not_on_the_clock"
  }
 ]
