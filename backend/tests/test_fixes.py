@@ -22751,3 +22751,49 @@ def test_a_semantic_row_scores_on_its_cosine_share():
     # the strong lexical row leads, then the best semantic row, then the
     # weaker semantic row above the weak lexical one
     assert order == [1, 4, 3, 2], order
+
+def test_migrate_does_not_open_or_unlink_a_live_store(tmp_path):
+    """--migrate against a live data dir must not open the store at all.
+
+    THE UNLINKER, NAMED (main 12-17): install.sh runs --migrate at step 4c/9
+    minutes after it starts, on the live data dir. It printed "already at
+    schema 4, nothing to do" and on the way out removed the live store's
+    -wal and -shm from disk while the agent still held them as (deleted),
+    because opening a Store and closing it is SQLite's last-close
+    checkpoint. The agent then wrote into a deleted inode: its pulse, its
+    loop registry and its poll stamp were invisible to every reader, which
+    is what "the alive loop and the poll loop have stopped" was.
+    """
+    import json as _j
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    from solus.store import Store
+    from solus.__main__ import acquire_lock
+    data = tmp_path / "d"
+    live = Store(str(data))          # the agent, holding its WAL open
+    live.kv_set("alive_ts", "1")
+    wal = str(data / "solus.db-wal")
+    assert _os.path.exists(wal)
+    before = _os.stat(wal).st_ino
+    cfg = tmp_path / "c.json"
+    cfg.write_text(_j.dumps({
+        "providers": [{"name": "p", "base_url": "http://x/v1",
+                       "api_key_env": "K1", "model": "m"}],
+        "services": {"app_api": True},
+        "paths": {"data": str(data)}}))
+    lock_fd = acquire_lock(str(data))     # the live process's own lock
+    try:
+        r = _sp.run([_sys.executable, "-m", "solus", "--migrate", str(cfg)],
+                    capture_output=True, text=True, timeout=60,
+                    cwd=str(_os.path.dirname(_os.path.dirname(
+                        _os.path.abspath(__file__)))),
+                    env={**_os.environ, "K1": "k"})
+        assert r.returncode != 0, (
+            "migrate ran against a live data dir: " + r.stdout[-300:])
+        assert _os.path.exists(wal), "the live store's -wal was removed"
+        assert _os.stat(wal).st_ino == before, (
+            "the live store's -wal was replaced under the running agent")
+    finally:
+        _os.close(lock_fd)
+        live.db.close()

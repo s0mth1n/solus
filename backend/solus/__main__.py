@@ -471,6 +471,23 @@ if __name__ == "__main__":
         except Exception as e:      # noqa: BLE001
             print(f"migrate: config: {type(e).__name__}: {str(e)[:160]}")
             sys.exit(2)
+        # OPENING AND CLOSING IS NOT NOTHING (main 12-17): this ran on a
+        # live data dir during install.sh's step 4c/9, printed "already at
+        # schema 4, nothing to do", and on the way out removed the live
+        # store's -wal and -shm from disk while the agent still held them as
+        # (deleted) - the close is SQLite's last-close checkpoint. So the
+        # store is not opened at all when a live process holds the dir, and
+        # not opened when there is nothing pending either.
+        from . import health as health_mod
+        if health_mod.lock_state(cfg.data_dir) == "held":
+            print("migrate: a live agent holds this data dir. Stop the unit "
+                  "first: opening the store here closes it again, and that "
+                  "close unlinks the -wal and -shm the agent is holding.")
+            sys.exit(3)
+        if not _migrations_pending(cfg.data_dir):
+            print("migrate: the schema is current; nothing to do, and the "
+                  "store was not opened")
+            sys.exit(0)
         try:
             store = Store(cfg.data_dir)
         except Exception as e:      # noqa: BLE001
