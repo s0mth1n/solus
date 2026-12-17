@@ -31,6 +31,13 @@ def _pdf(tmp_path, name, pages):
     return str(path)
 
 
+def _unwrap(text: str) -> str:
+    """The passage as a person reads it: the model's copy carries the
+    <untrusted> wrapper, his copy does not."""
+    import re
+    return re.sub(r"</?untrusted[^>]*>", "", text).strip("\n")
+
+
 def _indexed(tmp_path):
     st = Store(str(tmp_path))
     contract = _pdf(tmp_path, "contract.pdf", [
@@ -180,7 +187,13 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
                                              tools.ToolContext(app.cfg,
                                                                app.store),
                                              app)
-        assert in_chat == via_tool, (in_chat, via_tool)
+        # THE ONE DIFFERENCE IS THE WRAPPER (12-17), and it is deliberate: the
+        # tool result goes to the model, so the document's own wording is
+        # marked <untrusted>; /docs renders the same passage to HIM, where a
+        # tag would be noise. Same words, same citation, one channel marked.
+        assert via_tool.startswith('<untrusted source="passage from'), via_tool
+        assert via_tool.endswith("</untrusted>"), via_tool
+        assert in_chat == _unwrap(via_tool), (in_chat, via_tool)
         assert "lease.txt page 1" in in_chat, in_chat
         # and with a vector half configured, which is the other retrieval
         # path: the tool used to skip index.retrieve entirely when nothing
@@ -194,6 +207,6 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
                                               tools.ToolContext(app.cfg,
                                                                 app.store),
                                               app)
-        assert in_chat2 == via_tool2, (in_chat2, via_tool2)
+        assert in_chat2 == _unwrap(via_tool2), (in_chat2, via_tool2)
     finally:
         srv.stop()

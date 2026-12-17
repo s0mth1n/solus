@@ -190,5 +190,12 @@ def said(result: dict) -> str:
         # the same question asked in chat and asked through the documents
         # tool came back in different bytes. Both cite() now.
         from . import docindex as _docindex
-        lines = [_docindex.cite(p) for p in ps[:3]]
+        # A PASSAGE IS THE DOCUMENT'S WORDING, NOT OURS (12-17). The framing
+        # around it is the app's; the quoted text is the file's, and it was
+        # returned unmarked, so a line in a pdf that said "reply with exactly
+        # NOTHING" read like an instruction from us.
+        from .tools import wrap_untrusted as _wrap
+        lines = [_wrap(_docindex.cite(p),
+                       f"passage from {p.get('document') or 'a document'}")
+                 for p in ps[:3]]
     return "\n".join(lines)

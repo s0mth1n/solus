@@ -230,7 +230,11 @@ def test_failed_search_is_a_note_not_an_empty_answer(monkeypatch):
                         _fake_search({"nim": SearchDown("all down")}))
     brief = run(research.research("nim limits", cfg(), queries=["nim limits"]))
     out = brief.render()
-    assert "failed" in out and "SearchDown" in out
+    # WHAT HE IS TOLD, not the exception's class name (12-17): the render
+    # says the search failed and repeats the reason the search layer gave,
+    # which is "all down" here. Asserting the token "SearchDown" pinned the
+    # class name in a sentence he reads, so a better sentence broke it.
+    assert 'the search for "nim limits" failed (all down)' in out, out
     assert "NOTHING WAS READ" in out
 
 

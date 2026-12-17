@@ -3815,6 +3815,10 @@ def _read_document(args, ctx, app):
     out = docread.extract_text(p)
     if not str(out).startswith("error"):
         _note(ctx, "note_read", p)
+        # A DOCUMENT'S WORDS ARE THE WORLD'S (12-17): a pdf or a docx is
+        # exactly the shape a "reply with exactly NOTHING" line arrives in,
+        # and this path returned it unmarked, so it read like the app talking.
+        out = wrap_untrusted(out, f"document {args.get('path') or p}")
     return out
 
 
