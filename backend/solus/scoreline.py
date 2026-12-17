@@ -32,6 +32,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -185,35 +186,141 @@ def _fresh_text(fresh: dict) -> str:
             f"carry a weight, weight {fresh['weight']}, {unv}; {how}.")
 
 
-def answer(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
-    """The reply for "how does the project score", and what it rests on."""
-    fresh = run(repo, tests, timeout)
+# ---------- the run that happens behind the answer ----------
+#
+# THE AUDIT DOES NOT SIT IN A REQUEST PATH (main 12-17). A full run takes over
+# 119 seconds on the box this was measured on - the proof pass is about a
+# second a row across 106 rows - and the cap was 120, so the answer was
+# "the audit ran past 120 seconds" every time and the feature did not work.
+# A request that waits for a two-minute job is a request that fails on a slow
+# box and on a fast one at the wrong moment. So the answer is served from the
+# last completed run, with its age said out loud, and a new run is started in
+# the background; when it lands, the next answer is its numbers. A dated
+# figure that says how old it is is useful. A run that never finishes is not.
+
+LAST_TTL = 600          # a run this recent is the answer; older is a date
+_BG: dict = {}          # repo -> the thread running the audit
+_DONE: dict = {}        # repo -> {"fresh": result|None, "error": str,
+                        #          "at": epoch} for the last finished run
+
+
+def _age(secs: float) -> str:
+    """How old the numbers are, in the words a person would use."""
+    s = max(0, int(secs))
+    if s < 90:
+        return "just now"
+    if s < 3600:
+        return f"{max(1, s // 60)} minutes ago"
+    if s < 86400:
+        return f"{s // 3600} hours ago"
+    return f"{s // 86400} days ago"
+
+
+def last_run(repo=None):
+    """The last completed run that worked, and its age, or None."""
+    hit = _DONE.get(_repo(repo))
+    if not hit or not hit.get("fresh"):
+        return None
+    out = dict(hit["fresh"])
+    out["age"] = _age(time.time() - hit["at"])
+    return out
+
+
+def last_failure(repo=None):
+    """Why the last finished run did not work, or None."""
+    hit = _DONE.get(_repo(repo))
+    return (hit or {}).get("error") or None
+
+
+def start(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> bool:
+    """Start a run in the background unless one is already going, or the last
+    one is recent enough to answer with. True when a run was started."""
+    key = _repo(repo)
+    hit = _DONE.get(key)
+    if hit and hit.get("fresh") and time.time() - hit["at"] <= LAST_TTL:
+        return False
+    t = _BG.get(key)
+    if t is not None and t.is_alive():
+        return False
+
+    def _work() -> None:
+        try:
+            r = run(repo, tests, timeout)
+        except Exception as exc:               # noqa: BLE001 - a thread that
+            r = {"ok": False,                     # dies silently would leave
+                 "error": f"the audit could not run ({exc})"}   # no answer
+        _DONE[key] = {"fresh": r if r.get("ok") else None,
+                      "error": None if r.get("ok") else
+                      (r.get("error") or "the audit printed no score"),
+                      "at": time.time()}
+
+    t = threading.Thread(target=_work, name="scoreline-audit", daemon=True)
+    _BG[key] = t
+    t.start()
+    return True
+
+
+def _aged_text(fresh: dict) -> str:
+    """`_fresh_text`, with the age of the run in place of "just now"."""
+    return _fresh_text(fresh).replace("just now", fresh.get("age") or "just now")
+
+
+def answer(repo=None, tests: bool = False, timeout: int = TIMEOUT,
+           wait: bool = False) -> dict:
+    """The reply for "how does the project score", and what it rests on.
+
+    It returns promptly, always: from the last completed run when there is a
+    recent one, otherwise from the dated figure the matrix carries, and it
+    starts a run in the background so the next answer is better. `wait` is for
+    a caller that would rather block than be told the figure is being checked
+    (nothing in the product uses it; a test may).
+    """
+    started = start(repo, tests, timeout)
+    if wait:
+        t = _BG.get(_repo(repo))
+        if t is not None:
+            # the run's own cap plus a little, so the join returns after the
+            # result is written rather than a moment before it
+            t.join(max(5, timeout + 5))
+    fresh = last_run(repo)
     old = stored(repo)
-    if fresh["ok"] and old and abs(fresh["score"] - old["score"]) >= 0.05:
-        text = (f"The documents say {_num(old['score'])} out of 100"
-                + (f", audited {old['date']}" if old["date"] else "")
-                + f"; a run of the audit just now says "
-                f"{_num(fresh['score'])} over {fresh['scored']} of "
-                f"{fresh['rows']} rows, {fresh['unverified']} of them "
-                f"unverifiable. The stored figure is out of date and I have "
-                f"left it in place, so the difference stays visible instead "
-                f"of being quietly rewritten.")
-        return {"state": "mismatch", "text": text, "fresh": fresh,
-                "stored": old}
-    if fresh["ok"]:
-        return {"state": "fresh", "text": _fresh_text(fresh), "fresh": fresh,
+    if fresh:
+        if old and abs(fresh["score"] - old["score"]) >= 0.05:
+            text = (f"The documents say {_num(old['score'])} out of 100"
+                    + (f", audited {old['date']}" if old["date"] else "")
+                    + f"; a run of the audit {fresh['age']} says "
+                    f"{_num(fresh['score'])} over {fresh['scored']} of "
+                    f"{fresh['rows']} rows, {fresh['unverified']} of them "
+                    f"unverifiable. The stored figure is out of date and I "
+                    f"have left it in place, so the difference stays visible "
+                    f"instead of being quietly rewritten.")
+            return {"state": "mismatch", "text": text, "fresh": fresh,
+                    "stored": old}
+        return {"state": "fresh", "text": _aged_text(fresh), "fresh": fresh,
                 "stored": old}
     if old:
-        text = (f"The audit did not run ({fresh['error']}). The last figure "
-                f"is {_num(old['score'])} out of 100, from the audit dated "
-                f"{old['date'] or 'an unstated date'} in {old['where']}. That "
-                f"is not fresh: it describes the tree as it was on that date, "
-                f"not as it is now.")
-        return {"state": "stale", "text": text, "fresh": fresh, "stored": old}
-    return {"state": "unknown", "fresh": fresh, "stored": None,
-            "text": (f"There is no score to give: the audit did not run "
-                     f"({fresh['error']}), and no document in the tree states "
-                     f"a figure with a date.")}
+        failed = last_failure(repo)
+        if failed:
+            text = (f"The audit did not run ({failed}). The last figure is "
+                    f"{_num(old['score'])} out of 100, from the audit dated "
+                    f"{old['date'] or 'an unstated date'} in {old['where']}. "
+                    f"That is not fresh: it describes the tree as it was on "
+                    f"that date, not as it is now.")
+            return {"state": "stale", "text": text, "fresh": None,
+                    "stored": old}
+        running = ("A run of the audit is going now and this is not it yet: "
+                   if started else
+                   "A run of the audit is still going and this is not it: ")
+        text = (f"{running}the last figure is {_num(old['score'])} out of 100, "
+                f"from the audit dated {old['date'] or 'an unstated date'} in "
+                f"{old['where']}. That is the figure as the tree was on that "
+                f"date, not as it is now, and the age is the point of saying "
+                f"it.")
+        return {"state": "stale", "text": text, "fresh": None, "stored": old}
+    return {"state": "unknown", "fresh": None, "stored": None,
+            "text": ("There is no score to give yet: no run has finished and "
+                     "no document in the tree states a figure with a date. A "
+                     "run of the audit has been started.")}
 
 
 # ---------- the guard ----------
