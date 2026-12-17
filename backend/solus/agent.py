@@ -29739,6 +29739,15 @@ class Solus:
             except Exception:  # noqa: BLE001
                 pass
             return False
+        if not self._went_ok(mid):
+            # NOTHING WENT OUT, SO NOTHING IS MARKED (main 12-17): a send that
+            # came back with nothing did not deliver, and marking the task
+            # acked records an ack he never got. The ack is never retried once
+            # it is marked, so the one line that says the work started would
+            # be lost for good - and on a group delegation every sibling is
+            # marked told on the strength of this same line.
+            self.trace("task_ack_not_sent", id=task_id)
+            return False
         try:
             self.store.task_mark_acked(task_id)
         except Exception as e:  # noqa: BLE001
