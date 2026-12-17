@@ -38,9 +38,7 @@ ALLOWED = {
         "five sites assign it with no restore; to be fixed",
     ("test_fixes.py", "_T._fetched_urls"):
         "five sites assign it with no restore; to be fixed",
-                ("test_side_chats.py", "tools._battery"):
-        "assigns the battery reader with no restore; to be fixed",
-}
+                }
 
 
 def _module_names(tree) -> set:

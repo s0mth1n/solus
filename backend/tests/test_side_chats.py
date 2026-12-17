@@ -745,7 +745,7 @@ def test_worker_has_device_status_even_when_pinned():
     assert "device_status" in tools.UNGROUPED_OK
 
 
-def test_device_push_feeds_device_status(tmp_path):
+def test_device_push_feeds_device_status(tmp_path, monkeypatch):
     import asyncio
     from solus import tools
     from solus.appapi import register
@@ -754,7 +754,9 @@ def test_device_push_feeds_device_status(tmp_path):
 
     class C:
         store = app.store
-    tools._battery = lambda: ""            # the OS offers nothing here
+    # monkeypatch, not a bare assignment: tools._battery is a module
+    # function and the next file inherited this stub (guard, 12-17)
+    monkeypatch.setattr(tools, "_battery", lambda: "")
     assert "battery: not known yet" in tools._IMPLS["device_status"]({}, C, app)
 
     async def go():
@@ -784,14 +786,15 @@ def test_device_push_feeds_device_status(tmp_path):
     srv.stop()
 
 
-def test_all_files_access_flag_is_stored_and_reported(tmp_path):
+def test_all_files_access_flag_is_stored_and_reported(tmp_path,
+                                                       monkeypatch):
     import asyncio
     from solus import tools
     from solus.appapi import register
     from solus.agent import _storage_access, _apply_list_count
     app, srv = _two(tmp_path)
     app.app_models, app.app_provider = app._app_models, app._app_provider
-    tools._battery = lambda: ""
+    monkeypatch.setattr(tools, "_battery", lambda: "")
 
     class C:
         store = app.store
