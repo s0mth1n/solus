@@ -1152,12 +1152,22 @@ class Telegram:
         if not due or self.chat_id is None:
             return
         try:
-            res = await self._post_quiet("sendMessage", json=self._threaded(
-                {"chat_id": self.chat_id, "text": self.UNCONFIRMED_LINE}))
+            res = await self._post_quiet(
+                "sendMessage", exactly_once=True,
+                json=self._threaded({"chat_id": self.chat_id,
+                                     "text": self.UNCONFIRMED_LINE}))
         except Exception:              # noqa: BLE001 - never block a reply
             return
+        if res is None and not self._last_ambiguous:
+            return                     # never offered: said when the channel is back
         if res is None:
-            return                     # said when the channel is really back
+            # THE SENTENCE ABOUT A DUPLICATE MUST NOT BECOME ONE (12-17). An
+            # ambiguous failure means one of the attempts may have landed, so
+            # the notice is in exactly the doubt it is reporting: it is marked
+            # said anyway, because a second copy of the sentence is worse than
+            # the doubt going unmentioned once. Same trade as the message.
+            print("[telegram] the doubt was said, and may have been said "
+                  "twice", flush=True)
         for u in due:
             u["told"] = True
         print(f"[telegram] said the doubt about {len(due)} send(s)", flush=True)

@@ -116,3 +116,42 @@ def test_the_doubt_gets_one_sentence_and_no_second_copy(tmp_path, monkeypatch):
             ["The answer he is waiting for"], calls
     finally:
         srv.stop()
+
+
+def test_the_notice_itself_is_offered_once_when_it_cannot_be_confirmed(
+        tmp_path, monkeypatch):
+    """THE SENTENCE ABOUT A DUPLICATE MUST NOT BECOME ONE (12-17).
+
+    Every send raises a timeout, so the notice is in exactly the doubt it is
+    reporting: an ambiguous failure may have landed. It was posted without
+    exactly_once, so each turn offered it three more times and never marked it
+    said - 0 offers after the first turn, 3 after the next, 6 after the one
+    after that. Offered once now, and marked said even when the attempt is in
+    doubt: a second copy of the sentence is worse than the doubt going
+    unmentioned once.
+    """
+    app, srv = make_app(tmp_path, {})
+    tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    tg.chat_id = 1
+    calls = []
+
+    async def post(method, **kw):
+        text = (kw.get("json") or {}).get("text") or ""
+        calls.append(text)
+        if "may not have gone through" in text:
+            # the notice itself is in doubt: it may have landed
+            raise TimeoutError("read timed out")
+        if len([c for c in calls if c.startswith("Turn")]) == 1:
+            raise TimeoutError("read timed out")      # only the first message
+        return {"message_id": 1}
+    monkeypatch.setattr(tg, "_post", post)
+    try:
+        for n in range(3):
+            asyncio.run(tg.send(f"turn {n}"))
+        said = [c for c in calls if "may not have gone through" in c]
+        # offered once, not three times, and not again on the turns after
+        assert len(said) == 1, calls
+        # and it is not left waiting to be offered again for ever
+        assert [u["told"] for u in tg._unconfirmed] == [True], tg._unconfirmed
+    finally:
+        srv.stop()
