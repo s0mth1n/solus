@@ -12724,11 +12724,14 @@ class Solus:
                 self._react_pick(msg_id, reacts.UNCLEAR)
                 return True
             return False
-        # the cue is not a subject (12-17): "resume" on its own left the
-        # word "resume" in the matching set, no parked title contains it, and
-        # the only parked job was never resumed - the message went to the
-        # model, which had nothing to resume with, and he read "I didn't get
-        # a usable answer out of that one" with his task still parked.
+        # THE CUE IS NOT A SUBJECT (12-17), AND THIS IS THE PATH THAT WAS
+        # NEVER TAUGHT IT: the empty-parked branch above subtracts the cue
+        # words, and the branch that actually resumes never did, so
+        # _words("resume") was {"resume"}, no parked title contains it, the
+        # only parked job never matched and the message went to the model -
+        # which had nothing to resume with - and he read "I didn't get a
+        # usable answer out of that one" with his task still parked. One path
+        # taught, the other not: that asymmetry is the bug, not the word.
         words = _words(text) - {"resume", "unpark", "it", "that"}
         best = None
         for p in reversed(parked):      # newest park first
