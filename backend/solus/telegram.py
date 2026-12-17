@@ -832,12 +832,26 @@ class Telegram:
         self._settled_obligation = None
         return did
 
-    def _obligation_failed(self, did) -> None:
+    def _obligation_failed(self, did, error: str = "") -> None:
         """The send did not go: the row stays pending for the caller that
         queues or doubts it, and that caller adopts it rather than writing a
-        second row for the same words."""
-        if did:
-            self._last_obligation = did
+        second row for the same words.
+
+        The kind of failure and the wait the platform asked for are written
+        here, on the first failure, not only on a retry: a flood refusal that
+        was never retried used to leave a row with no kind at all, so a
+        restart could not tell it was still inside the penalty."""
+        if not did:
+            return
+        self._last_obligation = did
+        if not self._store:
+            return
+        try:
+            kind, wait = classify_send_error(str(error or ""))
+            self._store.delivery_attempt(did, str(error or ""), None,
+                                         kind=kind, wait=wait)
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation kind not written: {e}", flush=True)
 
     def _take_obligation(self) -> int | None:
         """The pending row of the send that just failed, once."""
@@ -901,12 +915,12 @@ class Telegram:
                     # the doubtful send keeps its own row too: the caller
                     # records the doubt against it instead of writing a
                     # second row for the same words
-                    self._obligation_failed(_did)
+                    self._obligation_failed(_did, self._last_error)
                     return None
                 if attempt == tries - 1:
                     print(f"[send] {method} failed after retries: {e}",
                           flush=True)
-                    self._obligation_failed(_did)
+                    self._obligation_failed(_did, self._last_error)
                     return None
                 await asyncio.sleep(delay)
                 delay *= 2
@@ -1300,6 +1314,29 @@ class Telegram:
             pass
         return True
 
+    def _deadlines_from_ledger(self) -> None:
+        """Fill in a missing item deadline from its delivery row."""
+        if not self._store:
+            return
+        for item in self._outbox:
+            if item.get("next_at") or not item.get("id"):
+                continue
+            try:
+                row = self._store.db.execute(
+                    "SELECT * FROM delivery WHERE id=?",
+                    (int(item["id"]),)).fetchone()
+            except Exception:      # noqa: BLE001 - never block a flush
+                continue
+            if not row:
+                continue
+            due = retry_deadline(dict(row))
+            if due is None:
+                # the row says never: a dead target is not retried by a timer
+                continue
+            item["next_at"] = due
+            print(f"[send] deadline for {item['id']} from the ledger: "
+                  f"{due:.0f}", flush=True)
+
     def _load_outbox(self) -> list:
         if not self._store:
             return []
@@ -1469,6 +1506,11 @@ class Telegram:
                               "messages")
             self._save_outbox()
             return
+        # A RESTART CAN LOSE THE QUEUE'S OWN DEADLINE, NOT THE LEDGER'S
+        # (main 12-17): an item that came back without next_at asks its row
+        # when it is due, and a row that says "flood, 600s from the last
+        # attempt" is not sent early just because the JSON lost the number.
+        self._deadlines_from_ledger()
         # said once when the channel is back, even with an empty outbox: a
         # gap is exactly when there is nothing left to send (12-16)
         if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
@@ -1658,19 +1700,16 @@ class Telegram:
     def _failed_attempt(self, item: dict, error: str,
                         kind: str = "unknown", wait: float = 0.0) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        if kind == "flood":
-            # the platform already decided how long to wait; a second
-            # backoff on top of it guesses against a number it just gave us.
-            # The wait is capped because our stale deadline is an hour: an
-            # uncapped "retry after 3600" parks the retry past the deadline
-            # and the message is pruned before it is ever retried once
-            # (12-16, Hermes' flood_retry_delay).
-            delay = min(max(float(wait), 0.0), FLOOD_CAP) + FLOOD_SLACK
-        elif kind == "reconnect":
-            delay = 0.0          # only the adapter can fix it, not a timer
-        else:
-            delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
-                        OUTBOX_RETRY_MAX)
+        now = time.time()
+        # ONE COMPOSER OF THE DEADLINE (main 12-17): the same function the
+        # restart path uses, fed the same three facts, so the wait written
+        # here and the wait recomputed from the row can never disagree.
+        deadline = retry_deadline({"error_kind": kind, "wait_s": wait,
+                                   "last_try": now,
+                                   "attempts": item["attempts"],
+                                   "ts": item.get("queued_at") or now})
+        delay = max((deadline or now) - now, 0.0)
+        if kind == "unknown":
             age = self._age_of(item)
             if age is not None and age < OUTBOX_STALE:
                 # the floor is derived from the deadline, not a constant: the
@@ -1678,14 +1717,14 @@ class Telegram:
                 # sendable, or the attempt is spent on a row that is already
                 # too old to go out (12-16)
                 delay = min(delay, max((OUTBOX_STALE - age) / 2.0, 1.0))
-        item["next_at"] = time.time() + delay
+        item["next_at"] = now + delay
         self._save_outbox()
         did = item.get("id")
         if self._store and did:
             try:
                 self._store.delivery_attempt(
                     did, f"{kind}: {error}" if error else kind,
-                    item["next_at"])
+                    item["next_at"], kind=kind, wait=wait, now=now)
             except Exception:      # noqa: BLE001
                 pass
 
@@ -2487,6 +2526,41 @@ NEVER_LEFT_SIGNS = (
     "temporary failure in name", "getaddrinfo", "certificate", "ssl",
     "unreachable", "network down", "network is down", "no route to host",
     "network is unreachable", "network unreachable")
+
+
+def retry_deadline(row: dict) -> float | None:
+    """When this row may be tried again, computed from the row itself.
+
+    The kind of failure, the wait the platform asked for and the time of the
+    last attempt are columns now, not a prefix inside an error string, so a
+    restart that lost the in-memory queue can still say whether a flood row
+    is due yet. ``None`` means never: a dead target never succeeds.
+
+    One composer: the failure path and the restart path both come through
+    here, so they cannot disagree about a deadline."""
+    kind = str(row.get("error_kind") or "")
+    try:
+        wait = float(row.get("wait_s") or 0.0)
+    except (TypeError, ValueError):
+        wait = 0.0
+    try:
+        stamp = float(row.get("last_try") or row.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        stamp = 0.0
+    try:
+        attempts = int(row.get("attempts") or 0)
+    except (TypeError, ValueError):
+        attempts = 0
+    if kind == "dead":
+        return None
+    if kind == "flood":
+        # the platform already decided how long to wait, and the cap keeps a
+        # huge or bogus value from parking the retry past our own deadline
+        return stamp + min(max(wait, 0.0), FLOOD_CAP) + FLOOD_SLACK
+    if kind == "reconnect":
+        return stamp        # only the adapter can fix it, not a timer
+    return stamp + min(OUTBOX_BACKOFF * (2 ** max(attempts - 1, 0)),
+                       OUTBOX_RETRY_MAX)
 
 
 def may_have_landed(error: str) -> bool:
