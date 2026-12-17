@@ -617,3 +617,43 @@ def test_the_tool_itself_writes_no_row_for_an_untimed_ask(tmp_path):
     assert "no time" in out.lower(), out
     assert app.store.reminders_upcoming(5) == [], [
         dict(r) for r in app.store.reminders_upcoming(5)]
+
+
+def test_a_relative_time_said_in_words_is_a_time_he_gave(tmp_path):
+    """THE PHRASINGS, NOT THE PARSER (main 12-17). The refusal guard asked
+    _TIME_IN_TEXT whether his sentence contained a time, and that regex knew
+    "in 60 minutes" and not "in an hour" - so "remind me in an hour to call
+    the electrician" was answered with "his message gives no time. Ask him
+    what time". An ordinary phrasing is a time he gave.
+
+    A guard that decides whether a sentence contains a time has to be tested
+    against the ways people say times, not against the ways the code already
+    parses them.
+    """
+    from solus import agent as ag
+    # the minutes are what the model supplies for the phrase; what is under
+    # test is that the guard does not REFUSE the ask before it gets there
+    for ask, obj, mins in (
+            ("remind me in an hour to call the electrician",
+             "call the electrician", 60),
+            ("remind me in a minute to stretch", "stretch", 1),
+            ("remind me in half an hour to leave", "leave", 30),
+            ("remind me in one hour to call the bank", "call the bank", 60),
+            ("remind me in two hours to take the pills", "take the pills",
+             120),
+            ("remind me in three days to renew it", "renew it", 4320),
+            ("remind me in a couple of hours to check", "check", 120),
+            ("remind me in an hr to move the car", "move the car", 60)):
+        app, srv = make_app(tmp_path / ask.split()[-1], [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool("set_reminder",
+                                     {"text": obj, "minutes": mins},
+                                     ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        rows = app.store.reminders_upcoming(5)
+        assert not out.startswith("error"), (ask, out)
+        assert rows, (ask, "no reminder was set for a time he gave in words")

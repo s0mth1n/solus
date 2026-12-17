@@ -30488,7 +30488,16 @@ _TIME_IN_TEXT = re.compile(
     r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
     r"|\b\d{1,2}:\d{2}\b"
     r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
-    r"|\bin\s+\d+\s*(?:min(?:ute)?|hour|hr|day|week)s?\b)")
+    # THE WAYS PEOPLE SAY A TIME, NOT THE WAYS THE PARSER ALREADY READS ONE
+    # (main 12-17). The numeric arm alone refused "remind me in an hour to
+    # call the electrician" - _TIME_ASK true, _TIME_IN_TEXT false - so an
+    # ordinary phrasing was answered with "his message gives no time". Word
+    # forms of the small numbers are a time he gave, and a guard that decides
+    # whether his sentence contains one has to know them.
+    r"|\bin\s+(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|"
+    r"a\s+few|a\s+couple\s+of|half\s+an?)\s*"
+    r"(?:min(?:ute)?|hour|hr|day|week)s?\b"
+    r"|\bhalf\s+an?\s+hour\b)")
 
 
 # a clock time he actually gave. A part of day ("friday morning") is not
