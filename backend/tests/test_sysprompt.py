@@ -210,5 +210,8 @@ def test_every_lane_that_builds_a_system_message_fits_it():
     import pathlib
     src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
     text = src.read_text(encoding="utf-8")
-    assert text.count("system = _sysp.Recorder()") == 3
-    assert text.count("_sysp.assemble(system.parts, _win)") == 3
+    # ONE builder, one fit, and three lanes that call it: the guard used to
+    # count three of each, which was the duplication itself.
+    assert text.count("system = _sysp.Recorder()") == 1
+    assert text.count("_sysp.assemble(system.parts, _win)") == 1
+    assert text.count("self._system_parts(") == 3

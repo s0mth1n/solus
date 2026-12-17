@@ -125,4 +125,6 @@ def test_his_blocks_are_defined_once():
     src = pathlib.Path(__file__).resolve().parents[1] / "solus" / "agent.py"
     text = src.read_text(encoding="utf-8")
     assert text.count("def _his_blocks(self)") == 1
-    assert text.count("self._his_blocks()") == 3
+    # one definition, read once, inside the one builder every lane calls
+    assert text.count("self._his_blocks()") == 1
+    assert text.count("self._system_parts(") == 3
