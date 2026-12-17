@@ -35294,10 +35294,15 @@ _DOC_WORDS = re.compile(
     r"history of|handbook|checklist)\b", re.I)
 
 
+# AN OBJECT PRONOUN DOES NOT DEFEAT THE ASK (main 12-17). The format word had
+# to sit straight after the verb, so "make me a pdf" and "make me a spreadsheet"
+# did not match at all: _wants_file said no file was asked for, and a done with
+# no file at all was accepted for both. One regex, one bug, fixed once rather
+# than twice. "an" is here for the same reason ("make me an xlsx").
 _FILE_ASK = re.compile(
     r"\b(?:to|into|as|in|save[ds]?|make|create|build|write)\s+"
-    r"(?:a\s+)?(?:pdf|text file|\.txt|csv|json file|markdown|spreadsheet|"
-    r"docx|xlsx|file)\b", re.I)
+    r"(?:(?:me|us|him|her|them)\s+)?(?:an?\s+)?(?:pdf|text file|\.txt|csv|"
+    r"json file|markdown|spreadsheet|docx|xlsx|file)\b", re.I)
 
 
 _OUT_PATH_ASK = re.compile(

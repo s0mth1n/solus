@@ -55,3 +55,22 @@ def test_a_pdf_named_alongside_a_spreadsheet_keeps_the_pdf():
 def test_the_tool_is_registered_and_is_not_offered_to_a_read_only_ask():
     assert "spreadsheet" in tools._IMPLS
     assert "spreadsheet" in tools.READ_ONLY_OFF
+
+
+def test_an_object_pronoun_does_not_defeat_a_file_ask():
+    """The same regex serves both formats, so both are pinned here (main
+    12-17). The format word had to follow the verb directly, so the "me" in
+    "make me a pdf" and in "make me a spreadsheet" defeated the match and a
+    done with no file was accepted for either."""
+    for ask in ("make me a pdf", "make me a spreadsheet",
+                "make us a docx", "build him a csv", "make me an xlsx"):
+        assert agent._FILE_ASK.search(ask), ask
+        assert agent._wants_file(ask, "") is True, ask
+    # the words that were already covered still are
+    for ask in ("save it as a pdf", "send it to a text file",
+                "create a spreadsheet"):
+        assert agent._wants_file(ask, "") is True, ask
+    # and nothing that is not a file ask became one
+    for ask in ("make me a sandwich", "what is the capital of france",
+                "make a plan for the weekend", "remind me in 20 minutes"):
+        assert agent._wants_file(ask, "") is False, ask
