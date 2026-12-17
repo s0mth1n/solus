@@ -8,23 +8,25 @@ which is what _say_photo_doc still does on main (see the map below).
 The map, so the next person does not have to re-derive it:
 
   site                              sends                    row of its own
-  _say_photo_doc                    the one line of a        YES, written before
-                                    photo-document turn      the send and
-                                                             unconditionally
+  _say_photo_doc                    the one line of a        YES, written after
+                                    photo-document turn      the send, only when
+                                                             it landed
   _photo_wait_note                  "Still reading it."      none
   _relay_worker_event kind=photo    the worker's picture     none
   _say_photo                        transport wrapper        none
   _send_document                    the built document       none (a refused
                                                              file says a line)
 
-On main 2168ba94 the first row is STILL BROKEN: _say_photo_doc writes the user
-and assistant rows at agent.py 21471-21472 before `await self._say(...)`, so a
-refused photo-document line leaves an assistant row claiming a line that never
-landed. The fix is on branch solus/card-ack-refused-is-not-an-answer (90496b4c),
-NOT landed as of this commit, and that branch is what adds
-tests/test_card_ack_delivery.py with its two cases. The pre-existing
-tests/test_ack_delivery.py is the schedule-ack file and holds no photo case at
-all. When 90496b4c lands, this paragraph is what to delete.
+The first row used to be broken and is not any more: _say_photo_doc wrote the
+user and assistant rows before `await self._say(...)`, so a refused
+photo-document line left an assistant row claiming a line that never landed.
+That landed as ef7a3366 (branch solus/card-ack-refused-gated-90496b4cf406,
+2ab9d81e, carrying 90496b4c): the send comes first, the assistant row is written
+only when _went_ok says the line went, and a refused line traces
+photo_doc_unsaid instead. tests/test_card_ack_delivery.py holds its cases. The
+user row is still written either way, because his message did arrive. The
+pre-existing tests/test_ack_delivery.py is the schedule-ack file and holds no
+photo case at all.
 
 The funnel writes the row, not the call sites: _say -> _record_said records one
 assistant row for every line that LANDS, and none for a line the transport
