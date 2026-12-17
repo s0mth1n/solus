@@ -238,6 +238,40 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
     return pid
 
 
+def _remove_root(root: str, datadirs=(), wait_s: float = 15.0) -> bool:
+    """Remove a rehearsal root only once nothing is still running in it.
+
+    A REHEARSAL THAT REMOVES ITS OWN ROOT UNDER A LIVE INSTANCE (main 12-17):
+    the cleanup used to be a bare rmtree after stopping the processes it had
+    handles for. The installer starts the agent itself and keeps no handle, so
+    an instance could survive that stop, and removing its data dir left it
+    running on deleted fds - measured on the box: five deleted fds, the
+    process still going, every write after that lost. Same shape as the
+    orphan that made his box deaf, produced by nothing but our own cleanup.
+    So: stop what the data dirs say is running, wait for those pids to be
+    gone, and if one survives KEEP the root and say why rather than deleting
+    the ground under it.
+    """
+    for datadir in datadirs:
+        if datadir and os.path.isdir(datadir):
+            _stop_pid(datadir)
+    deadline = time.time() + max(0.0, wait_s)
+    while time.time() < deadline:
+        if not [d for d in datadirs if d and os.path.isdir(d)
+                and _is_solus(int(_pid(d) or 0))]:
+            break
+        time.sleep(0.1)
+    survivors = [d for d in datadirs if d and os.path.isdir(d)
+                 and _is_solus(int(_pid(d) or 0))]
+    if survivors:
+        print("rehearsal: keeping the root - a process is still running in "
+              + ", ".join(survivors) + "; removing it would leave that "
+              "process writing to files nobody can see")
+        return False
+    shutil.rmtree(root, ignore_errors=True)
+    return True
+
+
 def _messages(datadir: str) -> list:
     """Every stored message, oldest first, read the way anything else would."""
     path = os.path.join(datadir, "solus.db")
@@ -564,7 +598,7 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         if keep:
             rep.say(f"kept: {tmp}")
         else:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _remove_root(tmp, (datadir,))
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -970,13 +1004,12 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     finally:
         for proc in procs:
             _stop(proc)
-        _stop_pid(datadir) if os.path.isdir(datadir) else None
         tg.stop()
         model.stop()
         if keep:
             rep.say(f"kept: {tmp}")
         else:
-            shutil.rmtree(tmp, ignore_errors=True)
+            _remove_root(tmp, (datadir,))
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
