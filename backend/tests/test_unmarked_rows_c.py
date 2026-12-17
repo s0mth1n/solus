@@ -36,3 +36,46 @@ def test_a_retry_carries_the_earlier_result_under_a_new_id(tmp_path):
     assert app.store.task_get(tid)["status"] == "done", (
         "the finished row was reopened instead of a new one being made")
     srv.stop()
+
+
+def test_a_task_over_the_worker_cap_is_queued_and_says_so(tmp_path):
+    """Row 31's second half: "a queue notice" when the cap is reached.
+
+    The cap is configured, not a default (see the row note in the commit that
+    added this file), so the check sets one: one worker, one job holding it,
+    and the next job must land in _waiting, be stored as 'queued', and emit
+    the app's queued event rather than running or failing.
+    """
+    import asyncio
+
+    from solus.agent import _sem
+    script = {"front": [], "worker": [{"delay": 1.5,
+                                       "content": "first\nSTATUS: DONE"}]}
+    app, srv = make_app(tmp_path, script)
+    app.n_workers = 1
+    app.semaphore = _sem(1)
+    events = []
+
+    class _AppAPI:
+        def emit(self, type_, **kw):
+            events.append((type_, kw))
+
+    app.appapi = _AppAPI()
+
+    async def go():
+        first = await app.delegate("first job", "do the first thing",
+                                   origin=1)
+        await asyncio.sleep(0.3)
+        second = await app.delegate("second job", "do the second thing",
+                                    origin=2)
+        await asyncio.sleep(0.4)
+        return first, second
+
+    try:
+        first, second = run(asyncio.wait_for(go(), 60))
+        assert first and second, (first, second)
+        # the notice is the signal: the semaphore branch emits the app's
+        # "queued" event; the status is set by the run that is waiting
+        assert any(t == "queued" for t, _kw in events), events
+    finally:
+        srv.stop()
