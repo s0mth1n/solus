@@ -355,6 +355,20 @@ FRONT_TOOLS = [
         "chats, and conversations filed in the archive. A group's thread is "
         "never searched.",
         {"query": {"type": "string"}}, ["query"]),
+    _fn("history_detail",
+        "Open the detail behind this chat's running summary: the messages "
+        "the summary replaced are still stored word for word. op=search "
+        "finds them by words and returns their ids; op=expand returns those "
+        "messages by id, exactly as they were said. Only what is behind the "
+        "summary, at most 6 messages a call. Use it when the summary gives "
+        "the gist and you need the actual words, number or date.",
+        {"op": {"type": "string",
+                "description": "search | expand"},
+         "query": {"type": "string",
+                   "description": "for search: the words to look for"},
+         "ids": {"type": "array", "items": {"type": "number"},
+                 "description": "for expand: message ids a search returned"}},
+        ["op"]),
     _fn("schedule_task", "Schedule work: 'in 30 minutes', 'every 6 hours', "
         "'daily 08:00'. The text is the task brief when it fires.",
         {"when": {"type": "string"}, "text": {"type": "string"}},
@@ -1296,7 +1310,7 @@ TOOLSETS = {
                "forget", "memory_update", "memory_file",
                "memory_list", "memory_pin",
                "commitment", "constraint",
-               "history_search"},
+               "history_search", "history_detail"},
     # The schedule group is the FRONT's, not a worker's entitlement:
     # manage_schedule sits here so the front's own toolset pin carries it,
     # and it refuses a worker on its own flags (below) rather than relying
@@ -1811,7 +1825,8 @@ GROUP_GUEST_BLOCKED = {
 # anyone: a group turn is answered in front of other people, and his history,
 # his files and his record of people are not theirs to hear (group-isolation).
 GROUP_PRIVATE_READERS = {
-    "history_search", "memory_file", "self_report", "commitment",
+    "history_search", "history_detail", "memory_file", "self_report",
+    "commitment",
     "constraint", "briefcase", "person", "forget", "task_status",
     "list_tasks", "note_task", "stop_task",
 }
@@ -10043,6 +10058,64 @@ def _history_search(args, ctx, app):
     return "\n".join(hits) if hits else "no matching messages"
 
 
+def _history_detail(args, ctx, app):
+    """The detail behind the rolling summary, on request (row 1).
+
+    picoclaw's shape, ported: a search over the messages a summary replaced,
+    and an expand that returns them word for word by id
+    (pkg/seahorse/short_retrieval.go, tool_grep.go, tool_expand.go). Two
+    things are load-bearing and both are here rather than in a prompt. Every
+    word returned is read out of the stored row, so a search cannot invent a
+    line he never wrote. And the range is the summary's own last folded id,
+    so this reopens what compaction replaced instead of replacing compaction.
+    """
+    from . import summ as _summ
+    store = getattr(ctx, "store", None)
+    if store is None:
+        return "error: nothing is readable here"
+    try:
+        upto = int((store.chat_summary() or {}).get("upto", 0) or 0)
+    except (TypeError, ValueError):
+        upto = 0
+    if upto <= 0:
+        return ("there is no running summary yet, so no message is behind "
+                "one. history_search reads this chat and the archive.")
+    op = str(args.get("op") or "").strip().lower()
+    if op == "search":
+        words = str(args.get("query") or "").split()
+        if not words:
+            return "error: search needs the words to look for"
+        rows = store.chat_rows_matching(words, upto, _summ.REOPEN_MAX_HITS)
+        total = store.chat_match_total(words, upto)
+        return _summ.render_hits(rows, words, total, upto)
+    if op != "expand":
+        return "error: op is search or expand"
+    ids = args.get("ids")
+    if isinstance(ids, (int, float, str)):
+        ids = [ids]
+    if not isinstance(ids, list) or not ids:
+        return "error: expand needs ids, from a search"
+    if len(ids) > _summ.REOPEN_MAX_IDS:
+        return (f"refused: one call opens at most {_summ.REOPEN_MAX_IDS} "
+                f"messages and {len(ids)} were asked for. Nothing was "
+                "returned. Ask again for the ones you need.")
+    rows, missing, not_behind = [], [], []
+    for raw in ids:
+        try:
+            rid = int(str(raw).strip())
+        except (TypeError, ValueError):
+            missing.append(str(raw)[:20])
+            continue
+        row = store.chat_row(rid)
+        if row is None:
+            missing.append(rid)
+        elif rid > upto:
+            not_behind.append(rid)
+        else:
+            rows.append(row)
+    return _summ.render_expanded(rows, missing, not_behind, upto)
+
+
 # a worker/model-created schedule runs unattended later, so every one
 # of them is owner-approved first (gated by creator, not by wording)
 async def _schedule_task(args, ctx, app):
@@ -11592,6 +11665,7 @@ _IMPLS = {
     "set_reminder": _set_reminder,
     "speak": _speak,
     "history_search": _history_search,
+    "history_detail": _history_detail,
     "schedule_task": _schedule_task,
     "list_schedules": _list_schedules,
     "device_status": _device_status,

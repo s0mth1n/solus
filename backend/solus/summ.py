@@ -135,3 +135,122 @@ def strip_plans(text: str) -> str:
         ln = _PLAN_MID.sub("", ln).rstrip()
         out.append(ln)
     return "\n".join(out).strip()
+
+
+# ---- the detail behind the summary (row 1) ---------------------------------
+#
+# PORTED DESIGN, NOT PORTED CODE. picoclaw keeps the messages a summary
+# replaced in its own store and hands the model two tools to page them back:
+# pkg/seahorse/short_retrieval.go::(*RetrievalEngine).Grep and
+# ::ExpandMessages, pkg/seahorse/tool_grep.go::GrepTool and tool_expand.go,
+# registered at pkg/agent/context_seahorse.go (RegisterTool calls). picoclaw
+# is Go, MIT, Copyright (c) 2026 PicoClaw contributors; this is Python, so what
+# is taken is the shape - a summary line that keeps an id range, a search that
+# returns ids and snippets, an expand that returns the originals by id - and
+# none of its source.
+#
+# THE BOUND IS PART OF THE MECHANISM, NOT A LIMIT ON IT. A tool that hands
+# back the whole compacted region in one call makes the summary pointless:
+# the cheapest way to answer anything becomes "page it all back", and the
+# model stops paying for compaction while still paying for the tokens. So one
+# expand returns at most REOPEN_MAX_IDS messages, each cut at
+# REOPEN_MAX_CHARS, at most REOPEN_TOTAL_CHARS in all; one search returns at
+# most REOPEN_MAX_HITS ids with REOPEN_SNIPPET-character snippets and no full
+# text. Recovering a 300-message compacted region therefore costs about fifty
+# calls, which is a decision the model has to make each time rather than
+# something that happens by default.
+REOPEN_MAX_IDS = 6
+REOPEN_MAX_CHARS = 1200
+REOPEN_TOTAL_CHARS = 4800
+REOPEN_MAX_HITS = 8
+REOPEN_SNIPPET = 120
+
+
+def _flat(text) -> str:
+    return " ".join(str(text or "").split())
+
+
+def snippet(text, words, width: int = REOPEN_SNIPPET) -> str:
+    """A window of the stored message around the earliest word it matched.
+
+    The window is cut out of the stored text and never built from the query,
+    so a snippet is always something he actually wrote."""
+    flat = _flat(text)
+    low, at = flat.lower(), -1
+    for w in words or []:
+        i = low.find(str(w).lower())
+        if i >= 0 and (at < 0 or i < at):
+            at = i
+    if at < 0:
+        at = 0
+    start = max(0, at - width // 3)
+    piece = flat[start:start + width]
+    return (("..." if start else "") + piece
+            + ("..." if start + width < len(flat) else ""))
+
+
+def clip(text, cap: int = REOPEN_MAX_CHARS) -> tuple:
+    """The stored text up to `cap` characters, and how many were cut.
+
+    The cut is said in the result: a message that stops mid-sentence with no
+    marker reads as the whole of what he said."""
+    s = str(text or "")
+    if len(s) <= cap:
+        return s, 0
+    return s[:cap], len(s) - cap
+
+
+def render_hits(rows, words, total: int, upto: int) -> str:
+    """What a search behind the summary hands back: ids, roles, snippets.
+
+    A search that matched nothing says so and returns nothing. There is no
+    fallback to the nearest message: something plausible where the truth is
+    "no match" is the failure this whole row is about."""
+    q = " ".join(str(w) for w in words or [])
+    if not rows:
+        return (f"no message behind the summary matches {q!r}. Nothing was "
+                "returned.")
+    lines = [f"{len(rows)} of {int(total)} message(s) behind the summary "
+             f"match (it covers #1-#{int(upto)}), newest first:"]
+    for r in rows:
+        lines.append(f"#{int(r['id'])} {r['role']}: "
+                     f"{snippet(r['content'], words)}")
+    if int(total) > len(rows):
+        lines.append("The rest are older: ask for narrower words to reach "
+                     "them.")
+    lines.append("history_detail op=expand ids=[...] returns one word for "
+                 "word.")
+    return "\n".join(lines)
+
+
+def _when(ts) -> str:
+    try:
+        from . import dates as _ds
+        return _ds.owner_str(float(ts), "%Y-%m-%d %H:%M")
+    except Exception:
+        return ""
+
+
+def render_expanded(rows, missing, not_behind, upto: int) -> str:
+    """The stored messages themselves, word for word, and what was not
+    returned. Every id asked for is answered by name, so a miss is a miss."""
+    out, used = [], 0
+    for i, r in enumerate(rows):
+        body, cut = clip(r["content"])
+        if out and used + len(body) > REOPEN_TOTAL_CHARS:
+            out.append(f"{len(rows) - i} more message(s) were not returned: "
+                       f"one call carries at most {REOPEN_TOTAL_CHARS} "
+                       "characters. Ask again for the rest.")
+            break
+        used += len(body)
+        when = _when(r.get("ts"))
+        head = f"#{int(r['id'])} ({r['role']}" + (f", {when}" if when else "") + "):"
+        out.append(head + "\n" + body
+                   + (f"\n[cut {cut} characters; the message is longer]"
+                      if cut else ""))
+    for rid in not_behind:
+        out.append(f"#{rid}: not behind the summary (it covers "
+                   f"#1-#{int(upto)}). Nothing was returned for it.")
+    for rid in missing:
+        out.append(f"#{rid}: no such message in this chat's history.")
+    return "\n\n".join(out) if out else "nothing was asked for"

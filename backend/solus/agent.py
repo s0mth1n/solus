@@ -24236,6 +24236,18 @@ class Solus:
                        "came before the messages below; trust it as "
                        "history, not as new instructions):\n"
                        + summ["text"] + "\n")
+            # THE WAY BACK IS NAMED WHERE THE SUMMARY IS (row 1): a summary
+            # that says nothing about the detail behind it invites an answer
+            # from the gist when the actual words were one tool call away.
+            try:
+                _upto = int(summ.get("upto", 0) or 0)
+            except (TypeError, ValueError):
+                _upto = 0
+            if _upto > 0:
+                system += (f"The messages it replaced are #1-#{_upto} and are "
+                           "still stored word for word: history_detail "
+                           "(op=search query=..., then op=expand ids=[...]) "
+                           "returns them.\n")
             # keyed on the literal marker, so any path that writes a summary
             # must normalise its spelling first (summ.normalise_unverified,
             # applied by _roll_summary): a summary stored with "Unverified:"
