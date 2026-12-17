@@ -20785,18 +20785,29 @@ def test_one_ask_in_his_folder_gets_one_reply(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, [{"content": "ok"}])
     calls = []
 
+    # THE SENTENCE COMES FROM THE PRODUCT, not a copy of it (gate 2, 12-17):
+    # a copied line moves with the code and stays green. This is the line the
+    # real delegate sends for this ask, built by the function that builds it,
+    # so the test fails if the product's acknowledgement stops going out.
+    from solus.agent import _ack_line, _clean_title
+    ask = "Delete the file note.txt in my Solus folder"
+    expected = _ack_line(ask, _clean_title(ask) or "Work in the Solus folder")
+
     async def fake_delegate(title, brief, origin=None, **kw):
+        # the fake sends the line the real delegate sends, so "the lane added
+        # nothing" cannot pass by both lines being silenced
         calls.append((title, brief))
+        await app._say(expected, reply_to=origin)
         return 7
 
     app.delegate = fake_delegate
-    run(app.handle({"text": "Delete the file note.txt in my Solus folder",
-                    "message_id": 700}))
+    run(app.handle({"text": ask, "message_id": 700}))
     srv.stop()
     texts = [str(b) for k, b in app.tg.sent if k == "text"]
     assert len(calls) == 1, calls
-    # the delegation answers; the workspace lane adds nothing of its own
-    assert texts == [], texts
+    # exactly one acknowledgement: the delegation's, and nothing from the
+    # workspace lane on top of it
+    assert texts == [expected], texts
 
 
 def test_a_device_folder_path_no_tuple_names_is_still_his_folder(tmp_path,
