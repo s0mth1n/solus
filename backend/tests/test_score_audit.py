@@ -476,6 +476,29 @@ def _lines(text=_MATRIX):
     return d
 
 
+def test_the_audit_doc_names_the_commit_it_was_computed_at():
+    """docs/SCORE-AUDIT.md is outside docs_truth's marker scope, because it
+    carries no claim markers - its figures are derived and its header stamps
+    the commit they were computed at. That stamp is the thing a reader needs:
+    a figure without a commit cannot be checked, and a figure whose commit is
+    old is a snapshot, not the current score. This is the guard for that file,
+    so its coverage is earned rather than assumed."""
+    path = os.path.join(os.path.dirname(__file__), "..", "..",
+                        "docs", "SCORE-AUDIT.md")
+    text = open(path, encoding="utf-8").read()
+    head = text[:2500]
+    shas = re.findall(r"\b[0-9a-f]{40}\b", head)
+    assert shas, ("the audit doc names no commit in its header: a figure with "
+                  "no commit attached cannot be checked by anyone")
+    if "states no current score" in head:
+        assert shas[0] in head, (
+            "the doc says it states no current score but does not name the "
+            "commit its figures belong to")
+    else:
+        assert re.search(r"At `%s`" % shas[0], text), (
+            f"the doc states figures without labelling them as {shas[0]}'s")
+
+
 def test_the_document_states_the_numbers_the_command_computes(tmp_path):
     out, rows = _out()
     path = str(tmp_path / "SCORE-AUDIT.md")

@@ -14,11 +14,13 @@ At `8e415583`, audited: **116.5 points, 51.8 out of 100.** The figure above coun
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
-Reproduce it with:
+Reproduce the figures above, at `8e415583`, with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **51.8** over 106 rows carrying weight 225.
+Run on any later tree, that same command answers a different question and prints a different number. Run on 2026-12-17 it resolved markers and states only, which is not an audit: a resolve-only pass proves nothing, so its output is not comparable to the 51.8 above and is deliberately not quoted here. The audited figure is the one the proof pass produces, and only a run whose output says which mode it ran in is comparable to a run of the other mode.
+
+The run at `8e415583` resolved every row's claim against the tree, checked every "this is missing" claim for the absence it asserts, and ran the test a row names, one file at a time. The audited number from that run, which counts a row as not there when its code is not on the tree, was **51.8** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
