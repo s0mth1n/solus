@@ -9,17 +9,27 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def test_three_messages_during_a_slow_turn_all_handled(tmp_path):
     app, srv = make_app(tmp_path, {
-        "front": [
-            {"delay": 8, "content": "explain done"},
-            {"tool_calls": [("delegate_task", {
-                "title": "pune weather",
-                "brief": "check the weather in pune and save it to "
-                         "weather.txt"})]},
-            {"content": "on it, weather task started"}],
+        # ANSWERS KEYED BY THE MESSAGE THEY ANSWER (12-17). This fixture used
+        # to be one front list of three steps: "explain done", the weather
+        # delegate, and its ack. The first answer trips the claim-without-call
+        # retry, so message 1's turn made a second call and took the delegate
+        # step written for message 2 - the weather task started before he asked
+        # for it, and he never got his answer. Keyed, message 1's turn owns the
+        # retry's second answer and message 2's turn owns the delegate.
+        "front": {
+            1: [{"delay": 8, "content": "explain done"},
+                {"content": "explain done"}],
+            2: [{"tool_calls": [("delegate_task", {
+                    "title": "pune weather",
+                    "brief": "check the weather in pune and save it to "
+                             "weather.txt"})]},
+                {"content": "on it, weather task started"}],
+        },
         "worker": [{"content": "sunny\nSTATUS: DONE"}],
         "quick": []})
     app.cfg.burst_debounce = 1
@@ -72,6 +82,11 @@ def test_three_messages_during_a_slow_turn_all_handled(tmp_path):
         and "thanks" in bodies, bodies
     # no internal burst label ever reaches the owner
     assert not any("handle each" in t for t in texts), texts
+    # ONE CALL COUNT PER TURN, which is the property the shared list could not
+    # express: message 1's turn is the slow answer plus the retry's second
+    # answer, message 2's is the delegate and its ack. Before the answers were
+    # keyed this was {1: 2, 2: 1} - message 2's step spent on message 1.
+    assert turns_called(srv) == {1: 2, 2: 2}, turns_called(srv)
     # THE QUEUED NOTICE IS A TIMER NOW (12-15), not an immediate send: it
     # fires only if the message is still waiting 4s after it was queued.
     # Message 2 is queued at +5s behind a turn that ends at +9s, so its

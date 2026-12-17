@@ -110,6 +110,51 @@ def _restore_tool_impls():
     _t._IMPLS.update(saved)
 
 
+@_pytest.fixture(autouse=True)
+def _a_turn_cannot_outgrow_its_script():
+    """A turn that made more model calls than it was scripted for FAILS.
+
+    The scripted model answers per inbound turn now (test_core._TURN_KEY), so
+    a turn can only consume the answers written for its own message. When it
+    asks for one more - the claim-without-call retry is the usual reason - the
+    mock records a violation on its own thread, where an exception would only
+    kill that one request. This fixture starts each test with an empty record
+    and the hook below turns whatever it holds into the test's own FAILURE.
+
+    A failure, not a teardown error: the whole defect was that an overrun turn
+    quietly took the NEXT turn's answer and the suite called it green, so a
+    run that ends "1 passed, 1 error" would be the same blindness in a new
+    place. Only keyed scripts can be checked this way - a lane-ordered list has
+    no per-turn owner to compare against, which is why the 51 fixtures that
+    scripted two answers for one or two turns were migrated rather than
+    tolerated.
+    """
+    mod = sys.modules.get("test_core")
+    if mod is not None:
+        mod.SERVERS.clear()
+    yield
+
+
+@_pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A script violation is the test's failure, in the call phase."""
+    outcome = yield
+    report = outcome.get_result()
+    if call.when != "call":
+        return
+    mod = sys.modules.get("test_core")
+    if mod is None:
+        return
+    bad = [(srv, v) for srv in mod.SERVERS for v in srv.violations]
+    if not bad:
+        return
+    report.outcome = "failed"
+    report.longrepr = (
+        "a turn made a model call its script did not answer for (keyed "
+        "scripts answer per inbound message id):\n"
+        + "\n".join(f"  {v}  (script={srv.script!r})" for srv, v in bad))
+
+
 def pytest_sessionstart(session):
     """26 PDF tests used to fail with a bare ModuleNotFoundError on a box
     without the runtime deps. Say what to install instead."""

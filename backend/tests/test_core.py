@@ -1,6 +1,7 @@
 """Core tests with a scripted mock OpenAI server and a fake Telegram."""
 
 import asyncio
+import contextvars
 import json
 import os
 import re
@@ -18,15 +19,65 @@ from solus.store import Store
 from solus import tools
 
 
+# ---- one turn's answers, keyed by the message that turn answers (12-17) ----
+#
+# A lane's script used to be ONE list shared by every turn on that lane, so a
+# turn that grew a step consumed the answer scripted for a later turn and
+# shifted every step after it. The step that grew is the claim-without-call
+# retry (57a38976): a first answer that claims work with no tool call is asked
+# again, and the second call took the next turn's scripted answer.
+#
+# That is not a product defect and the suite could not express it. 51 tests
+# script two or more front answers for one or two turns, so a fixture could
+# feed a later turn's answer to an earlier one and still pass: it tested a
+# sequence its author never wrote. tests/test_no_lost_messages.py caught it
+# only because it asserts on what the owner was told, and by then message 1's
+# answer was gone and the weather task had started before he asked for it.
+#
+# So a lane's script may now be a dict keyed by the inbound message id: every
+# model call carries the turn it belongs to in a header the mock reads (the
+# app is wrapped in make_app below), a turn consumes only its own answers, and
+# a turn that makes a model call it was not scripted for FAILS instead of
+# borrowing the next turn's. A plain list still means the old lane-ordered
+# script, which is what the other ~900 fixtures use.
+_TURN_HEADER = "x-harness-turn"
+_TURN_KEY = contextvars.ContextVar("harness_turn_key", default=None)
+
+# every mock a test built, so the suite can fail a test whose turn outgrew
+# its script even though the call happened on the mock's own thread
+SERVERS: list = []
+
+
+def turns_called(srv, lane="front"):
+    """{turn: how many model calls that turn made on this lane}.
+
+    A keyed script's whole point is that this number is the turn's own: it is
+    what a fixture asserts when it wants to pin "this turn made one model
+    call" rather than the sequence the shared list happened to produce.
+    """
+    out = {}
+    for lane_name, turn, _step in srv.calls:
+        if lane_name == lane:
+            out[turn] = out.get(turn, 0) + 1
+    return out
+
+
 class MockLLMServer:
     """Serves scripted /chat/completions responses in order."""
 
     def __init__(self, script):
         # script: list of dicts: {"status": int} or {"content": str} or
         # {"tool_calls": [(name, args_dict), ...]}
+        #
+        # A dict script routes by lane; a lane's value is either the old
+        # in-order list or a dict keyed by the inbound message id, one list of
+        # steps per turn (see the note above _TURN_KEY).
         self.script = script if isinstance(script, dict) else list(script)
         self.requests = []
+        self.calls = []          # (lane, turn, step) for every answered call
+        self.violations = []     # a turn that outgrew its own script
         self._lock = threading.Lock()
+        SERVERS.append(self)
         # A SPENT SCRIPT REPEATS ITS LAST STEP (12-17). It used to answer
         # {"content": "?"}, which turned a fixture problem into plausible
         # product behaviour: the light-turn backstop calls the model twice,
@@ -62,7 +113,10 @@ class MockLLMServer:
                                 "in progress" in sysmsg
                                 else "front")
                         q = self.script.get(lane, [])
-                        if q and callable(q[0]):
+                        turn = self._turn_of(inner_self.headers)
+                        if isinstance(q, dict):
+                            step = self._keyed_step(lane, q, turn, body)
+                        elif q and callable(q[0]):
                             # A SCRIPT THAT ANSWERS BY CONTENT (12-16): a
                             # callable gets the request body and returns the
                             # step, so a test can answer what the request IS
@@ -78,6 +132,12 @@ class MockLLMServer:
                                 step = (self._last_step.get(lane)
                                         or {"content": "?"})
                             self._last_step[lane] = step
+                        if not isinstance(q, dict):
+                            # a lane-ordered list still records which turn
+                            # each step answered: it is how the suite counts
+                            # what a fixture actually ran, and how the 51
+                            # fixtures that could not say it were found
+                            self.calls.append((lane, turn, step))
                     else:
                         if self.script:
                             step = self.script.pop(0)
@@ -86,6 +146,7 @@ class MockLLMServer:
                         else:
                             step = {"content": "?"}
                         self._last_step["_flat"] = step
+                        self.calls.append(("", None, step))
                 if step.get("delay"):
                     time.sleep(step["delay"])   # a genuinely slow model
                 status = step.get("status", 200)
@@ -115,6 +176,64 @@ class MockLLMServer:
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.port = self.httpd.server_address[1]
         threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    # ---- a lane keyed by the turn it answers ---------------------------
+
+    @staticmethod
+    def _turn_of(headers):
+        """The inbound message this call belongs to, as the app stamped it.
+
+        Empty means no turn started this call: a delivery loop, a heartbeat or
+        a title job runs outside any turn and has no message to answer.
+        """
+        raw = (headers.get(_TURN_HEADER) or "").strip()
+        if not raw:
+            return None
+        try:
+            return int(raw)
+        except ValueError:
+            return raw
+
+    def _violate(self, lane, turn, why):
+        self.violations.append(
+            f"{lane} lane, turn {turn!r}: {why}")
+
+    def _keyed_step(self, lane, keyed, turn, body):
+        """One step for one turn, or a loud failure when it has none left.
+
+        A turn may consume only the steps scripted for its own message id, so
+        a retry can no longer re-point another turn's answer. The two ways a
+        fixture can be wrong are both recorded rather than papered over: a
+        turn with no script at all, and a turn that made one call more than it
+        was scripted for. Both answer 500 so the app fails the way it fails on
+        a dead provider instead of hanging, and the violation is what the
+        suite reports (tests/conftest.py raises it after the test).
+
+        A call that carries no turn at all is the one case that is not the
+        fixture's fault: it belongs to no message, so it cannot take another
+        turn's answer. It uses a None entry when the test scripted one, and
+        otherwise repeats the lane's last step, which is the old behaviour.
+        """
+        steps = keyed.get(turn)
+        if steps is None and turn is not None:
+            steps = keyed.get(str(turn))
+        if steps is None:
+            if turn is None:
+                step = (self._last_step.get(lane)
+                        or {"content": "?"})
+                self.calls.append((lane, turn, step))
+                return step
+            self._violate(lane, turn,
+                          "no answers are scripted for this turn")
+            return {"status": 500}
+        if not steps:
+            self._violate(
+                lane, turn,
+                "the turn made one model call more than it was scripted for")
+            return {"status": 500}
+        step = steps[0](body) if callable(steps[0]) else steps.pop(0)
+        self.calls.append((lane, turn, step))
+        return step
 
     @property
     def url(self):
@@ -266,6 +385,44 @@ def make_cfg(tmp_path, providers, **kw):
         auto_memory=False, **kw)
 
 
+def key_every_call_to_its_turn(app):
+    """Stamp every model call with the message its turn is answering (12-17).
+
+    The mock cannot see a turn: it is an HTTP server on its own thread and the
+    turn is a task on the app's loop. So the turn's message id travels in the
+    request header instead. It is set for the length of the turn - the same
+    window _front_turn_body already owns - and inherited by anything the turn
+    spawns, because a ContextVar is copied into a child task. That is what
+    makes a memory extract or a worker started by turn 1 still answer 1 after
+    turn 2 has begun.
+
+    Wrapping the client's post rather than the LLM keeps the product untouched
+    and catches every provider call, including the native Anthropic shape.
+    """
+    client = app.llm._client
+    post = client.post
+
+    async def _post(url, **kw):
+        turn = _TURN_KEY.get()
+        if turn is not None:
+            headers = dict(kw.get("headers") or {})
+            headers[_TURN_HEADER] = str(turn)
+            kw["headers"] = headers
+        return await post(url, **kw)
+
+    client.post = _post
+    body = app._front_turn_body
+
+    async def _body(text, photo_id=None, reply_to=None, _queue=True):
+        tok = _TURN_KEY.set(reply_to)
+        try:
+            return await body(text, photo_id, reply_to, _queue)
+        finally:
+            _TURN_KEY.reset(tok)
+
+    app._front_turn_body = _body
+
+
 def make_app(tmp_path, script, two_providers=False):
     srv = MockLLMServer(script)
     provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1", model="m1")]
@@ -277,6 +434,7 @@ def make_app(tmp_path, script, two_providers=False):
     cfg = make_cfg(tmp_path, provs)
     cfg.require_search = False      # search guard has its own tests
     app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    key_every_call_to_its_turn(app)
     if not isinstance(script, dict):
         # an in-order list script is only deterministic if the worker
         # cannot reach the mock before the front turn that started it has
