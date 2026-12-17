@@ -2770,8 +2770,13 @@ class LLM:
             if r.status_code != 200:
                 text = (await r.aread()).decode("utf-8", "replace")
                 if r.status_code == 429:
+                    # THE THIRD RAISE SITE (gate 7, 12-17): the body is in
+                    # `text` right here, and this one raised without it, so a
+                    # 429 on a streaming request still read "429 for 60s" while
+                    # the same 429 on the JSON path carried the sentence.
                     raise _RateLimited(p.name, retry_after=max(
-                        _retry_after_secs(r), _daily_cap_wait(text)))
+                        _retry_after_secs(r), _daily_cap_wait(text)),
+                        message=_err_words(p, text))
                 if r.status_code == 402:
                     raise _BillingError(f"{p.name} 402 payment/credits")
                 if r.status_code in (401, 403):

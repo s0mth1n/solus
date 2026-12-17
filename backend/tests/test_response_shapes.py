@@ -123,3 +123,32 @@ def test_a_real_json_answer_is_still_an_answer(tmp_path):
     got, _llm, _hits = _ask(tmp_path, 200, "application/json", body)
     assert not isinstance(got, AllProvidersDown), got
     assert got["content"] == "plain", got
+
+
+def test_a_streaming_429_carries_the_providers_words_too(tmp_path):
+    """The third raise site (gate 7, 12-17): the SSE reader has the body in a
+    local `text` and raised without it, so a 429 on a streaming request read
+    "429 for 60s" while the same 429 on the JSON path carried the sentence."""
+    body = json.dumps({"error": {"message": "slow down, upstream is saturated"}})
+    httpd, _hits = _serve(429, "application/json", body)
+    try:
+        os.environ["K1"] = "test"
+        cfg = make_cfg(tmp_path, [Provider(
+            name="p1", base_url=f"http://127.0.0.1:{httpd.server_address[1]}",
+            api_key_env="K1", model="m1")])
+        cfg.require_search = False
+        llm = LLM(cfg)
+        try:
+            asyncio.run(llm.chat_stream(
+                [{"role": "user", "content": "hi"}],
+                on_delta=lambda t: None))
+            raise AssertionError("a 429 was returned as an answer")
+        except AllProvidersDown:
+            pass
+        reason = str(llm._down_reason.get("p1") or "")
+        assert "429" in reason, reason
+        assert "upstream is saturated" in reason, (
+            "the streaming 429 dropped the provider's sentence: "
+            f"{reason!r}")
+    finally:
+        httpd.shutdown()
