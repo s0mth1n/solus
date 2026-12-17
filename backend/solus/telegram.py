@@ -1321,7 +1321,24 @@ class Telegram:
         self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
+            lost = self._outbox[:dropped]
             self._outbox = self._outbox[dropped:]
+            # A DROPPED LINE'S ROW STOPS BEING TRUE THE MOMENT IT IS DROPPED
+            # (main 12-17). It stayed 'pending' - the record saying a line was
+            # still owed by a queue that no longer had it - and the next boot
+            # found it and called it a doubt, which is right and a restart too
+            # late. Stale is the state the recovery line already counts, so the
+            # line he is told about an outage now includes the lines the outage
+            # pushed off the end.
+            for it in lost:
+                did = it.get("id")
+                if not did or not self._store:
+                    continue
+                try:
+                    self._store.delivery_stale(
+                        did, "dropped: the outbox was full")
+                except Exception:      # noqa: BLE001
+                    pass
             print(f"[send] outbox full: dropped {dropped} oldest item(s)",
                   flush=True)
         self._save_outbox()
