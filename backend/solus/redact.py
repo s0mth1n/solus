@@ -518,6 +518,15 @@ def scrub_log_obj(v):
         return v, 0
 
 
+class ScrubFailed(RuntimeError):
+    """The scrub could not be written, so the file still holds what it held.
+
+    A failed scrub is not a clean file (main 12-17): this used to return 0,
+    which is the same value it returns for "nothing needed scrubbing", so a
+    log that still contained a card reported as clean.
+    """
+
+
 def scrub_log_file(path: str, limit_bytes: int = 8 * 1024 * 1024) -> int:
     """Rewrite a log file that is already on the box through the same boundary.
 
@@ -558,20 +567,36 @@ def scrub_log_file(path: str, limit_bytes: int = 8 * 1024 * 1024) -> int:
         with open(tmp, "w", encoding="utf-8") as f:
             f.write("\n".join(out) + "\n")
         os.replace(tmp, path)
-    except OSError:
+    except OSError as e:
         try:
             os.unlink(tmp)
         except OSError:
             pass
-        return 0
+        # LOUD, AND NOT A ZERO (main 12-17): 0 is "nothing to scrub", and a
+        # scrub that failed leaves exactly what it was meant to remove.
+        raise ScrubFailed(
+            os.path.basename(path) + ": "
+            + str(getattr(e, "strerror", "") or type(e).__name__)) from e
     return changed
 
 
 def scrub_logs(data_dir: str) -> int:
     """The live log and its one rotation: the rotation holds the same lines
-    under another name, so a scrub that skipped it would leave a copy."""
-    return sum(scrub_log_file(os.path.join(data_dir, name))
-               for name in ("log.jsonl", "log.jsonl.1"))
+    under another name, so a scrub that skipped it would leave a copy.
+
+    Every file is attempted, and any failure is raised after the others have
+    had their turn: one unwritable log must not stop the other from being
+    scrubbed, and the caller still learns that something was not."""
+    changed = 0
+    failed = []
+    for name in ("log.jsonl", "log.jsonl.1"):
+        try:
+            changed += scrub_log_file(os.path.join(data_dir, name))
+        except ScrubFailed as e:
+            failed.append(str(e))
+    if failed:
+        raise ScrubFailed("; ".join(failed))
+    return changed
 
 
 def cut(text: str, n: int) -> str:

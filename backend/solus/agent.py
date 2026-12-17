@@ -1575,7 +1575,12 @@ class Solus:
         # that changes is written, so a clean box pays a read and nothing else.
         try:
             from . import redact as _redlog
-            _n = _redlog.scrub_logs(cfg.data_dir)
+            try:
+                _n = _redlog.scrub_logs(cfg.data_dir)
+            except _redlog.ScrubFailed as e:
+                # the log still holds what it held: say so where it is read
+                self.trace("log_scrub_failed", err=str(e)[:160])
+                _n = 0
             if _n:
                 self.trace("log_scrubbed", lines=_n)
         except Exception:            # noqa: BLE001 - never block a boot
