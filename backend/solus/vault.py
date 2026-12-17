@@ -453,6 +453,31 @@ def search(store, query: str, char_cap: int = 2400,
             tag = f" [{nxt['updated']}]" if nxt["updated"] else ""
             for f in nxt["facts"][:2]:
                 push(f, tag)
+    # 3b. a second hop, from the pages the first hop reached (row 29). The
+    # question "who does she work with" is her page's link and then that
+    # page's own links; one hop answers half of it. Bounded hard - two
+    # pages, one fact each - because this is the tail of the budget, not
+    # the answer.
+    if hops and char_cap > 1200:
+        second, seen2 = [], set()
+        for cur in hops:
+            for slug in cur["links"][:3]:
+                if slug in seen2:
+                    continue
+                seen2.add(slug)
+                for s2, _k2, hop2 in subgraph(store.data_dir, slug, depth=1,
+                                             max_pages=200):
+                    if hop2 == 0 or s2 in seen2:
+                        continue
+                    seen2.add(s2)
+                    pg2 = by_slug.get(s2)
+                    deep = read(store.data_dir, pg2["kind"], s2) if pg2 else None
+                    if not deep:
+                        continue
+                    tag = f" [{deep['updated']}]" if deep["updated"] else ""
+                    for f in deep["facts"][:1]:
+                        push(f, tag)
+        del second
     # 4. ~600-token cap (4 chars per token), whole lines only
     res, used = [], 0
     for line in out:
@@ -462,6 +487,61 @@ def search(store, query: str, char_cap: int = 2400,
         used += len(line)
     return res
 
+
+
+# A page's [[links]] are one hop. A question often needs two: "who does the
+# person on this page work with" is a link, then that page's own links.
+# Ported from zeroclaw crates/zeroclaw-memory/src/knowledge_graph.rs
+# (c8c2921d) get_subgraph: a recursive CTE that walks from a root
+# BIDIRECTIONALLY, deduplicated (UNION, not UNION ALL) and capped at a
+# maximum depth. The traversal is theirs; the store is ours - pages and
+# their links, not a second edges table, because one owner with one SQLite
+# file does not need a graph database to answer a two-hop question.
+MAX_SUBGRAPH_DEPTH = 4
+
+
+def subgraph(data_dir: str, slug: str, depth: int = 2,
+             bidirectional: bool = True,
+             max_pages: int = 400) -> list:
+    """Pages reachable from `slug` within `depth` hops, nearest first.
+
+    Returns [(slug, kind, hop)]. Depth 0 is an empty answer rather than the
+    root alone, matching the peer's refusal of a zero-depth walk. The walk
+    is bidirectional by default: a page that links here is as related as a
+    page linked from here, which is the property the one-hop search lacks.
+    """
+    if depth <= 0 or not slug:
+        return []
+    depth = min(int(depth), MAX_SUBGRAPH_DEPTH)
+    adj: dict[str, list[str]] = {}
+    kinds: dict[str, str] = {}
+    links_of: dict[str, list[str]] = {}
+    for kind, s in list_pages(data_dir)[:max_pages]:
+        pg = read(data_dir, kind, s)
+        kinds[s] = kind
+        links_of[s] = [x for x in ((pg or {}).get("links") or [])]
+    for s, links in links_of.items():
+        adj.setdefault(s, [])
+        for x in links:
+            adj[s].append(x)
+            if bidirectional:
+                adj.setdefault(x, []).append(s)
+    seen = {slug: 0}
+    order = [(slug, kinds.get(slug, "people"), 0)]
+    frontier = [slug]
+    for hop in range(1, depth + 1):
+        nxt = []
+        for cur in frontier:
+            for nb in adj.get(cur, []):
+                if nb in seen:
+                    continue
+                seen[nb] = hop
+                order.append((nb, kinds.get(nb, "people"), hop))
+                nxt.append(nb)
+        if not nxt:
+            break
+        frontier = nxt
+    return order
 
 def sync_person(store, name: str) -> bool:
     """One people row -> its page (after people_upsert)."""
