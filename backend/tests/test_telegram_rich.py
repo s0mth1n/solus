@@ -649,7 +649,10 @@ def test_an_unclosed_bold_stays_literal():
     would then send him a message with a stray tag in it, which Telegram
     rejects outright and the whole message falls back to plain.
     """
-    for text in ("**unclosed bold", "**", "a ** b", "**a"):
+    # `**a *b** c` is the case that used to be half-converted: the inner pair
+    # became italics even though the bold never closed, so he typed asterisks
+    # and got one word styled. An unclosed bold is now entirely literal.
+    for text in ("**unclosed bold", "**", "a ** b", "**a", "**a *b** c"):
         out = _md_to_html(text)
         assert out == text, (text, out)
         assert "<b>" not in out and "<i>" not in out, out
@@ -672,6 +675,15 @@ def test_an_unclosed_underscore_stays_literal():
         assert out == text, (text, out)
         assert "<i>" not in out and "<b>" not in out, out
         assert tags_balanced(out)
+
+
+def test_an_unclosed_bold_only_suppresses_its_own_line():
+    """The suppression is line-scoped because italic is: a stray `**` on one
+    line must not turn the italics off for the rest of the message."""
+    out = _md_to_html("**a *b** c\n*it* here")
+    assert out == "**a *b** c\n<i>it</i> here", out
+    # and a stray marker at the end leaves the italics before it alone
+    assert _md_to_html("x *y* z **stray") == "x <i>y</i> z **stray"
 
 
 def test_an_unclosed_marker_never_breaks_the_tag_structure():
