@@ -434,6 +434,46 @@ class _NullStore:
         return None
 
 
+def _migrations_pending(data_dir: str) -> bool:
+    """Are there migrations to run? Read from the file, never by opening it.
+
+    NO STORE HERE (main 12-17), for two reasons. This used to call a helper
+    that was never written into the file, so `--migrate` - install.sh's step
+    4c/9 - raised NameError before migrating anything, and every upgrade from
+    a different schema died with the service stopped. And it must not open the
+    store at all: an open-and-close is SQLite's last-close checkpoint, which
+    removes the -wal and -shm a running agent is holding.
+
+    A read-only connection cannot write, checkpoint or unlink, so the schema
+    version is read the way deploy/install.sh already reads it: PRAGMA
+    user_version. No file at all is not pending - a first install makes its
+    store when the agent first starts, and there is nothing to migrate here.
+    A file that cannot be read answers "pending", so the caller takes the path
+    that reports the fault instead of quietly doing nothing.
+    """
+    import sqlite3
+    from . import migrations as mig
+    path = os.path.join(data_dir, "solus.db")
+    if not os.path.exists(path):
+        return False
+    try:
+        con = sqlite3.connect("file:" + path + "?mode=ro", uri=True,
+                              timeout=5.0)
+    except sqlite3.Error:
+        return True
+    try:
+        row = con.execute("PRAGMA user_version").fetchone()
+    except sqlite3.Error:
+        return True
+    finally:
+        con.close()
+    try:
+        found = int(row[0] if row else 0)
+        return found < int(mig.CURRENT)
+    except (TypeError, ValueError):
+        return True
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["doctor"] or "--doctor" in sys.argv:
         # solus doctor [config] [--fix] [--json]: the checks, and the safe

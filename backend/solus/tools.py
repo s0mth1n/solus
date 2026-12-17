@@ -9717,6 +9717,39 @@ async def _set_reminder(args, ctx, app):
         _his_rec = _ag._recurrence_from_turn(_ag._TURN_TEXT.get() or "")
         if _his_rec and _his_rec != when:
             when = _his_rec
+    # A REMINDER ASK IS A REMINDER, WHATEVER THE TIME LOOKS LIKE (main 12-17).
+    # "remind me at midnight" became a one-off SCHEDULE because the time had no
+    # offset, and a schedule holds for quiet hours - so the ack said 00:00 and
+    # the fire was 07:00. A reminder he set fires at the time he named: quiet
+    # hours protect him from us, not from himself. The scheduler already
+    # exempts reminder rows; the only thing wrong was that midnight never
+    # became one. "no recurrence" is in the condition because a cadence is the
+    # one thing his words can name that turns a single time into a repeating
+    # one - "remind me every day at midnight" is a schedule, not a reminder,
+    # and it must not take this path.
+    _named_clock = False
+    if when and app is not None and _gate_id(ctx) is None:
+        _his = _ag._TURN_TEXT.get() or ""
+        # AN EXPLICIT TIME HE NAMED, not an hour we picked: "friday morning"
+        # is the owner's sensible-hour ruling (12-11) and its lane names the
+        # hour in the reply, so a part of day stays where it is. Only a clock
+        # in his own words moves to the reminder lane.
+        _his_clock = bool(_ag._clock_candidates(
+            _his, app.cfg.timezone, app._local_now().timestamp())) \
+            if _his else False
+        if _his and _his_clock and _ag._is_a_reminder_request(_his) \
+                and not _ag._recurrence_from_turn(_his):
+            try:
+                _p = _ag._parse_when(when, app.cfg.timezone,
+                                     now=app._local_now().timestamp())
+            except Exception:
+                _p = None
+            # a one-off clock and no cadence: the reminder lane, at that instant
+            if _p and _p[0] is None and _p[2] is None and _p[1]:
+                minutes = max(0.1, (_p[1] - app._local_now().timestamp())
+                              / 60.0)
+                when = None
+                _named_clock = True
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))
@@ -9727,7 +9760,17 @@ async def _set_reminder(args, ctx, app):
     if not (minutes == minutes) or minutes < 0 or minutes > 60 * 24 * 366:
         return "error: minutes must be between 0 and one year"
     minutes = max(minutes, 0.1)
-    rid = ctx.store.reminder_add(time.time() + minutes * 60, args["text"][:300],
+    # ONE CLOCK FOR THE REMINDER LANE (main 12-17). This used time.time()
+    # while the time he named was resolved against app._local_now(), so a
+    # caller holding its own clock (a test, a replay) got a row due at one
+    # instant and an ack naming another - "set for 09:05 (in 1255 minutes)"
+    # for a reminder he asked for at 6am. The app has one clock.
+    try:
+        _now_app = app._local_now().timestamp() if app is not None \
+            else time.time()
+    except Exception:
+        _now_app = time.time()
+    rid = ctx.store.reminder_add(_now_app + minutes * 60, args["text"][:300],
                                  msg_id=getattr(app, "_current_msg_id", None))
     from . import agent as _ag3
     _ag3._TURN_REMINDER.set(True)
@@ -9743,7 +9786,7 @@ async def _set_reminder(args, ctx, app):
             # ONE clock format for the whole feature: the ack used to
             # hardcode 12-hour while the fire line used the owner's rule,
             # so one reminder told him two different times (live 12-11)
-            _due = time.time() + minutes * 60
+            _due = _now_app + minutes * 60
             try:
                 clock = app._clock_hm(_due)
             except Exception:
@@ -9778,7 +9821,18 @@ async def _set_reminder(args, ctx, app):
                 getattr(app, "_current_msg_id", None))
         except Exception:
             pass
+    # ONE FORMATTER FOR ONE FACT (main 12-17). The result and the ack describe
+    # the same instant; when his words named a clock, the result names it too,
+    # through the formatter the ack uses, so the two cannot disagree and
+    # nothing downstream ever prints "1022.95 min".
     out = f"reminder {rid} set for {minutes:g} min; the ack is sent"
+    if _named_clock and app is not None:
+        try:
+            _clock_line = app._clock_hm(_now_app + minutes * 60)
+        except Exception:
+            _clock_line = None
+        if _clock_line:
+            out = f"reminder {rid} due {_clock_line}; the ack is sent"
     if defaulted:
         out += (" He gave no time himself: this is the 60-minute "
                 "default - your reply must say that and offer to move "
