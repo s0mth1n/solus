@@ -7613,6 +7613,41 @@ class Solus:
         except Exception:          # noqa: BLE001 - a note is not the reply
             return ""
 
+    async def _voice_backstop(self, reply: str, reply_to) -> str:
+        """Speak a reply he asked to hear, once, and return what is left to
+        send as text.
+
+        An empty return means the voice note replaced the text: he asked for
+        a voice note, and sending both would be the double-reply defect in a
+        new coat. A failed synthesis returns the reply unchanged, so the
+        words still reach him (12-17)."""
+        if not str(reply or "").strip():
+            return reply
+        try:
+            from . import tts as _tts
+            if not _tts.engine(self.cfg):
+                self.trace("voice_backstop_no_engine", chars=len(reply))
+                return reply
+            audio = await _tts.synthesize(reply, self.cfg,
+                                          trace=self.trace)
+        except Exception as e:      # noqa: BLE001 - the text still goes
+            self.trace("voice_backstop_failed", err=type(e).__name__)
+            return reply
+        if not audio:
+            self.trace("voice_backstop_empty", chars=len(reply))
+            return reply
+        try:
+            ok = await self.tg.send_voice(audio, "ogg", "", reply_to)
+        except Exception as e:      # noqa: BLE001
+            self.trace("voice_backstop_send_failed", err=type(e).__name__)
+            return reply
+        if ok is False:
+            self.trace("voice_backstop_refused")
+            return reply
+        self._spoke_this_turn = True
+        self.trace("voice_backstop_spoke", chars=len(reply))
+        return ""
+
     async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set
         none, from his own words and his own clock (REG-641)."""
@@ -21718,6 +21753,14 @@ class Solus:
                 # "I wasn't able to..." from the front would contradict it
                 self.trace("front_failure_claim_dropped", text=reply[:60])
                 reply = ""
+            if reply and _VOICE_ASK_TURN.search(text or "") \
+                    and not getattr(self, "_spoke_this_turn", False):
+                # he asked to be answered by voice and the turn answered in
+                # text: the tool was offered and not chosen. Speak it once,
+                # in place of the text, because a voice note and the same
+                # words beside it is a second message he did not ask for
+                # (12-17)
+                reply = await self._voice_backstop(reply, reply_to)
             if not getattr(self, "_reminder_acked", False) and not delegated:
                 # REG-641: his message asks for a reminder and the turn set
                 # none. The live lane answered "Got it. You'll be reminded
@@ -30572,6 +30615,9 @@ def _check_back_due(phrase: str, tz: str, now: float | None = None):
             return None
         d += timedelta(days=1)
     return d.timestamp()
+
+
+from .tools import _VOICE_ASK as _VOICE_ASK_TURN  # one rule for "asked for voice"
 
 
 def _strip_reminder_ack(reply: str) -> str:
