@@ -11,6 +11,122 @@ import json
 import os
 import re
 
+# --- THE ASSIGNMENT JUDGEMENT (ported 12-17 from NousResearch/hermes-agent,
+# agent/redact.py at main: _should_redact_assignment and
+# _looks_like_opaque_credential. The vocabulary is theirs, the regexes ours.
+# BOTH password rules in this file call it - the one in _PATTERNS and the one
+# in _CRED_CLASSES - because the rule used to exist twice and gating one left
+# the other mangling prose.)
+_PW_KEYWORD = re.compile(
+    r"(?i)(?:^|[_.\- ])(?:password|passwd|passphrase|pass|pwd)(?:$|[_.\- ])")
+_KEY_KEYWORD = re.compile(
+    r"(?i)(?:^|[_.\- ])(?:key|token|secret|credential|auth|bearer|session)"
+    r"(?:$|[_.\- ])")
+_STRONG_KEYWORD = re.compile(
+    r"(?i)(?:signing[_-]?key|private[_-]?key|secret|credential|auth|bearer)")
+_GLUED_ENV = re.compile(r"(?i)^(?:PGPASSWORD|MYSQL_PWD|SSHPASS)$")
+_CONFIG_LITERALS = frozenset(
+    {"true", "false", "yes", "no", "on", "off", "null", "none"})
+_ENV_LOOKUP_VALUE = re.compile(
+    r"^(?:os\.(?:getenv|environ)|process\.env|\$ENV\{)")
+_PATH_OR_VAR_VALUE = re.compile(
+    r"^(?:\$[A-Za-z_]\w*(?:/[\w./@+-]*)?|~?/[\w./@+-]*)$")
+_CALL_VALUE = re.compile(r"^[\w.]+\(|^[\w.]+\(.*\)?$")
+_NAME_VALUE = re.compile(r"^[A-Z][A-Z0-9]*_[A-Z0-9_]+$")
+_ASSIGN_EQ = re.compile(
+    r"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})\s*=\s*"
+    r"(?P<val>\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s,;)]{1,200})")
+_ASSIGN_COLON = re.compile(
+    r"(?P<kq>[\"'])(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})(?P=kq)\s*:\s*"
+    r"(?P<vq>[\"'])(?P<val>[^\"\n']{1,200})(?P=vq)")
+
+
+def _looks_like_opaque_credential(value: str) -> bool:
+    """Their shape test, short on purpose: short technical scalars (CPU,
+    local, 30) are not masked merely for sitting under a key called key."""
+    if value == "***" or value.startswith(("[REDACTED", "\u00abredacted")):
+        return True
+    if len(value) >= 16 and re.fullmatch(r"[A-Fa-f0-9]+", value):
+        return True
+    if len(value) >= 20 and re.fullmatch(r"[A-Za-z0-9_./+=-]+", value):
+        return True
+    if len(value) < 12:
+        return False
+    return sum(bool(re.search(p, value))
+               for p in (r"[a-z]", r"[A-Z]", r"[0-9]")) >= 2
+
+
+def _should_redact_assignment(key: str, value: str) -> bool:
+    """The five refusals come before it agrees, and the order is the design:
+    a programmatic env lookup is code, an all-caps underscore name is a
+    variable, a call is code, an already-masked value is not a secret, a
+    config literal is not a secret, a path or a $VAR is configuration unless
+    the key is password-class, and only then does the shape test decide."""
+    if _ENV_LOOKUP_VALUE.match(value):
+        return False
+    if _NAME_VALUE.match(value):
+        return False
+    if _CALL_VALUE.match(value):
+        return False
+    if value == "***" or value.startswith(("[REDACTED", "\u00abredacted")):
+        return False
+    if value.lower() in _CONFIG_LITERALS:
+        return False
+    password_key = bool(_PW_KEYWORD.search(key))
+    if _PATH_OR_VAR_VALUE.match(value) and not password_key:
+        return False
+    if password_key or _STRONG_KEYWORD.search(key) or _GLUED_ENV.match(key):
+        return True
+    return _looks_like_opaque_credential(value)
+
+
+def _password_assign_sub(m: re.Match) -> str:
+    """The shared password-assignment substitution: it asks the judgement
+    instead of masking on the label alone."""
+    label = m.group(1)
+    val = m.group("val")
+    # an UNQUOTED value has to look like one: a digit and 4+, or 10+, the
+    # same discipline the prose pattern uses. Without this, "the password:
+    # it changed yesterday" masks "it" (measured on main 12-17).
+    if label.rstrip()[-1:] not in "\"'" and len(val) < 10 \
+            and not (len(val) >= 4 and any(c.isdigit() for c in val)):
+        return m.group(0)
+    if not _should_redact_assignment(label, val.strip("\"'")):
+        return m.group(0)
+    return label + "[redacted]"
+
+
+_PASSWORD_ASSIGN_RE = re.compile(
+    r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*[\"']?)"
+    r"(?P<val>[^\s\"',;]{1,})")
+
+
+def _redact_assignments(text: str) -> str:
+    """Mask the value of a key=value pair the judgement agrees about. A bare
+    colon in prose is not an assignment: the colon form needs both sides
+    quoted, so a sentence containing "password:" stays readable."""
+    def _eq(m: re.Match) -> str:
+        key, val = m.group("key"), m.group("val")
+        if not (_KEY_KEYWORD.search(key) or _PW_KEYWORD.search(key)
+                or _STRONG_KEYWORD.search(key) or _GLUED_ENV.match(key)):
+            return m.group(0)
+        if not _should_redact_assignment(key, val.strip("\"'")):
+            return m.group(0)
+        q = val[0] if val[:1] in "\"'" else ""
+        return f"{key}={q}[redacted]{q}"
+
+    def _colon(m: re.Match) -> str:
+        key, val, q = m.group("key"), m.group("val"), m.group("vq")
+        if not (_PW_KEYWORD.search(key) or _KEY_KEYWORD.search(key)
+                or _STRONG_KEYWORD.search(key)):
+            return m.group(0)
+        if not _should_redact_assignment(key, val):
+            return m.group(0)
+        return f"{m.group('kq')}{key}{m.group('kq')}: {q}[redacted]{q}"
+
+    return _ASSIGN_COLON.sub(_colon, _ASSIGN_EQ.sub(_eq, text))
+
+
 _PATTERNS = [
     # Groq keys, AWS access key ids, bare JWTs (three base64url parts)
     re.compile(r"\bgsk_[A-Za-z0-9]{20,}"),
@@ -39,8 +155,7 @@ _PATTERNS = [
                r"[^\s;&\"']{3,}"),
     # key=value style: api_key=..., TOKEN: ..., password = "..."; a
     # password is hidden whatever its length
-    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*"
-               r"[\"']?)[^\s\"']{1,}"),
+    _PASSWORD_ASSIGN_RE,
     re.compile(r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token"
                r"|secret)\b[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}"),
     # prose secrets: "the gate code is 48291", "wifi password is
@@ -207,8 +322,10 @@ def redact(text: str) -> str:
         if m.lastindex:                      # keep the label, hide the value
             return m.group(1) + "[redacted]"
         return "[redacted]"
+    text = _redact_assignments(text)
     for p in _PATTERNS:
-        text = p.sub(_sub, text)
+        text = p.sub(_password_assign_sub if p is _PASSWORD_ASSIGN_RE
+                     else _sub, text)
     text = _scrub_credential_classes(text)
     text = _scrub_cards(text)
     return release_placeholders(text, _held)
@@ -285,10 +402,9 @@ _CRED_CLASSES = [
                r"|credential|token|secret)\b[\"']?\s*[:=]\s*[\"']?)"
                r"(?!\[redacted)([0-9a-fA-F]{16,}|[A-Za-z0-9]{24,})"
                r"(?![A-Za-z0-9])"),
-    # a password is a credential whatever its length and shape: it is the
-    # one labelled value that needs no digit, no case and no length
-    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*"
-               r"[\"']?)(?!\[redacted)[^\s\"',;]{1,}"),
+    # a password is a credential whatever its length and shape, and the
+    # judgement is the same one the prose pass uses (see _PASSWORD_ASSIGN_RE)
+    _PASSWORD_ASSIGN_RE,
     # a key cut short for display, or a prefix whose tail is gone:
     # sk-or-v1-ab12cd34..., ghp_ab12cd34****, nvapi-9f8e7d6c
     re.compile(r"(?<![A-Za-z0-9_])(?:sk-ant-|sk-or-v1-|sk-proj-|sk-|hf_"
@@ -337,8 +453,10 @@ def _scrub_credential_classes(text: str) -> str:
         if m.lastindex:                      # keep the label, hide the value
             return m.group(1) + "[redacted]"
         return "[redacted]"
+    text = _redact_assignments(text)
     for p in _CRED_CLASSES:
-        text = p.sub(_sub, text)
+        text = p.sub(_password_assign_sub if p is _PASSWORD_ASSIGN_RE
+                     else _sub, text)
 
     def _run(m: re.Match) -> str:
         return "[redacted]" if _credential_run(m.group(1)) else m.group(0)

@@ -97,7 +97,12 @@ def test_ordinary_text_is_not_over_redacted():
         "CLIENT_SECRET = \"GOOGLE_CLIENT_SECRET\"",
         "model sentence-transformers/all-MiniLM-L6-v2 loaded",
         "the farmhouse gate code is 4417",
-        "TOKEN=tok-from-env-777 LEAK=none",
+        # CHANGED 12-17: this used to assert the line stays readable. It does
+        # not any more, deliberately. A lowercase hyphenated value under a key
+        # called TOKEN is a secret by any reading, and the conservatism this
+        # line encoded is what let `token=tok-from-env-777` reach the model.
+        # The assignment judgement (row 24) masks it.
+        "LEAK=none",
     ]
     for line in ordinary:
         assert redact_credentials(line) == line, line
