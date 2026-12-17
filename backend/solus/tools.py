@@ -10335,7 +10335,15 @@ async def _set_reminder(args, ctx, app):
             return ("error: his message asks for no reminder - do not set "
                     "one, and do not mention a reminder in your reply")
     if isinstance(args.get("text"), str):
-        args = dict(args, text=_no_task_ids(args["text"]) or "reminder")
+        _t = _no_task_ids(args["text"]) or "reminder"
+        # THE TIME COMES OUT OF THE OBJECT BY SPAN (main 12-17). The text can
+        # arrive with the time still on the front ("7 to take the bins
+        # out"): the sentence he typed was "remind me tomorrow at 7 to take
+        # the bins out", and a reminder that reads back starting with the
+        # hour is the time never coming out of the object. It is removed
+        # where he said it, so the resolver's phrasing cannot decide it.
+        from . import agent as _ag_obj
+        args = dict(args, text=_ag_obj._strip_leading_time(_t) or _t)
     if app is not None and not getattr(ctx, "is_worker", False):
         # the object must be THIS message's. History carries the parked ask,
         # and the live lane set the previous ask's reminder with the
@@ -11518,15 +11526,12 @@ def _quiet_note(cfg, due: float, text: str = "") -> str:
     """A job moved into his quiet hours starts when they end, and the reply
     says so rather than naming a time the job will not keep (12-17).
 
-    The same predicate the fire loop uses decides whether the note belongs:
-    a reminder-shaped row fires at the time he asked for, so a deferral note
-    on it would promise something that will not happen (12-17)."""
-    try:
-        from .agent import _is_reminder_text
-        if _is_reminder_text(text):
-            return ""
-    except Exception:              # noqa: BLE001 - a note is not the reply
-        pass
+    A schedule row is a job, so this note is about every one of them - the
+    fire loop holds them all, so the sentence cannot promise a deferral the
+    row will not keep."""
+    # A SCHEDULE ROW IS A JOB (main 12-17): the note applies to all of them,
+    # because the fire loop holds all of them. The predicate that used to
+    # decide here was a phrase list, and it disagreed with the row.
     try:
         from datetime import datetime
         from zoneinfo import ZoneInfo

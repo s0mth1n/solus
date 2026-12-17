@@ -3007,11 +3007,12 @@ def test_restart_notice_offers_inflight_message_and_yes_starts_it(tmp_path):
     srv.stop()
 
 
-def test_schedule_reminder_is_plain_text_not_a_task(tmp_path):
-    from solus.agent import _is_reminder_text, _reminder_line
-    assert _is_reminder_text("Wake up at 6 AM tomorrow")
+def test_a_reminder_line_is_plain_text_not_a_task(tmp_path):
+    """The predicate that used to decide this by the words is gone (main
+    12-17): a row in `reminders` is a reminder and a row in `schedules` is a
+    job, whatever either says. What survives is the line a reminder speaks."""
+    from solus.agent import _reminder_line
     assert _reminder_line("Wake up at 6 AM tomorrow") == "Wake up."
-    assert not _is_reminder_text("check the news every morning")
 
 
 # ---- round 23 ----

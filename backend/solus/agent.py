@@ -5672,6 +5672,38 @@ class Solus:
                            schedules=len(_scheds))
             except Exception as e:  # noqa: BLE001 - boot never dies on a line
                 self.trace("boot_downtime_failed", err=type(e).__name__)
+        await self._downgraded_notice()
+
+    async def _downgraded_notice(self) -> None:
+        """Tell him, once, about jobs that were not running (main 12-17).
+
+        Until this deploy a schedule row whose text had none of the verbs in
+        the old phrase list was taken for a reminder: it skipped the quiet
+        hours hold and, when it fired, sent a line instead of delegating. So
+        those jobs never ran, and the line he got read exactly like the job
+        working. A job that has been quietly doing nothing is a thing he has
+        to be told about, so this says which ones, once."""
+        try:
+            if self.store.kv_get("downgraded_notice"):
+                return
+            rows = downgraded_jobs(self.store)
+            self.store.kv_set("downgraded_notice", "1")
+            if not rows:
+                return
+            named = "; ".join(f'"{r["text"]}"' for r in rows[:5])
+            more = (f" and {len(rows) - 5} more"
+                    if len(rows) > 5 else "")
+            line = (f"Heads up: {len(rows)} scheduled job"
+                    f"{'s' if len(rows) != 1 else ''} "
+                    f"{'were' if len(rows) != 1 else 'was'} being sent as a "
+                    f"reminder instead of running, so "
+                    f"{'they have' if len(rows) != 1 else 'it has'} not done "
+                    f"anything: {named}{more}. They run as jobs from now on.")
+            if await self._say(line):
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+            self.trace("downgraded_notice", jobs=len(rows))
+        except Exception as e:      # noqa: BLE001 - a notice never blocks boot
+            self.trace("downgraded_notice_failed", err=type(e).__name__)
 
     async def _telegram_restart(self) -> dict:
         """Connect the Telegram bot the app just paired without a process
@@ -6848,8 +6880,16 @@ class Solus:
                                     _owner_str(self.cfg, nxt, "%H:%M"),
                                     n=n_missed))
                                 continue
-                    if not _is_reminder_text(r["text"]) \
-                            and self._in_quiet_hours():
+                    # THE OBJECT DECIDES, NOT THE WORDS (main 12-17). This
+                    # hold used to be `not _is_reminder_text(...)`, and that
+                    # predicate is a phrase list - so a job whose text had
+                    # none of its verbs ("water the plants", "take vitamins")
+                    # was taken for a reminder, skipped the hold, and fired
+                    # at 00:30. A row in `schedules` is a job: it holds in
+                    # quiet hours. A row in `reminders` is a reminder: it
+                    # speaks at the time he named, quiet hours or not, and
+                    # that is the reminders loop's business, not this one.
+                    if self._in_quiet_hours():
                         # job starts hold for quiet hours; reminders fire.
                         # THE SLOT IS SPENT, NOT MOVED (owner call 12-17):
                         # a job deferred out of quiet hours fires once at
@@ -6889,10 +6929,12 @@ class Solus:
                         note, t0, tid = "", time.time(), 0
                         try:
                             from . import usage as _usage
-                            if _is_reminder_text(r["text"]):
-                                await self._say(_reminder_line(r["text"]))
-                                self.trace("schedule_reminder", id=sid)
-                            elif _usage.paused_for(self.store, False):
+                            # A JOB RUNS AS A TASK (main 12-17): this branch
+                            # used to send a reminder line when the text
+                            # looked reminder-shaped, so such a job never ran
+                            # at all - it sent him a line that read exactly
+                            # like the job working.
+                            if _usage.paused_for(self.store, False):
                                 status = "paused"
                                 self.trace("schedule_paused_budget", id=sid)
                             elif self._schedule_config_dead():
@@ -8272,14 +8314,10 @@ class Solus:
         confirmation promises a time the job will not keep and a held job
         is indistinguishable from a dropped one (12-17).
 
-        ONLY WHEN THE FIRE LOOP WILL ACTUALLY HOLD IT (12-17): the deferral
-        is guarded by `not _is_reminder_text(...)`, so a reminder-shaped row
-        fires at the time he asked for and this note promised a deferral
-        that never happens - "call the bank" at 23:30 was told 07:00 and
-        fired at 23:30. One predicate, used by the note and by the fire
-        loop, so the sentence and the row cannot disagree."""
-        if _is_reminder_text(text):
-            return ""
+        A SCHEDULE ROW IS A JOB (main 12-17), so this note is about every
+        one of them: the fire loop holds all of them in quiet hours, so the
+        sentence and the row agree by construction rather than by two paths
+        asking the same phrase list and hoping for the same answer."""
         try:
             from . import quiet
             win = quiet.window(self.cfg)
@@ -26942,6 +26980,15 @@ class Solus:
                 # twice over.
                 _obj = re.sub(r"(?i)^\s*(please\s+)?remind me\s+(to\s+)?",
                               "", user_content).strip()
+                # THE TIME IS REMOVED AS HE SAID IT, NOT AS IT RESOLVED
+                # (main 12-17). This stripped the resolved cadence's own
+                # tokens, so "remind me tomorrow at 7 to take the bins out"
+                # - where the resolved string is not those words - kept the
+                # hour and stored "7 to take the bins out": a reminder whose
+                # text begins with the time. The spans below are matched in
+                # HIS text and removed where they are, so what is left is the
+                # object whatever the resolver made of the time.
+                _obj = _strip_leading_time(_obj) or _obj
                 for _w in _det_when.split():
                     _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
                 _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
@@ -34717,10 +34764,84 @@ def _schedule_fail_line(row, err: str) -> str:
             "again - set it again if you still need it.")
 
 
-def _is_reminder_text(text: str) -> bool:
-    """A schedule whose text is a plain nudge (wake up, take medicine) is
-    a message to send, never a task to run."""
+def _legacy_reminder_shaped(text: str) -> bool:
+    """THE OLD PREDICATE, KEPT ONLY TO FIND THE ROWS IT DAMAGED (main 12-17).
+
+    Nothing decides on this any more: a row in `schedules` is a job and a row
+    in `reminders` is a reminder, and the object is what the fire loop and the
+    confirmation read. This survives for exactly one purpose - naming the jobs
+    that were being sent as reminders instead of running, so he can be told
+    what did not happen while it was broken - and it should be deleted once
+    the notice has been read on his box."""
     return not _SCHED_TASK.search(text or "")
+
+
+def downgraded_jobs(store) -> list:
+    """Active schedule rows the old phrase list would have taken for reminders.
+
+    Those are the jobs that never ran: the loop sent a reminder line instead
+    of delegating. Named once at boot after the fix lands, because a job that
+    has been quietly doing nothing is a thing he has to be told about."""
+    out = []
+    try:
+        for r in store.schedules_all():
+            if not r["active"]:
+                continue
+            if _legacy_reminder_shaped(r["text"]):
+                out.append({"id": r["id"], "text": str(r["text"])[:60]})
+    except Exception:          # noqa: BLE001 - a notice is never the boot
+        return []
+    return out
+
+
+#: the shapes a time takes in his sentence, matched in HIS words
+_TIME_SPANS = (
+    r"\b(?:in|after)\s+\d+\s*(?:minute|min|hour|hr|day|week)s?\b",
+    r"\b(?:day after tomorrow|tomorrow|today|tonight)\b",
+    r"\b(?:at|by|around|about)\s+\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\b",
+    r"\b\d{1,2}(?:[:.]\d{2})\s*(?:am|pm)?\b",
+    r"\b\d{1,2}\s*(?:am|pm)\b",
+    r"\b(?:every\s*(?:day|morning|afternoon|evening|night)|daily|"
+    r"each\s*day|weekly|monthly)\b",
+    r"\b(?:every|each)\s+(?:other\s+|second\s+)?"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"weekday|weekend)s?\b",
+    r"\b(?:on\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|"
+    r"sunday)\b",
+    r"\b(?:next|this)\s+(?:week|month|monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday)\b",
+    # a bare hour left over at the front, with nothing but "to" after it:
+    # the residue of a resolved time whose words did not match ("7 to take
+    # the bins out"). Only ever removed at the START of the object.
+    r"\b\d{1,2}(?:[:.]\d{2})?\s*(?:am|pm)?\s+(?=to\b)",
+)
+
+
+def _strip_leading_time(text: str) -> str:
+    """His object with a TIME THAT LEADS IT removed, as he said it.
+
+    A reminder whose stored text begins with the time ("7 to take the bins
+    out") is the time never coming out: the strip in the reminder lane removed
+    the RESOLVED cadence's tokens, so when the resolver's phrasing differed
+    from his the hour stayed in the object. This removes the expression by
+    span, in his own words, so it does not matter what the resolver decided.
+
+    ONLY A LEADING EXPRESSION IS REMOVED. A time later in the sentence can be
+    part of the object ("remind me at 8 to check the box at 12:30" keeps the
+    second clock), so the spans are anchored at the start and removal stops
+    at the first thing that is not a time.
+    """
+    out = (text or "").strip()
+    while out:
+        for pat in _TIME_SPANS:
+            m = re.match(pat, out, re.I)
+            if m and m.end() > 0:
+                out = out[m.end():].lstrip(" ,.-")
+                break
+        else:
+            break
+    out = re.sub(r"(?i)^(?:to|again|that)\s+", "", out).strip()
+    return out
 
 
 def _reminder_line(text: str) -> str:

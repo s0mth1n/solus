@@ -1,15 +1,11 @@
 """The quiet-hours note is said only when the row will actually be held.
 
-Driven through make_app with quiet hours 23-07 and the clock at 09:05, both
-at 23:30:
-  "check the tank" - a job: the fire loop holds it, so the note belongs.
-  "call the bank"  - reminder-shaped: _is_reminder_text is true, the fire
-                     loop does not hold it, so it fires at 23:30 and the
-                     note promised 07:00. The sentence lied about the row.
-
-The note and the fire loop now ask the same predicate, so they cannot
-disagree, and the row's own next_due is checked against whatever the
-sentence claims.
+THE OBJECT DECIDES, NOT THE WORDS (main 12-17). Both cases below are rows in
+`schedules`, so both are JOBS: the fire loop holds them in quiet hours and the
+note belongs on both. What this file used to pin was the opposite - "call the
+bank" was taken for a reminder by a phrase list, fired at 23:30 while the
+sentence promised 07:00 - and the phrase list is gone. A reminder is a row in
+`reminders`, which speaks at the time he named and is not this file's subject.
 """
 
 import sys
@@ -20,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from solus import tools  # noqa: E402
-from solus.agent import _is_reminder_text  # noqa: E402
 from test_core import make_app  # noqa: E402
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -43,7 +38,6 @@ def test_a_job_inside_quiet_hours_keeps_the_deferral_note(tmp_path):
         row = app.store.schedule_get(1)
     finally:
         srv.stop()
-    assert _is_reminder_text("check the tank") is False
     assert "quiet hours" in out, out
     assert "starts at 07:00" in out, out
     # the row is due at 23:30 and the fire loop is what holds it, so the
@@ -51,25 +45,28 @@ def test_a_job_inside_quiet_hours_keeps_the_deferral_note(tmp_path):
     assert datetime.fromtimestamp(row["next_due"], IST).hour == 23
 
 
-def test_a_reminder_inside_quiet_hours_promises_no_deferral(tmp_path):
-    """The fire loop does not hold this row, so the sentence must not say it
-    does: it fires at the time he asked for."""
+def test_a_job_whose_words_sound_like_a_reminder_is_still_a_job(tmp_path):
+    """The words no longer decide: "call the bank" as a schedule row is a job,
+    so it is held and the sentence says so. It used to fire at 23:30 while
+    the note promised 07:00 - the sentence lied about the row."""
     app, srv = _app(tmp_path)
     try:
         out = app.schedule_from_text("every day at 23:30", "call the bank")
         row = app.store.schedule_get(1)
     finally:
         srv.stop()
-    assert _is_reminder_text("call the bank") is True
-    assert "quiet hours" not in out, out
-    assert "starts at 07:00" not in out, out
-    # and what the sentence names is what the row says
-    assert "23:30" in out, out
+    assert "quiet hours" in out, out
+    assert "starts at 07:00" in out, out
+    # the row is still due at 23:30; the loop is what holds it, so the
+    # sentence describes the deferral rather than the row's own next_due
     due = datetime.fromtimestamp(row["next_due"], IST)
     assert (due.hour, due.minute) == (23, 30)
 
 
-def test_a_moved_reminder_promises_no_deferral_either(tmp_path):
+def test_a_moved_job_gets_the_same_note_whatever_its_words(tmp_path):
+    """The move path reads the same rule: a schedule row is a job, so the
+    note applies. It used to be suppressed for reminder-shaped text, which is
+    how the sentence and the row drifted apart."""
     app, srv = _app(tmp_path)
     try:
         app.schedule_from_text("every day at 08:30", "call the bank")
@@ -79,7 +76,7 @@ def test_a_moved_reminder_promises_no_deferral_either(tmp_path):
     finally:
         srv.stop()
     assert "moved" in out, out
-    assert "quiet hours" not in out, out
+    assert "starts at 07:00" in out, out
 
 
 def test_a_moved_job_keeps_the_deferral_note(tmp_path):
