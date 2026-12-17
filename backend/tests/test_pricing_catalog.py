@@ -153,14 +153,80 @@ def test_a_call_whose_output_has_no_rate_is_counted_unpriced(tmp_path):
 def test_a_failed_fetch_keeps_the_prices_it_had(tmp_path):
     pricing.set_snapshot(_catalog())
 
-    class Boom:
-        async def get(self, url):
-            raise RuntimeError("no network")
+    async def boom(url, **kw):
+        raise RuntimeError("no network")
 
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(tmp_path))
-    asyncio.run(pricing.refresh(cfg, client=Boom()))
+    asyncio.run(pricing.refresh(cfg, getter=boom))
     assert pricing.current() == _catalog()
+
+
+def test_the_fetch_goes_through_the_guarded_path_with_a_size_cap(tmp_path):
+    """One fetch, one egress record, and a body capped while it is read."""
+    seen = {}
+
+    class Resp:
+        status_code = 200
+        content = json.dumps({"nvidia": {"models": {
+            "m": {"cost": {"input": 1.0, "output": 2.0}}}}}).encode()
+
+    async def getter(url, **kw):
+        seen.update(kw, url=url)
+        return Resp()
+
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(tmp_path))
+    pricing.set_snapshot({})
+    out = asyncio.run(pricing.refresh(cfg, getter=getter))
+    assert seen["url"] == pricing.CATALOG_URL
+    assert seen["max_bytes"] == pricing.MAX_BODY
+    assert out["nvidia"]["m"].output == 2.0
+
+
+def test_an_over_size_body_is_a_refusal_not_a_price(tmp_path):
+    """guarded_get refuses past the cap; the catalog keeps what it had."""
+    from solus import egress
+
+    pricing.set_snapshot(_catalog())
+
+    async def too_big(url, **kw):
+        raise egress.EgressRefused("the body is larger than N bytes",
+                                   "size")
+
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(tmp_path))
+    asyncio.run(pricing.refresh(cfg, getter=too_big))
+    assert pricing.current() == _catalog()
+
+
+def test_a_body_over_the_cap_is_refused_while_it_is_read(monkeypatch):
+    """The cap is in egress, so this drives egress itself.
+
+    Reading first and checking the length after would already have paid the
+    memory, which is the spike the cap exists to prevent on a one-core box.
+    """
+    import httpx
+
+    from solus import egress
+
+    monkeypatch.setattr(egress, "check_addresses",
+                        lambda url, allowed=None: (None, "models.dev", None,
+                                                   ["93.184.216.34"]))
+    monkeypatch.setattr(egress, "resolve_addresses",
+                        lambda host, declared=None: (["93.184.216.34"], None))
+    big = httpx.MockTransport(
+        lambda req: httpx.Response(200, content=b"x" * 5000))
+    monkeypatch.setattr(egress, "_pinned_transport", lambda host, pin: big)
+    with pytest.raises(egress.EgressRefused):
+        asyncio.run(egress.guarded_get("https://models.dev/api.json",
+                                       max_bytes=1000))
+    small = httpx.MockTransport(
+        lambda req: httpx.Response(200, content=b"x" * 10))
+    monkeypatch.setattr(egress, "_pinned_transport", lambda host, pin: small)
+    r = asyncio.run(egress.guarded_get("https://models.dev/api.json",
+                                       max_bytes=1000))
+    assert r.content == b"x" * 10
 
 
 def test_the_catalog_is_read_back_from_disk_without_a_fetch(tmp_path):

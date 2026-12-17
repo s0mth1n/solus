@@ -32,6 +32,10 @@ CACHE_NAME = "pricing-catalog.json"
 CACHE_TTL = 24 * 3600          # a day: prices move, but not hourly
 MAX_RATE = 1000.0              # USD per 1M tokens; above this it is not a price
 FETCH_TIMEOUT = 10.0
+# The real api.json was 7,027,010 bytes on 12-17, so 16 MiB is a little over
+# twice today's file: room for the catalog to grow, and a hard stop well below
+# what a one-core box can afford to hold in a background task at boot.
+MAX_BODY = 16 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -257,32 +261,31 @@ def save(data_dir: str, catalog: dict) -> None:
         pass
 
 
-async def refresh(cfg, client=None) -> dict:
+async def refresh(cfg, getter=None) -> dict:
     """Fetch the catalog once and keep it. Never raises into a turn.
+
+    The fetch goes through `egress.guarded_get`, so it writes the durable
+    egress record like every other outbound request and its body is capped
+    while it is read (`MAX_BODY`) rather than after: a 200 from a host we do
+    not control must not be able to hand a one-core box a body sized by
+    someone else.
 
     A failed fetch keeps the previous snapshot: prices that are a day old are
     better than a cap that cannot see any spend, and a refresh that emptied
     the catalog on one bad night would make the cap blind again.
     """
-    own = None
     try:
-        if client is None:
-            import httpx
-            own = httpx.AsyncClient(timeout=FETCH_TIMEOUT)
-            client = own
-        r = await client.get(CATALOG_URL)
+        if getter is None:
+            from . import egress
+            getter = egress.guarded_get
+        r = await getter(CATALOG_URL, timeout=FETCH_TIMEOUT,
+                         max_bytes=MAX_BODY)
         if r.status_code != 200:
             return current()
-        catalog = parse_catalog(r.json())
+        catalog = parse_catalog(json.loads(r.content))
         if catalog:
             set_snapshot(catalog, source=CATALOG_URL)
             save(getattr(cfg, "data_dir", "."), catalog)
         return current()
     except Exception:
         return current()
-    finally:
-        if own is not None:
-            try:
-                await own.aclose()
-            except Exception:
-                pass
