@@ -484,7 +484,7 @@ METADATA_ADDRS = ("169.254.169.254", "fd00:ec2::254")
 
 _RECORDS: list = []
 _MAX_RECORDS = 200
-_STATS = {"checks": 0, "refused": 0, "resolved": 0}
+_STATS = {"checks": 0, "refused": 0, "resolved": 0, "log_failures": 0}
 
 
 class EgressRefused(Exception):
@@ -719,6 +719,107 @@ async def acheck(url: str, allowed=None) -> str:
     return (await asyncio.to_thread(check_addresses, url, allowed))[0]
 
 
+# ------------------------------------------------- the durable record (12-17)
+# THE IN-MEMORY LIST DIES WITH THE PROCESS, and a refusal is exactly the moment
+# someone wants the record. So each entry is also appended to a file.
+#
+# PORTED FROM TWO PEERS THAT AGREE ON THE MECHANISM, rather than invented:
+#   - nullclaw/nullclaw src/audit/audit_log.zig (read whole, 6,017 bytes): an
+#     append-only JSONL file, one write per line, and the "sent" line is written
+#     BEFORE the external call "so users can review this file to verify exactly
+#     what metadata left their machine, even when a later verdict write fails".
+#   - zeroclaw-labs/zeroclaw docs/security/audit-logging.md (read whole, 4,848
+#     bytes): the log opened with create(true).append(true), one writeln! per
+#     event, size-capped rotation renaming audit.log -> audit.log.1 -> ...
+# Neither keeps a trail of every egress attempt, so the fields are ours; the
+# MECHANISM is theirs.
+#
+# WHAT IT IS NOT: no body, no query string, no page, no headers - the same
+# promise the in-memory entry keeps. The file names hosts, paths and the reason
+# a thing was refused, which is a map of what this box reaches for, so it is
+# created 0600.
+#
+# GROWTH: at _LOG_MAX_BYTES the file is rotated to .1, .1 to .2, and the oldest
+# (.3) is DELETED - so the record silently gets shorter at the far end. That is
+# the trade: a bounded file that always exists, rather than an unbounded one
+# that eventually fills the disk. Keep the number in step with _LOG_KEEP.
+#
+# A WRITE FAILURE NEVER BREAKS THE TURN: a full disk or a missing directory
+# means the request proceeds and the failure is surfaced once (one warning, one
+# counter), because an audit trail that fails closed turns a full disk into a
+# bot that cannot fetch anything.
+_LOG_PATH = ""
+_LOG_MAX_BYTES = 1 << 20          # 1 MiB per file
+_LOG_KEEP = 3                     # egress.jsonl, .1, .2 - the .3 is deleted
+_LOG_BROKEN = False
+_LOG_WARNED = False
+
+
+def configure_log(data_dir: str) -> None:
+    """Point the durable record at <data_dir>/egress.jsonl (boot, or a test)."""
+    global _LOG_PATH, _LOG_BROKEN, _LOG_WARNED
+    d = str(data_dir or "").strip()
+    _LOG_PATH = os.path.join(d, "egress.jsonl") if d else ""
+    _LOG_BROKEN = False
+    _LOG_WARNED = False
+
+
+def log_path() -> str:
+    """Where the durable record is, or '' when none is configured."""
+    return _LOG_PATH
+
+
+def _rotate(path: str) -> None:
+    """Shift the numbered files and delete the oldest, zeroclaw's rotation."""
+    oldest = f"{path}.{_LOG_KEEP - 1}"
+    if os.path.exists(oldest):
+        os.unlink(oldest)
+    for i in range(_LOG_KEEP - 2, 0, -1):
+        src = f"{path}.{i}"
+        if os.path.exists(src):
+            os.replace(src, f"{path}.{i + 1}")
+    os.replace(path, f"{path}.1")
+
+
+def _append_line(entry: dict) -> None:
+    """One JSON line, created 0600, appended whole. Never raises."""
+    global _LOG_BROKEN, _LOG_WARNED
+    if not _LOG_PATH or _LOG_BROKEN:
+        return
+    import json as _json
+    import logging
+    import time as _time
+    line = _json.dumps(dict(entry, ts=int(_time.time())),
+                       separators=(",", ":"), ensure_ascii=False) + "\n"
+    data = line.encode("utf-8")
+    try:
+        parent = os.path.dirname(_LOG_PATH)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        fresh = not os.path.exists(_LOG_PATH)
+        if not fresh and os.path.getsize(_LOG_PATH) + len(data) > _LOG_MAX_BYTES:
+            _rotate(_LOG_PATH)
+            fresh = True
+        fd = os.open(_LOG_PATH,
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, data)
+        finally:
+            os.close(fd)
+        if fresh:
+            # the mode argument only applies at creation; a file that was
+            # already there keeps its bits, so say so rather than widen them
+            os.chmod(_LOG_PATH, 0o600)
+    except OSError as e:
+        _LOG_BROKEN = True
+        _STATS["log_failures"] = _STATS.get("log_failures", 0) + 1
+        if not _LOG_WARNED:
+            _LOG_WARNED = True
+            logging.getLogger(__name__).warning(
+                "the egress record cannot be written (%s); the calls still "
+                "run, and the record is the in-memory list only", e)
+
+
 def record(method: str, url: str, verdict: str, why: str = "",
            hop: int = 0) -> dict:
     """One line of the egress record: what was asked for, what happened."""
@@ -728,6 +829,9 @@ def record(method: str, url: str, verdict: str, why: str = "",
     _RECORDS.append(entry)
     if len(_RECORDS) > _MAX_RECORDS:
         del _RECORDS[:len(_RECORDS) - _MAX_RECORDS]
+    # BEFORE THE CONNECT: guarded_get records "allowed" and then connects, so a
+    # crash mid-fetch still leaves the attempt on disk (nullclaw's ordering)
+    _append_line(entry)
     if verdict == "refused":
         _STATS["refused"] += 1
     return entry
@@ -742,7 +846,10 @@ def stats() -> dict:
 
 
 def reset() -> None:
-    """For tests: forget the record and the counters."""
+    """For tests: forget the in-memory record and the counters.
+
+    THE FILE IS NOT TOUCHED: that is the point of it. A test that wants a
+    clean file calls configure_log() at a fresh directory."""
     _RECORDS.clear()
     for k in _STATS:
         _STATS[k] = 0

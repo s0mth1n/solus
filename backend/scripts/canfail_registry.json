@@ -189,6 +189,13 @@
   "test": "tests/test_outgoing_untrusted_tags.py::test_a_worker_report_carrying_a_wrapper_reaches_him_without_it"
  },
  {
+  "name": "an unwritable record breaks the fetch",
+  "file": "backend/solus/egress.py",
+  "find": "    except OSError as e:",
+  "replace": "    except ZeroDivisionError as e:",
+  "test": "tests/test_egress_durable_record.py::test_a_write_failure_does_not_break_the_fetch"
+ },
+ {
   "name": "boot announces a resume it will refuse",
   "file": "backend/solus/agent.py",
   "find": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if _ck is None:",
@@ -250,6 +257,20 @@
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
   "replace": "",
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "the egress record is never written to disk",
+  "file": "backend/solus/egress.py",
+  "find": "    _append_line(entry)",
+  "replace": "    pass  # mutation: memory only",
+  "test": "tests/test_egress_durable_record.py::test_the_record_survives_a_restart"
+ },
+ {
+  "name": "the egress record is world-readable",
+  "file": "backend/solus/egress.py",
+  "find": "            os.chmod(_LOG_PATH, 0o600)",
+  "replace": "            os.chmod(_LOG_PATH, 0o644)",
+  "test": "tests/test_egress_durable_record.py::test_the_file_is_created_0600"
  },
  {
   "name": "the failure streak is lost, so the ladder restarts at its first rung",

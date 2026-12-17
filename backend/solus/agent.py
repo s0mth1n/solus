@@ -1439,10 +1439,16 @@ class Solus:
         # fact (12-16)
         from . import privatefs
         privatefs.harden()
-        from . import netpolicy, secrets as _secrets
+        from . import egress as _egress, netpolicy, secrets as _secrets
         netpolicy.configure(getattr(cfg, "net_allow", None),
                             getattr(cfg, "net_deny", None))
         _secrets.configure(cfg.data_dir)
+        # the durable half of the egress record (12-17): the in-memory list
+        # dies with the process, and a refusal is when the record matters most
+        try:
+            _egress.configure_log(cfg.data_dir)
+        except Exception:                 # noqa: BLE001 - never block boot
+            pass
         try:
             from . import secondfactor as _sf
             _sf.configure(cfg.data_dir)
