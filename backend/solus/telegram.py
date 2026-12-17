@@ -1369,6 +1369,18 @@ class Telegram:
                 self._store.delivery_sent(did)
             except Exception:      # noqa: BLE001
                 pass
+        # A LINE HANDED OVER FROM THE OUTBOX STILL BELONGS IN THE RECORD
+        # (12-17). Everything else he is told leaves through the funnel, which
+        # writes the assistant row; a queued line goes to the wire from here,
+        # so a message he received hours late had no row at all - the log-that-
+        # lies from the other side. add_message drops an identical line written
+        # seconds before, so a re-delivery cannot double it.
+        text = str(item.get("text") or "")
+        if self._store and text and item.get("kind") in (None, "text"):
+            try:
+                self._store.add_message("chat", "assistant", text)
+            except Exception:      # noqa: BLE001 - a record never blocks a send
+                pass
 
     async def _say_late(self, age: float) -> None:
         """A message that is late says so before it arrives, so it never
