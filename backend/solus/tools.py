@@ -1707,6 +1707,16 @@ def wrap_untrusted(text: str, source: str = "") -> str:
     boundary = untrusted_boundary()
     if _already_wrapped(text, boundary):
         return text
+    # ADVISORY, AND ONLY ADVISORY (row 51, 12-17): the wrapper is where every
+    # page, mail body, document and tool result passes, so it is where a
+    # detection pass belongs. The finding is reported and the text is wrapped
+    # exactly as it arrived - a scan that changed these bytes, or that stopped
+    # a page he asked for, would be the wrapper doing the detector's job.
+    try:
+        from . import threatscan
+        threatscan.note(text, source)
+    except Exception:                 # noqa: BLE001 - never blocks a wrap
+        pass
     body = neutralize_untrusted(text)
     src = re.sub(r'[\s"<>]+', " ", source).strip()[:200]
     attr = f' source="{src}"' if src else ""
