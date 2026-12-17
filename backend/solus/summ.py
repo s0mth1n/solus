@@ -215,3 +215,84 @@ def render_expanded(rows, missing, not_behind, upto: int) -> str:
     for rid in missing:
         out.append(f"#{rid}: no such message in this chat's history.")
     return "\n\n".join(out) if out else "nothing was asked for"
+
+
+# HIS OWN WORDS SURVIVE THE FOLD (row 2, ported 12-17 from Hermes
+# agent/context_compressor.py::_build_verbatim_user_section, read at
+# NousResearch/hermes-agent HEAD). A summary is a model's paraphrase of a
+# region, and a paraphrase has no reason to keep a preference and the
+# condition attached to it - that is the hole we measured: "only book it if
+# it is under 4000" came back as "book the flight". The fix is not a better
+# prompt, it is putting his actual messages in front of the summariser,
+# newest first, so the words are there to be kept rather than remembered.
+#
+# THE BUDGET IS OURS, NOT THEIRS. Hermes spends 24,000 characters on this
+# section with 4,000 per message, against windows they size in hundreds of
+# thousands; Solus's free models are 8k-32k tokens and the whole fold body is
+# cut at 9,000 characters, so the section has to sit inside that budget or it
+# is the summary that gets squeezed out.
+VERBATIM_BUDGET_CHARS = 6000
+VERBATIM_ONE_CHARS = 900
+VERBATIM_HEADING = "His own words (verbatim, newest first)"
+# Scaffolding rows the app writes as "user": the batch label it puts in front
+# of a burst, and the markers it uses for injected context. None of these are
+# words he typed, and quoting them would put the app's voice in his mouth.
+_SYNTHETIC_USER = re.compile(
+    r"^\s*\[(?:\d+\s+messages?|system|context|prior context|important|"
+    r"planning state|async|out-of-band|your active task)", re.I)
+
+
+def is_synthetic_user_row(content: str) -> bool:
+    """True for a user row that carries the app's words, not his."""
+    text = str(content or "")
+    if not text.strip():
+        return True
+    return bool(_SYNTHETIC_USER.match(text))
+
+
+def _field(row, key: str, default: str = "") -> str:
+    """One column of a row that may be a dict or a sqlite3.Row.
+
+    The store hands the fold sqlite3.Row objects and the tests hand it dicts;
+    a section builder that only reads one of them fails as a summary that
+    silently stopped advancing (measured: "sqlite3.Row object has no
+    attribute get")."""
+    try:
+        value = row[key]
+    except (KeyError, IndexError, TypeError):
+        return default
+    return default if value is None else value
+
+
+def verbatim_user_section(rows, budget: int = VERBATIM_BUDGET_CHARS,
+                          one: int = VERBATIM_ONE_CHARS) -> str:
+    """The compacted region's real user messages, word for word, newest
+    first, under a character budget; "" when the region holds none.
+
+    Newest first is the order that matters: when the budget runs out the
+    messages that survive are the ones he said last, which are the ones a
+    turn is most likely to depend on. The straddler is cut and says so - a
+    quote that stops mid-sentence with no marker reads as the whole of what
+    he said (the same rule as clip())."""
+    quoted, used = [], 0
+    for row in reversed(list(rows or [])):
+        if str(_field(row, "role")) != "user":
+            continue
+        content = _field(row, "content")
+        content = content if isinstance(content, str) else ""
+        if is_synthetic_user_row(content):
+            continue
+        left = int(budget) - used
+        if left <= 0:
+            break
+        body, cut = clip(content.strip(), min(int(one), left))
+        quoted.append("> " + body.replace("\n", "\n> ")
+                      + (f"\n> [cut {cut} characters; the message is longer]"
+                         if cut else ""))
+        used += len(body)
+    if not quoted:
+        return ""
+    return (VERBATIM_HEADING + "\n" + "\n\n".join(quoted)
+            + "\n(Every real message from the folded region, quoted word for "
+            "word. These are his actual words and they override any "
+            "paraphrase of them above.)")
