@@ -8394,17 +8394,22 @@ class Store:
         clause = " AND ".join("content LIKE ? ESCAPE '!'" for _ in words)
         cutoff = time.time() - days * 86400
         params = [f"%{esc(w)}%" for w in words] + [cutoff, limit]
-        # HIS OWN THREADS, NOT ONLY THE MAIN ONE (parity pass 12-17): a
-        # side chat is another thread with him, not another person, and
-        # searching only 'chat' meant a thing he said there came back as
-        # "nothing remembered about that" - a denial of a memory we hold,
-        # which is the wrong answer in the direction that matters. A group
-        # thread is not his private record and stays out of every branch.
-        live_own = "(session='chat' OR session LIKE 'side:%')"
+        # NOTHING SAID IN A SIDE CHAT ENTERS THE MAIN CHAT'S HISTORY SEARCH
+        # (main 12-17; docs/APP_INTERFACE.md, "Side chats": "Nothing said in
+        # a side chat enters the main chat's context, summary, history search
+        # or /v1/history"). A side thread is its own room with its own
+        # messages and summary, and recall is shared through long-term
+        # memory, not by handing the main chat another thread's raw text.
+        # 8df15053 widened this to 'side:%' for a day, to stop a "nothing
+        # remembered" about a side message; that cost is real but it breaks
+        # the documented contract, so the contract wins and the recall path
+        # for a side thread is the thread itself.
+        live_own = "session='chat'"
         # an archive batch carries the name it was filed under, which is
         # "chat" or a name he gave a resumable session, so the archive is
-        # kept except for a group's thread rather than matched by prefix
-        arch_own = "session NOT LIKE 'group:%'"
+        # kept except for a group's thread rather than matched by prefix -
+        # and except a side thread's, for the same reason as above.
+        arch_own = "session NOT LIKE 'group:%' AND session NOT LIKE 'side:%'"
         if archived_only:
             message_rows = (
                 "SELECT 'archive' AS source, session, role, content, ts "

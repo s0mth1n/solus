@@ -56,14 +56,16 @@ def test_something_said_a_week_ago_is_found():
     assert hits and "bike service is on the 20th" in hits[0], hits
 
 
-def test_something_said_in_a_side_chat_is_found():
-    # a side chat is another thread with him, not another person: a recall
-    # that says "nothing remembered about that" about it denies a memory it
-    # holds, which is wrong in the direction that matters
+def test_something_said_in_a_side_chat_is_not_the_main_chats_history():
+    # docs/APP_INTERFACE.md, "Side chats": nothing said in a side chat enters
+    # the main chat's context, summary, history search or /v1/history, and
+    # recall is shared through long-term memory rather than by handing the
+    # main chat another thread's raw text. 8df15053 asserted the opposite
+    # here for a day; test_side_chats.py::test_side_thread_lifecycle_and_
+    # isolation pins the same contract from the other side.
     st = _store()
     _said(st, "side:abc123", "the spare key is under the blue pot", 2 * HOUR)
-    hits = st.history_search("spare key")
-    assert hits and "blue pot" in hits[0], hits
+    assert st.history_search("spare key") == []
 
 
 def test_something_said_in_a_group_is_never_his_private_record():
@@ -73,15 +75,16 @@ def test_something_said_in_a_group_is_never_his_private_record():
     assert st.history_search("locker code") == []
 
 
-def test_the_recall_tool_finds_a_side_chat_too(tmp_path):
-    # through the tool he actually gets, on the app's own store, because a
-    # fix that only holds in the store is not the answer he reads
+def test_the_recall_tool_does_not_reach_into_a_side_chat(tmp_path):
+    # the same contract through the tool he actually gets, on the app's own
+    # store, because a fix that only holds in the store is not the answer he
+    # reads
     app, srv = _app(tmp_path)
     try:
         _said(app.store, "side:abc123",
               "the spare key is under the blue pot", 2 * HOUR)
         out = _tool(app, "recall", {"query": "spare key"})
-        assert "blue pot" in out, out
+        assert "blue pot" not in out, out
     finally:
         srv.stop()
 
