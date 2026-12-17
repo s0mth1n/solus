@@ -55,12 +55,39 @@ if _secret_on_line "$_self" || _secret_on_line "$_parent"; then
   printf '         and treat that credential as recorded.\n' >&2
 fi
 
-# --secrets FILE: source a root-owned fragment instead of the environment
+# ONE LOOP FOR EVERY ARGUMENT (main 12-17). The refusal for an argument the
+# script does not know first lived in a second loop that had no --secrets arm,
+# so `--upgrade --secrets FILE` was refused by a message that listed --secrets
+# as a valid option - and before that the same ordering dropped it in silence.
+# Every option the script documents is an arm here, in any order.
+# --secrets FILE: source a root-owned fragment instead of the environment.
+MODE=install
+PURGE=0
+SEEN_SECRETS=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --secrets) SEEN_SECRETS="${2:-}"; shift 2 ;;
-    --secrets=*) SEEN_SECRETS="${1#*=}"; shift ;;
-    *) break ;;
+    --secrets)
+      [ -n "${2:-}" ] || { echo "--secrets needs a file: --secrets FILE" >&2; exit 2; }
+      SEEN_SECRETS="$2"; shift 2 ;;
+    --secrets=*)
+      SEEN_SECRETS="${1#*=}"; shift ;;
+    --upgrade)   MODE=install; shift ;;
+    --rollback)  MODE=rollback; shift ;;
+    --uninstall) MODE=uninstall; shift ;;
+    --purge)     PURGE=1; shift ;;
+    *)
+      # AN ARGUMENT THAT IS DROPPED IS A LIE ABOUT WHAT WAS INSTALLED (main
+      # 12-17): `install.sh <sha>` matched nothing, was dropped, and the install
+      # deployed the branch and reported success - so an operator who named a
+      # commit got the code that was already on the box and a green line saying
+      # it was done. The ref is SOLUS_BRANCH; anything else stops the run.
+      printf 'install: "%s" is not an option this script knows.\n' "$1" >&2
+      printf '  Dropping it and carrying on is how an install reports success for\n' >&2
+      printf '  something it never did, so this run stops here instead.\n' >&2
+      printf '  The ref to deploy is an environment variable: SOLUS_BRANCH=<branch-or-sha>\n' >&2
+      printf '  The options are --upgrade, --rollback, --uninstall, --purge\n' >&2
+      printf '  and --secrets FILE. Nothing was changed.\n' >&2
+      exit 2 ;;
   esac
 done
 if [ -n "${SEEN_SECRETS:-}" ]; then
@@ -288,6 +315,14 @@ run()  {
 # install must not look like a done one.
 INCOMPLETE="# incomplete: this install stopped before its last step"
 COMPLETE="# complete: this install reached its last step"
+# WHAT THE PREVIOUS RUN LEFT, read before this one writes its own first line. A
+# tree that does not match its commit is ours to heal only when the last run was
+# the thing that stopped half-way; otherwise the difference may be an operator's
+# own edit, and overwriting it silently is not ours to do.
+PREVIOUS_INCOMPLETE=0
+if [ -f "$MANIFEST" ] && grep -qxF "$INCOMPLETE" "$MANIFEST" 2>/dev/null; then
+  PREVIOUS_INCOMPLETE=1
+fi
 mark() {
   [ "$DRY" = "1" ] && return 0
   mkdir -p "$(dirname "$MANIFEST")" 2>/dev/null || true
@@ -338,16 +373,8 @@ die() {
 }
 
 # one command, four things it can do. Everything else (data, config) is
-# left alone by all of them unless --purge says otherwise.
-MODE=install
-for a in "$@"; do
-  case "$a" in
-    --upgrade)   MODE=install ;;
-    --rollback)  MODE=rollback ;;
-    --uninstall) MODE=uninstall ;;
-    --purge)     PURGE=1 ;;
-  esac
-done
+# left alone by all of them unless --purge says otherwise. The arguments were
+# parsed once, at the top of this script.
 
 # ---------------------------------------------------------------- 0. checks
 # a dry run changes nothing, so it needs no root
@@ -807,12 +834,48 @@ if [ "$DRY" != "1" ]; then
       new_rev=$(git -C "$PREFIX" rev-parse "origin/$BRANCH")
     fi
     if [ "$old_rev" = "$new_rev" ]; then
+      # HEAD MATCHING IS NOT THE TREE MATCHING (main 12-17). A checkout killed
+      # after it moved HEAD and before it wrote the files leaves the right
+      # commit on the box with the wrong files in it. Measured on wayset-gpu:
+      # HEAD at the new commit, VERSION back at the old one, and the re-run said
+      # "already current, the code needs nothing" and started the box on that.
+      dirty=$(git -C "$PREFIX" status --porcelain --untracked-files=no 2>/dev/null || true)
+      if [ -n "$dirty" ]; then
+        if [ "$PREVIOUS_INCOMPLETE" = "1" ]; then
+          printf '  the last install stopped before its last step, and it left files that\n'
+          printf '  are not the commit. Restoring them from %s:\n' "${new_rev:0:12}"
+          printf '%s\n' "$dirty" | head -12 | sed 's/^/    /'
+          git -C "$PREFIX" checkout --quiet -f --detach "$new_rev" \
+            || die "the tree in $PREFIX could not be restored to ${new_rev:0:12}. Nothing was started."
+          printf '  restored: %s\n' "$(git -C "$PREFIX" rev-parse HEAD)"
+        else
+          printf '  the commit in %s is the one that was asked for, but the files in it\n' "$PREFIX"
+          printf '  are not that commit. These are the files that differ:\n'
+          printf '%s\n' "$dirty" | head -20 | sed 's/^/    /'
+          printf '  Nothing was started, and nothing was overwritten: these may be edits of\n'
+          printf '  your own. To take the commit as it is:\n'
+          printf '    git -C %s checkout -f --detach %s\n' "$PREFIX" "${new_rev:0:12}"
+          printf '  and run this command again.\n'
+          die "the working tree does not match ${new_rev:0:12}. Nothing was changed."
+        fi
+      fi
       # the code needs nothing, but "nothing to do" is only true if the box is
       # actually running it. A stopped service stayed stopped here, and the
       # installer said everything was fine: re-running it is what an operator
       # does when the agent is not answering, so it has to leave it answering.
-      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || echo "?")
-      printf '  already current: %s, the code needs nothing\n' "$was"
+      was=$("$(solus_py)" -c 'import sys;sys.path.insert(0,sys.argv[1]);from solus import releases;i=releases.info();print(i["version"]+" ("+i["build"]+")")' "$PREFIX/backend" 2>/dev/null || true)
+      if [ -n "$was" ]; then
+        printf '  already current: %s, the code needs nothing\n' "$was"
+      else
+        # AN UNREADABLE VERSION IS NOT "?" (main 12-17): the line read
+        # "already current: ?, the code needs nothing", which reads as a
+        # judgement when it is a failure to read one file. Name the file and
+        # claim nothing. A box whose venv is not built yet reaches here
+        # legitimately, so this says what is not known and carries on.
+        printf '  already current: the checkout is at %s, the code needs nothing\n' "${old_rev:0:12}"
+        printf '  but what version that is could not be read: %s/VERSION, or the venv\n' "$PREFIX"
+        printf '  that reads it, is not there yet. No version is claimed for this box.\n'
+      fi
       if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
         printf '  rehearsal: systemd is not called here\n'
       elif systemctl is-active --quiet solus 2>/dev/null; then

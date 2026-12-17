@@ -532,3 +532,160 @@ def test_an_install_that_cannot_answer_a_message_is_not_finished(tmp_path):
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     first = manifest.read_text().splitlines()[0]
     assert first.startswith("# incomplete"), first
+
+
+def test_an_argument_it_does_not_know_is_refused_instead_of_dropped(tmp_path):
+    """`install.sh <sha>` matched no option, was dropped, and the install went
+    on to deploy the branch and report success - so an operator who named a
+    commit got the code that was already there and a green line saying it was
+    done. The ref is SOLUS_BRANCH; anything unknown stops the run instead."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _env(tmp_path, repo, bin_dir)
+    env["SOLUS_DRY_RUN"] = "1"
+    r = subprocess.run(["bash", SCRIPT, "56fad617056bb282939926be7d34a2174bad013e"],
+                       env=env, capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 2, out
+    assert "is not an option this script knows" in out, out
+    assert "SOLUS_BRANCH" in out, out
+    assert "Nothing was changed" in out, out
+    # it stopped before a single step, so the box has no manifest to be half of
+    assert not (tmp_path / "root/etc/solus/install-manifest.txt").exists()
+
+
+def test_the_options_it_does_know_still_run(tmp_path):
+    """The refusal must not eat --upgrade: the update path passes it, and a
+    check that rejected the options it is supposed to accept would break every
+    update."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _env(tmp_path, repo, bin_dir)
+    env["SOLUS_DRY_RUN"] = "1"
+    r = subprocess.run(["bash", SCRIPT, "--upgrade"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "is not an option" not in out, out
+
+
+def test_the_options_it_knows_work_in_any_order(tmp_path):
+    """`--upgrade --secrets FILE` is the ordering UPDATE.md and the operator
+    command use. The refusal must not turn that into a refused right install,
+    and the file has to be read, not just accepted: the token in it is what the
+    install then records."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    secrets = tmp_path / "solus-secrets"
+    secrets.write_text("SOLUS_TG_TOKEN=999:from-file\nSOLUS_TG_USER_ID=777\n")
+    os.chmod(secrets, 0o600)
+    env = _env(tmp_path, repo, bin_dir)
+    env["SOLUS_DRY_RUN"] = "1"
+    env.pop("SOLUS_TG_TOKEN")
+    env.pop("SOLUS_TG_USER_ID")
+    r = subprocess.run(["bash", SCRIPT, "--upgrade", "--secrets", str(secrets)],
+                       env=env, capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "is not an option" not in out, out
+    assert "needs a file" not in out, out
+
+
+def test_secrets_with_no_file_is_refused(tmp_path):
+    """`--secrets` with nothing after it used to source an empty name and carry
+    on with whatever the environment held - an install with no token that looks
+    like one that was given a token."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    env = _env(tmp_path, repo, bin_dir)
+    env["SOLUS_DRY_RUN"] = "1"
+    r = subprocess.run(["bash", SCRIPT, "--secrets"], env=env,
+                       capture_output=True, text=True, timeout=120)
+    out = r.stdout + r.stderr
+    assert r.returncode == 2, out
+    assert "--secrets needs a file" in out, out
+
+
+def _installed_root(tmp_path):
+    """Run the install once on a throwaway root and hand back the pieces the
+    tree-check cases need: the env, and the checkout it made."""
+    repo = _repo(tmp_path, with_package=True)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _venv_shim(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
+    env = _env(tmp_path, repo, bin_dir)
+    first = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                           text=True, timeout=200)
+    assert first.returncode == 0, first.stdout + first.stderr
+    return env, tmp_path / "root/opt/solus"
+
+
+def test_a_tree_that_is_not_the_commit_is_refused_and_named(tmp_path):
+    """A checkout killed after it moved HEAD and before it wrote the files
+    leaves the right commit on the box with the wrong files in it. Measured on
+    wayset-gpu: HEAD at the new commit, VERSION back at the old one, and the
+    re-run said "already current, the code needs nothing" and started the box on
+    that. The files may be an operator's own edit, so they are named, not
+    overwritten."""
+    env, prefix = _installed_root(tmp_path)
+    pkg = prefix / "backend/solus/__init__.py"
+    pkg.write_text("# an edit of my own\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode != 0, out
+    assert "are not that commit" in out, out
+    assert "__init__.py" in out, out
+    assert "Nothing was changed" in out, out
+    assert pkg.read_text() == "# an edit of my own\n", pkg.read_text()
+
+
+def test_a_tree_left_by_an_interrupted_install_is_restored(tmp_path):
+    """The other side of it: when the manifest already says the last run stopped
+    before its last step, the difference is that run's own doing, so the tree is
+    restored from the commit instead of being refused. That is what makes a
+    killed install heal on the next run."""
+    env, prefix = _installed_root(tmp_path)
+    pkg = prefix / "backend/solus/__init__.py"
+    pkg.write_text("# left behind by a run that was killed\n")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "Restoring them from" in out, out
+    assert "restored:" in out, out
+    assert pkg.read_text() == "", pkg.read_text()
+
+
+def test_an_unreadable_version_is_not_printed_as_a_question_mark(tmp_path):
+    """"already current: ?, the code needs nothing" reads as a judgement when it
+    is a failure to read one file. Say which file could not be read and claim no
+    version, rather than printing a "?" that looks like an answer."""
+    env, prefix = _installed_root(tmp_path)
+    py = prefix / "venv/bin/python"
+    py.write_text("#!/bin/sh\nexit 1\n")
+    os.chmod(py, 0o755)
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert "already current: ?" not in out, out
+    assert "already current" in out, out
+    assert "could not be read" in out, out
+    assert "opt/solus/VERSION" in out, out
