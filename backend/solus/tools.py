@@ -1097,6 +1097,12 @@ WORKER_TOOLS = [
         ["query"]),
     _fn("skill_read", "Load a task guide by name before starting a matching flow.",
         {"name": {"type": "string"}}, ["name"]),
+    _fn("skill_hub", "Search a skills catalogue, or install one guide from it. "
+        "An install lands a DRAFT the owner approves; it is never usable "
+        "before that. index is the catalogue's https URL.",
+        {"action": {"type": "string", "enum": ["search", "install"]},
+         "index": {"type": "string"}, "query": {"type": "string"},
+         "name": {"type": "string"}}, ["action", "index"]),
     _fn("skill_save", "Save a learned procedure after a task that took several "
         "steps, a workaround or a correction. Never secrets or personal details.",
         {"name": {"type": "string"}, "description": {"type": "string"},
@@ -1462,7 +1468,8 @@ TOOLSETS = {
     # schedule change on 12-16.
     "schedule": {"set_reminder", "schedule_task", "list_schedules",
                  "manage_schedule", "watch", "watch_stop"},
-    "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin"},
+    "skills": {"skill_read", "skill_save", "skill_manage", "skills_admin",
+               "skill_hub"},
     # A RECIPE IS HIS OWN STEP LIST (solus/recipes.py): saving one, running
     # one by name, and listing them. Its own group so a pinned toolset that
     # does not carry recipes cannot run one by accident.
@@ -12055,6 +12062,43 @@ def _skill_read(args, ctx, app):
     return "no such skill; catalog is in your system prompt"
 
 
+async def _skill_hub(args, ctx, app):
+    """A catalogue is data: we list what it names and install one guide as a
+    draft. Nothing in the document is executed, and an entry may not point the
+    fetcher at another host (solus/skillhub.py)."""
+    from . import skillhub
+    from .curator import CuratorError
+    action = str(args.get("action") or "").strip().lower()
+    index = str(args.get("index") or "").strip()
+    if not index:
+        return "error: give me the catalogue's https URL"
+    try:
+        entries, skipped = await skillhub.fetch_index(index)
+    except CuratorError as e:
+        return f"error: {e}"
+    except Exception as e:                       # noqa: BLE001 - never raise to the turn
+        return f"error: could not read that catalogue ({type(e).__name__})"
+    note = (f" ({skipped} entries in it were malformed and skipped)"
+            if skipped else "")
+    if action == "search":
+        hits = skillhub.search(entries, str(args.get("query") or ""))
+        body = "\n".join(skillhub.describe(e) for e in hits) or "(nothing matched)"
+        return f"{len(hits)} of {len(entries)} guides{note}\n{body}"
+    if action == "install":
+        name = str(args.get("name") or "").strip().lower()
+        match = [e for e in entries if e["name"] == name]
+        if not match:
+            return f"error: the catalogue has no guide called {name!r}{note}"
+        try:
+            out = await skillhub.install(ctx.data_path("."), match[0], index)
+        except CuratorError as e:
+            return f"error: {e}"
+        return (f"draft ready: {out['name']} from {out['origin']}. "
+                "It is a draft - the owner has to approve it before it can be "
+                "used.")
+    return "error: action is search or install"
+
+
 async def _follow_up(args, ctx, app):
     if app is None:
         return "error: scheduling unavailable"
@@ -12525,6 +12569,7 @@ _IMPLS = {
     "watch_stop": _watch_stop,
     "memory_update": _memory_update,
     "skill_read": _skill_read,
+    "skill_hub": _skill_hub,
     "use_toolsets": _use_toolsets,
     "follow_up": _follow_up,
     "skill_save": _skill_save,
