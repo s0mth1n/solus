@@ -446,6 +446,12 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     assert "obsidian and notion" not in " ".join(texts).lower()
     assert any("Pick Obsidian" in b for b in texts), texts
     assert texts[-1].startswith("Pick Obsidian"), texts
+    # THIS PIN AND test_generic_ack_suppressed_after_delegate ARE TWO HALVES OF
+    # ONE PROPERTY (main 12-17): the slow case - a task that is still running
+    # does say its start line - is pinned there, and this one only bounds that
+    # line when a fast worker drops it. Deleting either because "the other one
+    # covers it" leaves the start line pinned by nothing, so read both before
+    # removing one.
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[-1].endswith("cmp.pdf")
     # the feed he sees: at most four NEW messages. The progress line is
