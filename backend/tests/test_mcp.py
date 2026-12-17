@@ -278,7 +278,9 @@ def http_srv():
 
 @pytest.mark.parametrize("sse", [False, True])
 def test_http_discovery_and_call(tmp_path, monkeypatch, http_srv, sse):
-    _H.sse = sse
+    # through monkeypatch, so a failure inside the turn cannot leave the stub
+    # server answering SSE for every file that runs after this one (12-17)
+    monkeypatch.setattr(_H, "sse", sse)
     monkeypatch.setenv("WEB_TOKEN", "good-token")
     cfg = _write_cfg(tmp_path, {"web": {
         "transport": "http", "url": http_srv, "allow_local": True,
@@ -293,7 +295,6 @@ def test_http_discovery_and_call(tmp_path, monkeypatch, http_srv, sse):
         assert ("Bearer good-token", "tools/call") in _H.seen
         await m.close()
     run(go())
-    _H.sse = False
 
 
 def test_http_bad_token_is_an_error_without_the_token(tmp_path, monkeypatch,
