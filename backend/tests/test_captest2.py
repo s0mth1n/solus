@@ -45,11 +45,23 @@ def test_file_url_serves_delivered_file_outside_out(tmp_path):
 def test_reminder_ack_sent_at_schedule_time(tmp_path):
     st = Store(str(tmp_path))
     sent = []
+    # A REAL CONFIG AND THE REAL CLOCK (main 12-17). This double was hand
+    # assembled, and the product started reading app.cfg.timezone and
+    # app._local_now() on this path when the offset-versus-clock guard moved
+    # onto the resolver (6e62b852), so the test went red with an AttributeError
+    # that had nothing to do with the ack it pins. Stubbing a zone here would
+    # hide a zone bug on this path instead of testing it, so the double carries
+    # a real Config and calls the REAL _local_now, unbound, against itself.
+    from solus.agent import Solus
+    from solus.config import Config
     app = SimpleNamespace(
+        cfg=Config(telegram_token_env="X", allowed_users=[7], providers=[],
+                   data_dir=str(tmp_path)),
         tg=SimpleNamespace(send=lambda text, reply_to=None:
                            sent.append((text, reply_to)) or _noop()),
         _current_msg_id=7,
         _reminder_ack_mids=set())
+    app._local_now = lambda ts=None: Solus._local_now(app, ts)
 
     async def go():
         app.tg.send = _async_send(sent)

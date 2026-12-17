@@ -56,11 +56,14 @@ def test_engine_selection(monkeypatch):
 
         def api_key(self):
             return self.k
-    cfg = types.SimpleNamespace(tts=P("sk-1"))
-    assert tts.engine(cfg) == "keyed"
-    cfg = types.SimpleNamespace(tts=P(""))        # configured, no key
     import sys
-    monkeypatch.setitem(sys.modules, "edge_tts", None)   # not installed
+    # the host is pinned, not measured: with edge_tts installed this cfg is a
+    # two-engine host, and the assert used to pass only because engines()[0]
+    # was keyed (12-17). engine() now reports the engine a reply would use.
+    monkeypatch.setitem(sys.modules, "edge_tts", None)
+    cfg = types.SimpleNamespace(tts=P("sk-1"))
+    assert tts.engines(cfg) == ["keyed"] and tts.engine(cfg) == "keyed"
+    cfg = types.SimpleNamespace(tts=P(""))        # configured, no key
     assert tts.engine(cfg) is None
     monkeypatch.setitem(sys.modules, "edge_tts", types.ModuleType("edge_tts"))
     assert tts.engine(cfg) == "edge"
