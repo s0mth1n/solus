@@ -1,0 +1,159 @@
+"""What the photo and vision lane records when it sends, and when it cannot.
+
+The batch of 18 photo and vision files (150 tests, all green on 12-17) had no
+opinion about a refused send: none of them patches _say or fakes a transport
+refusal. So the lane could write a row claiming a line went out and stay green,
+which is what _say_photo_doc still does on main (see the map below).
+
+The map, so the next person does not have to re-derive it:
+
+  site                              sends                    row of its own
+  _say_photo_doc                    the one line of a        YES, written before
+                                    photo-document turn      the send and
+                                                             unconditionally
+  _photo_wait_note                  "Still reading it."      none
+  _relay_worker_event kind=photo    the worker's picture     none
+  _say_photo                        transport wrapper        none
+  _send_document                    the built document       none (a refused
+                                                             file says a line)
+
+On main 2168ba94 the first row is STILL BROKEN: _say_photo_doc writes the user
+and assistant rows at agent.py 21471-21472 before `await self._say(...)`, so a
+refused photo-document line leaves an assistant row claiming a line that never
+landed. The fix is on branch solus/card-ack-refused-is-not-an-answer (90496b4c),
+NOT landed as of this commit, and that branch is what adds
+tests/test_card_ack_delivery.py with its two cases. The pre-existing
+tests/test_ack_delivery.py is the schedule-ack file and holds no photo case at
+all. When 90496b4c lands, this paragraph is what to delete.
+
+The funnel writes the row, not the call sites: _say -> _record_said records one
+assistant row for every line that LANDS, and none for a line the transport
+refuses. That is why a site with no row of its own is still covered: the record
+must hold exactly one row for a delivered line and none for a refused one, and
+a site that starts writing its own row reds these tests instead of quietly
+doubling the record or claiming a refusal was delivered.
+
+This file pins the "none" column: each of the sites with no row of its own is
+driven with a refused send AND with a delivered one, and the record must hold
+none in the first case and exactly one, written by the funnel, in the second.
+A site that grows a row of its own later reds here, which is the point - the
+judgement that these write nothing should be a test, not my word.
+"""
+
+import asyncio
+
+import pytest
+
+from test_core import make_app
+import solus.agent as agent_mod
+
+
+def _rows(app):
+    return [r["content"] for r in app.store.db.execute(
+        "SELECT content FROM messages WHERE session='chat' "
+        "AND role='assistant'").fetchall()]
+
+
+def _turn(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
+                                   "worker": [{"content": "done"}]})
+    return app, srv
+
+
+def _wait_note(app, refuse):
+    """Drive _photo_wait_note with its timer at zero and its task claim set."""
+    async def go():
+        app._photo_wait_task = asyncio.current_task()
+        orig = app._say
+
+        async def maybe_refusing(text, *a, **k):
+            if refuse and str(text) == agent_mod.PHOTO_WAIT_LINE:
+                return 0
+            return await orig(text, *a, **k)
+
+        app._say = maybe_refusing
+        await app._photo_wait_note()
+    asyncio.run(go())
+
+
+def test_the_wait_note_writes_no_row_when_the_send_is_refused(tmp_path,
+                                                              monkeypatch):
+    monkeypatch.setattr(agent_mod, "PHOTO_WAIT_NOTE", 0)
+    app, srv = _turn(tmp_path)
+    try:
+        before = _rows(app)
+        _wait_note(app, refuse=True)
+        after = _rows(app)
+    finally:
+        srv.stop()
+    assert after == before, (
+        "the wait note left a row for a line that was refused: %r -> %r"
+        % (before, after))
+
+
+def test_the_wait_note_writes_no_row_when_it_lands(tmp_path, monkeypatch):
+    monkeypatch.setattr(agent_mod, "PHOTO_WAIT_NOTE", 0)
+    app, srv = _turn(tmp_path)
+    try:
+        before = _rows(app)
+        _wait_note(app, refuse=False)
+        after = _rows(app)
+        sent = [t for _c, t in app.tg.sent]
+    finally:
+        srv.stop()
+    assert len(after) == len(before) + 1, (
+        "a delivered line must leave exactly one row: %r -> %r"
+        % (before, after))
+    assert after[-1] == agent_mod.PHOTO_WAIT_LINE, after
+    assert any(agent_mod.PHOTO_WAIT_LINE in t for t in sent), sent
+
+
+def _relay(app, refuse):
+    async def go():
+        orig = app._say_photo
+
+        async def maybe_refusing(path, caption="", **k):
+            if refuse:
+                return 0
+            return await orig(path, caption=caption, **k)
+
+        app._say_photo = maybe_refusing
+        await app._relay_worker_event(
+            1, {"kind": "photo", "path": "/tmp/pic.png",
+                "caption": "sunset over the ghats", "reply_to": 5})
+    asyncio.run(go())
+
+
+def test_the_worker_photo_relay_writes_no_row_when_the_send_is_refused(
+        tmp_path):
+    app, srv = _turn(tmp_path)
+    try:
+        before = _rows(app)
+        _relay(app, refuse=True)
+        after = _rows(app)
+    finally:
+        srv.stop()
+    assert after == before, (
+        "the worker photo relay wrote a row for a refused picture: %r -> %r"
+        % (before, after))
+
+
+@pytest.mark.xfail(strict=True, reason=(
+    "REAL DEFECT, NOT COVERAGE (12-17): a delivered worker photo leaves no "
+    "row. _say_photo goes straight to tg.send_photo and never reaches "
+    "_record_said, whose own docstring says every user-facing send leaves a "
+    "row - so the record cannot answer 'what did you send me' for a picture "
+    "or a voice note. Strict, so it reds the moment it is fixed and someone "
+    "removes this marker. The fix belongs on its own branch: nothing in the "
+    "product was changed for this test."))
+def test_the_worker_photo_relay_writes_no_row_when_it_lands(tmp_path):
+    app, srv = _turn(tmp_path)
+    try:
+        before = _rows(app)
+        _relay(app, refuse=False)
+        after = _rows(app)
+    finally:
+        srv.stop()
+    assert len(after) == len(before) + 1, (
+        "a delivered picture's caption must leave exactly one row: %r -> %r"
+        % (before, after))
