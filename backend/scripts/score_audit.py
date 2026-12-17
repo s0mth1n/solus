@@ -1740,7 +1740,23 @@ def _git_head() -> str:
         return ""
 
 
-def _audited_line(out: dict) -> str:
+def _mode_sentence(out: dict) -> str:
+    """What kind of figure this run produced, said in one sentence a skimmer
+    cannot miss. The two modes answer different questions, and a document that
+    does not say which one it is was read as an audit when it was a resolve."""
+    if out.get("proofs"):
+        return ("**Every row below was proved or found wanting on this run.** "
+                "The figures are an audit of the commit above: each row's "
+                "claim was resolved against the tree and each named test was "
+                "run, and the audited number is the one that counts only what "
+                "the tree backs.")
+    return ("**This file states no current score.** This run resolved markers "
+            "and states only; the proof pass did not run, and a resolve-only "
+            "pass is not an audit, so no number here is a statement about "
+            "what the tree backs.")
+
+
+def _audited_line(out: dict, head: str = "") -> str:
     """The audited figure, whenever it differs from the published one.
 
     A document that opens on a number its own body contradicts is worse than
@@ -1755,7 +1771,8 @@ def _audited_line(out: dict) -> str:
         return ""
     pts = round(sum(r["w"] * r["points"] for r in aud.get("rows") or []), 1)
     rows = ", ".join(m["row"] for m in moved[:8])
-    return (f"**Audited: {pts} points, {aud.get('score')} out of 100.** The "
+    at = f"At `{head}`: " if head else ""
+    return (f"{at}**Audited: {pts} points, {aud.get('score')} out of 100.** The "
             f"figure above counts every row's own verdict; this one counts "
             f"only what the tree backs. {len(moved)} row(s) differ "
             f"({rows}), and each is named with its reason in the table "
@@ -1774,24 +1791,35 @@ def _render(out: dict, rows: list, behind: list, nums: dict) -> str:
           "different tree." if _git_head() else
           "Computed at an unknown commit: git could not say, so these "
           "figures cannot be tied to a tree."), "",
+         _mode_sentence(out), "",
          "## What the number is", "",
+         f"At `{_git_head() or 'an unknown commit'}`: "
          f"**{n['got']}** points over **{n['scored']}** scored rows carrying "
          f"weight {n['weight']}, which is **{n['score']}** out of 100 "
          f"(100 x {n['got']} / {n['weight']}). Solus ahead {n['ahead']}, tie "
          f"{n['tie']}, another agent ahead {n['other']}.", "",
-         _audited_line(out), "",
+         _audited_line(out, _git_head()), "",
          "The points are the count that matters: a tie is half its weight, a "
          "row Solus leads is all of it, a row another agent leads is none. "
          "The percentage is derived from them, and it moves when the rows "
          "being counted move even if no point does.", "",
-         "Reproduce it with:", "",
+         "Reproduce the figures above, at the commit they are stamped with, "
+         "with:", "",
          "    cd backend && python3 scripts/score_audit.py", "",
-         "That run resolves every row's claim against the tree, checks every "
-         "\"this is missing\" claim for the absence it asserts, and runs the "
-         "test a row names, one file at a time. The audited number, which "
-         f"counts a row as not there when its code is not on the tree, is "
-         f"**{s['score']}** over {s['scored']} rows carrying weight "
-         f"{s['weight']}.", "",
+         "Run on any other tree, that same command answers a different "
+         "question and prints a different number, and its output says which "
+         "mode it ran in. A run with `--no-tests --no-prove` resolves markers "
+         "and states only: it is not an audit, because a resolve-only pass "
+         "proves nothing, so its figure is not comparable to the audited one "
+         "here. A test-only change provably moves nothing either: the same "
+         "machinery run on a tree and on that tree plus a test branch prints "
+         "an identical line.", "",
+         "The run that wrote this file resolved every row's claim against the "
+         "tree, checked every \"this is missing\" claim for the absence it "
+         "asserts, and ran the test a row names, one file at a time. The "
+         "audited number from that run, which counts a row as not there when "
+         f"its code is not on the tree, was **{s['score']}** over "
+         f"{s['scored']} rows carrying weight {s['weight']}.", "",
          "When the audited number and the published number disagree, that is "
          "a finding and not a rounding: a row claims something this tree does "
          "not have, or a test it names fails here. Each such row is listed "
@@ -2014,6 +2042,14 @@ def _verify(text: str, nums: dict) -> list:
 def write_markdown(path: str, out: dict, rows: list,
                    lines_by_row: dict | None = None) -> list:
     """Write the audit document, or refuse and leave it alone.
+
+    The prose is emitted by the generator, not kept in the file: the header
+    sentences, the commit stamp and the "At <sha>" labels all come out of
+    _render below. A hand edit to docs/SCORE-AUDIT.md is overwritten the next
+    time this runs, so a correction belongs here, where it survives. That is
+    not a style rule - the prose and the figures living in one file with no
+    boundary is why a correct hand-edited version kept going red in a tree
+    where the generator had already rewritten it.
 
     Returns the problems found. An empty list means the file was written: the
     document's own figures were parsed back out and recomputed, and a document

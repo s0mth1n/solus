@@ -2,25 +2,29 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `8e415583f7a646b9ed7be48f43148b69dd862045`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+**This file states no current score.** Computed at `8e415583f7a646b9ed7be48f43148b69dd862045`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree. It was last computed at that commit, where it read 117.5 points over weight 225, 52.2 out of 100. The tree has moved a long way since - `main` is past that commit, rows have been added and re-weighted - and the machinery at the current head gives a different figure. That figure is being recomputed with the proof pass and is deliberately not written here until it exists: a stale number reads as a fact and a reader would report it in good faith. Until then every number and every table below is the `8e415583` snapshot, not a description of today's tree.
+
+Two things to keep straight when the new figure lands. A resolve-only run (`--no-tests --no-prove`) is not an audit: it resolves markers and states and proves nothing, so its score is a published figure wearing an audit's clothes. And a test-only change provably moves nothing: gate 6 ran the machinery on `main` and on a test branch and got an identical line.
 
 ## What the number is
 
-**117.5** points over **106** scored rows carrying weight 225, which is **52.2** out of 100 (100 x 117.5 / 225). Solus ahead 11, tie 86, another agent ahead 9.
+At `8e415583`: **117.5** points over **106** scored rows carrying weight 225, which is **52.2** out of 100 (100 x 117.5 / 225). Solus ahead 11, tie 86, another agent ahead 9. These are the last computed figures and they describe that commit, not the tree today.
 
-**Audited: 116.5 points, 51.8 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 1 row(s) differ (72), and each is named with its reason in the table below.
+At `8e415583`, audited: **116.5 points, 51.8 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 1 row(s) differ (72), and each is named with its reason in the table below.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
-Reproduce it with:
+Reproduce the figures above, at `8e415583`, with:
 
     cd backend && python3 scripts/score_audit.py
 
-That run resolves every row's claim against the tree, checks every "this is missing" claim for the absence it asserts, and runs the test a row names, one file at a time. The audited number, which counts a row as not there when its code is not on the tree, is **51.8** over 106 rows carrying weight 225.
+Run on any later tree, that same command answers a different question and prints a different number. Run on 2026-12-17 it resolved markers and states only, which is not an audit: a resolve-only pass proves nothing, so its output is not comparable to the 51.8 above and is deliberately not quoted here. The audited figure is the one the proof pass produces, and only a run whose output says which mode it ran in is comparable to a run of the other mode.
+
+The run at `8e415583` resolved every row's claim against the tree, checked every "this is missing" claim for the absence it asserts, and ran the test a row names, one file at a time. The audited number from that run, which counts a row as not there when its code is not on the tree, was **51.8** over 106 rows carrying weight 225.
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
-## The arithmetic
+## The arithmetic of the last computation (`8e415583`)
 
 - 106 scored rows, total weight 225, points 117.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
 - 52.2 = 100 x 117.5 / 225.
