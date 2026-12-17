@@ -188,7 +188,6 @@ def test_parked_card_time_never_leaks_into_an_unrelated_reminder(tmp_path):
     buy milk' (no time) borrowed the card's 'tomorrow evening' as 1440
     minutes. A front reminder whose message names no time gets the
     60-minute default, never a model invention."""
-    import time as _time
     app, srv = make_app(tmp_path, {"front": [
         {"tool_calls": [("set_reminder", {
             "when": "tomorrow 6pm",
@@ -224,12 +223,17 @@ def test_parked_card_time_never_leaks_into_an_unrelated_reminder(tmp_path):
         await asyncio.wait_for(t1, timeout=15)
     run(go())
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("in 60 minutes" in t for t in texts), texts
+    # NO TIME, NO ROW (owner ruling 12-17, agent.py's reminder_no_time_asked):
+    # the old default of an hour out was a promise he never made, so the ask
+    # is answered by asking - and the card's parked time still may not leak
+    # into it. What this test guards is unchanged; what the product says is
+    # not the 60-minute default any more.
+    assert any("I have not set anything yet" in t for t in texts), texts
+    assert not any("in 60 minutes" in t for t in texts), texts
     assert not any("1440" in t for t in texts), texts
     milk = [r for r in app.store.reminders_upcoming(10)
             if "milk" in r["text"].lower()]
-    assert len(milk) == 1
-    assert abs(milk[0]["due"] - _time.time() - 3600) < 120
+    assert milk == [], milk
     srv.stop()
 
 
@@ -238,7 +242,6 @@ def test_text_form_tool_call_never_reaches_the_owner(tmp_path):
     buy milk' got the reply 'set_reminder(text="Buy milk", ...)' - the
     light model wrote the call as text and it shipped. A text-form call
     is salvaged into a real call; the owner never sees the raw text."""
-    import time as _time
     app, srv = make_app(tmp_path, {"front": [
         {"tool_calls": [("set_reminder", {
             "when": "tomorrow 6pm",
@@ -273,11 +276,12 @@ def test_text_form_tool_call_never_reaches_the_owner(tmp_path):
         await asyncio.wait_for(t1, timeout=15)
     run(go())
     texts = [b for k, b in app.tg.sent if k == "text"]
-    # the raw call never ships; a real reminder with the stated default
+    # the raw call never ships; a time he did not give is asked for, not
+    # invented (owner ruling 12-17, agent.py's reminder_no_time_asked)
     assert not any("set_reminder(" in t for t in texts), texts
-    assert any("in 60 minutes" in t for t in texts), texts
+    assert any("I have not set anything yet" in t for t in texts), texts
+    assert not any("in 60 minutes" in t for t in texts), texts
     milk = [r for r in app.store.reminders_upcoming(10)
             if "milk" in r["text"].lower()]
-    assert len(milk) == 1
-    assert abs(milk[0]["due"] - _time.time() - 3600) < 120
+    assert milk == [], milk
     srv.stop()
