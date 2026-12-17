@@ -2961,6 +2961,7 @@ class Solus:
                         {"servers": [], "problems": [], "locked": False,
                          "config_hash": "", "pending": []})
         self.app_mcp_approve = self._mcp_approve
+        self.app_skill_rollback = self._app_skill_rollback
         # WhatsApp Cloud API: a transport, not a second agent (12-16). Built
         # before the app mirror so the app sees a WhatsApp turn's reply too,
         # and None whenever the three credentials are not there - the agent
@@ -4674,6 +4675,28 @@ class Solus:
                    else "secret_link_not_sent",
                    name=name, gate=g.get("id"))
         return link
+
+    async def _app_skill_rollback(self, entry_id: str):
+        """Undo one skill mutation from the app screen, behind the owner's card.
+
+        The same gate as the chat tool: the screen asks first, and the ledger
+        then refuses for its own reasons (the skill changed since the entry, a
+        blob is gone) which the route reports verbatim. Returns (ok, sentence).
+        """
+        from . import skillledger
+        d = self.cfg.data_dir
+        entry = skillledger.get_entry(d, str(entry_id or ""))
+        if entry is None:
+            return False, f"no ledger entry {entry_id!r}"
+        try:
+            ok = await self._ask_request(
+                f"undo the {entry.get('action')} of skill "
+                f"{entry.get('skill')} from {entry.get('ts')}")
+        except ApprovalTooLong:
+            return False, "denied: the approval card was too long"
+        if not ok:
+            return False, "denied: the owner did not approve the undo"
+        return skillledger.rollback_entry(d, str(entry_id))
 
     async def app_secret_saved(self, name: str) -> None:
         """The owner filled a secret link: say so, without the value."""

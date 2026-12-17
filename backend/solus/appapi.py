@@ -221,7 +221,7 @@ class AppAPI:
                  on_models=None,
                  on_diag=None,
                  on_session_resume=None, on_session_resumed=None, on_budget_change=None, on_side=None, on_model_config=None, on_provider_models=None,
-                 on_secret=None,
+                 on_secret=None, on_skill_rollback=None,
                  token: str | None = None, out_dir: str | None = None,
                  host: str = HOST, port: int = PORT, now=time.time):
         self.store = store
@@ -259,6 +259,7 @@ class AppAPI:
         self.on_session_resumed = on_session_resumed
         self.on_budget_change = on_budget_change
         self.on_secret = on_secret          # a secret was saved from a link
+        self.on_skill_rollback = on_skill_rollback   # undo one skill change
         self.token = token or load_token(data_dir)
         self.host = host
         self.port = port
@@ -1888,6 +1889,16 @@ class AppAPI:
     # ---- endpoints ----
 
     async def _skills(self, method, path, writer, body=b"") -> None:
+        from . import curator, skillledger
+        # every write here is the owner acting in the app, so the ledger says
+        # "user" and not "agent": the process is ours, the decision is his.
+        _tok = skillledger.set_actor("user")
+        try:
+            return await self._skills_locked(method, path, writer, body)
+        finally:
+            skillledger.reset_actor(_tok)
+
+    async def _skills_locked(self, method, path, writer, body=b"") -> None:
         from . import curator
         parts = [p for p in path.split("/") if p][2:]      # after v1/skills
         dd = self.data_dir
@@ -1918,6 +1929,30 @@ class AppAPI:
             except curator.CuratorError as e:
                 raise _Bad(e.status, str(e))
             return await self._json(writer, 200, {"ok": True, **res})
+        if parts == ["history"]:
+            if method != "GET":
+                raise _Bad(405, "method not allowed")
+            from . import skillledger
+            rows = skillledger.list_entries(dd, 20)
+            return await self._json(writer, 200, {"ok": True, "entries": rows})
+        if parts == ["rollback"]:
+            if method != "POST":
+                raise _Bad(405, "method not allowed")
+            entry_id = str(self._parse_json(body).get("entry") or "").strip()
+            if not entry_id:
+                raise _Bad(400, "entry is required (from GET /v1/skills/history)")
+            if self.on_skill_rollback is None:
+                raise _Bad(404, "undoing a skill change is not available here")
+            r = self.on_skill_rollback(entry_id)
+            if asyncio.iscoroutine(r):
+                r = await r
+            ok, why = r
+            if not ok:
+                # the ledger's own sentence, verbatim: a refusal the screen
+                # cannot read is a refusal the owner cannot act on
+                raise _Bad(409, why)
+            self.store.audit_add("app", "skill_rollback", f"entry={entry_id}")
+            return await self._json(writer, 200, {"ok": True, "message": why})
         name = parts[0]
         if len(parts) == 2 and parts[1] == "edit" and method == "POST":
             o = self._parse_json(body)
@@ -2716,6 +2751,7 @@ def register(app) -> AppAPI:
         on_mcp_approve=getattr(app, "app_mcp_approve", None),
         on_diag=getattr(app, "app_diag", None),
         on_secret=getattr(app, "app_secret_saved", None),
+        on_skill_rollback=getattr(app, "app_skill_rollback", None),
         on_side=getattr(app, "side_action", None),
         on_model_config=getattr(app, "_app_model_config", None),
         on_provider_models=getattr(app, "app_provider_models", None),
