@@ -1893,28 +1893,25 @@ class Telegram:
                    if force or float(it.get("next_at") or 0) <= now]
             if not due:
                 return
-            # never promise "here it is" when what is left is only the
-            # notice that says it is not coming (12-16)
-            if (self._outbox_note and due[0] is self._outbox[0]
-                    and not due[0].get("notice")):
-                res = await self._post_quiet(
-                    "sendMessage", json=self._threaded(
-                        {"chat_id": self.chat_id,
-                         "text": "One message didn't get through earlier. "
-                                 "Here it is:"}))
-                if res is None:
-                    await self._after_failure(
-                        self._outbox[0],
-                        self._last_error or "lead-in failed")
-                    return
-                self._outbox_note = False
+            # THE LEAD-IN IS NOT A SEND OF ITS OWN (12-18). It used to go out
+            # as its own message before the queued one, so a channel that
+            # refused the message left him with "One message didn't get
+            # through earlier. Here it is:" and nothing behind it - a promise
+            # with no message, which is worse than the silence it replaced.
+            # The flag is set again on the next pass, so the promise repeated
+            # once per attempt. It now rides in the same send as the message it
+            # introduces: either both arrive or neither does.
             for item in list(due):
                 if item not in self._outbox:
                     continue
                 mine = self._age_of(item)
                 if (not item.get("notice")
                         and (mine is None or mine > OUTBOX_LATE)):
-                    await self._say_late(mine)
+                    # THE LATE NOTE RIDES WITH THE MESSAGE TOO (12-18). Sent on
+                    # its own it announced a message that the next pass could
+                    # then drop as too old: "This was ready 9 minutes ago, so
+                    # it may be out of date." with nothing after it.
+                    item["_late_note"] = self._late_line(mine)
                 ok = await self._deliver_item(item)
                 if ok:
                     self._outbox.remove(item)
@@ -1983,6 +1980,16 @@ class Telegram:
                 self._forget_temp(item.get("path", ""))
             return ok
         pairs, overflow = _rendered_split(item.get("text", ""))
+        _late = item.get("_late_note")
+        if pairs and (_late or self._outbox_note):
+            _html, _plain = pairs[0]
+            _pre_h = (_late + "\n") if _late else ""
+            _pre_p = _pre_h
+            if self._outbox_note:
+                _pre_h += ("<b>One message didn't get through earlier. Here "
+                           "it is:</b>\n")
+                _pre_p += "One message didn't get through earlier. Here it is:\n"
+            pairs[0] = (_pre_h + _html, _pre_p + _plain)
         sent = False
         for chunk, plain_text in pairs:
             # THE ITEM'S OWN ROW IS THE ROW (main 12-17): every piece of a
@@ -2002,6 +2009,8 @@ class Telegram:
             if res is None:
                 return False
             sent = True
+            # the promise has been kept, so it is not made again
+            self._outbox_note = False
         if overflow:
             for part in overflow:
                 self._queue({"kind": "text", "text": part})
@@ -2148,7 +2157,8 @@ class Telegram:
             except Exception:      # noqa: BLE001 - a record never blocks a send
                 pass
 
-    async def _say_late(self, age: float) -> None:
+    @staticmethod
+    def _late_line(age) -> str:
         """A message that is late says so before it arrives, so it never
         reads as current (12-16)."""
         if age is None:
@@ -2157,11 +2167,15 @@ class Telegram:
             mins = int(age // 60)
             when = (f"{mins} minutes" if mins < 90
                     else f"{round(mins / 60)} hours")
+        return f"This was ready {when} ago, so it may be out of date."
+
+    async def _say_late(self, age: float) -> None:
+        """The note on its own. The flush does not use this (12-18): a note
+        that goes out before a message the next pass drops is a promise with
+        nothing behind it, so the note rides in the message's own send."""
         await self._post_quiet(
             "sendMessage", json=self._threaded(
-                {"chat_id": self.chat_id,
-                 "text": f"This was ready {when} ago, so it may be out of "
-                         "date."}))
+                {"chat_id": self.chat_id, "text": self._late_line(age)}))
 
     async def _mark_dead(self, item: dict, why: str = "gave up after retries",
                          age: float = 0.0,
