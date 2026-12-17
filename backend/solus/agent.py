@@ -30381,13 +30381,6 @@ def _owner_hm(cfg, ts: float) -> str:
     return _owner_str(cfg, ts, "%H:%M")
 
 
-_HOUR_W = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-           "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
-           "twelve": 12}
-_MIN_W = {"five": 5, "ten": 10, "fifteen": 15, "twenty": 20, "thirty": 30,
-          "forty": 40, "forty-five": 45, "fifty": 50, "fifty-five": 55}
-
-
 def _word_clock_to_hm(text: str):
     """'nine', 'nine pm', 'half nine', 'quarter past nine', 'nine thirty'.
 
@@ -30409,12 +30402,12 @@ def _word_clock_to_hm(text: str):
         mer = "am"
     hour = mins = None
     m = re.search(r"\b(half)\s+(?:past\s+)?([a-z]+)\b", t)
-    if m and m.group(2) in _HOUR_W:
-        hour, mins = _HOUR_W[m.group(2)], 30
+    if m and m.group(2) in _REL_NUM_WORD:
+        hour, mins = _REL_NUM_WORD[m.group(2)], 30
     if hour is None:
         m = re.search(r"\b(quarter)\s+(past|to)\s+([a-z]+)\b", t)
-        if m and m.group(3) in _HOUR_W:
-            hour = _HOUR_W[m.group(3)]
+        if m and m.group(3) in _REL_NUM_WORD:
+            hour = _REL_NUM_WORD[m.group(3)]
             mins = 15 if m.group(2) == "past" else 45
             if m.group(2) == "to":
                 hour = (hour - 1) % 12 or 12
@@ -30422,13 +30415,15 @@ def _word_clock_to_hm(text: str):
         m = re.search(r"\b([a-z]+)\s+(twenty[- ]five|thirty[- ]five|"
                       r"forty[- ]five|fifty[- ]five|thirty|forty|fifty|"
                       r"fifteen|ten|five)\b", t)
-        if m and m.group(1) in _HOUR_W:
-            hour = _HOUR_W[m.group(1)]
-            mins = _MIN_W[m.group(2).replace(" ", "-")]
+        if m and m.group(1) in _REL_NUM_WORD:
+            hour = _REL_NUM_WORD[m.group(1)]
+            # the minute words through the same reader the offsets use, so
+            # "twenty five" cannot mean one thing here and another there
+            mins = int(_rel_qty(re.findall(r"[a-z]+", m.group(2)), 0)[0])
     if hour is None:
         m = re.search(r"\b([a-z]+)\b", t)
-        if m and m.group(1) in _HOUR_W:
-            hour, mins = _HOUR_W[m.group(1)], 0
+        if m and m.group(1) in _REL_NUM_WORD:
+            hour, mins = _REL_NUM_WORD[m.group(1)], 0
     if hour is None:
         return None
     if mer == "pm":
@@ -30448,7 +30443,10 @@ def _clock_to_hm(text: str):
     _PART_OF_DAY_H, the vocabulary that already maps noon and midday, with
     midnight added there; there is no second list beside it.
     """
-    named = re.match(r"\s*(noon|midday|midnight)\s*$", (text or "").lower())
+    # the "at" the setter passes in is not part of the clock: the named check
+    # read "at midnight" as no clock while the guard saw the marker
+    _t = re.sub(r"(?i)^\s*at\s+", "", (text or "").lower().strip())
+    named = re.match(r"\s*(noon|midday|midnight)\s*$", _t)
     if named:
         return _PART_OF_DAY_H[named.group(1)], 0
     word = _word_clock_to_hm(text)
@@ -30870,25 +30868,19 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             if due <= _now:
                 due += 7 * 86400
             return None, due, None
-    # THE NAMED CLOCKS ARE CLOCKS (main 12-17). "at midnight" fell through
-    # every branch that reads digits, so a reminder he asked for at midnight
-    # could not be set at all - and the offset-versus-clock guard, which asks
-    # this resolver, was blind in the same place. The hour comes from
-    # _PART_OF_DAY_H through _clock_to_hm, the same table noon already uses.
-    m = re.match(r"(?:at\s+)?(noon|midday|midnight)$", w)
+    # THE CLOCKS HE SAYS IN WORDS COME FROM ONE ALTERNATION (gate 3, 12-17).
+    # "at midnight" fell through every branch that reads digits, so a reminder
+    # he asked for at midnight could not be set at all - and the guard that
+    # asks this resolver was blind in the same place. The first fix wrote the
+    # hours out again here, which is the fault _WORD_CLOCK exists to prevent:
+    # "half past nine" read fine in _clock_to_hm and was not a time to this
+    # gate, so the setter dropped a clock the reader understood. The gate now
+    # IS _WORD_CLOCK, and the hour comes from _PART_OF_DAY_H through
+    # _clock_to_hm, the same table noon already uses.
+    m = re.match(r"(?:at\s+)?" + _WORD_CLOCK +
+                 r"(?:\s*(?:am|pm))?"
+                 r"(?:\s+in\s+the\s+(?:morning|afternoon|evening))?$", w)
     if m:
-        hh, mm = _clock_to_hm(m.group(1))
-        due = _mk(0, hh, mm)
-        if due <= _now:
-            due = _mk(1, hh, mm)
-        return None, due, None
-    # A CLOCK SAID IN WORDS (gate 3, 12-17): 'at nine', 'at half nine', 'at
-    # quarter past nine', 'at nine thirty', 'at nine pm', 'at nine in the
-    # morning'. The resolver read digits only, so none of these was a time to
-    # the setter - and the guard that asks the resolver inherited the hole.
-    if re.match(r"(?:at\s+)?(?:half\s+|quarter\s+(?:past|to)\s+)?"
-                r"(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|"
-                r"twelve)\b", w):
         hm = _clock_to_hm(w)
         if hm:
             hh, mm = hm
@@ -31076,12 +31068,13 @@ _WORD_HOUR = (r"(?:one|two|three|four|five|six|seven|eight|nine|ten|"
               r"eleven|twelve)")
 _WORD_MINUTE = (r"(?:five|ten|fifteen|twenty|twenty[- ]five|thirty|"
                 r"thirty[- ]five|forty|forty[- ]five|fifty|fifty[- ]five)")
-_WORD_CLOCK = (r"(?:noon|midday|midnight|half\s+" + _WORD_HOUR +
+_NAMED_CLOCK = r"(?:noon|midday|midnight)"
+_WORD_CLOCK = (r"(?:" + _NAMED_CLOCK + r"|half\s+(?:past\s+)?" + _WORD_HOUR +
                r"|quarter\s+(?:past|to)\s+" + _WORD_HOUR + r"|" +
                _WORD_HOUR + r"(?:\s+" + _WORD_MINUTE + r")?)")
 
 _CLOCK_MARK = re.compile(
-    r"(?i)(\bnoon\b|\bmidnight\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
+    r"(?i)(\b" + _NAMED_CLOCK + r"\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
     r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
 
 
@@ -31128,12 +31121,7 @@ def _clock_candidates(turn: str, tz: str, now: float):
                 # 09:30 - a misread by another name.
                 found[i] = (n, _dt_cls.fromtimestamp(
                     parsed[1], ZoneInfo(tz)).strftime("%H:%M"))
-    best = {}
-    for i, (n, hm) in found.items():
-        if i in best and best[i][0] >= n:
-            continue
-        best[i] = (n, hm)
-    return {hm for _n, hm in best.values()}
+    return {hm for _n, hm in found.values()}
 
 
 _REL_UNIT_MIN = {"minute": 1, "min": 1, "hour": 60, "hr": 60,

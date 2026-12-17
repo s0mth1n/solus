@@ -837,6 +837,8 @@ def test_the_resolver_reads_a_clock_said_in_words(tmp_path):
         "remind me in 1 day at nine pm to call the bank": "21:00",
         "remind me in 1 day at nine in the morning to call the bank": "09:00",
         "remind me in 1 day at half nine to call the bank": "09:30",
+        "remind me in 1 day at half past nine to call the bank": "09:30",
+        "remind me in 1 day midday to call the bank": "12:00",
         "remind me in 1 day at quarter past nine to call the bank": "09:15",
         "remind me in 1 day at quarter to nine to call the bank": "08:45",
         "remind me in 1 day at nine thirty to call the bank": "09:30",
@@ -923,3 +925,38 @@ def test_the_offset_is_the_sum_he_said(tmp_path):
     srv.stop()
     assert "90 min" in out, out
     assert app.store.reminders_upcoming(5), out
+
+
+def test_the_longest_clock_window_wins(tmp_path):
+    """THE RULE IS THE LONGEST WINDOW, NOT THE FIRST (gate 3, 12-17). "at nine
+    thirty" also matches the window "at nine", and keeping both lets an offset
+    that lands on 09:00 AGREE with a sentence that says 09:30 - the setter
+    reads one of the two and calls it settled. Changing "longest wins" to
+    "first wins" left every other test green, because 09:30 appears in the
+    refusal text either way.
+
+    So this is the case that holds the rule: the offset lands on 09:00, the
+    sentence says nine thirty, and the guard must refuse and name 09:30.
+    """
+    from solus import agent as ag
+    import math
+    from datetime import timedelta
+    app, srv = make_app(tmp_path / "nine-thirty", [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    now = app._local_now()
+    target = now.replace(hour=9, minute=0, second=0, microsecond=0)
+    if target <= now:
+        target = target + timedelta(days=1)
+    mins = int(math.ceil((target - now).total_seconds() / 60.0))
+    ask = f"remind me in {mins} minutes at nine thirty to call the bank"
+    tok = ag._TURN_TEXT.set(ask)
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "call the bank", "minutes": mins},
+            ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert out.startswith("error"), (ask, out)
+    assert "09:30" in out, (ask, out)
+    assert app.store.reminders_upcoming(5) == [], "a row was written"
