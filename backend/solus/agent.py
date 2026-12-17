@@ -9858,11 +9858,15 @@ class Solus:
                                  + ", ".join(_got[:2]) + " rather than "
                                  + _want + ", so it is not the name I said "
                                  "it would be saved under.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _mismatch)
-                    await self._say(_mismatch, reply_to=origin)
+                    # THE SENTENCE FOLLOWS ITS SEND (12-17). The files did
+                    # land - this branch is inside `if tid and sent_files` -
+                    # so only the sentence is at stake: the row is the
+                    # funnel's, and the trace says whether he was told the
+                    # name changed rather than assuming he was.
+                    _told = await self._say(_mismatch, reply_to=origin)
                     self.trace("delivered_name_mismatch", id=tid,
-                               want=_want, got=",".join(_got[:3]))
+                               want=_want, got=",".join(_got[:3]),
+                               said=bool(_told))
                 self.store.kv_set(f"expect_name:{tid}", "")
         # big finish (delivered files) gets 🎉, a plain finish 💯. A run
         # that answered nothing gets no done mark at all: a done mark means

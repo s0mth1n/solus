@@ -261,3 +261,53 @@ def test_a_report_kept_beside_its_shrug_survives_being_flattened():
     assert kept and "migration step" in kept, kept[:120]
     assert "deploy check 8b996b40" not in kept
     assert "Say the word" not in kept
+
+
+# ------------------------------------------------ the sentence that says the
+# file came back under the wrong name: the files landed, the sentence may not
+
+def _mismatch_payload(tmp_path, app):
+    tid = app.store.task_create("Critique less harsh", "rebuild it",
+                                origin_msg=3)
+    app.store.kv_set(f"expect_name:{tid}", "critique-new.pdf")
+    wrong = tmp_path / "critique.pdf"
+    wrong.write_bytes(b"%PDF-1.4\nThe critique, rebuilt.\n")
+    app.store.task_finish(tid, "done", "Here is the rebuilt critique.",
+                          [str(wrong)])
+    return tid, {"task_id": tid, "ok": True,
+                 "text": "Here is the rebuilt critique.",
+                 "files": [str(wrong)]}
+
+
+def test_a_refused_name_mismatch_is_traced_as_not_told(tmp_path):
+    """The file did land, so the task is delivered either way. What must not
+    happen is a row claiming he was told the name changed when the sentence
+    was refused."""
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    seen = _traced(app)
+    tid, res = _mismatch_payload(tmp_path, app)
+
+    async def refuse(text, *a, **k):
+        return None
+    app.tg.send = refuse
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(res), 30))
+        told = [f for e, f in seen if e == "delivered_name_mismatch"]
+        assert told and told[-1]["said"] is False, told
+        assert _said_any(app, "rather than critique-new.pdf") == []
+    finally:
+        srv.stop()
+
+
+def test_a_name_mismatch_that_landed_is_traced_as_told(tmp_path):
+    """The other half: said, it is one row and the trace says so."""
+    app, srv = make_app(tmp_path, {"worker": [], "front": []})
+    seen = _traced(app)
+    tid, res = _mismatch_payload(tmp_path, app)
+    try:
+        asyncio.run(asyncio.wait_for(app._deliver(res), 30))
+        told = [f for e, f in seen if e == "delivered_name_mismatch"]
+        assert told and told[-1]["said"] is True, told
+        assert len(_said_any(app, "rather than critique-new.pdf")) == 1
+    finally:
+        srv.stop()
