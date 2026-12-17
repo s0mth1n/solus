@@ -63,6 +63,24 @@ class MirrorTG:
         # boot notice sent 5 copies to app_outbox this way).
         return mid if mid else -1
 
+    async def edit_message(self, message_id, text, **kw):
+        """An in-place edit is a message the app cannot see (main 12-17).
+
+        The app stream mirrors sends, and an edit has no event of its own, so
+        a progress line that Telegram updates in the same bubble stayed
+        "researching" in the app for the whole run. A caller that means the
+        new words to be read passes progress=True; anything else - a card
+        being closed, an approval redrawn - is a state change with its own
+        events and is not echoed into the chat as text."""
+        if kw.pop("progress", False):
+            try:
+                from .telegram import outgoing_text
+                self._emit("progress", text=outgoing_text(text),
+                           mid=str(message_id))
+            except Exception:      # noqa: BLE001 - the stream never blocks
+                pass
+        return await self._real.edit_message(message_id, text, **kw)
+
     async def send_document(self, path, caption="", name=None):
         if not path or not os.path.basename(str(path)):
             # never emit an empty file entry (dogfood run10 D2)

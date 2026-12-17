@@ -7542,10 +7542,21 @@ def test_a_superseded_reminder_that_is_not_reasked_is_not_silent(tmp_path):
     assert "NOT set" in out or "not set" in out, out
     assert app._approved_tool_failure, "the reply must be forced to say it"
 
-    # a newer message that does re-ask: silence is honest
+    # a newer message that does re-ask: silence is honest, and since 12-17
+    # the instruction to be silent travels as the app's own note rather than
+    # as the tail of this tool result ("the instruction is the app's, so it
+    # travels as the app's message and not as the tail of this tool result"),
+    # so the result carries the superseded line and the note carries the ask.
+    # The newer message's own turn is what answers him; that is pinned end to
+    # end in tests/test_card_steering.py, not here, because this harness
+    # injects the newer text instead of running it.
     app._approved_tool_failure = None
+    app._app_notes = []
     out = run(go("actually remind me two weeks before the boiler service"))
-    assert "NOTHING" in out, out
+    assert "superseded" in out.lower(), out
+    assert "NOTHING" not in out, out
+    assert any("Reply with exactly NOTHING" in n
+               for n in app._app_notes), app._app_notes
     assert not app._approved_tool_failure
     srv.stop()
 
@@ -22354,11 +22365,16 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
     """researching, then writing the PDF, then researching again is three
     milestone calls and must be TWO lines (main 12-13, verifier measurement).
 
-    The record that holds only the most recent line per task catches an
-    adjacent repeat and nothing else: by the third call the last line is
-    "writing the PDF", so the second "researching" would go out as a new
-    message. The per-line guard is the only thing suppressing it, which is
-    why it is not redundant with the check below it."""
+    TWO RULES COULD SUPPRESS THE THIRD CALL AND ONLY ONE OF THEM FIRES HERE
+    (main 12-17). The per-line guard was the only one when this was written:
+    the record holds only the most recent line, so by the third call the last
+    line is "writing the PDF" and a second "researching" would go out. Since
+    _milestone re-reads the record for the ack's mid, the third call now finds
+    a progress_id and returns quietly instead, and the guard is not what stops
+    it in this scenario - measured, with the guard's kv reads removed the line
+    count here is unchanged. The guard still owns the case it was written for:
+    a worker re-run that starts with progress_id None and has only the store's
+    record between it and a second identical line."""
     app, srv = _wired(tmp_path, [], app_api=True, app_port=0)
 
     async def go():
@@ -22369,10 +22385,20 @@ def test_a_repeat_of_an_earlier_line_is_suppressed_for_one_task(tmp_path):
         await app._milestone("web_search", "Iceland population lookup",
                              None, task_id=9)
     run(go())
-    said = [e.get("text") for e in app.appapi.events_since(0)
-            if e["type"] == "reply"]
-    assert said == ["Iceland population lookup, researching",
-                    "Iceland population lookup, writing the PDF"], said
+    # ONE PROGRESS LINE, EDITED IN PLACE, AND THE APP TOLD (main 12-17).
+    # The second milestone is an edit of the first message, not a second one,
+    # so it reaches the app as a progress event carrying the new words: the
+    # app stream mirrors sends and an edit had no event, which left the line
+    # saying "researching" in the app while Telegram had already moved on.
+    said = [(e["type"], e.get("text")) for e in app.appapi.events_since(0)
+            if e["type"] in ("reply", "progress")]
+    assert said == [("reply", "Iceland population lookup, researching"),
+                    ("progress",
+                     "Iceland population lookup, writing the PDF")], said
+    # the third call is a repeat of the first and adds nothing, which is what
+    # this test is named for
+    assert app._milestone_rec(9)["line"] == (
+        "Iceland population lookup, writing the PDF")
     srv.stop()
 
 

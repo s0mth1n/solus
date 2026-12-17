@@ -29089,7 +29089,10 @@ class Solus:
             line = self._milestone_line(task_id, title, "pdf")
             if progress_id is not None:
                 try:
-                    await self.tg.edit_message(progress_id, line)
+                    # progress=True so the app, which cannot see an edit in a
+                    # bubble it has no id for, still learns the line advanced
+                    await self.tg.edit_message(progress_id, line,
+                                               progress=True)
                     _say(line)
                     return progress_id
                 except Exception:
