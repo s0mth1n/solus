@@ -65,27 +65,13 @@ _TMP_STALE_S = 300
 
 
 def _atomic_write(path: str, body: bytes) -> None:
-    """Write whole or not at all: tmp, fsync, rename.
+    """Write whole or not at all - the shared helper, so there is one path.
 
     A blob at its final path is therefore always complete, which is what
-    makes "the store already has these bytes" a trustworthy question. Without
-    this a write that dies part way leaves a truncated blob, and the next
-    snapshot of the same content skips the write and reports success over
-    bytes that are wrong.
+    makes "the store already has these bytes" a trustworthy question.
     """
-    tmp = "%s.%d.tmp" % (path, os.getpid())
-    try:
-        with open(tmp, "wb") as f:
-            f.write(body)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, path)
-    except BaseException:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
-        raise
+    from .atomicwrite import atomic_write_bytes
+    atomic_write_bytes(path, body)
 
 
 def _clean_tmp(data_dir: str) -> int:
