@@ -7,8 +7,14 @@ writes that row, and only when the line landed (_say -> _record_said), so the
 fix is to stop writing it twice: one writer, after the send result is known.
 
 Sites covered here: the image-refused and image-unfetched lines, the no-vision
-line, the rejected-provider line (all in the photo turn), and the two "Any
-time" lines for a bare thanks.
+line, the rejected-provider line (all in the photo turn), the two "Any time"
+lines for a bare thanks, the parked turn's retry, the handback-orphan line, and
+the document lane's memory-import and unreadable-file lines.
+
+THE RULE FOR THE NEXT PERSON ADDING A LINE HERE: do not write the assistant row
+yourself. _say does it, and only when the line landed. A new line needs a send,
+not a send and a row - the row-before-send shape is what made a refused line
+read as delivered at every one of these sites.
 """
 
 import asyncio
@@ -148,3 +154,68 @@ def test_a_handback_orphan_line_that_lands_writes_one_row_and_marks_it(
     rows, marked = _orphans(tmp_path, refuse=False)
     assert len(rows) == 1, rows
     assert marked, "a delivered orphan line did not mark the orphan"
+
+
+# ---- the document lane's two lines --------------------------------------
+#
+# A file he sends is read before anything is said, and the two lines that can
+# come out of that - the memory-import count and the "I can't read this file"
+# reason - used to write their row before the send. The funnel writes it now,
+# when the line landed, and his own user row still goes in either way: it did
+# arrive.
+
+
+def _doc(app, monkeypatch, extracted="", why=""):
+    import solus.agent as agent_mod
+
+    async def file_bytes(fid):
+        return b"%PDF-1.4 not really a pdf"
+
+    app.tg.file_bytes = file_bytes
+    monkeypatch.setattr(agent_mod.docread, "read_document",
+                        lambda path: (extracted, {}))
+    monkeypatch.setattr(agent_mod.docread, "unreadable_reason",
+                        lambda ex: why)
+    app._arm_wait_note = lambda *a, **k: None
+
+
+def _doc_turn(tmp_path, monkeypatch, refuse, extracted="", why=""):
+    app, srv = make_app(tmp_path, {"front": [{"content": "unused"}] * 3,
+                                   "worker": [{"content": "done"}]})
+    _doc(app, monkeypatch, extracted=extracted, why=why)
+    if refuse:
+        _refuse(app, "Memory import" if extracted else "couldn't read")
+    try:
+        asyncio.run(app._handle_inner(
+            {"document_file_id": "D1", "document_name": "bill.pdf",
+             "message_id": 5, "text": ""}))
+        rows = _rows(app)
+    finally:
+        srv.stop()
+    return rows
+
+
+EXPORT = "# Solus memory export\n\n- [fact] he lives in pune\n"
+
+
+def test_a_refused_memory_import_line_writes_no_row(tmp_path, monkeypatch):
+    rows = _doc_turn(tmp_path, monkeypatch, refuse=True, extracted=EXPORT)
+    assert not any("Memory import" in r for r in rows), rows
+
+
+def test_a_memory_import_line_that_lands_writes_one_row(tmp_path, monkeypatch):
+    rows = _doc_turn(tmp_path, monkeypatch, refuse=False, extracted=EXPORT)
+    assert len([r for r in rows if "Memory import" in r]) == 1, rows
+
+
+def test_a_refused_unreadable_file_line_writes_no_row(tmp_path, monkeypatch):
+    rows = _doc_turn(tmp_path, monkeypatch, refuse=True, extracted="",
+                     why="it is a scan with no text in it")
+    assert not any("couldn't read" in r for r in rows), rows
+
+
+def test_an_unreadable_file_line_that_lands_writes_one_row(tmp_path,
+                                                           monkeypatch):
+    rows = _doc_turn(tmp_path, monkeypatch, refuse=False, extracted="",
+                     why="it is a scan with no text in it")
+    assert len([r for r in rows if "couldn't read" in r]) == 1, rows
