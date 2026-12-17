@@ -17,6 +17,7 @@ fix that escaped the marker by dropping the block would pass a test that only
 looked for the tag's absence.
 """
 import os
+import re
 import sys
 
 import pytest
@@ -58,7 +59,7 @@ def test_a_chat_message_cannot_close_the_block(tmp_path):
 
     # the wrapper is there, and there is exactly one of it: no stray close tag
     assert body.count("</untrusted>") == 1
-    assert body.count("<untrusted>") == 1
+    assert len(re.findall(r'<untrusted\b', body)) == 1   # one open tag, id and all
     # the escaped marker is what the chatter carries now
     assert "<\\/untrusted>" in body
 

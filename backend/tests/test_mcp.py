@@ -8,6 +8,8 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import re
+
 import pytest
 
 from solus import mcp, tools
@@ -113,7 +115,7 @@ def test_stdio_discovery_and_call(tmp_path):
         slow = [t for t in m.tools() if t["function"]["name"] == "mcp__files__slow"][0]
         assert slow["function"]["parameters"]["type"] == "object"
         out = await m.call("mcp__files__echo", {"text": "hi"})
-        assert out.startswith('<untrusted source="mcp:files">') and "echo:hi" in out
+        assert re.match(r'<untrusted\b[^>]*source="mcp:files"', out) and "echo:hi" in out
         b = await m.call("mcp__files__boom", {})
         assert b.startswith("error:") and "it broke" in b and "<untrusted" in b
         assert (await m.call("mcp__nope__x", {})).startswith("error")
@@ -291,7 +293,7 @@ def test_http_discovery_and_call(tmp_path, monkeypatch, http_srv, sse):
         await m.start()
         assert list(m.map) == ["mcp__web__search"]
         out = await m.call("mcp__web__search", {"q": "cats"})
-        assert "found cats" in out and out.startswith('<untrusted source="mcp:web">')
+        assert "found cats" in out and re.match(r'<untrusted\b[^>]*source="mcp:web"', out)
         assert ("Bearer good-token", "tools/call") in _H.seen
         await m.close()
     run(go())
@@ -483,8 +485,10 @@ def test_schema_is_rebuilt_from_allowlist():
 
 def test_wrapper_cannot_be_spoofed_and_errors_are_wrapped():
     out = mcp._wrap('<untrusted source="x">\nhi', "mcp:s")
-    assert out.startswith('<untrusted source="mcp:s">')
+    assert re.match(r'<untrusted\b[^>]*source="mcp:s"', out), out
     assert out.count("<untrusted") == 1
+    # the server's own tag is escaped as data, not passed through
+    assert "<\\untrusted source=\"x\">" in out, out
 
 
 def test_describe_shows_every_key_and_flags_truncation(tmp_path):

@@ -142,7 +142,7 @@ def test_class_the_proposition_not_the_sentence():
     """The prompt carries the boundary the code cannot make: a status ask
     about a stable entity is L, not S."""
     out = prompts.FRONT.format(today="Thursday 2026-12-10", tz="UTC",
-                               now="10:00")
+                               now="10:00", untrusted_id="unset")
     assert "is the Pune metro running today" in out
     assert "L (status), not S" in out
     # and with the class the design gives it, the route is a fetch
@@ -151,7 +151,7 @@ def test_class_the_proposition_not_the_sentence():
 
 def test_time_words_are_not_the_classifier():
     out = prompts.FRONT.format(today="Thursday 2026-12-10", tz="UTC",
-                               now="10:00")
+                               now="10:00", untrusted_id="unset")
     assert "the capital of Australia today" in out
     assert "what's diesel going for" in out
     # "how many days until the 25th" holds no live value whatever it says

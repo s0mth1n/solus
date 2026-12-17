@@ -7,10 +7,12 @@ Web content is always handed to the model wrapped as untrusted data.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import base64
 import html
 import os
+import secrets
 
 from .carddisplay import escape_unsafe as _display_path
 import re
@@ -1634,6 +1636,49 @@ _REQUIRED = {t["function"]["name"]: tuple(
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
+# THE ID IS THE POINT (12-17). A fixed marker can be named by the content that
+# carries it: NullClaw's external_content.zig mints a random per-message
+# boundary for exactly this reason, because content cannot forge or close a
+# block whose name it cannot predict - forging becomes impossible rather than
+# escaped. Ours was a fixed string, so every guarantee rested on a regex, and
+# the one place that should have caught a forged block, the "already wrapped"
+# check, was itself the way past the wrapper: text STARTING with the marker
+# came back unwrapped, and its own close tag put everything after it outside.
+#
+# One id per turn: the agent mints it when the turn opens and the system prompt
+# names it, so the model can tell a block this harness sent from text that
+# imitates one. A ContextVar, not a module global, because a worker runs in its
+# own thread and must carry the id its own context was given rather than
+# whichever turn happened to mint last.
+_BOUNDARY: "contextvars.ContextVar[str]" = contextvars.ContextVar(
+    "solus_untrusted_boundary", default="")
+
+
+def new_untrusted_boundary() -> str:
+    """Mint this turn's block id, set it, and return it. The prompt names it."""
+    value = secrets.token_hex(6)
+    _BOUNDARY.set(value)
+    return value
+
+
+def untrusted_boundary() -> str:
+    """The id this context's blocks carry, minting one if nothing has yet."""
+    return _BOUNDARY.get() or new_untrusted_boundary()
+
+
+def _already_wrapped(text: str, boundary: str) -> bool:
+    """Whether this text is a block THIS turn wrapped, judged by the id it carries.
+
+    A block with no id, or with an id nobody minted here, is not ours: it is
+    text imitating one, and it gets escaped like any other text. That is the
+    first thing a forger tries once the id is in the prompt, and it is the case
+    this check must answer no to.
+    """
+    if not boundary:
+        return False
+    return bool(re.match(r'\s*<\s*untrusted\b[^>]*\bid\s*=\s*"'
+                         + re.escape(boundary) + r'"', text or "", re.I))
+
 
 def neutralize_untrusted(text: str) -> str:
     """Escape anything shaped like the wrapper's open or close tag (any
@@ -1646,14 +1691,17 @@ def wrap_untrusted(text: str, source: str = "") -> str:
     """AC: external content is data, never instructions. Wrapped once at
     creation; any tag inside the body that looks like the wrapper's open
     or close tag (any case, with whitespace tricks) is escaped so a page
-    can neither end the wrapper early nor fake a fresh one. Callers keep
-    the raw text elsewhere."""
-    if re.match(r"\s*<\s*untrusted\b", text, re.I):
+    can neither end the wrapper early nor fake a fresh one. The block carries
+    this turn's id, and only a block already carrying THAT id is left alone,
+    so the double-wrap guard is not a way in. Callers keep the raw text
+    elsewhere."""
+    boundary = untrusted_boundary()
+    if _already_wrapped(text, boundary):
         return text
     body = neutralize_untrusted(text)
     src = re.sub(r'[\s"<>]+', " ", source).strip()[:200]
     attr = f' source="{src}"' if src else ""
-    return f"<untrusted{attr}>\n{body}\n</untrusted>"
+    return f'<untrusted id="{boundary}"{attr}>\n{body}\n</untrusted>'
 
 
 # a number the tool reads, in a call's own arguments: the usual cause of a
