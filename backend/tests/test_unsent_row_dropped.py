@@ -1,0 +1,105 @@
+"""A line that never went out leaves no row (main 12-17).
+
+Forty call sites write the assistant row themselves and then send through
+the funnel. When the transport came back with nothing the row stayed, so the
+record held a message he never got. The funnel takes the row back once,
+which covers every site, including the ones nobody has read yet.
+"""
+import asyncio
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(__file__))
+from test_fixes import make_app, run  # noqa: E402
+from solus.agent import CHAT_SESSION  # noqa: E402
+
+
+def _rows(app, text):
+    return app.store.db.execute(
+        "SELECT id FROM messages WHERE session=? AND role='assistant'"
+        " AND content=?", (CHAT_SESSION, text)).fetchall()
+
+
+def test_an_offline_answer_that_never_went_out_leaves_no_row(tmp_path):
+    """_offline_turn is one of the forty and not one of the guarded five: it
+    writes the row, sends, and carries on. On a refused send the row must not
+    survive, and the index must not keep it either."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+
+    async def go():
+        seen = []
+        real = app.trace
+        app.trace = lambda e, **f: (seen.append(e), real(e, **f))[1]
+
+        async def _refuse(t, reply_to=None, buttons=None, chat_id=None):
+            return None
+
+        app.tg.send = _refuse
+        await app._offline_turn("what is on my plate", None)
+        new = app.store.db.execute(
+            "SELECT content FROM messages WHERE session=? AND"
+            " role='assistant'", (CHAT_SESSION,)).fetchall()
+        assert not new, f"a row survived a send that never went out: {new}"
+        assert "unsent_row_dropped" in seen, seen
+        # the index holds no ref to a message that is no longer there: the
+        # row and its index entry go together (his own line stays indexed,
+        # which is why this asks about orphans rather than about count)
+        orphans = app.store.db.execute(
+            "SELECT ref FROM vault_fts WHERE source='message' AND ref NOT IN"
+            " (SELECT CAST(id AS TEXT) FROM messages)").fetchall()
+        assert not orphans, f"the index kept a line he never got: {orphans}"
+    run(asyncio.wait_for(go(), timeout=20))
+    srv.stop()
+
+
+def test_a_row_a_landed_send_owns_is_never_taken_back(tmp_path):
+    """The same words twice in one turn: the first landed and owns its row,
+    the second was refused. Removing the owned row would erase something he
+    was told, so the drop must leave it alone."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+
+    async def go():
+        text = "Done - the file is in your downloads."
+        app.store.add_message(CHAT_SESSION, "assistant", text)
+        first = await app._say(text)          # the fake transport answers
+        assert first
+        kept = _rows(app, text)
+        assert len(kept) == 1, kept
+
+        async def _refuse(t, reply_to=None, buttons=None, chat_id=None):
+            return None
+
+        app.tg.send = _refuse
+        assert not await app._say(text)
+        assert _rows(app, text) == kept, (
+            "the row a landed send owns was taken back")
+    run(asyncio.wait_for(go(), timeout=20))
+    srv.stop()
+
+
+def test_only_the_newest_of_two_identical_rows_is_dropped(tmp_path):
+    """Two rows with the same words, neither owned by a send: the drop takes
+    the newest, which is the one this send wrote. The older one is something
+    he was told in an earlier turn and is not this turn's to remove."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
+
+    async def go():
+        text = "Same words twice."
+        older = app.store.add_message(CHAT_SESSION, "assistant", text)
+        # the dedupe refuses a second identical row within five seconds, so
+        # the older row is aged out of its window the way time would
+        app.store.db.execute("UPDATE messages SET ts=ts-60 WHERE id=?",
+                             (older,))
+        app.store.db.commit()
+        newer = app.store.add_message(CHAT_SESSION, "assistant", text)
+        assert newer and newer != older, (older, newer)
+
+        async def _refuse(t, reply_to=None, buttons=None, chat_id=None):
+            return None
+
+        app.tg.send = _refuse
+        await app._say(text)
+        left = [r[0] for r in _rows(app, text)]
+        assert left == [older], f"the wrong row was dropped: {left}"
+    run(asyncio.wait_for(go(), timeout=20))
+    srv.stop()
