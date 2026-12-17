@@ -118,7 +118,8 @@ def test_a_doubtful_send_leaves_one_unconfirmed_row_and_is_never_queued(
         # this channel retries a timeout inside _retry, so copies may exist -
         # the row says so (dup_risk) and the state is still unconfirmed, not
         # sent and not queued. What is NOT true is a second delivery later.
-        assert rows[0]["dup_risk"] == 1, rows
+        assert rows[0]["dup_risk"] == 1, rows      # the first attempt
+        assert "read timed out" in str(rows[0]["dup_error"]), rows
         assert calls, "it must have tried"
     finally:
         srv.stop()
@@ -142,7 +143,8 @@ def test_a_redelivery_that_may_duplicate_carries_the_mark(tmp_path):
         rows = _rows(ch)
         assert len(rows) == 1, rows
         assert rows[0]["state"] == "sent", rows
-        assert rows[0]["dup_risk"] == 1, rows
+        assert rows[0]["dup_risk"] == 1, rows      # which attempt, and
+        assert "graph 500" in str(rows[0]["dup_error"]), rows   # what it said
     finally:
         srv.stop()
 

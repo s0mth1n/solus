@@ -850,12 +850,16 @@ class WhatsApp:
         self._open_obligation = None
         return did
 
-    def _doubt_on_row(self, did, error: str = "") -> None:
-        """The row says this redelivery may be a duplicate (main 12-17)."""
+    def _doubt_on_row(self, did, error: str = "", attempt: int = 0) -> None:
+        """The row says WHICH attempt may have landed, and what it said.
+
+        A flag could not tell a timeout at the second attempt from a 500 at
+        the first; these two can (main 12-17)."""
         if not did or not self.store:
             return
         try:
-            self.store.delivery_dup_risk(did, str(error or "")[:300])
+            self.store.delivery_dup_risk(did, str(error or "")[:300],
+                                         attempt=attempt)
         except Exception as e:          # noqa: BLE001 - never block a send
             print(f"[whatsapp] duplicate mark not written: {e}", flush=True)
 
@@ -889,7 +893,7 @@ class WhatsApp:
                     # retried clean; one that may have landed is only ever
                     # repeated with the mark on it, and the row says the same.
                     try:
-                        on_doubt(self._last_send_error)
+                        on_doubt(self._last_send_error, attempt)
                     except Exception:      # noqa: BLE001 - never block a send
                         pass
                 await asyncio.sleep(delay)
@@ -1473,9 +1477,9 @@ class WhatsApp:
                         "text": {"preview_url": False, "body": body},
                     })
 
-                def doubted(_why, m=mark, _did=did):
+                def doubted(_why, _attempt=1, m=mark, _did=did):
                     m["on"] = True
-                    self._doubt_on_row(_did, _why)
+                    self._doubt_on_row(_did, _why, attempt=_attempt)
 
                 last = await self._retry("send", go, on_doubt=doubted)
                 if last is None:
@@ -1544,10 +1548,11 @@ class WhatsApp:
             return await self._post(p)
 
         got = await self._retry("send", go,
-                                on_doubt=lambda why: (
+                                on_doubt=lambda why, n=1: (
                                     mark.__setitem__("on", True),
                                     self._doubt_on_row(
-                                        self._open_obligation, why)))
+                                        self._open_obligation, why,
+                                        attempt=n)))
         if got is None:
             return None
         # an approval card is a send like any other: without a wamid we do
