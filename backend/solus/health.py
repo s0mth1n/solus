@@ -84,6 +84,87 @@ def _last_poll(data_dir: str) -> float | None:
         return None
 
 
+def _kv_float(data_dir: str, key: str) -> float | None:
+    raw = _kv_str(data_dir, key)
+    try:
+        return float(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _fd_identity(data_dir: str, pid: int | None) -> dict:
+    """Is the running agent writing to the file that is on disk?
+
+    THE INCIDENT'S OWN STATE IS WHY THIS COMPARES INODES, NOT FRESHNESS (main
+    12-17): on the box the path solus.db-wal was a NEW, EMPTY file whose mtime
+    was frozen at 23:50:28, because the agent was writing into the deleted
+    inode it still held open. Both halves of a freshness test were stale, so a
+    freshness test said "not orphaned" while every write the agent made went
+    nowhere. The descriptor and the path are what differ, and that reading is
+    true in both cases: a target that resolves to " (deleted)", or a
+    descriptor whose inode is not the inode at that path.
+
+    Read-only, and it says nothing when it cannot look: `checked` False means
+    this process could not read the agent's descriptors, not that the store is
+    fine.
+    """
+    out = {"orphaned": False, "targets": [], "checked": False}
+    if not pid:
+        return out
+    want = os.path.join(data_dir, "solus.db")
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        return out
+    out["checked"] = True
+    for fd in fds:
+        link = f"/proc/{pid}/fd/{fd}"
+        try:
+            tgt = os.readlink(link)
+        except OSError:
+            continue
+        deleted = tgt.endswith(" (deleted)")
+        base = tgt[:-len(" (deleted)")] if deleted else tgt
+        if base != want and not base.startswith(want + "-"):
+            continue
+        if deleted:
+            out["targets"].append(base + " (deleted)")
+            continue
+        try:
+            if os.stat(link).st_ino != os.stat(base).st_ino:
+                out["targets"].append(base)
+        except OSError:
+            continue
+    out["targets"] = sorted(set(out["targets"]))
+    out["orphaned"] = bool(out["targets"])
+    return out
+
+
+def _pulse(data_dir: str, pid: int | None = None) -> dict:
+    """The agent's own last write, and whether its descriptors agree with it.
+
+    alive_ts is the agent's write every 20 s, so its age says whether anything
+    is being saved. The inode comparison says whether those saves are reaching
+    the files other processes read. When the second says no, the first is not
+    evidence of a stopped loop: it is evidence of a store the agent can write
+    to and nobody else can see.
+    """
+    out = {"alive_age_s": None, "wal_age_s": None, "orphaned": False,
+           "targets": [], "checked": False}
+    alive = _kv_float(data_dir, "alive_ts")
+    if alive:
+        out["alive_age_s"] = round(max(0.0, time.time() - alive), 1)
+    try:
+        p = os.path.join(data_dir, "solus.db-wal")
+        if os.path.exists(p):
+            out["wal_age_s"] = round(
+                max(0.0, time.time() - os.stat(p).st_mtime), 1)
+    except OSError:
+        pass
+    out.update(_fd_identity(data_dir, pid if pid is not None else _pid(data_dir)))
+    return out
+
+
 def _providers(cfg) -> list[dict]:
     out = []
     for p in cfg.providers:
@@ -163,18 +244,20 @@ def _store(data_dir: str) -> dict:
         from .words import words
         return {"ok": False, "writable": False,
                 "error": "the database would not open: " + words(e)}
-    # A STORE THAT READS BUT CANNOT BE WRITTEN IS A DEAF BOT (live 12-17): this
-    # check only ever read, so a box whose store stopped accepting writes
-    # reported healthy for half an hour while nothing was polled, answered or
-    # remembered. The probe writes one row and removes it again.
-    #
-    # A PROBE THAT CANNOT WRITE IS A REAL FAILED WRITE, and it is the one write
-    # we know happens on a schedule - so it reports here, on that schedule, rather
-    # than depending on which call graph a bad disk happened to touch first. It
-    # runs on its own connection (the point is to test the file, not the
-    # process's handle on it), so it reports through `writable` and not through
-    # the connection's failure counter; both facts are named so the next reader
-    # does not assume one covers the other.
+    # NEVER WRITE TO A STORE AN AGENT IS HOLDING (main 12-17): this probe used
+    # to insert and delete a row on its own read-write connection against the
+    # LIVE store. A read-write connection that closes can make SQLite run its
+    # last-close checkpoint and unlink the -wal and -shm the running agent is
+    # holding; the agent then writes into a deleted inode, invisible to this
+    # process and lost at the next restart, and this check reports either a
+    # box that is fine or loops that have stopped. So the probe only runs when
+    # nothing holds the store: with an agent running, its own pulse (alive_ts,
+    # every 20 s) is the write probe, and `_pulse` says whether those writes
+    # are reaching the file. A store that reads and will not write is still
+    # caught - by this probe when the box is down, and by the pulse when it is
+    # up.
+    if lock_state(data_dir) == "held":
+        return {"ok": True, "writable": None, "path": path, "error": ""}
     try:
         con = sqlite3.connect(path, timeout=2.0)
         try:
@@ -189,7 +272,7 @@ def _store(data_dir: str) -> dict:
         from .words import words
         return {"ok": True, "writable": False, "path": path,
                 "error": "the database will not accept a write: " + words(e)}
-    return {"ok": True, "writable": True, "error": "", "path": path}
+    return {"ok": True, "writable": True, "path": path, "error": ""}
 
 
 def _channel(cfg, tg) -> dict:
@@ -382,6 +465,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     up = lock == "held" or _alive(pid_now)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
+    pulse = _pulse(cfg.data_dir, pid_now)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
     loops = _loops(cfg, cfg.data_dir)
@@ -391,11 +475,23 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                         + (f", pid {pid_now} is gone" if pid_now else "") + ")")
     if not store["ok"]:
         problems.append(f"store will not open: {store['error']}")
-    elif not store.get("writable", True):
+    elif store.get("writable") is False:
         # the failure that hides every other failure: the bot looks fine and is
         # not writing anything (live 12-17)
         problems.append(store.get("error") or "the store will not accept a "
                         "write, so nothing is being saved")
+    if up and pulse["orphaned"]:
+        # THE TWO FACTS THAT CANNOT BOTH BE TRUE (main 12-17): the store file
+        # is being written and the agent's pulse is not in it. Say that,
+        # instead of "the loops have stopped", which is what this box said for
+        # four minutes while the agent was committing into an unlinked -wal.
+        problems.append(
+            "the agent is writing to a database file this process cannot "
+            "see: its descriptor points at "
+            + ", ".join(pulse["targets"]) + " and not at the file on disk, so "
+            "anything it saves now is invisible here and will be lost when it "
+            "restarts. Restart it, and look for a second process opening the "
+            "store read-write (solus --health, a backup, a copy)")
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:
@@ -442,7 +538,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                           "items": providers},
             "telegram": tg,
             "whatsapp": wa,
-            "loops": loops}
+            "loops": loops,
+            "pulse": pulse}
 
 
 def _loop_lines(loops: dict) -> list:
