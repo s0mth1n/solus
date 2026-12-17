@@ -94,8 +94,28 @@ def check(cfg_path: str) -> int:
     try:
         cfg = config_mod.load(cfg_path)
     except Exception as e:  # noqa: BLE001
-        print(f"config: {type(e).__name__}: {str(e)[:160]}")
-        return 1
+        # A BAD EDIT MUST NOT TAKE HIM OFFLINE AND SILENT (main 12-17). The
+        # unit's ExecStartPre failing means systemd retries and the process
+        # never starts, so nothing can tell him anything. Put the last config
+        # that loaded back, once, and let this start go ahead on it.
+        from . import configguard
+        note = configguard.rollback(cfg_path, configguard.data_dir_for(cfg_path),
+                                    f"{type(e).__name__}: {str(e)[:200]}")
+        if note and note.get("restored"):
+            try:
+                cfg = config_mod.load(cfg_path)
+            except Exception as again:  # noqa: BLE001 - the snapshot is bad too
+                # ONE ATTEMPT, NEVER A LOOP: a snapshot that also fails to
+                # load is left to fail the start, and the unit's StartLimit
+                # is what stops systemd retrying it for ever.
+                print(f"config: {type(e).__name__}: {str(e)[:160]}")
+                print("config: the last good config did not load either: "
+                      f"{type(again).__name__}: {str(again)[:160]}")
+                return 1
+            print("config: " + configguard.line(note))
+        else:
+            print(f"config: {type(e).__name__}: {str(e)[:160]}")
+            return 1
     if cfg.telegram_on and not cfg.telegram_token:
         problems.append(f"missing env {cfg.telegram_token_env} (Telegram token)")
     if not cfg.telegram_on and not cfg.whatsapp_on:
@@ -291,7 +311,22 @@ async def amain() -> None:
         print("[setup] no config at " + cfg_path + ": starting in first-run "
               "setup", flush=True)
     else:
-        cfg = config_mod.load(cfg_path)
+        from . import configguard
+        try:
+            cfg = config_mod.load(cfg_path)
+        except Exception as e:  # noqa: BLE001
+            # the same one-attempt restore as --check, for a start that did
+            # not go through the preflight (a manual run, a test, a unit
+            # without ExecStartPre)
+            note = configguard.rollback(
+                cfg_path, configguard.data_dir_for(cfg_path),
+                f"{type(e).__name__}: {str(e)[:200]}")
+            if not (note and note.get("restored")):
+                raise
+            cfg = config_mod.load(cfg_path)
+            print("config: " + configguard.line(note), flush=True)
+        else:
+            configguard.snapshot(cfg_path, cfg.data_dir)
 
     if cfg.telegram_on and not cfg.telegram_token:
         raise SystemExit(f"missing env {cfg.telegram_token_env} (Telegram bot token)")
@@ -384,6 +419,13 @@ async def amain() -> None:
         from .telegram import NullTG
         tg = NullTG()
     app = Solus(cfg, store, llm, tg)
+    # A RESTORE IS SAID ONCE, AT BOOT, BY THE THING THAT TALKS TO HIM: the
+    # preflight printed it to a journal he does not read.
+    try:
+        from . import configguard as _cg
+        app._config_note = _cg.take_note(cfg.data_dir)
+    except Exception:       # noqa: BLE001 - no note is not an error
+        app._config_note = None
     if setup_mode:
         app._setup_mode = True
     # The long poll is what answers him; the channel's identity and its

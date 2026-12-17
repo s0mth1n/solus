@@ -225,3 +225,16 @@ Secrets at rest: data/secrets.json is encrypted with data/secrets.key
 (0600). Back the key up with the data dir or the stored secrets are
 unreadable after a restore; never copy the key into the repo, a chat or a
 snapshot you share. `solus doctor` flags either file if its mode loosens; `python -m solus doctor /etc/solus/config.yaml --fix` puts the mode back (0600) along with the data folder's (0700), and clears a stale `solus.pid` left by a killed process.
+
+## Recompute after the merge, never before
+
+A branch can be green on its own tree and wrong on the tree it produces: its
+sentences agree with its own table, the merge brings in a cell from elsewhere,
+and the headline then describes a table nobody will ever see. Twice on 12-17 a
+figure was quoted from a branch's own arithmetic and did not survive the merge.
+So the rule is one line: after any merge that touches a document carrying
+numbers, recompute the numbers from the merged tree before the push - not from
+the branch, and not from the base. The guards parse the sentences and recompute
+from the rows, so they catch a headline that describes a table nobody would see;
+what they cannot catch is a branch whose own arithmetic is self-consistent and
+whose merge is not. That gap is closed by running them on the merge commit.

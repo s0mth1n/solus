@@ -81,6 +81,13 @@ class MirrorTG:
                 pass
         return await self._real.edit_message(message_id, text, **kw)
 
+    async def say_raw(self, text, reply_to=None):
+        """A line that must arrive as written, and that the app must see too:
+        an edit has no event of its own, so without this the app keeps showing
+        the card as it was while the phone is told it is closed (main 12-17)."""
+        self._emit("reply", text=str(text))
+        return await self._real.say_raw(text, reply_to=reply_to)
+
     async def send_document(self, path, caption="", name=None):
         if not path or not os.path.basename(str(path)):
             # never emit an empty file entry (dogfood run10 D2)

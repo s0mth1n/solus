@@ -39,10 +39,10 @@ _PATTERNS = [
                r"[^\s;&\"']{3,}"),
     # key=value style: api_key=..., TOKEN: ..., password = "..."; a
     # password is hidden whatever its length
-    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b\s*[:=]\s*"
+    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*"
                r"[\"']?)[^\s\"']{1,}"),
     re.compile(r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token"
-               r"|secret)\b\s*[:=]\s*[\"']?)[^\s\"']{6,}"),
+               r"|secret)\b[\"']?\s*[:=]\s*[\"']?)[^\s\"']{6,}"),
     # prose secrets: "the gate code is 48291", "wifi password is
     # hunter2"; the value must hold a digit so "the pin is important"
     # stays readable (dogfood 12-08 M3: gate code in summary rows).
@@ -237,7 +237,9 @@ _CRED_CLASSES = [
     # a connection string with the password in the userinfo:
     # scheme://user:pass@host. Shape from Yelp/detect-secrets
     # (detect_secrets/plugins/basic_auth.py, Apache-2.0).
-    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s@\"':{}]+:)"
+    # The user may be empty: redis://:pass@host is the standard form of a
+    # Redis URL and the password is the whole point of it.
+    re.compile(r"(?i)(\b[a-z][a-z0-9+.-]*://[^/\s@\"'{}]*:)"
                r"([^/\s@\"'{}]{1,})(?=@)"),
     # a database URL whose password rides in the query string
     re.compile(r"(?i)(\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?"
@@ -266,14 +268,26 @@ _CRED_CLASSES = [
     re.compile(r"(?i)(?<![.\w])(\b(?:api[_-]?key|apikey|access[_-]?key"
                r"|secret[_-]?key|client[_-]?secret|auth[_-]?token"
                r"|access[_-]?token|refresh[_-]?token|private[_-]?key"
-               r"|credential|token|secret|passwd|password|pwd)\b\s*[:=]\s*"
+               r"|credential|token|secret|passwd|password|pwd)\b[\"']?\s*[:=]\s*"
                r"[\"']?)(?=[A-Za-z0-9_\-+/=.~:]*\d)"
                r"(?=[A-Za-z0-9_\-+/=.~:]*(?-i:[A-Z]))"
                r"(?=[A-Za-z0-9_\-+/=.~:]*(?-i:[a-z]))"
                r"[A-Za-z0-9_\-+/=.~:]{8,}"),
+    # a labelled value in one case only. The shape above wants a digit and
+    # both cases, which a hex token never has - and a 32-character lowercase
+    # hex string under `token=` is what an API token usually looks like
+    # (token=abcdef1234567890abcdef reached the provider unchanged). Length
+    # carries the confidence here instead of case variety: 16+ hex, or 24+
+    # alphanumeric, under a credential label.
+    re.compile(r"(?i)(?<![.\w])(\b(?:api[_-]?key|apikey|access[_-]?key"
+               r"|secret[_-]?key|client[_-]?secret|auth[_-]?token"
+               r"|access[_-]?token|refresh[_-]?token|private[_-]?key"
+               r"|credential|token|secret)\b[\"']?\s*[:=]\s*[\"']?)"
+               r"(?!\[redacted)([0-9a-fA-F]{16,}|[A-Za-z0-9]{24,})"
+               r"(?![A-Za-z0-9])"),
     # a password is a credential whatever its length and shape: it is the
     # one labelled value that needs no digit, no case and no length
-    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b\s*[:=]\s*"
+    re.compile(r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*"
                r"[\"']?)(?!\[redacted)[^\s\"',;]{1,}"),
     # a key cut short for display, or a prefix whose tail is gone:
     # sk-or-v1-ab12cd34..., ghp_ab12cd34****, nvapi-9f8e7d6c
@@ -374,7 +388,23 @@ def scrub_ingest(text: str) -> tuple[str, int]:
     return text, n
 
 
-_SKIP_KEYS = {"role", "id", "type", "name", "tool_call_id", "model", "url"}
+# A payload string that is an inline data URI is bytes in a string, not text
+# a model reads, and scrubbing inside one would corrupt it. Skip those by
+# what they are, not by which key they sit under: `url` and `name` carry
+# ordinary text too, and a credential in a URL was the case the key skip
+# was hiding.
+def _is_data_uri(v: str) -> bool:
+    return v[:5].lower() == "data:"
+
+
+# The two keys whose value the provider matches byte for byte: an assistant
+# tool_calls[].id and the tool message that answers it. Rewriting either one
+# makes the request invalid ("tool_call_id not found"), so they are the only
+# keys left out of the scan - and the cost is real: a credential that arrived
+# as an id cannot be scrubbed here without breaking the turn. Every other key
+# is scanned now, `url` and `name` included, because the skip was hiding a
+# credential in a URL and image payloads are skipped by shape instead.
+_MATCHED_KEYS = {"id", "tool_call_id"}
 
 
 def redact_egress(text: str) -> str:
@@ -630,7 +660,7 @@ def scrub_messages(messages):
     def walk(v, key=None):
         nonlocal changed
         if isinstance(v, str):
-            if key in _SKIP_KEYS or len(v) < 8:
+            if len(v) < 8 or _is_data_uri(v) or key in _MATCHED_KEYS:
                 return v
             out = redact_egress(v)
             if out != v:

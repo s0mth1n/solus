@@ -45,6 +45,38 @@ def load(path: str = "") -> list:
     return got if isinstance(got, list) else got.get("entries", [])
 
 
+def sort_registry(path: str = "") -> int:
+    """Rewrite the registry sorted by name. Deterministic, and visible in a diff.
+
+    WHY THIS EXISTS (12-17): every lane that adds an entry appends it at the end
+    of the same JSON array, so two lanes touching this file in one night
+    conflict every time - six times in one evening. The conflict is mechanical
+    and the union-by-name resolution is safe, but a sort removes the collision
+    instead of resolving it.
+
+    The sort cannot lose an entry by construction, and this refuses rather than
+    writing if the count or the set of names would change, because a registry
+    that quietly drops a pin is the defect the registry exists to catch.
+    """
+    where = path or REGISTRY
+    before = load(where)
+    names_before = sorted(str(e.get("name") or "") for e in before)
+    if not before:
+        print("canfail: refusing to sort an empty registry: %s" % where,
+              file=sys.stderr)
+        return 2
+    after = sorted(before, key=lambda e: str(e.get("name") or "").lower())
+    names_after = sorted(str(e.get("name") or "") for e in after)
+    if len(after) != len(before) or names_after != names_before:
+        print("canfail: refusing to sort - the set of names would change",
+              file=sys.stderr)
+        return 2
+    with open(where, "w", encoding="utf-8") as f:
+        f.write(json.dumps(after, indent=1, ensure_ascii=False) + "\n")
+    print("%d entries, sorted by name: %s" % (len(after), where))
+    return 0
+
+
 def _pytest(test: str, root: str = "") -> int:
     """Run one test file or node. Returns the exit code."""
     where = root or ROOT
@@ -302,8 +334,12 @@ def _require_pytest() -> None:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--only", default="", help="one entry, by part of its name")
+    ap.add_argument("--sort-registry", action="store_true",
+                    help="rewrite the registry sorted by name, then exit")
     ap.add_argument("--registry", default="")
     args = ap.parse_args(argv)
+    if args.sort_registry:
+        return sort_registry(args.registry)
     _require_pytest()
     for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         try:

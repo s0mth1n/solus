@@ -3014,17 +3014,14 @@ async def _shell(args, ctx, app):
     # On a box with neither, the floor refuses what may not run.
     from . import landlock as _landlock
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            # a wall around a folder that covers the store is not a wall: the
-            # module refuses to build one, and the command is refused rather
-            # than run without it
-            ctx.refusal_verbatim = str(e)
-            ctx.refusal_superseded = False
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        # a wall around a folder that covers the store is not a wall: the
+        # module refuses to build one, and the command is refused rather
+        # than run without it
+        ctx.refusal_verbatim = _wall_no
+        ctx.refusal_superseded = False
+        return _wall_no
     _floor = _unconfined.refusal(
         cmd, ctx.cfg, confined=_confined, network_allowed=net_ok,
         filesystem=not bool(_wall))
@@ -3178,14 +3175,10 @@ async def _start_command(args, ctx, app):
         cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
     if floor:
         return floor.replace("Nothing was run.", "Nothing was started.")
-    from . import landlock as _landlock
     from . import unconfined as _unconf
-    _wall = None
-    if not _unconf.will_be_confined(ctx.cfg) and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no.replace("Nothing was run.", "Nothing was started.")
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
@@ -3223,7 +3216,13 @@ async def _stop_command(args, ctx, app):
     jid = str(args.get("id") or "").strip()
     if not bgjob.is_id(jid):
         return "error: give the id of a background command"
-    res = bgjob.stop(jid, data_dir=_bg_data_dir(ctx))
+    # OFF THE LOOP (ported from NousResearch/hermes-agent
+    # gateway/stop_processes.py, stop_chat_processes): bgjob.stop sends
+    # SIGTERM and then waits out a stop grace period, up to three seconds,
+    # inside an async function - so a stop by id froze the whole app for as
+    # long as the job took to die, which is the one moment he is watching it.
+    res = await asyncio.to_thread(bgjob.stop, jid,
+                                  data_dir=_bg_data_dir(ctx))
     if hasattr(app, "trace"):
         app.trace("bg_stopped", id=jid, status=res.get("status"))
     return bgjob.render(res)
@@ -3837,12 +3836,9 @@ async def _execute_code(args, ctx, app):
     from . import landlock as _landlock
     from . import unconfined as _unconfined
     _confined = _unconfined.will_be_confined(ctx.cfg)
-    _wall = None
-    if not _confined and _landlock.probe()["available"]:
-        try:
-            _wall = _landlock.allow_list(ctx.cfg, cwd)
-        except _landlock.UnsafeWorkspace as e:
-            return str(e)
+    _wall, _wall_no = _wall_for(ctx, cwd)
+    if _wall_no:
+        return _wall_no
     _floor = _unconfined.refusal(
         str(args.get("code") or ""), ctx.cfg,
         confined=_confined,
@@ -4589,19 +4585,25 @@ _NET_ERRORS = (httpx.TimeoutException, httpx.ConnectError,
 _RETRY_DELAYS = (0.5, 1.5)          # backoff between attempts (module-level so tests can zero it)
 
 
-async def _get_with_retry(url: str, timeout: float = 15, headers=None):
+async def _get_with_retry(url: str, timeout: float = 15, allowed=None,
+                          headers=None):
     """GET with backoff on transient network errors; raises the last one.
 
     Through the egress guard: the URL and every redirect hop are checked
     (solus/egress.py), so a page that bounces to a link-local address or to a
-    host the caller did not name is refused instead of fetched. The tool
-    declares the host it was asked for, which is what makes a redirect
-    anywhere else a refusal rather than a new fetch.
+    host the caller did not name is refused instead of fetched.
+
+    THE URL DOES NOT DECLARE ITSELF (12-17). This used to pass
+    `allowed=[host_of(url)]`, so every URL the model chose was the grant that
+    exempted it from the private-address verdict - and the exemption exists for
+    a host a TOOL names, not for the one a caller asked for. Measured on a
+    loopback server: the check returned "" and the fetch returned 200 with the
+    body, so any URL the model could be talked into was two steps from the LAN.
+    A caller that really is naming a host it owns passes `allowed` itself; the
+    fetch path passes nothing and is held to the public-address rule.
     """
     from . import egress
-    from .netpolicy import host_of
     last = None
-    allowed = [h for h in (host_of(url),) if h]
     for attempt in range(len(_RETRY_DELAYS) + 1):
         try:
             r = await egress.guarded_get(
@@ -7907,6 +7909,35 @@ def _restore_file(args, ctx, app):
     if ctx is not None and os.path.isfile(path) and path not in ctx.files:
         ctx.files.append(path)
     return f"put {rel} back from the copy taken at {_when(last.get('at'))}."
+
+
+def _wall_for(ctx, cwd: str):
+    """(rules, refusal) for a command about to run: at most one is non-empty.
+
+    A WALL STANDS IN FOR A SANDBOX, SO IT IS ONLY BUILT WHERE ONE WAS ASKED
+    FOR (12-17). The wall exists for the box that asked for confinement and
+    cannot prove it (row 131): there the shell would otherwise run as the
+    daemon that holds the keys. It was armed wherever bwrap could not prove
+    itself, which includes the DEVICE profile - the box that never asked for
+    a sandbox, where the product's own rule is that the host is the device, a
+    reachable path runs, and the approval card governs it. On that profile
+    the wall refused `ls /`, `cat /etc/os-release` and a delete in his own
+    folder, with no sentence that named the wall: three tests failed on a
+    file inside their own tmp folder, and the user on such a box cannot tell
+    what he did wrong. So the setting decides, and the probe only decides
+    whether the wall that was asked for can be built.
+    """
+    from . import landlock as _landlock, unconfined as _unconf
+    if _unconf.will_be_confined(ctx.cfg):
+        return None, ""                    # the sandbox itself is in force
+    if not bool(getattr(ctx.cfg, "shell_sandbox", True)):
+        return None, ""                    # nothing was asked for to replace
+    if not _landlock.probe()["available"]:
+        return None, ""                    # no wall on this kernel either
+    try:
+        return _landlock.allow_list(ctx.cfg, cwd), ""
+    except _landlock.UnsafeWorkspace as e:
+        return None, str(e)
 
 
 def _checkpoint_before_mutation(ctx) -> str:
@@ -11385,11 +11416,22 @@ async def _watch_add(args, ctx, app):
     try:
         import hashlib
 
-        import httpx
-        async with httpx.AsyncClient(
-                timeout=20, follow_redirects=True,
-                headers={"User-Agent": "solus-watch/1.0"}) as c:
-            body = (await c.get(url)).text
+        from . import egress
+        # THE BASELINE FETCH WAS A BARE HTTPX CLIENT (12-17): no scheme check,
+        # no netpolicy, no address rule, no pin, and follow_redirects on top.
+        # A watch armed on http://127.0.0.1:8000/ or on the metadata address
+        # read that page and stored the body as the baseline, which the model
+        # then reads back - so asking to watch a URL was a way to fetch
+        # anything this box can reach. Measured: the local test server was hit
+        # once by a watch armed on it while every other path refused it.
+        try:
+            resp = await egress.guarded_get(
+                url, timeout=20, headers={"User-Agent": "solus-watch/1.0"})
+        except egress.EgressRefused as refused:
+            ctx.store.watch_cancel(wid)
+            return (f"error: I will not fetch {url}: {refused.why}. "
+                    "The watch was not set")
+        body = resp.text
         if mode == "contains" and pattern:
             if pattern.lower() in body.lower():
                 note = (f'; note: the page already contains "{pattern}"'

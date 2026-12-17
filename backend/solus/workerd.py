@@ -51,6 +51,10 @@ class LineTG:
         # rewritten by the prose rules on the far side of this pipe
         self._emit("edit", message_id=message_id, text=str(text),
                    verbatim=bool(verbatim))
+        # and this is all a worker can know: the parent does the edit, and the
+        # child cannot see whether it landed (12-17). False is the honest
+        # answer, so a caller here never treats a silence as a delivery.
+        return False
 
     async def typing(self):
         pass

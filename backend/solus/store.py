@@ -287,7 +287,20 @@ CREATE TABLE IF NOT EXISTS delivery (
   attempts INTEGER NOT NULL DEFAULT 0,
   next_at REAL,
   error TEXT NOT NULL DEFAULT '',
-  done_ts REAL
+  -- WHY IT IS WAITING, AS A VALUE RATHER THAN A PREFIX IN error (main 12-17):
+  -- the kind of failure, the wait the platform asked for, and when the last
+  -- attempt happened. With these three the moment this row may be tried
+  -- again is computed from the row itself, so a restart that lost the
+  -- in-memory queue still knows a flood row is not due yet.
+  error_kind TEXT NOT NULL DEFAULT '',
+  wait_s REAL,
+  last_try REAL,
+  done_ts REAL,
+  -- when he was told the doubt about this row. A doubt is said once, and
+  -- "once" has to mean once across restarts, not once per process: the
+  -- sentence lives in his chat, and a second copy of it is worse than a
+  -- slightly late one (main 12-17).
+  told_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
 
@@ -6693,6 +6706,19 @@ class Store:
         self.db.commit()
         return int(cur.lastrowid)
 
+    def said_for_turn(self, turn_id: int):
+        """The line this turn sent, if the ledger has one.
+
+        One row per line that went to him (mid, the message row it made, the
+        turn that produced it). It is what answers "did the reply a restart cut
+        in half actually leave", instead of a comment assuming it did."""
+        if not turn_id:
+            return None
+        r = self.db.execute(
+            "SELECT mid, row_id, text, ts FROM said WHERE turn_id=?"
+            " ORDER BY id DESC LIMIT 1", (int(turn_id),)).fetchone()
+        return dict(r) if r else None
+
     def said_by_mid(self, mid):
         if mid in (None, ""):
             return None
@@ -7985,11 +8011,19 @@ class Store:
         return int(cur.lastrowid)
 
     def delivery_attempt(self, did: int, error: str = "",
-                         next_at: float | None = None) -> int:
+                         next_at: float | None = None, kind: str = "",
+                         wait: float = 0.0,
+                         now: float | None = None) -> int:
+        """One failed attempt: the error, the moment it may be tried again,
+        and the two facts that moment is derived from (kind, wait) so the
+        row alone is enough to recompute it after a restart."""
         self.db.execute(
             "UPDATE delivery SET attempts = attempts + 1, error = ?,"
-            " next_at = ? WHERE id = ?",
-            (str(error or "")[:300], next_at, did))
+            " next_at = ?, error_kind = ?, wait_s = ?, last_try = ?"
+            " WHERE id = ?",
+            (str(error or "")[:300], next_at, str(kind or "")[:40],
+             float(wait or 0.0),
+             float(now if now is not None else time.time()), did))
         self.db.commit()
         row = self.db.execute("SELECT attempts FROM delivery WHERE id=?",
                               (did,)).fetchone()
@@ -8017,6 +8051,23 @@ class Store:
             "UPDATE delivery SET state='unconfirmed', error=?, next_at=NULL"
             " WHERE id=?", (str(error or "")[:300], did))
         self.db.commit()
+
+    def delivery_told(self, did: int) -> None:
+        """The doubt about this row has been said. Recorded, not remembered:
+        a restart must not say it again (main 12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET told_at=? WHERE id=?", (time.time(), did))
+        self.db.commit()
+
+    def delivery_untold(self, limit: int = 200) -> list:
+        """Doubts he has not been told about yet, oldest first.
+
+        A row in 'unconfirmed' says it left and nothing said it landed. If
+        told_at is empty, nobody has said so out loud, and a restart is
+        exactly when that is most likely to be forgotten."""
+        return [dict(r) for r in self.db.execute(
+            "SELECT * FROM delivery WHERE state='unconfirmed'"
+            " AND told_at IS NULL ORDER BY id LIMIT ?", (int(limit),))]
 
     def delivery_ack(self, did: int) -> None:
         """He has seen that this one never arrived. The record stays; the

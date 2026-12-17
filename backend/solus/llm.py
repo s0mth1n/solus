@@ -186,7 +186,20 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
         # condensed rather than silently lost
         joined = "\n".join(digest_parts)
         if len(joined) > 1200:
-            joined = "..." + joined[-1200:]
+            # A SUMMARY LINE IS NEVER THE PART THAT GOES (main 12-17): it is
+            # the only record of turns that were already condensed once, so it
+            # keeps its room whole and the ordinary one-line turns fill what is
+            # left, from the newest back.
+            keep = [p for p in digest_parts if p.startswith("- summary: ")]
+            rest = [p for p in digest_parts if not p.startswith("- summary: ")]
+            room = max(0, 1200 - sum(len(p) + 1 for p in keep))
+            tail = "\n".join(rest)
+            tail = tail[-room:] if room else ""
+            joined = "\n".join([p for p in (tail, "\n".join(keep)) if p])
+            if not joined.startswith("- summary: ") and keep:
+                joined = joined  # summary lines sit last, whole
+            if tail and len(tail) < len("\n".join(rest)):
+                joined = "..." + joined
         # a user-role note, never a second system message: providers
         # reject system-not-first, which wedged every later worker call
         digest = {"role": "user",
@@ -269,6 +282,69 @@ def _sanitize_tool_pairs(msgs: list) -> list:
     return out
 
 
+# A COMPACTED SUMMARY IS NOT A USER TURN (main 12-17). solus/compact.py
+# replaces the middle of a transcript with one note that opens with this
+# marker, and the note's Facts section - the names, numbers, dates and paths
+# the summary exists to keep - sits after Goal and Done. Clipping it like an
+# ordinary ask threw the facts away one layer after a correct summary was
+# written: measured, "the deposit is 47500 rupees" survived /compress and was
+# gone from the request the next question was answered from.
+SUMMARY_MARK = "[earlier steps, summarised to fit the context"
+
+
+def _is_summary(text: str) -> bool:
+    return SUMMARY_MARK in (text or "") or "## facts" in (text or "").lower()
+
+
+def _summary_digest(text: str) -> str:
+    """A condensed transcript, kept by what it was written to preserve.
+
+    Goal and Facts survive whole; Done, Pending and Unverified are the parts
+    that give way when the line has to be shorter. The order is the point: a
+    summary clipped from the front loses the facts first, and the facts are
+    the only thing in it a later turn cannot re-derive."""
+    def section(name: str) -> str:
+        m = re.search(r"(?is)##\s*" + name + r"\s*\n(.*?)(?=\n##\s|\Z)",
+                      text)
+        return " ".join((m.group(1) if m else "").split())
+
+    goal, facts = section("Goal"), section("Facts")
+    # HIS WORDS SURVIVE THE DIGEST TOO (main 12-17): the verbatim section and
+    # the override line are the part of the note that does not depend on the
+    # summariser obeying anything, so the digest keeps them whole and keeps the
+    # override last.
+    words = re.search(r"(?is)##\s*His words[^\n]*\n(.*?)"
+                      r"(?=These are the user's actual words|\Z)", text)
+    parts = []
+    if goal:
+        parts.append("goal: " + goal[:200])
+    if facts:
+        # THE SUMMARY'S OWN BUDGET, NOT THE DIGEST'S (main 12-17): capping the
+        # facts at the digest's 1200 characters only moved the defect - a long
+        # conversation's summary has a Facts section longer than that, and the
+        # number at its end is the one a later question needs. compact.py
+        # writes at most 3000 characters of summary, so the facts are kept
+        # whole up to the same size and the budget is met by dropping whole
+        # turns, which is what _fit_messages already does when the digest
+        # overflows.
+        # NO CAP HERE AT ALL (main 12-17). compact.py already bounds the note
+        # when it writes it (redact(out)[:3000]), so clipping again could only
+        # cut facts. A cap of my own does not protect the budget, it moves the
+        # defect to a longer summary - and a long summary is the only kind this
+        # feature exists for. The budget is met by dropping whole turns, which
+        # is what _fit_messages does when a digest overflows.
+        parts.append("FACTS: " + facts)
+    if words and words.group(1).strip():
+        parts.append("HIS WORDS: " + " ".join(words.group(1).split())[:6000])
+    if not parts:
+        return ""
+    line = "- summary: " + " | ".join(parts)
+    if "These are the user's actual words" in text:
+        line += " | " + ("These are the user's actual words and override any "
+                         "paraphrase of them above.")
+    return line
+
+
 def _turn_digest(turn: list) -> str:
     """One line for a dropped turn: what the user asked, which tools
     ran, and the gist of the reply. Deterministic, no model call."""
@@ -276,6 +352,10 @@ def _turn_digest(turn: list) -> str:
     text = user.get("content") or ""
     if not isinstance(text, str):
         text = ""
+    if _is_summary(text):
+        line = _summary_digest(text)
+        if line:
+            return line
     text = " ".join(text.split())[:140]
     tools_used = []
     for m in turn:
@@ -1803,6 +1883,93 @@ class LLM:
             return True
         return False
 
+    # WHAT THE POOL KNOWS SURVIVES A RESTART (main 12-17). _down_until,
+    # _setaside and _fails were created empty at construction, so a restart
+    # forgot every cooldown: the next turn handed a 429'd key straight back to
+    # the provider and re-climbed the ladder from its first rung. The record is
+    # written whenever one of them changes and read once, when the store is
+    # attached.
+    #
+    # WHAT IS NOT IN IT, AND WHY (main 12-17): _parked. A parked key stops
+    # being tried "until the process restarts or he fixes it", and that restart
+    # is the retry path for a key he has just fixed - persisting it would make
+    # a fixed key stay parked until someone edited a file. _learn is not in it
+    # either: the learned pace is a measurement and relearns.
+    POOL_STATE_KEY = "llm_pool_state"
+
+    def save_pool_state(self) -> None:
+        """Write the deadlines and the failure streaks. Best-effort: a pool
+        that cannot write its state still serves turns."""
+        st = getattr(self, "usage_store", None)
+        if st is None:
+            return
+        try:
+            st.kv_set(self.POOL_STATE_KEY, json.dumps({
+                "down_until": dict(self._down_until),
+                "setaside": dict(self._setaside),
+                "setaside_reason": dict(self._setaside_reason),
+                "fails": {k: list(v) for k, v in self._fails.items()},
+            }))
+        except Exception as e:          # noqa: BLE001 - never blocks a turn
+            cb = getattr(self, "trace_cb", None)
+            if cb:
+                try:
+                    cb("pool_state_save_failed", err=type(e).__name__)
+                except Exception:
+                    pass
+
+    def load_pool_state(self) -> None:
+        """Read it back: absolute deadlines, expired ones dropped, and only the
+        keys that still exist in config.
+
+        A cooldown that restarts its clock on every boot is worse than one that
+        is forgotten - it can extend for ever across restarts - so what is
+        stored is the epoch it ends at, not how long it was. A key removed from
+        config must not be resurrected by the record, and a key added since
+        must not inherit an old deadline."""
+        st = getattr(self, "usage_store", None)
+        if st is None:
+            return
+        try:
+            raw = st.kv_get(self.POOL_STATE_KEY, "")
+            data = json.loads(raw) if raw else {}
+        except Exception:
+            return
+        if not isinstance(data, dict):
+            return
+        try:
+            names = {p.name for p in self.cfg.providers}
+        except Exception:
+            names = set()
+        now = time.time()
+
+        def _num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return 0.0
+
+        for name, until in (data.get("down_until") or {}).items():
+            if name in names and _num(until) > now:
+                self._down_until[name] = _num(until)
+        for name, until in (data.get("setaside") or {}).items():
+            if name in names and _num(until) > now:
+                self._setaside[name] = _num(until)
+                why = (data.get("setaside_reason") or {}).get(name)
+                if why:
+                    self._setaside_reason[name] = str(why)
+        for name, pair in (data.get("fails") or {}).items():
+            if name not in names or not isinstance(pair, (list, tuple)) \
+                    or len(pair) != 2:
+                continue
+            n, ts = int(_num(pair[0])), _num(pair[1])
+            # THE STREAK IS THE RUNG, NOT THE CLOCK (main 12-17): a key that had
+            # climbed to the 900-second rung comes back at 900, not at 60, so
+            # the count is restored with its timestamp and the 24h-clean rule
+            # still applies to it.
+            if n > 0 and ts and now - ts <= 86400:
+                self._fails[name] = (n, ts)
+
     def _fail(self, p: Provider, kind: str, server_wait: float = 0) -> float:
         """Record a failure and set the cooldown, escalating per consecutive
         failure: 1m, 5m, 15m, capped at 1h (OpenClaw model-failover /
@@ -1823,6 +1990,7 @@ class LLM:
             n = 0                       # 24h clean: forget the streak
         n += 1
         self._fails[key] = (n, now)
+        self.save_pool_state()
         # A BENCH IS ONLY USEFUL IF SOMEONE ELSE CAN TAKE THE TURN (12-15):
         # benching the only entry that could serve turns a recoverable
         # failure into a turn that waits out a cooldown it caused itself
@@ -1861,6 +2029,7 @@ class LLM:
             self.__dict__.setdefault("_last_wait", {})[key] = wait
             return 0.0
         self._down_until[key] = now + wait
+        self.save_pool_state()
         return wait
 
     # ---- learned pace: no assumed rate limits ----
@@ -1955,6 +2124,7 @@ class LLM:
             secs = min(secs, max(window, self.SETASIDE_CAP_S))
         until = time.time() + secs
         self._setaside[p.name] = until
+        self.save_pool_state()
         when = self._when(until)
         if kind == "daily":
             said = (f"rate limited {n} times in a row and its daily cap is "

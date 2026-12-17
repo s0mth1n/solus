@@ -204,10 +204,26 @@ class Telegram:
         #: cannot tell "it did not leave" from "it left and the answer never
         #: came" must not queue the words for a second attempt (12-17)
         self._last_ambiguous = False
+        # the obligation row of the send in flight, and the row a failed
+        # send hands to whoever queues or doubts it (main 12-17)
+        self._open_obligation: int | None = None
+        self._last_obligation: int | None = None
+        # the client proved the request was never written (main 12-17)
+        self._last_never_left = False
         #: sends that may have landed and are never retried, so the next turn
         #: that reaches him can say so once (12-17). A ledger row is not a
         #: message: he reads the chat, not /deliveries.
         self._unconfirmed: list[dict] = []
+        # and the ones the last process died holding: they are the same doubt,
+        # found at the only moment that can still find them (main 12-17)
+        self._sweep_in_flight()
+        # A DOUBT OUTLIVES THE PROCESS THAT FELT IT (main 12-17). The row is in
+        # the store and the sentence was in memory, so a restart after an
+        # ambiguous failure forgot to tell him at all - the record knew and he
+        # never heard. Every untold doubt is loaded here; the sentence is said
+        # by the next send that WORKS (see _report_unconfirmed), never at boot,
+        # because at boot the channel is exactly what is in doubt.
+        self._load_untold_doubts()
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -306,7 +322,23 @@ class Telegram:
         return f"{API}/bot{self.token}/{method}"
 
     async def _post(self, method: str, **kwargs) -> dict:
-        r = await self._client.post(self._url(method), **kwargs)
+        # A CONNECTION THAT WAS NEVER MADE IS NOT A SEND IN DOUBT (main 12-17).
+        # The client raises these before a single byte of the request has
+        # been written: no connection, no DNS answer, no TLS handshake, no
+        # route. Nothing can have reached the platform, so the failure is a
+        # plain retry rather than "it may have landed" - the other reading
+        # leaves a box with no network retrying nothing and telling nobody.
+        # Every other error stays in doubt: a read timeout after the request
+        # was accepted proves nothing.
+        try:
+            r = await self._client.post(self._url(method), **kwargs)
+        except (httpx.ConnectError, httpx.ConnectTimeout,
+                httpx.ProxyError):
+            self._last_never_left = True
+            raise
+        except httpx.HTTPError:
+            self._last_never_left = False
+            raise
         data = r.json()
         if not data.get("ok"):
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
@@ -740,8 +772,103 @@ class Telegram:
         except (TypeError, ValueError, Exception):  # noqa: BLE001
             pass
 
+    def _obligation_open(self, method: str, kwargs: dict) -> int | None:
+        """The pending row for a send that is about to happen, or None.
+
+        Kind is the transport call, and the summary is what a person would
+        call the thing: the first line of the words, or the file's name."""
+        if not self._store:
+            return None
+        if getattr(self, "_last_obligation", None):
+            # the same send, trying again (a plain fallback after a markup
+            # rejection, a retry): one row for one send, not one per attempt
+            self._open_obligation = self._last_obligation
+            return self._last_obligation
+        try:
+            payload = kwargs.get("json") or {}
+            data = kwargs.get("data") or {}
+            words = str(payload.get("text") or payload.get("caption")
+                        or kwargs.get("text") or data.get("caption") or "")
+            name = ""
+            files = kwargs.get("files") or {}
+            for key in ("document", "photo", "voice", "audio", "video"):
+                val = files.get(key, data.get(key))
+                if isinstance(val, (tuple, list)) and val:
+                    val = val[0]
+                if isinstance(val, (str, os.PathLike)) and str(val):
+                    name = os.path.basename(str(val))
+                    break
+            summary = (words.strip().split("\n")[0][:120] or name
+                       or "(" + str(method) + ")")
+            kind = {"sendMessage": "text", "sendDocument": "document",
+                    "sendPhoto": "photo", "sendVoice": "voice",
+                    "sendAudio": "voice", "sendVideo": "video"}.get(
+                        str(method), str(method))
+            did = self._store.delivery_add("telegram", kind, summary)
+            self._open_obligation = did
+            return did
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation row not written: {e}", flush=True)
+            self._open_obligation = None
+            return None
+
+    def _obligation_settled(self, did) -> None:
+        """The send landed: the row says so, and no caller needs it.
+
+        The id is kept until this send ends, because a send in pieces has
+        something to say about the piece that landed: without it the caller
+        writes a SECOND row for words the ledger already has as sent (main
+        12-17: one landed chunk, two 'sent' rows)."""
+        self._open_obligation = None
+        self._last_obligation = None
+        if not did or not self._store:
+            return
+        try:
+            self._store.delivery_sent(did)
+            self._settled_obligation = did
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation row not settled: {e}", flush=True)
+
+    def _take_settled_obligation(self) -> int | None:
+        """The row of the part that just landed, once.
+
+        The adopt-don't-duplicate rule, for the other side of a failure: a
+        caller that reports what DID reach him reuses this row instead of
+        writing a second one for the same words."""
+        did = getattr(self, "_settled_obligation", None)
+        self._settled_obligation = None
+        return did
+
+    def _obligation_failed(self, did, error: str = "") -> None:
+        """The send did not go: the row stays pending for the caller that
+        queues or doubts it, and that caller adopts it rather than writing a
+        second row for the same words.
+
+        The kind of failure and the wait the platform asked for are written
+        here, on the first failure, not only on a retry: a flood refusal that
+        was never retried used to leave a row with no kind at all, so a
+        restart could not tell it was still inside the penalty."""
+        if not did:
+            return
+        self._last_obligation = did
+        if not self._store:
+            return
+        try:
+            kind, wait = classify_send_error(str(error or ""))
+            self._store.delivery_attempt(did, str(error or ""), None,
+                                         kind=kind, wait=wait)
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation kind not written: {e}", flush=True)
+
+    def _take_obligation(self) -> int | None:
+        """The pending row of the send that just failed, once."""
+        did = getattr(self, "_last_obligation", None)
+        self._last_obligation = None
+        self._open_obligation = None
+        return did
+
     async def _post_quiet(self, method: str, exactly_once: bool = False,
-                          **kwargs):
+                          obligation: bool = True, **kwargs):
         """Sends retry transient failures with backoff, then log and return
         None: a lost message must never raise into the handler that already
         did the work (a false 'something broke' is worse than silence).
@@ -752,16 +879,35 @@ class Telegram:
         # the mark exists to prevent (measured: nine calls to settle, six
         # more to ignore the answer) (12-16)
         tries = 1 if self.target_dead() else 3
+        # THE ROW EXISTS BEFORE THE SEND (main 12-17). Every other row in the
+        # ledger was written after a failure, so a crash between "the answer
+        # is ready" and the platform's ACK left nothing at all: the words were
+        # gone and nothing said so. This is the obligation row, open in
+        # 'pending' while the send is in flight and settled either way. It is
+        # best-effort like the rest of the ledger: if it cannot be written the
+        # send still goes, and the trace says the row was not written.
+        # ONE ROW PER MESSAGE, NOT PER PIECE (main 12-17). A long reply is
+        # sent as several calls, and the ledger's unit is the message he was
+        # told: a row per chunk turned one reply into three rows and broke
+        # the record of "what landed, what is still owed". A single-piece
+        # send - almost all of them - opens its row here, before the attempt.
+        _did = self._obligation_open(method, kwargs) if obligation else None
+        self._last_never_left = False
         delay = 1.0
         for attempt in range(tries):
             try:
                 res = await self._post(method, **kwargs)
                 self._last_error = ""
                 self._last_ambiguous = False
+                self._obligation_settled(_did)
                 return res
             except Exception as e:
                 self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
                 self._last_ambiguous = may_have_landed(self._last_error)
+                if getattr(self, "_last_never_left", False):
+                    # the client proved the request was never written, which
+                    # outranks a string nobody recognises
+                    self._last_ambiguous = False
                 if "can't parse" in str(e).lower():
                     print(f"[send] {method} markup rejected: {e}", flush=True)
                     self._last_ambiguous = False   # nothing was ever sent
@@ -773,10 +919,15 @@ class Telegram:
                     # the caller record the doubt instead of retrying it.
                     print(f"[send] {method} unconfirmed after "
                           f"{attempt + 1} attempt(s): {e}", flush=True)
+                    # the doubtful send keeps its own row too: the caller
+                    # records the doubt against it instead of writing a
+                    # second row for the same words
+                    self._obligation_failed(_did, self._last_error)
                     return None
                 if attempt == tries - 1:
                     print(f"[send] {method} failed after retries: {e}",
                           flush=True)
+                    self._obligation_failed(_did, self._last_error)
                     return None
                 await asyncio.sleep(delay)
                 delay *= 2
@@ -825,8 +976,10 @@ class Telegram:
         # the inbound message this text answers, kept before the payload code
         # clears reply_to: it is what tells a follow-up from a new answer
         _answered = reply_to
-        # a new send starts with no doubt carried over from the last one
+        # a new send starts with no doubt carried over from the last one, and
+        # no row of an earlier send to adopt
         self._last_ambiguous = False
+        self._settled_obligation = None
         if chat_id is None and not buttons:
             # a send that may have landed is never repeated, so the only way
             # he can learn about it is here: the first send that works
@@ -847,15 +1000,30 @@ class Telegram:
                 # already sent rather than sending a fragment alone
                 merged = (f"{getattr(self, '_last_text', '')}\n\n"
                           f"{outgoing_text(text)}").strip()[:4000]
+                landed = False
                 try:
-                    await self.edit_message(self._last_mid, merged)
+                    landed = await self.edit_message(self._last_mid, merged)
+                except Exception as e:      # noqa: BLE001 - never block a send
+                    self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
+                    landed = False
+                if landed:
                     self._last_text = merged
                     self.merged_this_turn += 1
                     print("[telegram] merged backwards-pointing message",
                           flush=True)
                     return self._last_mid
-                except Exception:
-                    pass
+                # THE MERGE THAT NEVER LANDED IS NOT A MERGE (main 12-17).
+                # edit_message used to swallow its own failure, so send()
+                # could not tell a merge from a lost line: it returned the old
+                # id, counted a merge, and no message was sent at all.
+                if self._last_ambiguous:
+                    # it may be on screen already: sending the fragment again
+                    # is the same words to a real person twice. edit_message
+                    # has recorded the doubt and the next send that works says
+                    # it, which is the rule every other send follows.
+                    return self._last_mid
+                print("[telegram] merge did not land, sending it alone: "
+                      f"{self._last_error}", flush=True)
             text = outgoing_text(text)
         # S8: a registered secret (provider key, planted credential) never
         # reaches the chat, even on the raw command path
@@ -902,16 +1070,23 @@ class Telegram:
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
         pairs, overflow = _rendered_split(text)
+        # ONE ROW FOR THE MESSAGE, OPENED BEFORE THE FIRST PIECE (main 12-17).
+        # A long reply is several transport calls, and the record of a send
+        # has to exist before the send: for the whole message, not only for
+        # the pieces after the first. The row is settled when the message is
+        # out, and it is the row the tail and the doubt are recorded against.
+        _mrow = self._obligation_open("sendMessage", {"json": {"text": text}})
         for _ci, (chunk, plain_text) in enumerate(pairs):
             payload = self._threaded({"chat_id": target, "text": chunk,
                        "parse_mode": "HTML"})
             if reply_to:
                 payload["reply_to_message_id"] = reply_to
             res = await self._post_quiet("sendMessage", exactly_once=True,
-                                        json=payload)
+                                        obligation=False, json=payload)
             if res is None and self._last_ambiguous:
                 # IT MAY HAVE LANDED (12-17): neither the plain fallback nor
                 # the rest of the message is attempted, and nothing is queued
+                self._obligation_failed(_mrow, self._last_error)
                 self._note_unconfirmed(text, self._last_error)
                 _unconfirmed = True
                 break
@@ -922,8 +1097,10 @@ class Telegram:
                 if reply_to:
                     plain["reply_to_message_id"] = reply_to
                 res = await self._post_quiet("sendMessage",
-                                            exactly_once=True, json=plain)
+                                            exactly_once=True,
+                                            obligation=False, json=plain)
                 if res is None and self._last_ambiguous:
+                    self._obligation_failed(_mrow, self._last_error)
                     self._note_unconfirmed(text, self._last_error)
                     _unconfirmed = True
                     break
@@ -949,6 +1126,9 @@ class Telegram:
             self.sent_this_turn += 1
             self._last_reply_to = _answered
             self._last_chat = target
+        if last_id is not None:
+            # the whole message is out
+            self._obligation_settled(_mrow)
         if overflow:
             # past the burst cap the answer is not truncated: the rest is
             # sent as the follow-up it is (12-16)
@@ -963,6 +1143,7 @@ class Telegram:
                 # caller that only asks "did anything go" does not deliver the
                 # whole message again.
                 if not _unconfirmed:
+                    self._obligation_failed(_mrow, self._last_error)
                     self._note_unconfirmed(text, self._last_error)
                 return _landed
             if _landed:
@@ -973,13 +1154,9 @@ class Telegram:
                 # row for the rest - so nothing later decides the first piece
                 # was never said.
                 _tail = "\n\n".join(p[1] for p in pairs[_failed_at or 0:])
-                try:
-                    _did = self._store.delivery_add(
-                        "telegram", "text",
-                        str(pairs[0][1] or "").strip().split("\n")[0][:120])
-                    self._store.delivery_sent(_did)
-                except Exception:      # noqa: BLE001 - the ledger never blocks
-                    pass
+                # what landed is this message's own row, settled: a second
+                # row for the same piece was the duplicate this replaces
+                self._obligation_settled(_mrow)
                 if _tail.strip():
                     self._queue(_tail)
                 self._outbox_note = True
@@ -990,6 +1167,11 @@ class Telegram:
             # they go out with a line saying so as soon as a send works
             _kept = None
             if text.strip():
+                # the message's own row is the row this failure is recorded
+                # against, not a second one, and it carries the reason: the
+                # classifier runs here for a one-piece message whose only
+                # transport call never opened a row of its own
+                self._obligation_failed(_mrow, self._last_error)
                 _kept = self._queue(text)
             # a permanent failure marks the target here, at the send he
             # asked for, so the next attempt is one call and not a budget
@@ -1042,6 +1224,86 @@ class Telegram:
     def undelivered(self) -> int:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
+
+    def _sweep_in_flight(self) -> None:
+        """A row still 'pending' at boot, and not in the outbox, is a send
+        that was in flight when the box stopped.
+
+        THE OBLIGATION ROW'S ONE CASE HAD NO READER (main 12-17). The row is
+        opened before the send exactly so that a crash between "the answer is
+        ready" and the platform's ACK leaves a record - and nothing at boot
+        ever looked at a pending row. It stayed pending for ever: the ledger
+        said a line was owed, nothing ever said so, and nothing would ever
+        close it. That is the same doubt as a send that may have landed, so it
+        is recorded as that: unconfirmed, never resent, and said once on the
+        next send that works.
+
+        A pending row whose id is in the outbox is NOT this: the queue still
+        owes it and the flush will settle it, so it is left alone."""
+        if not self._store:
+            return
+        queued = {it.get("id") for it in self._outbox if it.get("id")}
+        try:
+            rows = self._store.delivery_rows("pending", limit=500)
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            if r.get("id") in queued:
+                continue
+            try:
+                self._store.delivery_unconfirmed(
+                    r["id"], "in flight when the box stopped")
+            except Exception:      # noqa: BLE001
+                continue
+            print(f"[send] a send was in flight when the box stopped: "
+                  f"{r.get('summary')!r}", flush=True)
+
+    def _load_untold_doubts(self) -> None:
+        """Doubt rows nobody has been told about, into the list that says them.
+
+        Read from the store, not remembered: 'said once' has to mean once
+        across restarts. A row leaves this list by being told (told_at), not by
+        the process ending.
+
+        ONE SENTENCE FOR THE WHOLE LOAD, AND NONE FOR THE OLD ONES (main 12-17).
+        An older store gains the column as NULL, so the first start after this
+        deploys can find a dozen doubts at once - and a sweep is not a person,
+        so it does not speak per row. They are said together, once, by the next
+        send that works, and the sentence names how many.
+
+        A doubt from past the sendable window is not a doubt any more: the
+        sentence offers to repeat a message he asked about minutes ago, and a
+        weeks-old one is a gap, which already has a line of its own - the
+        recovery announcement counts stale rows. So those are turned stale and
+        marked told here, and the gap line carries them."""
+        if not self._store:
+            return
+        try:
+            rows = self._store.delivery_untold()
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        cutoff = time.time() - OUTBOX_STALE
+        fresh = []
+        for r in rows:
+            if float(r.get("ts") or 0.0) < cutoff:
+                try:
+                    self._store.delivery_stale(
+                        r["id"], "an old doubt: the gap line counts it")
+                    self._store.delivery_told(r["id"])
+                except Exception:      # noqa: BLE001
+                    pass
+                continue
+            fresh.append(r)
+        for r in fresh:
+            self._unconfirmed.append({
+                "text": str(r.get("summary") or "")[:60],
+                "why": str(r.get("error") or "")[:200],
+                "id": r["id"], "ts": float(r.get("ts") or 0.0),
+                "told": False})
+        if rows:
+            print(f"[send] {len(fresh)} doubt(s) from before this start, "
+                  f"{len(rows) - len(fresh)} too old and counted as a gap; "
+                  "said once on the next send that works", flush=True)
 
     def _sweep_stale(self) -> None:
         """Abandon the stale rows that are never coming back.
@@ -1108,6 +1370,31 @@ class Telegram:
             pass
         return True
 
+    def _deadlines_from_ledger(self) -> None:
+        """Fill in a missing item deadline from its delivery row."""
+        if not self._store:
+            return
+        for item in self._outbox:
+            # a zero next_at is a real deadline - due now - and only a
+            # missing one is what a lost queue leaves behind
+            if "next_at" in item or not item.get("id"):
+                continue
+            try:
+                row = self._store.db.execute(
+                    "SELECT * FROM delivery WHERE id=?",
+                    (int(item["id"]),)).fetchone()
+            except Exception:      # noqa: BLE001 - never block a flush
+                continue
+            if not row:
+                continue
+            due = retry_deadline(dict(row))
+            if due is None:
+                # the row says never: a dead target is not retried by a timer
+                continue
+            item["next_at"] = due
+            print(f"[send] deadline for {item['id']} from the ledger: "
+                  f"{due:.0f}", flush=True)
+
     def _load_outbox(self) -> list:
         if not self._store:
             return []
@@ -1144,6 +1431,10 @@ class Telegram:
         item.setdefault("next_at", 0.0)
         item.setdefault("queued_at", time.time())
         if self._store and not item.get("id"):
+            _open = self._take_obligation()
+            if _open:
+                item["id"] = _open
+        if self._store and not item.get("id"):
             try:
                 summary = (str(item.get("text") or "")
                            or str(item.get("name") or "")
@@ -1156,7 +1447,24 @@ class Telegram:
         self._outbox.append(item)
         if len(self._outbox) > OUTBOX_CAP:
             dropped = len(self._outbox) - OUTBOX_CAP
+            lost = self._outbox[:dropped]
             self._outbox = self._outbox[dropped:]
+            # A DROPPED LINE'S ROW STOPS BEING TRUE THE MOMENT IT IS DROPPED
+            # (main 12-17). It stayed 'pending' - the record saying a line was
+            # still owed by a queue that no longer had it - and the next boot
+            # found it and called it a doubt, which is right and a restart too
+            # late. Stale is the state the recovery line already counts, so the
+            # line he is told about an outage now includes the lines the outage
+            # pushed off the end.
+            for it in lost:
+                did = it.get("id")
+                if not did or not self._store:
+                    continue
+                try:
+                    self._store.delivery_stale(
+                        did, "dropped: the outbox was full")
+                except Exception:      # noqa: BLE001
+                    pass
             print(f"[send] outbox full: dropped {dropped} oldest item(s)",
                   flush=True)
         self._save_outbox()
@@ -1168,6 +1476,11 @@ class Telegram:
     UNCONFIRMED_LINE = ("That message may not have gone through, and I'm not "
                         "sending it again in case it did. If you didn't get "
                         "it, ask me and I'll repeat it.")
+    #: the same sentence for more than one, because a start can find a dozen
+    #: at once and saying the singular a dozen times is a sweep talking (12-17)
+    UNCONFIRMED_MANY = ("{n} messages may not have gone through, and I'm not "
+                        "sending them again in case they did. If you didn't "
+                        "get them, ask me and I'll repeat them.")
 
     async def _report_unconfirmed(self) -> None:
         """Say the one sentence, on the next send that works, and once.
@@ -1181,11 +1494,13 @@ class Telegram:
         due = [u for u in self._unconfirmed if not u.get("told")]
         if not due or self.chat_id is None:
             return
+        line = (self.UNCONFIRMED_LINE if len(due) == 1
+                else self.UNCONFIRMED_MANY.format(n=len(due)))
         try:
             res = await self._post_quiet(
                 "sendMessage", exactly_once=True,
                 json=self._threaded({"chat_id": self.chat_id,
-                                     "text": self.UNCONFIRMED_LINE}))
+                                     "text": line}))
         except Exception:              # noqa: BLE001 - never block a reply
             return
         if res is None and not self._last_ambiguous:
@@ -1200,6 +1515,12 @@ class Telegram:
                   "twice", flush=True)
         for u in due:
             u["told"] = True
+            did = u.get("id")
+            if did and self._store:
+                try:
+                    self._store.delivery_told(did)
+                except Exception:      # noqa: BLE001 - never block a reply
+                    pass
         print(f"[telegram] said the doubt about {len(due)} send(s)", flush=True)
 
     def _note_unconfirmed(self, text: str, why: str):
@@ -1209,10 +1530,11 @@ class Telegram:
         and nothing said it landed, so it is neither sent nor known to have
         failed, and it is never retried automatically (12-17)."""
         first = str(text or "").strip().split("\n")[0][:60]
-        did = None
+        did = self._take_obligation()
         if self._store:
             try:
-                did = self._store.delivery_add("telegram", "text", first)
+                if not did:
+                    did = self._store.delivery_add("telegram", "text", first)
                 self._store.delivery_unconfirmed(did, str(why or "")[:300])
             except Exception:      # noqa: BLE001 - never block on the ledger
                 did = None
@@ -1255,6 +1577,11 @@ class Telegram:
                               "messages")
             self._save_outbox()
             return
+        # A RESTART CAN LOSE THE QUEUE'S OWN DEADLINE, NOT THE LEDGER'S
+        # (main 12-17): an item that came back without next_at asks its row
+        # when it is due, and a row that says "flood, 600s from the last
+        # attempt" is not sent early just because the JSON lost the number.
+        self._deadlines_from_ledger()
         # said once when the channel is back, even with an empty outbox: a
         # gap is exactly when there is nothing left to send (12-16)
         if time.time() - getattr(self, "_gap_checked", 0.0) > 60:
@@ -1339,7 +1666,7 @@ class Telegram:
             except OSError:
                 return False
             res = await self._post_quiet(
-                "sendVoice",
+                "sendVoice", obligation=False,
                 data=self._threaded({"chat_id": str(self.chat_id),
                                      "caption": str(
                                          item.get("caption") or "")[:1000]}),
@@ -1352,7 +1679,7 @@ class Telegram:
             try:
                 with open(item.get("path", ""), "rb") as f:
                     res = await self._post_quiet(
-                        "sendPhoto",
+                        "sendPhoto", obligation=False,
                         data=self._threaded(
                             {"chat_id": str(self.chat_id),
                              "caption": str(item.get("caption") or "")[:1000]}),
@@ -1365,20 +1692,22 @@ class Telegram:
             ok = await self._send_document_once(
                 item.get("path", ""), item.get("caption", ""),
                 item.get("name") or os.path.basename(
-                    str(item.get("path", ""))))
+                    str(item.get("path", ""))), obligation=False)
             if ok:
                 self._forget_temp(item.get("path", ""))
             return ok
         pairs, overflow = _rendered_split(item.get("text", ""))
         sent = False
         for chunk, plain_text in pairs:
+            # obligation=False: the queued line already has its row, and the
+            # row is the message, not the attempt
             res = await self._post_quiet(
-                "sendMessage", json=self._threaded(
+                "sendMessage", obligation=False, json=self._threaded(
                     {"chat_id": self.chat_id, "text": chunk,
                      "parse_mode": "HTML"}))
             if res is None:
                 res = await self._post_quiet(
-                    "sendMessage", json=self._threaded(
+                    "sendMessage", obligation=False, json=self._threaded(
                         {"chat_id": self.chat_id,
                          "text": plain_text[:4000]}))
             if res is None:
@@ -1444,19 +1773,16 @@ class Telegram:
     def _failed_attempt(self, item: dict, error: str,
                         kind: str = "unknown", wait: float = 0.0) -> None:
         item["attempts"] = int(item.get("attempts") or 0) + 1
-        if kind == "flood":
-            # the platform already decided how long to wait; a second
-            # backoff on top of it guesses against a number it just gave us.
-            # The wait is capped because our stale deadline is an hour: an
-            # uncapped "retry after 3600" parks the retry past the deadline
-            # and the message is pruned before it is ever retried once
-            # (12-16, Hermes' flood_retry_delay).
-            delay = min(max(float(wait), 0.0), FLOOD_CAP) + FLOOD_SLACK
-        elif kind == "reconnect":
-            delay = 0.0          # only the adapter can fix it, not a timer
-        else:
-            delay = min(OUTBOX_BACKOFF * (2 ** (item["attempts"] - 1)),
-                        OUTBOX_RETRY_MAX)
+        now = time.time()
+        # ONE COMPOSER OF THE DEADLINE (main 12-17): the same function the
+        # restart path uses, fed the same three facts, so the wait written
+        # here and the wait recomputed from the row can never disagree.
+        deadline = retry_deadline({"error_kind": kind, "wait_s": wait,
+                                   "last_try": now,
+                                   "attempts": item["attempts"],
+                                   "ts": item.get("queued_at") or now})
+        delay = max((deadline or now) - now, 0.0)
+        if kind == "unknown":
             age = self._age_of(item)
             if age is not None and age < OUTBOX_STALE:
                 # the floor is derived from the deadline, not a constant: the
@@ -1464,14 +1790,14 @@ class Telegram:
                 # sendable, or the attempt is spent on a row that is already
                 # too old to go out (12-16)
                 delay = min(delay, max((OUTBOX_STALE - age) / 2.0, 1.0))
-        item["next_at"] = time.time() + delay
+        item["next_at"] = now + delay
         self._save_outbox()
         did = item.get("id")
         if self._store and did:
             try:
                 self._store.delivery_attempt(
                     did, f"{kind}: {error}" if error else kind,
-                    item["next_at"])
+                    item["next_at"], kind=kind, wait=wait, now=now)
             except Exception:      # noqa: BLE001
                 pass
 
@@ -1629,11 +1955,12 @@ class Telegram:
         return False
 
     async def _send_document_once(self, path: str, caption: str,
-                                  filename: str) -> bool:
+                                  filename: str,
+                                  obligation: bool = True) -> bool:
         try:
             with open(path, "rb") as f:
                 res = await self._post_quiet(
-                    "sendDocument",
+                    "sendDocument", obligation=obligation,
                     data=self._threaded(
                         {"chat_id": str(self.chat_id),
                          "caption": (caption or "")[:1000]}),
@@ -1788,7 +2115,7 @@ class Telegram:
             pass
 
     async def edit_message(self, message_id: int, text: str,
-                           verbatim: bool = False) -> None:
+                           verbatim: bool = False) -> bool:
         """Replace a message he is already reading. An edit is a message
         like any other, so it passes the same rules a send does, in the
         same place: the rules that lived only in send() were missing from
@@ -1796,12 +2123,22 @@ class Telegram:
         (live 12-10: the edit path ran only the markdown strip, so a
         narration sentence survived any message we edited in place).
 
+        THE ONE EDIT THAT WAS NOT A SEND AT ALL (main 12-17): this used to
+        post through _post with a bare try/except, so an edit that failed
+        left no row, no classification and no trace, and the merge in send()
+        read that silence as success - it kept the old id, counted a merge,
+        and the line never reached him. It goes through _post_quiet now, like
+        every other line that leaves: retried, classified, traced, and
+        recorded against the same obligation row. Returns True only when
+        Telegram took the edit; a caller that needs the words read has to
+        send them when this returns False.
+
         verbatim: the text is quoted material - an approval card's exact
         command - which send() also leaves raw, for the same reason: a
         command must reach him as it will run, not as our prose rules
         would rewrite it."""
         if self.chat_id is None or not message_id:
-            return
+            return False
         text = str(text or "").replace("\x00", "")
         if not verbatim:
             text = _plain(outgoing_text(strip_placeholders(text)))
@@ -1810,13 +2147,38 @@ class Telegram:
         if not text:
             # nothing left to say: what is on screen stays, rather than a
             # message he may still be reading being blanked
-            return
-        try:
-            await self._post("editMessageText", json={
-                "chat_id": self.chat_id, "message_id": message_id,
-                "text": text[:4000]})
-        except (httpx.HTTPError, RuntimeError):
-            pass
+            return False
+        res = await self._post_quiet("editMessageText", json={
+            "chat_id": self.chat_id, "message_id": message_id,
+            "text": text[:4000]})
+        if res is not None:
+            return True
+        # AN EDIT THAT FAILED IS A LINE HE DID NOT GET (main 12-17), and it is
+        # the same doubt a failed send is: if it may have landed the words are
+        # recorded against the row it opened and spoken on the next send that
+        # works, never repeated. A failure that provably never left records no
+        # doubt, because the caller may still get the words out another way
+        # (send()'s merge resends the fragment, a card says its line alone).
+        if self._last_ambiguous:
+            self._note_unconfirmed(text, f"edit: {self._last_error}")
+        return False
+
+    async def say_raw(self, text: str, reply_to: int | None = None) -> bool:
+        """Words that must arrive as written, as their own message.
+
+        The fallback for an edit that did not land on something he has to act
+        on: an approval card whose buttons are still on screen, quoting the
+        command he approved. The text goes as it is - none of the prose rules,
+        the same reason edit_message takes verbatim - and through the send
+        path, so it has a row, retries, a classification and a trace like
+        every other line."""
+        if self.chat_id is None or not str(text or "").strip():
+            return False
+        payload = {"chat_id": self.chat_id, "text": str(text)[:4000]}
+        if reply_to:
+            payload["reply_to_message_id"] = str(reply_to)
+        res = await self._post_quiet("sendMessage", json=payload)
+        return res is not None
 
     async def typing(self) -> None:
         if self.chat_id is None:
@@ -2236,7 +2598,43 @@ NEVER_LEFT_SIGNS = (
     "connecterror", "connect timeout", "connecttimeout", "connection refused",
     "name or service not known", "nodename nor servname",
     "temporary failure in name", "getaddrinfo", "certificate", "ssl",
-    "unreachable")
+    "unreachable", "network down", "network is down", "no route to host",
+    "network is unreachable", "network unreachable")
+
+
+def retry_deadline(row: dict) -> float | None:
+    """When this row may be tried again, computed from the row itself.
+
+    The kind of failure, the wait the platform asked for and the time of the
+    last attempt are columns now, not a prefix inside an error string, so a
+    restart that lost the in-memory queue can still say whether a flood row
+    is due yet. ``None`` means never: a dead target never succeeds.
+
+    One composer: the failure path and the restart path both come through
+    here, so they cannot disagree about a deadline."""
+    kind = str(row.get("error_kind") or "")
+    try:
+        wait = float(row.get("wait_s") or 0.0)
+    except (TypeError, ValueError):
+        wait = 0.0
+    try:
+        stamp = float(row.get("last_try") or row.get("ts") or 0.0)
+    except (TypeError, ValueError):
+        stamp = 0.0
+    try:
+        attempts = int(row.get("attempts") or 0)
+    except (TypeError, ValueError):
+        attempts = 0
+    if kind == "dead":
+        return None
+    if kind == "flood":
+        # the platform already decided how long to wait, and the cap keeps a
+        # huge or bogus value from parking the retry past our own deadline
+        return stamp + min(max(wait, 0.0), FLOOD_CAP) + FLOOD_SLACK
+    if kind == "reconnect":
+        return stamp        # only the adapter can fix it, not a timer
+    return stamp + min(OUTBOX_BACKOFF * (2 ** max(attempts - 1, 0)),
+                       OUTBOX_RETRY_MAX)
 
 
 def may_have_landed(error: str) -> bool:
