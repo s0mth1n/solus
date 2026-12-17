@@ -18344,15 +18344,15 @@ class Solus:
             # while the card was still being sent): say so and close it
             await self.tg.answer_callback(item["callback_id"], "Not waiting")
             if item.get("message_id"):
-                await self.tg.edit_message(item["message_id"],
-                                           "No longer waiting for an answer.")
+                await self._card_say(item["message_id"],
+                                     "No longer waiting for an answer.")
             return
         exp = self._approval_expired(pend)
         if exp:
             # the window is over: the card says so and nothing happens
             await self.tg.answer_callback(item["callback_id"], "Card expired")
             if item.get("message_id"):
-                await self.tg.edit_message(item["message_id"], exp)
+                await self._card_say(item["message_id"], exp)
             self._approval_close(tid)
             return
         if pend.get("answered"):
@@ -18401,12 +18401,35 @@ class Solus:
             line = f"Task: {label}."
         # verbatim: the summary is the command he just approved, and it
         # must read as it ran (see Telegram.edit_message)
-        await self.tg.edit_message(item["message_id"], line,
-                                   verbatim=bool(what))
+        await self._card_say(item["message_id"], line, verbatim=bool(what))
         # what the card now says, kept so the caller can add the handle its
         # work creates to the same message (see _card_append)
         pend["reply_line"] = line
         pend["event"].set()
+
+    async def _card_say(self, mid, line: str, verbatim: bool = False) -> None:
+        """Close a card - and if the edit cannot, say the line anyway.
+
+        A CARD THAT COULD NOT BE EDITED STILL LOOKS LIVE (main 12-17): the tap
+        is recorded and the approval is closed, but the buttons are still on
+        screen, so the next tap is answered "Not waiting" about a card he was
+        never told was over. An edit that fails leaves the card exactly as it
+        was, so the same words go out as their own message - verbatim where
+        the card quoted a command, and through the send path, where they get a
+        row, a retry and a trace like every other line."""
+        landed = False
+        try:
+            landed = await self.tg.edit_message(mid, line, verbatim=verbatim)
+        except Exception as e:          # noqa: BLE001 - a card is not a crash
+            self.trace("card_edit_failed", mid=mid, err=type(e).__name__)
+        if landed:
+            return
+        say = getattr(self.tg, "say_raw", None) or self.tg.send
+        try:
+            await say(line, reply_to=mid)
+            self.trace("card_said_alone", mid=mid)
+        except Exception as e:          # noqa: BLE001 - never block the tap
+            self.trace("card_line_failed", mid=mid, err=type(e).__name__)
 
     async def _card_append(self, card: dict | None, line: str) -> None:
         """Add one line to the card he already tapped.
@@ -19990,10 +20013,7 @@ class Solus:
             line = (f"Denied by your reply. The card to {name} will not run."
                     if name else "Denied by your reply. Nothing runs.")
         if pend.get("mid"):
-            try:
-                await self.tg.edit_message(pend["mid"], line)
-            except Exception:
-                pass
+            await self._card_say(pend["mid"], line)
         # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT (12-17): the answer is
         # recorded and the card is answered either way - the tap IS the
         # approval - but the line that tells him so went out with its id
@@ -20644,9 +20664,8 @@ class Solus:
         what = pend.get("summary") if pend.get("label") == "Request" \
             else None
         if mid:
-            await self.tg.edit_message(
-                mid,
-                f"{what}: {why}." if what else f"Task: {why}.",
+            await self._card_say(
+                mid, f"{what}: {why}." if what else f"Task: {why}.",
                 verbatim=bool(what))
 
     async def stop_all(self) -> int:

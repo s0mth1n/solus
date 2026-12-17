@@ -966,11 +966,9 @@ class Telegram:
                 # id, counted a merge, and no message was sent at all.
                 if self._last_ambiguous:
                     # it may be on screen already: sending the fragment again
-                    # is the same words to a real person twice, so the doubt
-                    # is recorded instead and spoken on the next send that
-                    # works (the same rule every other send follows)
-                    self._note_unconfirmed(
-                        text, f"merge edit: {self._last_error}")
+                    # is the same words to a real person twice. edit_message
+                    # has recorded the doubt and the next send that works says
+                    # it, which is the rule every other send follows.
                     return self._last_mid
                 print("[telegram] merge did not land, sending it alone: "
                       f"{self._last_error}", flush=True)
@@ -1952,6 +1950,33 @@ class Telegram:
         res = await self._post_quiet("editMessageText", json={
             "chat_id": self.chat_id, "message_id": message_id,
             "text": text[:4000]})
+        if res is not None:
+            return True
+        # AN EDIT THAT FAILED IS A LINE HE DID NOT GET (main 12-17), and it is
+        # the same doubt a failed send is: if it may have landed the words are
+        # recorded against the row it opened and spoken on the next send that
+        # works, never repeated. A failure that provably never left records no
+        # doubt, because the caller may still get the words out another way
+        # (send()'s merge resends the fragment, a card says its line alone).
+        if self._last_ambiguous:
+            self._note_unconfirmed(text, f"edit: {self._last_error}")
+        return False
+
+    async def say_raw(self, text: str, reply_to: int | None = None) -> bool:
+        """Words that must arrive as written, as their own message.
+
+        The fallback for an edit that did not land on something he has to act
+        on: an approval card whose buttons are still on screen, quoting the
+        command he approved. The text goes as it is - none of the prose rules,
+        the same reason edit_message takes verbatim - and through the send
+        path, so it has a row, retries, a classification and a trace like
+        every other line."""
+        if self.chat_id is None or not str(text or "").strip():
+            return False
+        payload = {"chat_id": self.chat_id, "text": str(text)[:4000]}
+        if reply_to:
+            payload["reply_to_message_id"] = str(reply_to)
+        res = await self._post_quiet("sendMessage", json=payload)
         return res is not None
 
     async def typing(self) -> None:
