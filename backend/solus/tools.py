@@ -60,7 +60,7 @@ _SECRET_IS = re.compile(
 _GROUPED_NUM = re.compile(r"\b(?:\d[ -]?){12,19}\b")
 
 from .words import words
-from . import dates as _ds
+from . import elide, dates as _ds
 
 
 def _words(e: BaseException) -> str:
@@ -2921,8 +2921,14 @@ def _bounded_preview(text: str, budget: int, app=None,
             fh.write(text)
     except (OSError, AttributeError):
         fname = None
-    mark = (f"\n[TRUNCATED - full text saved to {fname}]\n" if fname
-            else "\n[TRUNCATED]\n")
+    # A MARKER THE MODEL CANNOT IMITATE (COMPARISON copy candidates: Hermes
+    # agent/compression_marker.py). A bare "[TRUNCATED]" was imitated into new
+    # tool calls and written to disk in their tree; ours now carries
+    # delimiters, the "not original" sentence and this call's own counts, so a
+    # copy is visibly wrong and stale. The saved path stays inside the marker
+    # so the model can still reach the full text.
+    _note = f"full text saved to {fname}" if fname else ""
+    mark = "\n" + elide.marker(0, 0, _note) + "\n"
     inner = max(0, budget - len(mark))     # the marker counts in the budget
     head_n = int(inner * 0.75)
     tail_n = inner - head_n
@@ -7292,8 +7298,8 @@ def _page_excerpt(ctx, url: str) -> str:
         return t
     head = int(_PAGE_EXCERPT_CHARS * 0.75)
     tail = _PAGE_EXCERPT_CHARS - head
-    return (f"{t[:head]} ... {t[-tail:]} "
-            f"[{len(t)} characters on the page]")
+    return elide.elide_middle(t, head, tail,
+                              note=f"{len(t)} characters on the page")
 
 
 def _add_page_excerpt(rec: dict, row: dict, ctx) -> None:
