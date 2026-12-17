@@ -19869,8 +19869,20 @@ class Solus:
                 await self.tg.edit_message(pend["mid"], line)
             except Exception:
                 pass
-        await self._say(line, reply_to=mid)
-        self.trace("approval_answered", card=tid, via=via, granted=granted)
+        # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT (12-17): the answer is
+        # recorded and the card is answered either way - the tap IS the
+        # approval - but the line that tells him so went out with its id
+        # thrown away, so a refused confirmation left a card marked answered,
+        # nothing on the wire, and no record that he was not told. The id is
+        # kept, and a refusal is traced as one instead of as an answer.
+        _went = await self._say(line, reply_to=mid)
+        if self._went_ok(_went):
+            pend["ack_mid"] = _went if isinstance(_went, int) else mid
+            self.trace("approval_answered", card=tid, via=via,
+                       granted=granted, mid=str(_went))
+        else:
+            self.trace("approval_answered_unsaid", card=tid, via=via,
+                       granted=granted)
         return True
 
     def _task_label(self, task_id) -> str:
@@ -21469,10 +21481,21 @@ class Solus:
         a row leaves the next turn re-acting on his message)."""
         try:
             self.store.add_message(CHAT_SESSION, "user", text or "[photo]")
-            self.store.add_message(CHAT_SESSION, "assistant", line)
         except Exception:
             pass
-        await self._say(line, reply_to=reply_to)
+        # THE ASSISTANT ROW IS WRITTEN ONLY WHEN THE LINE LANDED (12-17): the
+        # row is the record of what he was told, and it was written before the
+        # send with the id thrown away, so a refused line still read as
+        # delivered to the next turn. His own message row is written either
+        # way - it did arrive.
+        _went = await self._say(line, reply_to=reply_to)
+        if self._went_ok(_went):
+            try:
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+            except Exception:
+                pass
+        else:
+            self.trace("photo_doc_unsaid", chars=len(line or ""))
 
     async def _photo_document_turn(self, item: dict, text: str,
                                    kind: str) -> None:
