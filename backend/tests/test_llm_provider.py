@@ -532,3 +532,63 @@ def _provider_keys_this_file_needs(monkeypatch):
     unavailable" for a file that leaned on the shell - verifier 12-11.)"""
     for _v in ['K_N']:
         monkeypatch.setenv(_v, "test-key")
+
+
+def _delta_chunk(text):
+    import json as _j
+    return ("data: " + _j.dumps({"choices": [{"delta": {"content": text}}]})
+            + "\n\n").encode()
+
+
+def test_the_first_valid_byte_wins_not_the_first_to_finish(tmp_path):
+    """Row 84: the property the name claims, and the one the older case could
+    not see.
+
+    test_hedge_first_valid_byte_wins_loser_cancelled has the slow provider
+    BOTH first-byte-slow and finish-late, so "first valid byte" and "first to
+    finish" pick the same winner and the case passes whichever rule the code
+    uses. This one separates them: one answers its first byte in ~0.05s and
+    then takes 1.5s to finish; two says nothing until 0.6s and then completes
+    at once. The first byte belongs to one, the first FINISHED answer belongs
+    to two, so only the byte rule can pick one.
+    """
+    import asyncio
+    import time
+
+    import httpx
+
+    class EarlyFirstByte(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            await asyncio.sleep(0.05)
+            yield _delta_chunk("early ")
+            await asyncio.sleep(1.5)         # first byte early, finish late
+            yield _delta_chunk("byte")
+            yield b"data: [DONE]\n\n"
+
+    async def handler(request):
+        if request.url.host == "one.local":
+            return httpx.Response(200, stream=EarlyFirstByte(),
+                                  headers={"content-type": "text/event-stream"})
+        await asyncio.sleep(0.6)             # silent, then answers at once
+        return httpx.Response(
+            200, text=_sse([{"content": "late but quick"}]),
+            headers={"content-type": "text/event-stream"})
+
+    llm = _hedge_llm(tmp_path)
+    llm.cfg.hedge_delay_s = 0                # both start: the pure race
+    llm._client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    events = []
+    llm.on_event = lambda kind, **kw: events.append((kind, kw))
+    t0 = time.monotonic()
+    out = asyncio.run(llm.chat([{"role": "user", "content": "hi"}],
+                               hedge=True, _on_delta=lambda t: None))
+    dt = time.monotonic() - t0
+    assert out["content"] == "early byte", out
+    assert llm.last_served == "one", llm.last_served
+    # the loser is named in the race record, and is not marked broken for
+    # losing: it was cancelled, which is not a fault
+    races = [kw for kind, kw in events if kind == "hedge_result"]
+    assert races and races[0]["winner"] == "one", events
+    assert races[0]["losers"] == ["two"], events
+    assert not llm._down_reason.get("two"), llm._down_reason
+    assert dt < 2.0, dt
