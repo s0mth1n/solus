@@ -28,8 +28,12 @@ def _prompt_following_summary(prompt: str) -> str:
     body = prompt.split("Never state an unconfirmed claim as fact.")[-1]
     asks_prefs = "standing preference" in prompt.lower()
     asks_conditions = "carries a condition" in prompt.lower()
+    # VALUES, NOT EVERY TOKEN THAT SURVIVED TOKENISATION (main 12-17): this
+    # used to scrape capitalised words too, and pulled "Tool", "This" and
+    # "Result" out of the rendered log into the Facts line. A fact is a value
+    # with its label; a capital letter is not one.
     facts = []
-    for rx in (r"\b\d[\d,\.]*\b", r"\b[A-Z][a-z]{2,}\b"):
+    for rx in (r"\b\d[\d,\.]*\b", r"https?://\S+", r"/[\w./-]+"):
         facts += re.findall(rx, body)
     if asks_prefs:
         facts += ["he prefers: " + " ".join(m.group(1).split())[:120]
@@ -46,8 +50,10 @@ def _prompt_following_summary(prompt: str) -> str:
         for m in re.finditer(r"(?i)actually ([^.\n]*)", body):
             words = " ".join(m.group(1).split())
             pair = re.search(r"(?i)\b(\w+) not (\w+)\b", words)
-            facts.append(f"{pair.group(1)} (superseded: {pair.group(2)})"
-                         if pair else words[:200])
+            # both ends labelled: the current value as current, the old one as
+            # superseded, so the reader is not left to infer which is live
+            facts.append(f"{pair.group(1)} (current; superseded: "
+                         f"{pair.group(2)})" if pair else words[:200])
     seen, out = set(), []
     for t in facts:
         if t.lower() in seen:
@@ -118,11 +124,12 @@ def test_a_correction_arrives_marked_rather_than_as_two_values():
     summary = ("[earlier steps, summarised to fit the context; trust the "
                "Facts section, re-fetch anything else you still need]\n"
                "## Goal\nknow when the meeting is\n## Facts\n"
-               "tuesday (superseded: monday)\n## Pending\nnone\n"
+               "tuesday (current; superseded: monday)\n## Pending\nnone\n"
                "## Unverified\nNone")
     line = llm._turn_digest([{"role": "user", "content": summary}])
     assert "tuesday" in line and "monday" in line, line
-    assert "superseded" in line, (
-        "two values arrived with nothing saying which is current: " + line)
+    assert "current" in line and "superseded" in line, (
+        "one end unlabelled: the reader has to infer which value is live - "
+        + line)
     assert "superseded" in compact.PROMPT.lower(), (
         "the prompt stopped asking for the marking")
