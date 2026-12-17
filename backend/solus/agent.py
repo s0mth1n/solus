@@ -16363,7 +16363,18 @@ class Solus:
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         # the hedge is his uncertainty, never part of the subject
         subject = _HEDGE.sub("", subject).strip(" .,'")
-        day = m.group(2).lower()
+        # the clock is not part of the subject either: "the shoot is at 5pm on
+        # friday" composed "the shoot at 5pm is on Friday", a subject no later
+        # correction of "the shoot" could ever match (12-17)
+        subject = _CLOCK_TAIL.sub("", subject).strip(" .,'")
+        # THE CLOCK IS READ FROM THE CLAUSE THE DAY SITS IN (12-17): "the
+        # shoot is on friday, sam arrives at 6pm" attached 6pm to the shoot -
+        # a stolen hour looks complete and is wrong, which is worse than a
+        # dropped one. A comma (or "and"/"but"/"then") is a stronger signal
+        # than a word count, and a boundary followed only by a preposition is
+        # not a boundary: "the shoot is on friday, at 5pm" is one clause.
+        _clk = _clock_in(_clause_around(q, m.start(2)))
+        _at = f" at {_clk}" if _clk else ""
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
         if re.search(r"(?i)\bremind", subject):
@@ -16380,13 +16391,17 @@ class Solus:
         if _fp is None and _ft in ("he", "she", "they", "you", "it",
                                    "there"):
             return None     # "he flies to delhi on monday" is not a subject
-        when = _next_weekday_on(day, self._local_now().date())
+        day, when = _day_of_phrase(m.group(2), self._local_now().date())
+        if not when:
+            self.trace("day_fact_not_stored", why="day",
+                       text=(m.group(2) or "")[:40])
+            return None
         if _fp:
             # FIRST PERSON IS UNAMBIGUOUS: it is him, so his own sentence is
             # the fact with the day resolved. No invented article and no
             # second verb - "I'm flying to Delhi on Friday 18 Dec 2026",
             # never "the I'm flying to Delhi is on Friday" (12-16).
-            line = f"{_fp} on {day.title()} {when}"
+            line = f"{_fp} on {day.title()} {when}{_at}"
         else:
             # the number belongs to the HEAD of the phrase, not its last word:
             # "the keys to the flat are on friday" is plural, "the rent for the
@@ -16432,10 +16447,10 @@ class Solus:
                 r"(?i)\b(?:is|are|was)\s+\w+ing\b|\b(?:comes?|arrives?|"
                 r"leaves?|flies|flying|lands?)\b", subject))
             if _has_verb:
-                line = f"{_art}{subject} on {day.title()} {when}"
+                line = f"{_art}{subject} on {day.title()} {when}{_at}"
             else:
                 line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
-                        f"{day.title()} {when}")
+                        f"{day.title()} {when}{_at}")
         _hedged = bool(_HEDGE.search(q))
         new_id = self.store.remember(
             "fact", line, source="chat", log_action=True,
@@ -41479,23 +41494,55 @@ _WORK_ASK = re.compile(
     r"arrange|organi[sz]e|renew|apply)\b")
 
 
-_DAY_WORDS = (r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)")
+_DAY_RE = "|".join(_DAY_NAMES)
+_DAY_WORDS = "(" + _DAY_RE + ")"
+# THE MODIFIER HE SAID IT WITH IS PART OF THE DAY (PARITY C9, 12-17):
+# "the shoot is next monday" names a day and a thing and composed nothing,
+# because the readers below took only the bare weekday after the copula -
+# so no row was written and the date resolver in solus/dates.py, which had
+# the phrase right all along, was never reached. "next" and "coming" are
+# the one after today; "this" is today when today is that day, the same
+# convention dates.resolve gives the prompt hint.
+#
+# THE SAME READER TAKES THE DAYS THAT ARE NOT WEEKDAYS (12-17): a reader that
+# learns "next monday" and still drops "tomorrow" is a reader he would trust
+# and be wrong about, and dates.resolve has both phrases already. "day after
+# tomorrow" comes before "tomorrow" in the alternation so the longer phrase
+# wins. "today", "tonight" and "yesterday" are deliberately not read here:
+# they are about now or the past, and this path writes a date that comes back
+# later as a fact.
+_REL_DAY = r"day after tomorrow|tomorrow|next week"
+_DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
+               + _DAY_RE + r"))")
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
-    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_WORDS)
+    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
-    + _DAY_WORDS)
+    + _DAY_PHRASE)
 
 # A DAY IN FRONT: "friday I'm at the dentist" is the same statement as
 # "I'm at the dentist on friday" and used to be dropped without a word
-# (12-16). group 1 is the day, group 2 is the rest of the sentence.
+# (12-16). group 1 is the day with its modifier, group 2 is the rest.
 _FRONTED_DAY = re.compile(
-    r"(?i)^\s*(?:on\s+)?" + _DAY_WORDS + r"\b[\s,]+(.+)$")
+    r"(?i)^\s*(?:on\s+)?" + _DAY_PHRASE + r"\b[\s,]+(.+)$")
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
+# A CLOCK IN THE SAME SENTENCE IS PART OF THE FACT (12-17): "the shoot is on
+# friday at 5pm" stored the day and dropped the hour, so weeks later he asks
+# when the shoot is, gets Friday, and nothing in the answer says the time was
+# dropped - a half-fact he cannot act on, which is worse than a refusal. The
+# clock is read here and written in the shape _time_fact already uses; the
+# reminder phrasing stays an instruction and is refused before this is
+# reached (an instruction is not a fact about the world).
+_CLOCK_IN = re.compile(
+    r"(?i)\b(?:at|by|around|about)\s+"
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))\b")
+_CLOCK_TAIL = re.compile(
+    r"(?i)\s+(?:is|was|are|were)?\s*(?:at|by|around|about)\s+"
+    r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)\s*$")
 _TIME_ONLY = re.compile(
     r"(?i)^\s*(?:the\s+|my\s+|his\s+|her\s+|their\s+|our\s+|your\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+"
@@ -42115,13 +42162,82 @@ def _first_token(text: str) -> str:
     return tok
 
 
-def _next_weekday_on(word: str, today) -> str:
-    """The next date for a weekday, computed from the calendar, never
-    recalled (_WEEKDAYS is a cron map where sunday is 0, so it must not
-    be used for date arithmetic: dogfood 12-09 said Sunday 14 Dec, which
-    is a Monday)."""
+_CLAUSE_END = re.compile(r"(?i)\s*(?:[,;]|\s+(?:and|but|then)\s+)\s*")
+_CLAUSE_CONT = re.compile(r"(?i)^(?:at|by|around|about|from|till|until|on|in)\b")
+
+
+def _clause_around(text: str, pos: int) -> str:
+    """The clause the day phrase at `pos` sits in.
+
+    A comma, a semicolon or "and"/"but"/"then" ends it, unless what follows
+    is only a preposition - "the shoot is on friday, at 5pm" is one clause and
+    keeps its hour, while "the shoot is on friday, sam arrives at 6pm" is two
+    and the second one's clock is not the shoot's."""
+    t = text or ""
+    cuts = []
+    for m in _CLAUSE_END.finditer(t):
+        if _CLAUSE_CONT.match(t[m.end():]):
+            continue
+        cuts.append((m.start(), m.end()))
+    start, end = 0, len(t)
+    for a, b in cuts:
+        if b <= pos:
+            start = b
+            continue
+        end = a
+        break
+    return t[start:end]
+
+
+def _clock_in(text: str) -> str:
+    """"the shoot is on friday at 5pm" -> "5pm": the clock he named, in the
+    shape _time_fact already writes. Empty when the sentence carries none, so
+    a day with no clock stores a day with no clock."""
+    m = _CLOCK_IN.search(text or "")
+    if not m:
+        return ""
+    got = re.sub(r"(?i)\s*(a|p)\.m\.", r"\1m", m.group(1))
+    return re.sub(r"\s+", "", got).lower()
+
+
+def _day_of_phrase(phrase: str, today) -> tuple:
+    """(weekday label, "d Mon YYYY") for the day phrase he used.
+
+    "next monday" -> ("monday", "21 Dec 2026"): the modifier decides the
+    date and never becomes part of the subject. "tomorrow" and "next week"
+    are handed to solus/dates.py, the one resolver the prompt hint and the
+    store's own annotate already use, so this reader does not grow a second
+    date arithmetic beside it. A phrase neither can place returns "" and the
+    caller stores nothing rather than guessing."""
+    words = (phrase or "").lower().split()
+    if not words:
+        return ("", "")
+    mod, last = (words[0], words[-1]) if len(words) > 1 else ("", words[0])
+    if last in _WD_NUM:
+        return (last, _next_weekday_on(last, today, mod))
+    from . import dates as _dates
+    try:
+        got = _dates.resolve(phrase, today)
+    except Exception:
+        got = []
+    if not got:
+        return ("", "")
+    d = got[0][1]
+    return (d.strftime("%A").lower(), d.strftime("%-d %b %Y"))
+
+
+def _next_weekday_on(word: str, today, modifier: str = "") -> str:
+    """The date for a weekday, computed from the calendar, never recalled
+    (_WEEKDAYS is a cron map where sunday is 0, so it must not be used for
+    date arithmetic: dogfood 12-09 said Sunday 14 Dec, which is a Monday).
+
+    "next" and "coming" are the one after today, and a bare weekday keeps
+    that same behaviour; "this" counts today when today is that day, which
+    is how dates.resolve reads the phrase for the prompt hint."""
     from datetime import timedelta
-    delta = (_WD_NUM[word] - today.weekday()) % 7 or 7
+    delta = (_WD_NUM[word] - today.weekday()) % 7
+    if delta == 0 and modifier != "this":
+        delta = 7
     return (today + timedelta(days=delta)).strftime("%-d %b %Y")
 
 
