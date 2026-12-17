@@ -17,6 +17,7 @@ take croniter away.
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import datetime, timedelta
 
@@ -161,3 +162,26 @@ def cron_next(expr: str, after: float | None = None, tz=None) -> float:
             continue
         return dt.timestamp()
     raise ValueError("no fire time within ten years")
+
+def cadence_words(every_seconds, cron: str | None) -> str:
+    """A repeat the way he would say it, for a reply that names both.
+
+    A daily cron says "every day at 08:00" because that is what it is; any
+    other expression is named as the expression, which is honest about what
+    the store holds rather than guessing at a phrase it cannot know.
+    """
+    if cron:
+        m = re.fullmatch(r"(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*",
+                         str(cron).strip())
+        if m:
+            return f"every day at {int(m.group(2)):02d}:{int(m.group(1)):02d}"
+        return f"on the cron {cron}"
+    every = int(every_seconds or 0)
+    if every and every % 86400 == 0:
+        n = every // 86400
+        return "every day" if n == 1 else f"every {n} days"
+    if every and every % 3600 == 0:
+        n = every // 3600
+        return "every hour" if n == 1 else f"every {n} hours"
+    n = max(1, every // 60)
+    return "every minute" if n == 1 else f"every {n} minutes"

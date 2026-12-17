@@ -684,8 +684,12 @@ def test_schedule_parse_and_fire_skip(tmp_path):
     assert every is None and due > 0 and cron is None
     every, due, cron = _parse_when("every 6 hours", "x")
     assert every == 21600 and cron is None
+    # "daily 08:00" IS A CLOCK (main 12-17): it used to parse as a 24-hour
+    # interval, and an interval slides from the moment it fires, so a run
+    # 25 minutes late moved every later fire 25 minutes late. "every day at
+    # 8am" was already a cron and held the clock; this is the same promise.
     every, due, cron = _parse_when("daily 08:00", "x")
-    assert every == 86400 and due > 0 and cron is None
+    assert every is None and due > 0 and cron == "0 8 * * *"
     assert _parse_when("next tuesday maybe", "x") is None
     srv = None
 
