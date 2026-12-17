@@ -1018,12 +1018,13 @@ def test_identical_refusals_do_not_kill_a_run_that_has_its_answer(tmp_path):
     # the status word answers "did I get it", not "did anything complain"
     _ev = app.store.task_events(app.store.tasks()[0]["id"], 40)
     assert any("not done yet" in (e.get("detail") or "") for e in _ev), _ev
-    # AND HE IS TOLD (main 12-18): a done that hides a step that never ran is
-    # a half-truth, so the reply ends with one sentence about it. The sentence
-    # says "a tool" rather than the tool's own name because the product
-    # deliberately does not put internal tool names in front of him
-    # (_TOOL_NAME scrub), and that rule is older than this line.
-    assert any("did not run" in t for t in texts), texts
+    # AND HE IS TOLD IN WORDS HE WOULD USE (main 12-18): a done that hides a
+    # step that never ran is a half-truth, and "a tool" told him something
+    # went wrong while refusing to say what. The sentence names the step in
+    # his words - plan_update reads as "updating the plan" - because the
+    # product keeps internal tool names out of everything he sees.
+    assert any("did not run" in t and "updating the plan" in t
+               for t in texts), texts
     srv.stop()
 
 

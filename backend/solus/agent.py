@@ -31223,8 +31223,12 @@ class Solus:
                     _n = len(_failed)
                     _what = ("One step did not run: " if _n == 1
                              else f"{_n} steps did not run: ")
+                    # his words, not the tool's name: the reply scrubber
+                    # keeps internal names out of what he reads, and "a tool"
+                    # told him something went wrong while refusing to say what
+                    _phrases = [_step_in_his_words(_n2) for _n2 in _failed]
                     text = (str(text or "").rstrip()
-                            + "\n\n" + _what + ", ".join(_failed) + ".")
+                            + "\n\n" + _what + ", ".join(_phrases) + ".")
                 # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
                 # already has one for an empty run - "the work came back with
                 # no answer and no file" - and writing a second one into
@@ -38408,6 +38412,38 @@ _HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
 _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
 
+# HIS WORDS FOR A STEP, NOT THE TOOL'S NAME (main 12-18). The reply scrubber
+# keeps internal tool names out of everything he reads, which is right - but
+# "One step did not run: a tool." then tells him something went wrong and
+# refuses to say what. These are the plain phrases for the tools that can
+# realistically end up in that sentence. Deliberately small: a label has to be
+# a thing he could act on in three words, and a tool with no honest phrase
+# falls back to "a step", which at least reads like something that exists.
+_STEP_WORDS = {
+    "plan_update": "updating the plan",
+    "shell": "running a command",
+    "execute_code": "running the code",
+    "read_file": "reading the file",
+    "write_file": "writing the file",
+    "edit_file": "editing the file",
+    "apply_patch": "applying the change",
+    "pdf": "making the pdf",
+    "web_search": "searching the web",
+    "web_research": "researching it",
+    "web_fetch": "opening the page",
+    "web_extract": "opening the page",
+    "mail_send": "sending the mail",
+    "calendar_add": "putting it in the calendar",
+    "schedule_add": "setting the reminder",
+    "delegate_task": "starting the work",
+}
+
+
+def _step_in_his_words(name: str) -> str:
+    """The phrase for a failed step, in words he would use himself."""
+    return _STEP_WORDS.get(str(name or "").strip().lower(), "a step")
+
+
 def _unrecovered_tool_failures(last: dict) -> list:
     """The tools whose LAST call in this run failed, in name order.
 
@@ -38547,7 +38583,7 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # readings - those say the run was cut short, which is a different
         # fact from a guard arguing with itself.
         if stop_reason == "errors" and hand_over:
-            return "done", stop_reason, hand_over
+            return "done", stop_reason, False
         return ("partial" if hand_over else "failed", stop_reason, hand_over)
     if status == "done" and not text.strip() and not produced:
         return "failed", _EMPTY_FINAL, False
@@ -38568,7 +38604,9 @@ def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,
         # partial reads to him as "it did not finish". A run with no answer
         # of its own is still partial: the runner's own stop line is not one.
         if bool(text.strip()) and not text_is_stop_line:
-            return "done", "tool_failed", True
+            # the third element is what the outcome row records as `partial`:
+            # a done is not partial, whatever failed on the way
+            return "done", "tool_failed", False
         return "partial", "tool_failed", True
     return status, stop_reason, status != "done"
 
