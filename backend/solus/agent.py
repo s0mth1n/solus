@@ -13453,6 +13453,12 @@ class Solus:
         core = st.kv_get("core_memory", "")
         if core:
             system += "\nOwner profile:\n" + core + "\n"
+        # HIS BLOCKS IN THIS LANE TOO (main 12-17): the rules he set and the
+        # facts he pinned are his, not the main conversation's, so a side chat
+        # carries them and only the conversation-scoped blocks stay behind.
+        _his = self._his_blocks()
+        system += _his["rules"]
+        system += _his["pinned"]
         system += ("\nThis is a side chat, a separate thread from the main "
                    "chat. You can talk and use what you remember, but you "
                    "cannot run tools here; if the owner wants something "
@@ -15362,6 +15368,11 @@ class Solus:
         core = st.kv_get("core_memory", "")
         if core:
             system += "\nOwner profile:\n" + core + "\n"
+        # HIS BLOCKS IN THIS LANE TOO (main 12-17): same reason as the side
+        # chat - his rules and his pinned facts are not the conversation's.
+        _his = self._his_blocks()
+        system += _his["rules"]
+        system += _his["pinned"]
         system += (
             "\nA longer piece of work is in progress right now (current "
             f"turn: {getattr(self, '_live_turn_text', '')[:100]!r}; running "
@@ -24729,6 +24740,38 @@ class Solus:
         self.trace("injected_text_stripped", n=len(sents) - len(kept))
         return " ".join(kept).strip()
 
+    def _his_blocks(self) -> dict:
+        """The blocks that are HIS, in every lane (main 12-17).
+
+        Standing rules and the facts he pinned are his, not the conversation's:
+        the things he told the agent never to do, and the things he told it to
+        remember. A lane that omits them is a lane where the agent behaves like
+        a different agent, which is what the side chat and the quick lane were
+        doing - they carried neither. The conversation-scoped blocks (notes,
+        recalled memory, the running summary, the tasks in flight) stay out of
+        the lanes that are not that conversation.
+
+        One definition, so a lane cannot carry a different copy of his rules.
+        """
+        out = {"pinned": "", "rules": ""}
+        try:
+            kept = self.store.pinned_facts()
+        except Exception:
+            kept = []
+        if kept:
+            out["pinned"] = ("\nKept for good (he asked me to keep these; "
+                             "they never expire and are here every turn):\n"
+                             + "\n".join(f"- {x}" for x in kept) + "\n")
+        try:
+            cons = self.store.instructions(limit=20)
+        except Exception:
+            cons = []
+        if cons:
+            out["rules"] = ("\nStanding rules from the owner (his own words, "
+                            "always follow them):\n"
+                            + "\n".join(f"- {c['text']}" for c in cons) + "\n")
+        return out
+
     def _front_messages(self, user_content) -> list:
         mem = self.store.memory_dump(15)
         auto = self.store.recall_answer(
@@ -24809,15 +24852,13 @@ class Solus:
         if core:
             system += ("\nOwner profile (always current, keep it curated "
                        "with memory_update):\n" + core + "\n")
-        kept = self.store.pinned_facts()
-        if kept:
-            # KEPT FOR GOOD (main 12-17): read from the store at prompt
-            # build, so a fact he told me to keep is in front of the model
-            # every turn. It is not a recall result competing for a slot and
-            # it is not in the summary, so compression cannot take it away.
-            system += ("\nKept for good (he asked me to keep these; they "
-                       "never expire and are here every turn):\n"
-                       + "\n".join(f"- {x}" for x in kept) + "\n")
+        # KEPT FOR GOOD (main 12-17): read from the store at prompt build, so
+        # a fact he told me to keep is in front of the model every turn. It is
+        # not a recall result competing for a slot and it is not in the
+        # summary, so compression cannot take it away. His blocks come from
+        # one definition now, because every lane carries them.
+        _his = self._his_blocks()
+        system += _his["pinned"]
         if self._recovery_pending:
             self._recovery_pending = False
             note = self.recovery_note()
@@ -24863,19 +24904,11 @@ class Solus:
                 system += ("A claim marked UNVERIFIED is one he has NOT "
                            "confirmed: answer it as uncertain, say what is "
                            "missing, and never state it as fact.\n")
-        try:
-            # ONE SOURCE (main 12-17): the block the turn obeys and the line
-            # that answers "what have I told you to always do" are the same
-            # reader, so the rules he hears counted are the rules in front of
-            # the model.
-            cons = self.store.instructions(limit=20)
-        except Exception:
-            cons = []
-        if cons:
-            # last in the prompt, in his words, never folded into a summary
-            system += ("\nStanding rules from the owner (his own words, "
-                       "always follow them):\n"
-                       + "\n".join(f"- {c['text']}" for c in cons) + "\n")
+        # ONE SOURCE (main 12-17): the block the turn obeys and the line that
+        # answers "what have I told you to always do" are the same reader, so
+        # the rules he hears counted are the rules in front of the model. Last
+        # in the prompt, in his words, never folded into a summary.
+        system += _his["rules"]
         # volatile memory last: everything above is a cacheable prefix
         system += ("\nMemory you hold right now:\n"
                    + (tools.neutralize_untrusted(
