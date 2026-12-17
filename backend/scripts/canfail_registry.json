@@ -68,5 +68,12 @@
   "find": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if _ck is None:",
   "replace": "                _ck, _why = self._ckpt_read(t[\"id\"])\n                if False:  # mutation: boot resumes regardless",
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_boot_does_not_announce_a_resume_it_will_refuse"
+ },
+ {
+  "name": "the tree after a step's tool results is never checkpointed",
+  "file": "backend/solus/agent.py",
+  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs)\n",
+  "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
+  "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
  }
 ]
