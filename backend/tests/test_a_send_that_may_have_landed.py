@@ -155,3 +155,47 @@ def test_the_notice_itself_is_offered_once_when_it_cannot_be_confirmed(
         assert [u["told"] for u in tg._unconfirmed] == [True], tg._unconfirmed
     finally:
         srv.stop()
+
+
+def test_a_second_chunk_that_fails_queues_the_tail_not_the_whole(
+        tmp_path, monkeypatch):
+    """CHUNK ONE WENT, SO CHUNK ONE IS NOT OWED AGAIN (12-17).
+
+    A long reply is sent in pieces. When a later piece failed for a reason
+    that proves nothing left, the whole message was queued - and the next
+    flush sent the first piece to him a second time. The tail is what is owed,
+    and the ledger says both halves: a sent row for what landed, a pending row
+    for the rest, so nothing later decides the first piece was never said.
+    """
+    app, srv = make_app(tmp_path, {})
+    tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
+    tg.chat_id = 1
+    landed, refused = [], []
+    calls = {"n": 0}
+
+    async def post(method, **kw):
+        calls["n"] += 1
+        text = (kw.get("json") or {}).get("text") or ""
+        if calls["n"] == 1:
+            landed.append(text)
+            return {"message_id": 1}
+        refused.append(text)
+        raise OSError("ConnectError: connection refused")
+    monkeypatch.setattr(tg, "_post", post)
+
+    # numbered words so the two pieces share no token: the queue must resume
+    # where the send stopped, not at the beginning
+    body = " ".join(f"w{i}" for i in range(2500))
+    try:
+        asyncio.run(tg.send(body))
+        assert len(landed) == 1, landed
+        assert len(tg._outbox) == 1, tg._outbox
+        queued = tg._outbox[0]["text"]
+        first_words = set(landed[0].split())
+        assert queued.split()[0] not in first_words, (
+            queued[:80], landed[0][-80:])
+        assert "w0" not in queued.split()
+        states = sorted(r["state"] for r in tg.deliveries())
+        assert states == ["pending", "sent"], states
+    finally:
+        srv.stop()
