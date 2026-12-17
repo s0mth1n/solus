@@ -439,5 +439,12 @@
   "find": "        if gone or p.poll() is not None:\n            stopped += 1\n        else:\n            unstopped.append(pid)",
   "replace": "        stopped += 1          # counts before it knows\n        if not gone:\n            unstopped.append(pid)",
   "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
+ },
+ {
+  "name": "a command that starts during a stop runs anyway",
+  "file": "backend/solus/shellrun.py",
+  "find": "    if _STOP_GEN != _gen:",
+  "replace": "    if False:  # the stop cannot see a command that was still starting",
+  "test": "tests/test_stop_covers_the_start_window.py::test_a_command_overtaken_by_a_stop_kills_itself"
  }
 ]
