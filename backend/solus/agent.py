@@ -9233,8 +9233,16 @@ class Solus:
         if tid and res.get("ok") and self.store.kv_get(f"task_silent:{tid}"):
             # a schedule set to silent: the result is in its run history
             # (/runs <id>); only a failure reaches the chat
+            # A DECISION, NOT A MOVE (12-17). This marks a task delivered with
+            # no line at all, which looks like the defect this pass is about
+            # and is not: he asked for the silence, the result is where he
+            # asked for it, and closing the row is what keeps the delivery
+            # sweep from speaking for a task whose silence was the point. The
+            # only thing wrong here was the name - "schedule_silent_delivery"
+            # says delivery for a branch that delivers nothing - so it says
+            # what it does, and said=False says what did not happen.
             self.store.task_mark_delivered(tid, [])
-            self.trace("schedule_silent_delivery", id=tid)
+            self.trace("schedule_silent_marked", id=tid, said=False)
             return
         if not res["ok"]:
             if res.get("say_as_is") and str(res.get("text") or "").strip():
@@ -9242,12 +9250,17 @@ class Solus:
                 # was already known: sent as written, never wrapped as a
                 # generic failure (REG-177)
                 _line = _clean_visible(str(res["text"]).strip(), self._search)
-                self.store.add_message(CHAT_SESSION, "assistant", _line)
-                await self._say(_line, reply_to=origin)
+                # SAID ONLY IF IT WAS SAID (12-17): the row is the funnel's to
+                # write (_say records a line when it goes out), so the
+                # add_message here was a second writer on success and a lie on
+                # failure; and the task was closed either way, which left the
+                # delivery sweep nothing to retry.
+                _went = await self._say(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
-                self.trace("say_as_is", id=tid, chars=len(_line))
+                self.trace("say_as_is" if _went else "say_as_is_not_said",
+                           id=tid, chars=len(_line))
                 return
             _shrug = _referent_shrug(str(res.get("text") or ""))
             if _shrug is not None:
@@ -9266,20 +9279,23 @@ class Solus:
                     # asked for, so it goes out and the question follows it.
                     _line = _clean_visible(
                         (_kept.rstrip() + "\n\n" + _q).strip(), self._search)
-                    self.trace("referent_shrug_kept_report", id=tid,
-                               ref=_shrug[:40], kept=len(_kept))
-                    self.store.add_message(CHAT_SESSION, "assistant", _line)
-                    await self._say(_line, reply_to=origin)
+                    _went = await self._say(_line, reply_to=origin)
                     self._react_pick(origin, reacts.UNCLEAR)
-                    if tid:
+                    if tid and _went:
                         self.store.task_mark_delivered(tid, [])
+                    # the trace moves after the send so it can say which
+                    # happened: it records that the report was kept, which is
+                    # decided above, and whether the words went, which is not
+                    self.trace("referent_shrug_kept_report", id=tid,
+                               ref=_shrug[:40], kept=len(_kept),
+                               said=bool(_went))
                     return
-                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40])
-                self.store.add_message(CHAT_SESSION, "assistant", _q)
-                await self._say(_q, reply_to=origin)
+                _went = await self._say(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
-                if tid:
+                if tid and _went:
                     self.store.task_mark_delivered(tid, [])
+                self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40],
+                           said=bool(_went))
                 return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
@@ -9306,18 +9322,28 @@ class Solus:
                             line, "I have partial drafts. Ask for the partial file by name: "
                             + ", ".join(names))
                     self.trace("blocked_files_held", id=tid, n=len(drafts))
-                self.store.add_message(CHAT_SESSION, "assistant", line)
-                await self._say(line, reply_to=origin)
+                # the drafts above are held, not sent: this branch sends the
+                # report and nothing else, so the mark follows that send
+                _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                self.store.task_mark_delivered(tid, [])
+                if _went:
+                    self.store.task_mark_delivered(tid, [])
+                self.trace("blocked_report" if _went
+                           else "blocked_report_not_said", id=tid)
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
                 # one ask, one message: this ask has already been answered,
                 # so a failure for it is not a second message. Live 12-09:
                 # "That one failed: I attempted to build a PDF..." arrived
                 # 49 seconds after the answer that had already shipped.
+                # A DECISION, NOT A MOVE (12-17). Nothing is said here and
+                # the task is closed, which is right: this ask has already
+                # been answered, so a failure for it is not a second message,
+                # and closing the row is what stops the silence sweep speaking
+                # for it later. The trace name was already honest; said=False
+                # makes the reason a reader needs explicit.
                 self.trace("late_failure_suppressed", id=tid,
-                           len=len(str(res.get("text") or "")))
+                           len=len(str(res.get("text") or "")), said=False)
                 self.store.task_mark_delivered(tid, [])
                 return
             _stop_said = ""
@@ -9699,6 +9725,7 @@ class Solus:
             if _composed:
                 _composed = _keep_required_lines(res["text"], _composed)
                 self.trace("document_body_not_chat", id=tid)
+        _said = False
         if line or files:
             row = self.store.task_get(tid) if tid else None
             _src = ""
@@ -9845,7 +9872,11 @@ class Solus:
                     self._files_for[origin] = [str(f) for f in files]
             except Exception:
                 pass
-            self.store.add_message(CHAT_SESSION, "assistant", line)
+            # THE ROW FOLLOWS THE SEND (12-17). This add_message ran before
+            # anything was said, so a refused send still left a row claiming he
+            # had been told; the funnel records a line when it goes out
+            # (_record_said), so the one row this path still has to write is
+            # the voice note's, which never passes through _say.
             # reply in the way he spoke: a result for a voice note is spoken
             # when it lands, once, with the text beside it only when the words
             # carry a link, a number or a file
@@ -9853,7 +9884,8 @@ class Solus:
                            or str(res.get("status") or "") in
                            ("failed", "error"))
             _line_held = False
-            if not await self._speak_reply(line, origin, files=files):
+            _spoke = await self._speak_reply(line, origin, files=files)
+            if not _spoke:
                 # the mid comes back from the send: the fold of a later
                 # worker's result edits THIS message, and losing the id here
                 # meant a second worker's figure could never be added to the
@@ -9873,6 +9905,14 @@ class Solus:
             else:
                 # a voice note carried it: there is no text row to fold into
                 _mid = None
+                # the note went and no text passed through the funnel, so this
+                # is the only writer of its row (add_message drops the
+                # duplicate when the words did go beside it)
+                self.store.add_message(CHAT_SESSION, "assistant", line)
+            # WHAT "SAID" MEANS ON THIS PATH (12-17): not _mid alone. A voice
+            # note returns no mid because it is not a text row, so a test (or a
+            # guard) written against _mid calls a spoken answer nothing.
+            _said = bool(_spoke or _mid)
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             try:
@@ -9944,30 +9984,64 @@ class Solus:
                                  + ", ".join(_got[:2]) + " rather than "
                                  + _want + ", so it is not the name I said "
                                  "it would be saved under.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _mismatch)
-                    await self._say(_mismatch, reply_to=origin)
+                    # THE SENTENCE FOLLOWS ITS SEND (12-17). The files did
+                    # land - this branch is inside `if tid and sent_files` -
+                    # so only the sentence is at stake: the row is the
+                    # funnel's, and the trace says whether he was told the
+                    # name changed rather than assuming he was.
+                    _told = await self._say(_mismatch, reply_to=origin)
                     self.trace("delivered_name_mismatch", id=tid,
-                               want=_want, got=",".join(_got[:3]))
+                               want=_want, got=",".join(_got[:3]),
+                               said=bool(_told))
                 self.store.kv_set(f"expect_name:{tid}", "")
         # big finish (delivered files) gets 🎉, a plain finish 💯. A run
         # that answered nothing gets no done mark at all: a done mark means
         # the thing was delivered, and he reads reactions before the text
         # (main's ruling 12-12, REG-698)
-        if files:
+        # AND IT IS A CLAIM ABOUT THE WIRE, NOT ABOUT THE INTENT (12-17): the
+        # mark was chosen from the files this turn meant to send, so a refused
+        # attachment still got the big finish, and a refused text got 💯 for
+        # a line that never left. Both are now the record's answer, not the
+        # plan's.
+        if sent_files:
             self._react_pick(origin, reacts.DONE_BIG)
-        elif not _no_answer_line(line):
+        elif not _no_answer_line(line) and _said:
             self._react_pick(origin, reacts.DONE)
+        elif not _no_answer_line(line):
+            self.trace("done_reaction_skipped", id=tid, said=False)
         # a delivered answer can ask him something too, and a lane reading
         # the log must see that on this path as well: the emoji here is the
         # finish, not an answer to a question, and the record says so
         self._record_ask(line, origin, "delivery", asked=False,
                          reacted=False)
+        # A COMPOSED QUESTION NEEDS ITS OUTCOME HERE TOO (12-17): _record_ask
+        # records that the turn composed a question, and _note_ask_outcome is
+        # what says whether it reached him. The front turn and the chat reply
+        # both call it; this path composed asks and never said what happened to
+        # them, which is the same silence a row written before the send made.
+        self._note_ask_outcome(_said)
         if tid:
-            # durable delivery: a crash before this mark means the boot
-            # sweep re-delivers the result once
-            self.store.task_mark_delivered(tid, sent_files, index_files=True)
-            self.trace("deliver_step", id=tid, step="marked")
+            # A TASK IS CLOSED WHEN SOMETHING LANDED (12-17). This mark ran
+            # whatever the send did, so a refused text with no files closed the
+            # task with nothing on the wire and the delivery sweep then had no
+            # row left to retry: the one thing he never heard was that nothing
+            # arrived. A held line is the exception: the morning flush is its
+            # delivery, so the row is closed against the sweep and the trace
+            # says the line is waiting rather than that it landed.
+            if _said or sent_files:
+                # durable delivery: a crash before this mark means the boot
+                # sweep re-delivers the result once
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked")
+            elif _line_held:
+                self.store.task_mark_delivered(tid, sent_files,
+                                               index_files=True)
+                self.trace("deliver_step", id=tid, step="marked_held",
+                           files=len(sent_files))
+            else:
+                self.trace("deliver_step", id=tid, step="not_marked",
+                           said=False, files=len(sent_files))
 
     def _back_running_names(self, reply: str) -> str:
         """A line that counts running tasks instead of naming them says
@@ -39608,6 +39682,11 @@ _REFERENT_SHRUG = re.compile(
     r"do(?:es)? not know what|don't know what|cannot tell what|"
     r"reference to what|(?:do not|don't) know which|no idea which")
 
+# THE TAIL OF A SHRUG IS NOT THE REPORT (12-17). "Say the word and I'll try
+# again" is the offer to repeat the failure, so it belongs to the question and
+# goes with it rather than being left behind in the report beside it.
+_SHRUG_TAIL = re.compile(r"(?i)^say the word\b")
+
 
 def _report_without_the_shrug(text: str) -> str:
     """The report a shrug sentence is buried in, or "" when the shrug is all
@@ -39625,6 +39704,20 @@ def _report_without_the_shrug(text: str) -> str:
         return ""
     kept = [ln for ln in t.splitlines() if not _REFERENT_SHRUG.search(ln)]
     body = "\n".join(kept).strip()
+    if len(body) >= 200:
+        return body
+    # A REPORT ARRIVES FLATTENED (12-17). _back_out_claim rejoins the
+    # delivery's text as one line, so the line rule above throws away a
+    # report that shares its line with the shrug - and on the delivery path
+    # that is every report. The live 946-character report was still replaced
+    # by the question after the fix that was meant to keep it, because the
+    # fix was only ever tested on text that still had its newlines.
+    # The same rule, sentence by sentence, does not need the lines.
+    sents = [x.strip() for x in _SENT_SPLIT.split(t) if x.strip()]
+    kept = [x for x in sents
+            if not _REFERENT_SHRUG.search(x)
+            and not _SHRUG_TAIL.search(x)]
+    body = " ".join(kept).strip()
     return body if len(body) >= 200 else ""
 
 
