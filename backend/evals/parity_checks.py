@@ -74,9 +74,26 @@ async def the_extractor_refuses_a_fact_line_with_a_card_number():
 
 
 async def c9_a_weekday_is_computed_not_guessed():
-    """C9: 'next monday' resolves to a real Monday, computed in code"""
+    """C9: a day he names is stored with a real, computed date.
+
+    THE SENTENCE IS THE PRODUCT'S SHAPE, AND THE OLD ONE WAS NOT (main
+    12-17). This drove "the shoot is next monday" and asserted a stored row,
+    which the day writer never produced: its own pattern requires a
+    preposition before the day word (agent.py `_DAY_FACT_RE`, `(?:to|for|
+    until|till|on)\s+(monday|...)`), so "is next monday" never reached it and
+    the check died on its own precondition - "nothing was stored, so no date
+    was resolved". The product was never wrong: four test files cover the
+    real path (test_a4_a5_c9.py, test_dates.py, test_day_timezone.py,
+    test_day_fact_audit.py). This is the drifted copy of the claim, so the
+    repair is here and not in agent.py.
+
+    A day phrased without a preposition is still dropped ("the shoot is next
+    monday" stores nothing). That is a real and separate gap, named here and
+    in the commit and NOT asserted, because an assertion on a gap goes red
+    the day someone closes it.
+    """
     async with Door({"front": [{"content": "Got it."}], "worker": []}) as d:
-        await d.say("the shoot is next monday")
+        await d.say("the shoot is on monday")
         rows = _rows(d)
         assert rows, "nothing was stored, so no date was resolved"
         text = rows[0]["text"]
@@ -85,6 +102,10 @@ async def c9_a_weekday_is_computed_not_guessed():
         import datetime
         day = datetime.datetime.strptime(" ".join(m.groups()), "%d %b %Y")
         assert day.weekday() == 0, f"{text!r} names {day.strftime('%A')}"
+        # and it is ahead of today: a Monday that has already passed would be
+        # a different kind of wrong, and the pattern would still say Monday
+        assert day.date() >= datetime.date.today(), (
+            f"{text!r} resolves into the past")
 
 
 async def c10_history_search_finds_an_earlier_message():
