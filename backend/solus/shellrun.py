@@ -117,6 +117,21 @@ def wants_network(cmd: str) -> bool:
     """True when a command word is a known network tool. Everything else
     runs with the network unshared where bubblewrap is available.
 
+    The work is _wants_network, which recurses into the code a carrier runs.
+    """
+    return _wants_network(cmd, 0)
+
+
+# How many carrier hops to read. `sh -c sh -c 'curl ...'` is two; past the
+# bound the command is refused rather than cleared, because code we stopped
+# reading is code we cannot clear.
+_MAX_CARRIER_DEPTH = 3
+
+
+def _wants_network(cmd: str, depth: int) -> bool:
+    """True when a command word is a known network tool. Everything else
+    runs with the network unshared where bubblewrap is available.
+
     THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on some boxes it is
     the only line. It reads the words of a command, so anything that reaches
     the network without looking like a network command gets past it - a python
@@ -217,6 +232,16 @@ def wants_network(cmd: str) -> bool:
             if _prints_and_exits(rest):
                 continue
             return True
+        # A CARRIER'S ARGUMENT IS CODE, NOT AN ARGUMENT (12-17): `sh -c 'curl
+        # -s x'` runs curl, and reading the words of the command line sees a
+        # shell and a string. Each payload is classified as a command line of
+        # its own, a bounded number of hops deep. Past the bound the command
+        # is refused rather than cleared.
+        for payload in mcpshape.carried_payloads([verb] + rest):
+            if depth >= _MAX_CARRIER_DEPTH:
+                return True
+            if _wants_network(payload, depth + 1):
+                return True
     return False
 
 

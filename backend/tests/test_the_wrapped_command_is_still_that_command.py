@@ -12,10 +12,17 @@ did for the MCP spawn check (ported from Hermes, hermes_cli/mcp_security.py).
 Two wrappers came with this fix that our table did not carry: xargs and flock,
 which run the words after their own arguments.
 
+The same file covers the next layer out (12-17): a carrier's argument is CODE,
+so `sh -c 'curl -s x'`, `bash -lc 'wget x'`, `eval curl -s x` and
+`su -c 'curl -s x'` ran a network command while the words of the command line
+said "a shell and a string". Those cleared before the carrier projection, and
+they are refused now.
+
 The CLEAR list is the other half of the claim: a word that merely MENTIONS a
 network tool is not one, and a wrapper that names a program without running it
 (`command -v curl`) is not one either.
 """
+import shlex
 from types import SimpleNamespace
 
 import pytest
@@ -79,6 +86,88 @@ SHELL_POSITION = [
     "cd /tmp && nohup curl -s https://x.example",
     "nohup curl -s https://x.example 2>&1 &",
 ]
+
+# A carrier's argument is code, not an argument: `sh -c 'curl -s x'` runs curl
+# and the words of the command line are a shell and a string. Each of these
+# cleared before the carrier projection.
+CARRIED = [
+    'sh -c "curl -s https://x.example"',
+    "bash -c 'wget https://x.example'",
+    '/bin/sh -c "curl -s https://x.example"',
+    'sh -lc "curl -s https://x.example"',
+    'bash -c -o nounset "curl -s https://x.example"',
+    'sudo sh -c "curl -s https://x.example"',
+    'env -i bash -c "wget https://x.example"',
+    'nohup bash -c "curl -s https://x.example"',
+    'busybox sh -c "curl -s https://x.example"',
+    'eval curl -s https://x.example',
+    'eval "curl -s https://x.example"',
+    "su -c 'curl -s https://x.example' root",
+    "runuser -u root -c 'wget https://x.example'",
+    # the carrier plus the wrapper, and the carrier plus the keyword
+    'sh -c "nohup curl -s https://x.example"',
+    'sh -c "if true; then curl -s https://x.example; fi"',
+    # a carrier inside a carrier, quoted so it is one payload
+    """sh -c 'sh -c "curl -s https://x.example"'""",
+]
+
+# A carrier that runs no network tool stays clear. A shell running a python
+# script is not a network command, and neither is a string that names one.
+CARRIED_CLEAR = [
+    'sh -c "python3 a.py"',
+    "bash -c 'echo curl'",
+    'eval "ls -la"',
+    'sh -lc "git status"',
+    'sh -c "grep -rn wget ."',
+    'bash -c "pip --version"',
+]
+
+
+@pytest.mark.parametrize("cmd", CARRIED)
+def test_code_a_carrier_runs_is_classified_as_a_command(cmd):
+    assert shellrun.wants_network(cmd) is True
+
+
+@pytest.mark.parametrize("cmd", CARRIED_CLEAR)
+def test_a_carrier_running_no_network_tool_stays_clear(cmd):
+    assert shellrun.wants_network(cmd) is False
+
+
+@pytest.mark.parametrize("cmd", CARRIED)
+def test_the_floor_refuses_the_carrier_spellings(cmd, tmp_path):
+    cfg = SimpleNamespace(unconfined_refuse=True, data_dir=str(tmp_path),
+                          deny_paths=[])
+    assert unconfined.refusal(cmd, cfg, confined=False)
+
+
+def _nested(hops: int, inner: str = "curl -s https://x.example") -> str:
+    """`sh -c '<inner>'` nested *hops* deep, quoted so each level is one payload.
+
+    shlex.quote, not a bare quote character: past two levels the payload holds
+    both kinds of quote and a hand-wrapped string closes early, which makes the
+    carrier read as clear for a reason that has nothing to do with the bound.
+    """
+    for _ in range(hops):
+        inner = "sh -c " + shlex.quote(inner)
+    return inner
+
+
+def test_a_carrier_two_hops_deep_is_still_read():
+    assert shellrun.wants_network(_nested(2)) is True
+
+
+def test_a_carrier_past_the_depth_bound_is_refused_not_cleared():
+    """Code we stopped reading is code we cannot clear, so the answer is refuse.
+
+    The bound is _MAX_CARRIER_DEPTH hops. Past it the honest and the hidden
+    command get the same answer, which is the safe direction and is why the
+    bound is small and written down.
+    """
+    assert shellrun.wants_network(_nested(shellrun._MAX_CARRIER_DEPTH + 2)) is True
+    # and an honest command at the same depth is refused too, for the same reason
+    assert shellrun.wants_network(
+        _nested(shellrun._MAX_CARRIER_DEPTH + 2, "python3 a.py")) is True
+
 
 # Words that name a network tool without being one, or a wrapper that runs no
 # program. These must stay clear, or the floor refuses honest work and people
