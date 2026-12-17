@@ -7687,9 +7687,21 @@ class Solus:
             self._reminder_acked = True
             _r = str(reply or "").strip()
             if not _r or _reminder_restate_or_fail(_r):
-                await self._say(self._reminder_ack_line, reply_to=mid)
+                _went = await self._say(self._reminder_ack_line,
+                                        reply_to=mid)
                 self._reminder_ack_line = ""
-                self.trace("reminder_ack_sent_alone", text=_r[:60])
+                if _went:
+                    self.trace("reminder_ack_sent_alone", text=_r[:60])
+                else:
+                    # THE ACK IS ONLY AN ACK IF IT LANDED (12-17). The
+                    # transport says so - _say returns the message id it
+                    # went out with, or False when it was refused - and this
+                    # site used to throw that away. A refused ack left the
+                    # flag set, so the reply path stripped the model's copy
+                    # as a repeat AND the never-silent guard stood down: a
+                    # reminder written to the store and nothing at all said.
+                    self.trace("reminder_ack_not_sent", text=_r[:60])
+                    self._reminder_acked = False
             else:
                 self.trace("reminder_ack_held_for_reply", text=_r[:60])
         except Exception:
