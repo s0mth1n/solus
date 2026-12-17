@@ -453,5 +453,12 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "a delegated turn streams the model text to the app as it lands",
+  "file": "backend/solus/agent.py",
+  "find": "                if getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
+  "replace": "                if False and getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
+  "test": "tests/test_stream_text_display.py::test_a_delegated_turn_streams_no_partial_text_to_the_app"
  }
 ]
