@@ -255,6 +255,16 @@ def allow_list(cfg, workspace: str) -> list:
         purpose is a credential.
       - ~/.cargo (registry and config): not on his box today. If cargo ever
         runs there, ~/.cargo/registry is the line to add, read-only.
+
+    THE LIST DESCRIBES THE BOX IT IS COMPUTED ON, NOT A NAMESPACE'S VIEW
+    (12-17). It is built in the parent process, outside any namespace, and on
+    the box that needs the wall - the one where bwrap could not prove itself,
+    so there is no namespace there. A name for a path this box does not have
+    is INERT rather than wrong: restrict() skips it, so it cannot fail the
+    ruleset and it cannot deny anything. That is why a line can be right on
+    one box and absent on another without a second list, and it is why
+    nothing here needs to know which paths a different confinement would
+    have mounted.
     """
     # A WALL AROUND THE STORE IS NOT A WALL (12-17). The real path is only
     # safe because tools.py sets the working folder to the scratch, and that
@@ -394,6 +404,9 @@ def restrict(rules, deny_network: bool = False) -> str:
         for entry in rules:
             path = str(entry.get("path") or "")
             if not path or not os.path.exists(path):
+                # a name for a path this box does not have is inert, not an
+                # error: the list describes a box, and a box without /proc
+                # simply gets no rule for it (12-17)
                 continue
             try:
                 pfd = os.open(path, os.O_PATH | os.O_CLOEXEC)
