@@ -35,3 +35,4 @@ def test_the_digest_names_the_cap_it_is_measured_against(tmp_path):
     srv.stop()
     reply = [t for k, t in app.tg.sent if k == "text"][-1]
     assert "Cap:" in reply and "2.00" in reply
+
