@@ -181,12 +181,20 @@ def test_the_prompt_stays_within_its_budget():
     # it earns its own line the way recipes did. Three facts a model answers
     # from its head and gets wrong (row 62 breadth; row 10 is the weekday it
     # got wrong), so each is a tool with a handler rather than prompt text.
-    assert len(common) < 17179      # 858fc8da: +71 for the front's people group
+    # 17650 (main 12-17): the budget was pinned at 17179 by 52de13c4 and the
+    # prompt then grew 462, of which 445 is rule 14's remind-versus-schedule
+    # passage from 66ea0d04 - the rule that stops a reminder being described
+    # instead of set. The ruling was to pay for it rather than compress it,
+    # with the duplicate sentence in that passage removed (the same rule was
+    # said twice) and the number raised to 17650. Measured at 17575 after the
+    # trim, so there is 75 of headroom, not slack: the next feature to add
+    # prompt text has to argue for it the way this one did.
+    assert len(common) < 17650
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17271    # 17200 measured; it moves with common
+    assert len(inferred) < 17742    # 17667 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
@@ -195,7 +203,7 @@ def test_the_prompt_stays_within_its_budget():
                     "Hindi-English mix in Roman script he uses, never a "
                     "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    assert len(hinglish) < 17301
+    assert len(hinglish) < 17772    # 17693 measured, 118 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
