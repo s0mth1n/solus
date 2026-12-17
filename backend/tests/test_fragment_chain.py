@@ -47,8 +47,17 @@ def _calls_with(srv, needle):
 
 
 def test_chain_held_and_answered_once(tmp_path):
+    # THE RETRY TAKES THE SECOND STEP (12-17): the first answer claims a save
+    # with no tool call behind it, which is the claim-without-call retry's
+    # trigger, so the stitched turn is re-asked once before anything goes out.
+    # The fixture used to script that second step as the NOTHING sentinel, and
+    # since the retry landed the sentinel became the answer to the retried
+    # turn: the chain was stitched and then answered with silence. It scripts
+    # the retry's answer now, and what this holds is the property the test was
+    # written for - stitched once, never answered mid-chain, answered once.
     app, srv = make_app(tmp_path, {"front": [{"content": "saved it"},
-                                             {"content": "NOTHING"}] * 5,
+                                             {"content": "Saved that as a "
+                                                         "fact."}] * 5,
                                    "worker": [{"content": "done"}]})
     app.cfg.burst_debounce = 0.2
     app.cfg.chain_hold = 0.4
@@ -66,10 +75,16 @@ def test_chain_held_and_answered_once(tmp_path):
         await asyncio.sleep(1.0)
     run(go())
     calls = _calls_with(srv, "gate code")
-    assert len(calls) == 1                                   # one turn
-    assert "4417 for the main door" in calls[0] \
-        and "save that as a fact please." in calls[0]        # stitched
-    assert app.tg.sent                                       # answered
+    # one turn: the retry re-asks the SAME stitched turn, never a fragment of
+    # it, so every call carries all three messages. Pinning a call count would
+    # red this test again the next time the turn grows a step for a reason
+    # that has nothing to do with the chain.
+    assert 1 <= len(calls) <= 2, calls
+    for _c in calls:
+        assert "4417 for the main door" in _c \
+            and "save that as a fact please." in _c          # stitched
+    assert len(app.tg.sent) == 1                             # answered once
+    assert "Saved that as a fact." in app.tg.sent[0][1]
     srv.stop()
 
 
