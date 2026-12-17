@@ -33,8 +33,14 @@ whole rather than the venv: on his box the venv's python3 is a symlink to
 WHAT IT CANNOT DO, said plainly:
   - per-process and irreversible: apply it after the privilege drop and
     before exec, never in the daemon itself;
-  - filesystem only. The network is not its business (that is the network
-    rule and, where it works, bwrap's --unshare-net);
+  - FILESYSTEM AND TCP, NOT "THE NETWORK". From ABI 4 a ruleset can also
+    handle CONNECT_TCP, and with no rule allowing a port the kernel refuses
+    every connect - which is what stops the command that reaches out without
+    looking like a network command. It cannot touch UDP (landlock has no UDP
+    rule), so a UDP datagram still goes out, and bind is left unhandled so a
+    local server still starts. Both limits are measured by proof_network()
+    rather than claimed here. The name-based network rule and, where it
+    works, bwrap's --unshare-net are still the layer above;
   - it does not hide what is already open: an inherited file descriptor stays
     readable;
   - no deny rules. A path allowed is allowed; /proc is read-only in the
@@ -78,6 +84,13 @@ BIT = {
 # the bits each ABI introduced, so an older kernel is never asked for one it
 # does not know (an unknown bit makes create_ruleset fail with EINVAL)
 ABI_BITS = {1: 13, 2: 14, 3: 15, 5: 16}
+
+# THE NETWORK HALF, from ABI 4. Two accesses only, and they are TCP: landlock
+# has no UDP rule, so this can deny a TCP connect and cannot deny a UDP
+# sendto - said plainly here and in the module docstring, because a command
+# that can send a UDP datagram can still talk to the network.
+NET_ABI = 4
+NET_BITS = {"BIND_TCP": 1 << 0, "CONNECT_TCP": 1 << 1}
 
 READ_DIR = ("READ_FILE", "READ_DIR")
 WRITE_DIR = ("READ_FILE", "READ_DIR", "WRITE_FILE", "MAKE_REG", "MAKE_DIR",
@@ -136,15 +149,24 @@ def handled_mask(version: int) -> int:
     return bits
 
 
-def ruleset_attr(version: int) -> bytes:
+def ruleset_attr(version: int, deny_network: bool = False) -> bytes:
     """The ruleset attribute struct, sized for the ABI the kernel has.
 
     The network half of the struct arrived in ABI 4; before that the kernel
     knows an 8-byte struct and rejects a longer one with E2BIG. The network
-    field is ZERO on purpose: this ruleset handles the filesystem only.
+    field is ZERO unless deny_network is asked for, which keeps the
+    filesystem ruleset byte-for-byte what it was.
+
+    With deny_network the CONNECT_TCP access is HANDLED and no rule allows
+    any port, which is how landlock denies: a handled access with no rule
+    beneath it is refused by the kernel. bind() is deliberately not handled -
+    a listening socket is not a route out, and handling it would break every
+    local server a command starts.
     """
-    return struct.pack("QQ", handled_mask(version), 0)[:16 if version >= 4
-                                                       else 8]
+    net = (NET_BITS["CONNECT_TCP"] if deny_network and version >= NET_ABI
+           else 0)
+    return struct.pack("QQ", handled_mask(version), net)[:16 if version >= 4
+                                                        else 8]
 
 
 def _bits(names, handled: int) -> int:
@@ -311,7 +333,7 @@ def _is_file(entry: dict) -> bool:
     return entry["access"].startswith("file_")
 
 
-def restrict(rules) -> str:
+def restrict(rules, deny_network: bool = False) -> str:
     """Restrict THIS process, for good. Call it after the privilege drop.
 
     `rules` is what allow_list() returns: [{"path", "access", "why"}]. Returns
@@ -321,9 +343,17 @@ def restrict(rules) -> str:
     version = abi()
     if version <= 0:
         return probe()["why"]
+    if deny_network and version < NET_ABI:
+        # NOT A SILENT DOWNGRADE: a caller that asked for the network to be
+        # denied and gets a filesystem wall instead has been given less than
+        # it asked for, and that is the state this module refuses to pretend
+        # about.
+        return (f"this kernel's landlock has no network support (ABI "
+                f"{version}, needs {NET_ABI}), so the network could not be "
+                "denied")
     libc = _sys()
     handled = handled_mask(version)
-    attr = ruleset_attr(version)              # net access is not handled
+    attr = ruleset_attr(version, deny_network=deny_network)
     buf = ctypes.create_string_buffer(attr, len(attr))
     fd = libc.syscall(NR_CREATE_RULESET, buf, ctypes.c_size_t(len(attr)),
                       ctypes.c_uint32(0))
@@ -446,6 +476,97 @@ def proof(paths, work=None) -> dict:
     return dict(st, **got)
 
 
+def proof_network(targets, work=None) -> dict:
+    """Does the wall stop a TCP CONNECT to these host:port pairs?
+
+    The gap this closes is a command that reaches the network without looking
+    like a network command - a python one-liner opening a socket, a URL built
+    at run time - which no scanner can judge. For each target it tries the
+    literal connect and, for the first one, a host assembled from character
+    codes.
+
+    It also MEASURES THE TWO LIMITS rather than claiming them: a UDP sendto is
+    expected to be SENT (landlock has no UDP rule) and a local bind is expected
+    to be BOUND (bind is not handled). Those two keys are in the result so the
+    next person reads them from the box instead of from a comment.
+    """
+    import json
+    import socket
+    import tempfile
+    st = probe()
+    if not st["available"]:
+        return dict(st, ruleset="not attempted", tcp={})
+    if st["abi"] < NET_ABI:
+        return dict(st, ruleset=f"no network support in ABI {st['abi']}",
+                    tcp={})
+    work = work or tempfile.mkdtemp(prefix="landlock-net-")
+    os.makedirs(work, exist_ok=True)
+    targets = [str(t) for t in targets]
+    r, w = os.pipe()
+    pid = os.fork()
+    if pid == 0:                                # child
+        try:
+            os.close(r)
+            why = restrict(allow_list(None, work), deny_network=True)
+            out = {"ruleset": why or "ok", "tcp": {}}
+            for i, target in enumerate(targets):
+                host, _, port = target.rpartition(":")
+                if not host:
+                    host, port = target, "80"
+                out["tcp"][target] = _try_connect(socket, host, int(port))
+                if i == 0:
+                    built = "".join(chr(n) for n in [ord(c) for c in host])
+                    out["tcp"][target + " (built host)"] = _try_connect(
+                        socket, built, int(port))
+            # the two limits, measured
+            try:
+                u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                u.sendto(b"x", (targets[0].rpartition(":")[0] or "1.1.1.1", 53)
+                         if targets else ("1.1.1.1", 53))
+                out["udp"] = "SENT (landlock has no UDP rule: not covered)"
+                u.close()
+            except OSError as e:
+                out["udp"] = "denied: " + (e.strerror or type(e).__name__)
+            try:
+                b = socket.socket()
+                b.bind(("127.0.0.1", 0))
+                b.listen(1)
+                out["bind"] = "BOUND (bind is not handled: local servers work)"
+                b.close()
+            except OSError as e:
+                out["bind"] = "denied: " + (e.strerror or type(e).__name__)
+            os.write(w, json.dumps(out).encode())
+        finally:
+            os._exit(0)
+    os.close(w)
+    raw = b""
+    while True:
+        chunk = os.read(r, 65536)
+        if not chunk:
+            break
+        raw += chunk
+    os.close(r)
+    os.waitpid(pid, 0)
+    try:
+        got = json.loads(raw.decode() or "{}")
+    except ValueError:
+        got = {"ruleset": "the net proof child said nothing readable",
+               "tcp": {}}
+    return dict(st, **got)
+
+
+def _try_connect(socket_mod, host: str, port: int, timeout: float = 3.0):
+    try:
+        s = socket_mod.create_connection((host, port), timeout=timeout)
+        s.close()
+        return "CONNECTED"
+    except PermissionError:
+        return "denied: Permission denied"
+    except OSError as e:
+        # a timeout or a refusal is NOT the wall: the wall answers EACCES.
+        return "error: " + (e.strerror or type(e).__name__)
+
+
 def probe_wall() -> dict:
     """The whole thing, measured in a throwaway child: can this box put up a
     wall, and does the wall stop a read outside it?
@@ -522,6 +643,15 @@ if __name__ == "__main__":
             row.get("stopped") for row in got["results"].values())
         if not wanted:
             ok = False          # no path given proves nothing
+        raise SystemExit(0 if ok else 1)
+    if "--net-proof" in sys.argv:
+        wanted = [a for a in sys.argv[sys.argv.index("--net-proof") + 1:]
+                  if not a.startswith("--")]
+        got = proof_network(wanted)
+        print(json.dumps(got, indent=2))
+        rows = [v for k, v in (got.get("tcp") or {}).items()]
+        ok = (got.get("ruleset") == "ok" and bool(wanted) and rows
+              and all(str(r).startswith("denied") for r in rows))
         raise SystemExit(0 if ok else 1)
     if "--list" in sys.argv:
         class _Cfg:

@@ -90,7 +90,10 @@ def test_the_note_says_which_confinement_it_has(tmp_path, monkeypatch, wall):
     out = _shell(ctx, "echo hi", data / "out")
     assert "landlock confines this command" in out, out
     assert "nothing confines this command" not in out, out
-    assert "no network is withheld" in out, out
+    # and since the network half landed the note says what happened to TCP,
+    # and that UDP is not covered by it
+    assert "denies its TCP connects" in out, out
+    assert "UDP is not covered" in out, out
 
 
 def test_without_a_wall_the_floor_still_refuses_what_it_can_see(tmp_path,

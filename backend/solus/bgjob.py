@@ -120,7 +120,8 @@ def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
 
 def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
           net: bool = False, require: bool = False, mem_mb: int = 2048,
-          nproc: int = 512, landlock_allow=None) -> dict:
+          nproc: int = 512, landlock_allow=None,
+          landlock_deny_network: bool = False) -> dict:
     """Start the command detached. Returns its record, or {"refused": ...}.
 
     A refusal is not a record: when require is set and this box cannot prove a
@@ -198,7 +199,8 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # already starts a new session, so Popen must not also do it.
     pre = shellrun._limits(3600, mem_mb, OUTPUT_CAP_MB, nproc)
     if _wall:
-        pre = shellrun._with_landlock(pre, _wall)
+        pre = shellrun._with_landlock(pre, _wall,
+                                      deny_network=landlock_deny_network)
     with open(log_path, "ab") as out:
         p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=out,
                              stderr=subprocess.STDOUT,
