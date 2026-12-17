@@ -313,7 +313,21 @@ def _summary_digest(text: str) -> str:
     if goal:
         parts.append("goal: " + goal[:200])
     if facts:
-        parts.append("FACTS: " + facts[:1200])
+        # THE SUMMARY'S OWN BUDGET, NOT THE DIGEST'S (main 12-17): capping the
+        # facts at the digest's 1200 characters only moved the defect - a long
+        # conversation's summary has a Facts section longer than that, and the
+        # number at its end is the one a later question needs. compact.py
+        # writes at most 3000 characters of summary, so the facts are kept
+        # whole up to the same size and the budget is met by dropping whole
+        # turns, which is what _fit_messages already does when the digest
+        # overflows.
+        # NO CAP HERE AT ALL (main 12-17). compact.py already bounds the note
+        # when it writes it (redact(out)[:3000]), so clipping again could only
+        # cut facts. A cap of my own does not protect the budget, it moves the
+        # defect to a longer summary - and a long summary is the only kind this
+        # feature exists for. The budget is met by dropping whole turns, which
+        # is what _fit_messages does when a digest overflows.
+        parts.append("FACTS: " + facts)
     if not parts:
         return ""
     return "- summary: " + " | ".join(parts)

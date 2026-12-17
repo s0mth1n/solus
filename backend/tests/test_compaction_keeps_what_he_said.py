@@ -36,9 +36,18 @@ def _prompt_following_summary(prompt: str) -> str:
                   for m in re.finditer(
                       r"(?i)(i (?:don't|do not|never|always|prefer)[^.\n]*)",
                       body)]
+    asks_corrections = "superseded" in prompt.lower()
     if asks_conditions:
         facts += ["when " + " ".join(m.group(1).split())[:160]
                   for m in re.finditer(r"(?i)(if [^.\n]*?)(?:\.|$)", body)]
+    if asks_corrections:
+        # the form the prompt asks for: current value, old one named as
+        # superseded, in his words
+        for m in re.finditer(r"(?i)actually ([^.\n]*)", body):
+            words = " ".join(m.group(1).split())
+            pair = re.search(r"(?i)\b(\w+) not (\w+)\b", words)
+            facts.append(f"{pair.group(1)} (superseded: {pair.group(2)})"
+                         if pair else words[:200])
     seen, out = set(), []
     for t in facts:
         if t.lower() in seen:
@@ -99,3 +108,21 @@ def test_the_prompt_asks_for_them_in_the_first_place():
     the prompt has to keep them on purpose."""
     assert "standing preference" in compact.PROMPT.lower()
     assert "carries a condition" in compact.PROMPT.lower()
+
+
+def test_a_correction_arrives_marked_rather_than_as_two_values():
+    """The old value is never dropped - code cannot see the "not" that makes a
+    correction a correction - so the summary states the current value as
+    current and names the old one as superseded, and the digest keeps it."""
+    from solus import llm
+    summary = ("[earlier steps, summarised to fit the context; trust the "
+               "Facts section, re-fetch anything else you still need]\n"
+               "## Goal\nknow when the meeting is\n## Facts\n"
+               "tuesday (superseded: monday)\n## Pending\nnone\n"
+               "## Unverified\nNone")
+    line = llm._turn_digest([{"role": "user", "content": summary}])
+    assert "tuesday" in line and "monday" in line, line
+    assert "superseded" in line, (
+        "two values arrived with nothing saying which is current: " + line)
+    assert "superseded" in compact.PROMPT.lower(), (
+        "the prompt stopped asking for the marking")

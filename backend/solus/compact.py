@@ -18,6 +18,12 @@ TAIL_FRAC = 0.20         # the recent tail keeps up to this share, verbatim
 # reclaimed nothing (hermes context_compressor TAIL_MAX_CONTEXT_FRACTION =
 # 0.20, LEAN_TAIL_FLOOR/CAP 10k/25k clamped by it).
 
+# CODE CANNOT SEE THE "NOT" THAT MAKES A CORRECTION A CORRECTION (main 12-17).
+# A rule here that dropped the older of two values would make "tuesday not
+# monday" indistinguishable from "monday, then tuesday", and dropping is
+# unrecoverable - the summary is all that is left of the turns it replaces. So
+# supersession is asked for in the prompt, with both values and his words, and
+# never decided in code.
 PROMPT = (
     "You are compacting a work log so the worker can continue with a small "
     "context. Write a summary under these headings, terse, no filler:\n"
@@ -30,6 +36,10 @@ PROMPT = (
     "every instruction that carries a condition, the condition kept beside "
     "the action as \"when <condition>, <what he wants>\" and never the "
     "action on its own\n"
+    "when he corrects something he said earlier, write the current value as "
+    "current and name the old one as superseded in the same line, in his "
+    "words: \"tuesday (superseded: monday)\" - never drop the superseded "
+    "value, and never leave two values with nothing saying which is current\n"
     "## Pending\nwhat still has to be done, next step first\n"
     "## Unverified\nany claim not confirmed by a tool result, as "
     "\"UNVERIFIED: <claim> - <basis>\", or None.\n"

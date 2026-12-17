@@ -95,3 +95,20 @@ def test_an_ordinary_ask_is_still_one_short_line():
     line = llm._turn_digest([{"role": "user", "content": long_ask}])
     assert len(line) < 200, line
     assert "## " not in line
+
+
+def test_a_long_facts_section_is_not_cut_to_the_digest_cap():
+    """The 1200-character cap is over the digest, not over the summary. A
+    summary whose Facts section alone is longer than that is the only kind a
+    long conversation produces, and a number at the end of it is exactly what
+    a later question needs."""
+    # ~2500 characters of facts, inside the 3000 compact.py allows itself
+    facts = ", ".join("item %d" % i for i in range(280)) + ", 47500 rupees"
+    summary = ("[earlier steps, summarised to fit the context; trust the "
+               "Facts section, re-fetch anything else you still need]\n"
+               "## Goal\nbook a table\n## Facts\n" + facts +
+               "\n## Pending\ncall them\n## Unverified\nNone")
+    assert len(facts) > 2000
+    line = llm._turn_digest([{"role": "user", "content": summary}])
+    assert "47500" in line, (
+        "the end of the Facts section was cut to the digest's cap")
