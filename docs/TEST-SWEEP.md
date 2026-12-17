@@ -5,7 +5,7 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 (not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 490 of the 883 files in the list at `c2acee39` have been attempted.
+tree: 520 of the 883 files in the list at `c2acee39` have been attempted.
 Anything not listed here has not been run and says nothing about its state.
 
 ## Two heads, and why it matters
@@ -123,27 +123,29 @@ shape of app-building test.
 - `test_gate_env.py` - box. It needs `pytest_timeout` importable and this box does
   not have it.
 
-## Files 321-490 at c2acee39, one file at a time
+## Files 321-520 at c2acee39, one file at a time
 
-170 files measured with a 20-second cap each: 163 green, 4 red, 7 that did not
+200 files measured with a 20-second cap each: 186 green, 5 red, 9 that did not
 finish.
 
 | File | First reading |
 | --- | --- |
 | `test_hermes_core.py` (2 red) | `test_command_catalog_covers_every_handled_command` - the handled command `/ctx` is not in the catalog. `test_redact_keeps_pagination_oauth_and_ssh_user` - a `key` that should survive redaction does not |
 | `test_lane_blocks.py` | `test_his_blocks_are_defined_once` - `assert 4 == 3`, a block defined one more time than the test expects |
-| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - the output reads `TOKEN=[redacted] LEAK=none`, so the token the test looks for is scrubbed before it can be seen |
+| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - stale assertion, fixed on `solus/mcp-probe-is-not-a-secret`: the probe value was secret-shaped and the product redacted it before the test could see it, so expansion is now read through a plain value |
 | `test_offered_tools_trace.py` | `test_the_trace_names_the_tools_the_model_was_given` - the trace begins `inbound, handle_start, config_generation, turn_start, memory_step_skipped, effort_tier` and the expected event is not among them |
+| `test_phone_routing.py` | `test_phone_tools_offered_to_front_when_phone_on` - 1 failed, 24 passed |
 
-These four are a first reading from the assertion lines, not a triage like the
-five above.
+These are first readings from the assertion lines, not a triage like the five
+above.
 
 Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 `test_install_soak.py`, `test_install_vps_no_channel.py`, `test_never_silent.py`,
-`test_no_lost_messages.py`, `test_orphan_sentence.py`.
+`test_no_lost_messages.py`, `test_orphan_sentence.py`, `test_phone_regress.py`,
+`test_photo_retry.py`.
 
 ## Not run
 
-Files 491-883 of the 883-file list at `c2acee39` have not been run. Nothing here
+Files 521-883 of the 883-file list at `c2acee39` have not been run. Nothing here
 covers them.
 >>>>>>> Stashed changes
