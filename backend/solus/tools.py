@@ -4932,11 +4932,23 @@ async def _web_search_uncached(args, ctx, app, key):
             errors.append("time budget spent")
             break
         try:
-            async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(10, connect=_SEARCH_CONNECT),
-                    follow_redirects=True,
-                    headers=_WIKI_UA if name == "wikipedia" else _UA) as c:
-                r = await c.get(tmpl.format(q=q))
+            # THROUGH THE GUARD (12-17). The host is fixed by the template,
+            # so this is the lowest-risk fetch in the tree - but
+            # follow_redirects here was the same shape as the watch baseline
+            # and the research read: an engine that answers 302 to a private
+            # address was a redirect nothing checked, and one unguarded
+            # follow_redirects left in the tree is how the next one gets
+            # written. guarded_get checks every hop and pins the address it
+            # judged.
+            from . import egress as _egress
+            try:
+                r = await _egress.guarded_get(
+                    tmpl.format(q=q), timeout=10,
+                    headers=_WIKI_UA if name == "wikipedia" else _UA)
+            except _egress.EgressRefused as e:
+                _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
+                errors.append(f"{name}:refused ({e.why})")
+                continue
         except _NET_ERRORS as e:
             _ENGINE_DOWN[name] = time.time() + _ENGINE_COOLDOWN
             # the engine's own sentence: this list is joined into the line

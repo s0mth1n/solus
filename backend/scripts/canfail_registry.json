@@ -56,13 +56,6 @@
   "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
  },
  {
-  "name": "a compaction test loses its window and goes vacuous",
-  "file": "backend/tests/test_worker_compaction_crosses_the_trigger.py",
-  "find": "        p.context = WINDOW",
-  "replace": "        p.context = 0  # mutation: no window",
-  "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
- },
- {
   "name": "a failed delivery takes the start line with it",
   "file": "backend/solus/agent.py",
   "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
@@ -110,6 +103,13 @@
   "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
   "replace": "NEVER_HELD = frozenset()",
   "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+ },
+ {
+  "name": "a search engine on a private address is fetched",
+  "file": "backend/solus/tools.py",
+  "find": "            from . import egress as _egress\n            try:\n                r = await _egress.guarded_get(\n                    tmpl.format(q=q), timeout=10,\n                    headers=_WIKI_UA if name == \"wikipedia\" else _UA)",
+  "replace": "            from . import egress as _egress\n            try:\n                async with httpx.AsyncClient(\n                        timeout=httpx.Timeout(10),\n                        follow_redirects=True,\n                        headers=_WIKI_UA if name == \"wikipedia\" else _UA) as _c:\n                    r = await _c.get(tmpl.format(q=q))",
+  "test": "tests/test_egress.py::test_a_search_engine_on_a_private_address_is_refused"
  },
  {
   "name": "a tool result that answers no call in the tree is accepted",
@@ -161,6 +161,20 @@
   "test": "tests/test_quiet_hours.py::test_a_watch_fire_at_three_am_is_held_then_batched_at_seven"
  },
  {
+  "name": "read_page's pre-check holds the event loop",
+  "file": "backend/solus/webread.py",
+  "find": "    why = await egress.acheck(url)",
+  "replace": "    why = egress.check(url)",
+  "test": "tests/test_egress_loop.py::test_reading_a_page_does_not_freeze_the_loop_while_it_resolves"
+ },
+ {
+  "name": "the address check holds the event loop",
+  "file": "backend/solus/egress.py",
+  "find": "        why, host, declared, answers = await asyncio.to_thread(\n            check_addresses, target, allowed)",
+  "replace": "        why, host, declared, answers = check_addresses(target, allowed)",
+  "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
+ },
+ {
   "name": "the compaction prompt stops asking for preferences and conditions",
   "file": "backend/solus/compact.py",
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
@@ -201,6 +215,13 @@
   "find": "        parts.append(VERBATIM_HEADING + \"\\n\" + \"\\n\\n\".join(words)\n                     + \"\\n\\n\" + OVERRIDE_LINE)",
   "replace": "        parts.append(OVERRIDE_LINE + \"\\n\" + VERBATIM_HEADING + \"\\n\"\n                     + \"\\n\\n\".join(words))",
   "test": "tests/test_compaction_keeps_his_words.py::test_the_override_line_is_the_last_line_of_the_note"
+ },
+ {
+  "name": "the pin keeps one address and loses the fallback",
+  "file": "backend/solus/egress.py",
+  "find": "        pin = _pin_list(answers)",
+  "replace": "        pin = [_pin_of(answers)]",
+  "test": "tests/test_egress.py::test_a_multi_answer_host_tries_the_second_address"
  },
  {
   "name": "the pool writes no state, so a restart forgets the cooldown",
