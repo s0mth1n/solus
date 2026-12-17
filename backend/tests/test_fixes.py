@@ -6073,6 +6073,7 @@ def test_a_photo_while_the_vision_model_cools_still_waits(tmp_path):
 def test_a_pdf_attachment_still_reads_as_text(tmp_path):
     """THE PAIR, half two: docread still owns real documents. A PDF's text
     arrives as text, and nothing about it becomes an image part."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from fpdf import FPDF
     app, srv = _wired(tmp_path, [{"content": "Total 42, due 12 Jan."}],
                       app_api=True, app_port=0)
@@ -10802,6 +10803,7 @@ def test_file_done_reports_a_path_the_worker_can_open(tmp_path):
     just accepted. The report is now the path in the namespace the worker's
     own tools use, and the pin is that the path it hands back opens.
     """
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import asyncio as _aio
     from solus import tools
 
@@ -16913,6 +16915,7 @@ def test_filed_exit_does_not_override_blocked_worker_report(tmp_path):
 
 
 def test_letter_handoff_describes_creation_and_edit_not_the_pasted_head(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     from solus import docgen
 
     app, srv = make_app(tmp_path, {"worker": [], "front": []})
@@ -18842,6 +18845,7 @@ def _tiny_pdf(text: str) -> bytes:
 
 
 def test_worker_edit_reads_a_real_pdf_for_the_asked_value(tmp_path):
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     ask = 'change the heading in the market report to "Pune Q3"'
     orig = _tiny_pdf("Old heading and the rest of the notice text")
     (tmp_path / "a").mkdir()
@@ -18899,6 +18903,7 @@ def test_a_pdf_that_already_holds_the_field_starts_no_edit(tmp_path):
     """Live 12-10: the letter already had a [Date] placeholder, the worker
     could not change anything, ran five minutes and handed back a copy with
     the source's hash. The premise is read first."""
+    pytest.importorskip("pypdf")   # the document path needs a pdf reader
     import hashlib
     app, srv, src, started, kws, fake = _pdf_app(
         tmp_path, "[Date] Dear neighbour about the gate letter text here")

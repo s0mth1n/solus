@@ -3463,6 +3463,7 @@ def test_a_file_named_pdf_holds_a_real_pdf(tmp_path):
     .pdf name, so the stub check held it back and he was told the pdf did
     not come out right. A file whose extension lies is a lie."""
     import os
+    pytest.importorskip("pypdf")          # it counts pages, which needs a reader
     from solus import tools as T
     from solus.agent import _pdf_verdict
     from types import SimpleNamespace
@@ -3583,50 +3584,50 @@ def test_a_weekday_statement_resolves_from_the_date_it_is_given(tmp_path):
         assert want != _row_day(today), (when, "a bare weekday is not today")
 
 
-def test_the_size_floor_is_asked_before_any_reader(tmp_path):
-    """The docstring used to say the floor "only stands in when there is no
-    reader to ask", and the code asked it first on both paths. Measured before
-    choosing to keep the order: the smallest one-page pdf that opens is 299
-    bytes hand-built with a real xref (pypdf's writer makes 429), so nothing
-    that opens is under the floor, and a reader-first order would change no
-    verdict on a real file. What the order does decide is the word a
-    placeholder gets: too_small, not unreadable."""
+def test_a_reader_beats_the_size_floor(tmp_path):
+    """The floor used to be asked before the reader, and the docstring promised
+    the opposite ("a pdf that opens with at least one page is real whatever its
+    size"). Measured: a hand-built 174-byte pdf with no xref table opens with one
+    page, and the old order refused it as too_small. The reader now decides, and
+    the floor is the stand-in only when there is no reader to ask."""
     import os
     import sys
+    pytest.importorskip("pypdf")      # the accepted half needs a reader to open it
     from solus.agent import _pdf_verdict
 
-    placeholder = tmp_path / "placeholder.pdf"
-    placeholder.write_bytes(b"%PDF-1.4\n%%EOF\n")      # claims, cannot open
-    ok, why, facts = _pdf_verdict(str(placeholder))
-    assert not ok and why == "too_small", (why, facts)
-    # and the same answer on a box with no pypdf at all: the floor runs before
-    # the import, so the fallback never sees a file this small
+    # 174 bytes, no xref table, startxref 0: pypdf opens it and counts one page
+    tiny = (b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n"
+            b"2 0 obj<</Type/Pages/Kids[3 0 R]>>endobj\n"
+            b"3 0 obj<</Type/Page/Parent 2 0 R>>endobj\n"
+            b"trailer<</Root 1 0 R>>\nstartxref\n0\n%%EOF")
+    small = tmp_path / "tiny.pdf"
+    small.write_bytes(tiny)
+    assert os.path.getsize(small) < 200, os.path.getsize(small)
+    ok, why, facts = _pdf_verdict(str(small))
+    assert ok and facts.get("pages") == 1, (why, facts)
+    # with no reader at all the floor stands in, and this file is under it
     saved = sys.modules.get("pypdf", "absent")
     sys.modules["pypdf"] = None
     try:
-        ok2, why2, facts2 = _pdf_verdict(str(placeholder))
+        ok2, why2, facts2 = _pdf_verdict(str(small))
     finally:
         if saved == "absent":
             sys.modules.pop("pypdf", None)
         else:
             sys.modules["pypdf"] = saved
     assert not ok2 and why2 == "too_small", (why2, facts2)
-    # a page really is bigger than the floor: the smallest one that opens
-    objs = [b"<</Type/Catalog/Pages 2 0 R>>",
-            b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
-            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 1 1]>>"]
-    out = bytearray(b"%PDF-1.4\n")
-    offs = []
-    for i, o in enumerate(objs, start=1):
-        offs.append(len(out))
-        out += b"%d 0 obj" % i + o + b"endobj\n"
-    x = len(out)
-    out += b"xref\n0 4\n0000000000 65535 f \n"
-    for off in offs:
-        out += b"%010d 00000 n \n" % off
-    out += b"trailer<</Size 4/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF\n" % x
-    smallest = tmp_path / "smallest.pdf"
-    smallest.write_bytes(bytes(out))
-    assert os.path.getsize(smallest) >= 200, os.path.getsize(smallest)
-    ok3, why3, facts3 = _pdf_verdict(str(smallest))
+    # a placeholder is refused on both paths, and called too_small either way
+    placeholder = tmp_path / "placeholder.pdf"
+    placeholder.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    assert _pdf_verdict(str(placeholder))[1] == "too_small"
+    # the smallest thing pypdf's own writer makes for a 1x1 page is 427 bytes,
+    # well above the floor, so an ordinary build was never at risk
+    from pypdf import PdfWriter
+    w = PdfWriter()
+    w.add_blank_page(width=1, height=1)
+    built = tmp_path / "built.pdf"
+    with open(built, "wb") as fh:
+        w.write(fh)
+    assert os.path.getsize(built) >= 400, os.path.getsize(built)
+    ok3, why3, facts3 = _pdf_verdict(str(built))
     assert ok3 and facts3.get("pages") == 1, (why3, facts3)
