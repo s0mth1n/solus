@@ -46,3 +46,4 @@ cryptography>=42  # encrypts data/secrets.json at rest (secrets.py)
 # types its streamable-HTTP client as httpx2.AsyncClient, so mcp_sdk.py
 # imports httpx2 and an older SDK fails on that line.
 # mcp>=2.3,<3
+snowballstemmer==3.2.1   # tool_search: the peer's Snowball stemmer, ported with its catalog (row 61)
