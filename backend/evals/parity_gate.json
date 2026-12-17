@@ -1,25 +1,29 @@
 {
  "A1": {
   "fingerprint": "52d20236bac7",
-  "proof": "53052859: PASS"
+  "proof": "c69be223: PASS"
  },
  "A5": {
   "fingerprint": "d2a4c137512b",
-  "proof": "53052859: PASS"
+  "proof": "c69be223: PASS"
  },
  "C1": {
   "fingerprint": "55bb9651f29c",
-  "proof": "53052859: PASS"
+  "proof": "c69be223: PASS"
  },
  "C10": {
   "skip": "the front-door harness never shows a tool result in the request it records (no message with role \"tool\" reaches the mock, even when the tool runs), so the check could only be asserted against the conversation - which is in the prompt either way and would pass with history_search returning nothing at all. It needs a harness that surfaces the tool lane; until then this id is a skip, not a pass."
  },
  "C5": {
   "fingerprint": "5e09493e9503",
-  "proof": "53052859: PASS"
+  "proof": "c69be223: PASS"
  },
  "C6": {
   "fingerprint": "beb812512fe2",
-  "proof": "53052859: PASS"
+  "proof": "c69be223: PASS"
+ },
+ "C6-extract": {
+  "fingerprint": "e169a31034b3",
+  "proof": "c69be223: PASS"
  }
 }
