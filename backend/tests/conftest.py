@@ -104,6 +104,12 @@ REACHED_TOOLS: set[str] = set()
 
 
 def pytest_configure(config):
+    # the slow marker is registered here, in the one configure hook this file
+    # has: a second def of the same name would replace this one and take the
+    # tool-reach counter with it (it did, for one branch on 12-17)
+    config.addinivalue_line(
+        "markers", "slow: pays a real soak or install; excluded from the "
+                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
     from solus import tools as _t
     if getattr(_t, "_reach_counted", False):
         return
@@ -121,11 +127,6 @@ def pytest_configure(config):
 # point of it: it exists so the property the rehearsals stopped paying is still
 # held by something. Nobody should meet it in a normal run, and nobody should
 # have to edit a file to ask for it - naming it, or SOLUS_RUN_SLOW=1, is enough.
-def pytest_configure(config):
-    config.addinivalue_line(
-        "markers", "slow: pays a real soak or install; excluded from the "
-                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
-
 
 def pytest_collection_modifyitems(config, items):
     if os.environ.get("SOLUS_RUN_SLOW") == "1":
