@@ -878,7 +878,14 @@ def test_step_exhaustion_still_delivers(tmp_path):
     assert any("Pick X" in t for t in texts)
     # the step cap is not completion (W1): the file is handed over, but
     # the status and the line stay honest
-    assert app.store.tasks()[0]["status"] == "failed"
+    # THE STATE VOCABULARY GAINED "partial" (12-17, e63433a2 "The runner
+    # seals the verdict for a worker run"): a soft stop - the step cap here -
+    # is partial when there is a file, a row or text to hand over, and failed
+    # only when there is nothing at all. The property this test exists for is
+    # unchanged and is still pinned twice: the cap is not completion (the
+    # status is never "done"), and the line he reads still says "Couldn't
+    # finish". "failed" was the only non-done value when this was written.
+    assert app.store.tasks()[0]["status"] == "partial"
     assert any("Couldn't finish" in t for t in texts)
     srv.stop()
 
