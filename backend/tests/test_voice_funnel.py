@@ -16,6 +16,17 @@ from solus import tts as TTS
 ASK = "reply to me as a voice note please"
 RAW = "Task #42 is done. The project scores 52 out of 100."
 
+def _engine(monkeypatch, name="edge"):
+    """A host with a speech engine installed.
+
+    Without one the backstop stops at `_tts.engine(cfg)` and the words go out
+    as text (voice_backstop_no_engine), so nothing is ever synthesized: these
+    four measured that gate, not the guard they name. `engines` is patched as
+    well because voice_plan reads it, not engine().
+    """
+    monkeypatch.setattr(TTS, "engines", lambda cfg: [name])
+    monkeypatch.setattr(TTS, "engine", lambda cfg: name)
+
 
 def _app(tmp_path, answer=RAW):
     app, srv = make_app(tmp_path, {"front": [{"content": answer}] * 6,
@@ -45,11 +56,12 @@ def _drive(app, text=ASK):
 def test_the_spoken_words_have_been_through_the_guards(tmp_path, monkeypatch):
     heard = []
 
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         heard.append(text)
         return (b"AUDIO", "mp3")
 
     monkeypatch.setattr(TTS, "synthesize", fake)
+    _engine(monkeypatch)
     app, srv, state = _app(tmp_path)
     try:
         _drive(app)
@@ -63,14 +75,19 @@ def test_the_spoken_words_have_been_through_the_guards(tmp_path, monkeypatch):
     assert "52 out of 100" not in said, said
     assert "not from a run" in said, said
     assert state["spoken"] == [5], state["spoken"]
+    # the note replaced the text: a voice reply that also sent the words
+    # would be the double-reply defect in a new coat
+    assert not [t for t in state["texts"] if "not from a run" in t], \
+        state["texts"]
 
 
 def test_the_voice_send_is_the_funnels_not_the_transports(tmp_path,
                                                           monkeypatch):
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         return (b"AUDIO", "mp3")
 
     monkeypatch.setattr(TTS, "synthesize", fake)
+    _engine(monkeypatch)
     app, srv, state = _app(tmp_path)
     calls = []
     real = app._say_voice
@@ -90,10 +107,11 @@ def test_the_voice_send_is_the_funnels_not_the_transports(tmp_path,
 
 def test_a_failed_synthesis_still_sends_the_guarded_text(tmp_path,
                                                          monkeypatch):
-    async def boom(text, cfg, trace=None):
+    async def boom(text, cfg, trace=None, **kw):
         raise RuntimeError("edge is down")
 
     monkeypatch.setattr(TTS, "synthesize", boom)
+    _engine(monkeypatch)
     app, srv, state = _app(tmp_path)
     traces = []
     app.trace = (lambda name, **kw: traces.append(name)) if not hasattr(
@@ -113,11 +131,12 @@ def test_the_speak_tool_speaks_guarded_words(tmp_path, monkeypatch):
     is how a note actually gets sent) spoke unguarded text."""
     heard = []
 
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         heard.append(text)
         return (b"AUDIO", "mp3")
 
     monkeypatch.setattr(TTS, "synthesize", fake)
+    _engine(monkeypatch)
     app, srv, state = _app(tmp_path)
     from solus import agent as AG
     from solus import tools as T
@@ -143,11 +162,12 @@ def test_the_whatsapp_door_speaks_guarded_words(tmp_path, monkeypatch):
 
     heard = []
 
-    async def fake(text, cfg, trace=None):
+    async def fake(text, cfg, trace=None, **kw):
         heard.append(text)
         return (b"AUDIO", "mp3")
 
     monkeypatch.setattr(TTS, "synthesize", fake)
+    _engine(monkeypatch)
     app, srv = make_app(tmp_path, {"front": [{"content": RAW}] * 6,
                                   "worker": [{"content": "done"}] * 4})
     wa = W.WhatsApp({"phone_id": "p", "token": "t"}, app.store)
