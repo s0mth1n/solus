@@ -22920,3 +22920,97 @@ def test_rehearsal_poll_stamp_never_writes_the_live_store(tmp_path, monkeypatch)
         assert not (live_path in target and uri is not True
                     and "mode=ro" not in target), (
             f"the live store was opened read-write: {target!r}")
+
+def test_migrations_pending_answers_without_opening_the_store(tmp_path):
+    """The pending probe reads the file and creates nothing.
+
+    THE NAME THAT WAS NEVER DEFINED (main 12-17): `--migrate` called
+    _migrations_pending and no such function existed in the tree, so
+    install.sh's step 4c/9 raised NameError before migrating and every
+    upgrade from a different schema died with the service stopped. The probe
+    also has to answer WITHOUT opening the store, because an open-and-close
+    is SQLite's last-close checkpoint and removes the -wal/-shm a running
+    agent holds. Three cases: no file, equal, lower.
+    """
+    import sqlite3 as _sq
+    from solus import migrations
+    from solus.__main__ import _migrations_pending
+    d = tmp_path / "d"
+    d.mkdir()
+    assert _migrations_pending(str(d)) is False       # no store: not pending
+    assert list(d.iterdir()) == []                    # and nothing created
+    db = d / "solus.db"
+    con = _sq.connect(str(db))
+    con.execute("CREATE TABLE t(x)")
+    con.execute(f"PRAGMA user_version={migrations.CURRENT}")
+    con.commit()
+    con.close()
+    before = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    assert _migrations_pending(str(d)) is False       # equal: not pending
+    after = {p.name: p.stat().st_mtime_ns for p in d.iterdir()}
+    assert after == before, f"the probe touched the data dir: {after} != {before}"
+    con = _sq.connect(str(db))
+    con.execute(f"PRAGMA user_version={max(0, migrations.CURRENT - 1)}")
+    con.commit()
+    con.close()
+    assert _migrations_pending(str(d)) is True        # lower: pending
+    assert sorted(p.name for p in d.iterdir()) == ["solus.db"], (
+        "the probe created a -wal or -shm beside the store")
+
+
+def _migrate_cfg(tmp_path, data_dir):
+    import json as _j
+    cfg = tmp_path / "c.json"
+    cfg.write_text(_j.dumps({
+        "providers": [{"name": "p", "base_url": "http://x/v1",
+                       "api_key_env": "K1", "model": "m"}],
+        "services": {"app_api": True},
+        "paths": {"data": str(data_dir)}}))
+    return str(cfg)
+
+
+def _run_migrate(cfg):
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    return _sp.run([_sys.executable, "-m", "solus", "--migrate", cfg],
+                   capture_output=True, text=True, timeout=60,
+                   cwd=str(_os.path.dirname(_os.path.dirname(
+                       _os.path.abspath(__file__)))),
+                   env={**_os.environ, "K1": "k"})
+
+
+def test_migrate_on_an_empty_data_dir_does_not_raise(tmp_path):
+    """The reproduction: an empty data dir, nothing to migrate, no NameError."""
+    d = tmp_path / "d"
+    d.mkdir()
+    r = _run_migrate(_migrate_cfg(tmp_path, d))
+    assert "NameError" not in (r.stdout + r.stderr), (r.stdout + r.stderr)[-500:]
+    assert r.returncode == 0, (r.stdout + r.stderr)[-500:]
+    assert list(d.iterdir()) == [], "migrate created files in an empty data dir"
+
+
+def test_migrate_reaches_the_probe_with_a_live_store(tmp_path):
+    """With no lock held, the probe is what runs - and it opens nothing.
+
+    The live-dir test above stops at the guard, so it never executes the
+    probe; this one holds the store open WITHOUT the lock file, which is the
+    shape where the guard passes and the pending check is the code that runs.
+    """
+    import os as _os
+    from solus.store import Store
+    d = tmp_path / "d"
+    live = Store(str(d))               # open, and no lock file taken
+    live.kv_set("alive_ts", "1")
+    wal = d / "solus.db-wal"
+    assert wal.exists()
+    ino = wal.stat().st_ino
+    try:
+        r = _run_migrate(_migrate_cfg(tmp_path, d))
+        assert "NameError" not in (r.stdout + r.stderr), (
+            (r.stdout + r.stderr)[-500:])
+        assert r.returncode == 0, (r.stdout + r.stderr)[-500:]
+        assert wal.exists() and wal.stat().st_ino == ino, (
+            "the probe replaced the live store's -wal")
+    finally:
+        live.db.close()
