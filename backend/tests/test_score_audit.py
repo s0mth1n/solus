@@ -1058,3 +1058,24 @@ def test_a_pytest_that_rejects_its_own_invocation_is_not_a_red(monkeypatch):
                         "test": ["tests/test_toolsets.py"]}], {})
     assert rec["result"] == "could-not-run", rec
     assert "could not run" in rec["detail"], rec
+
+
+def test_a_peers_path_is_not_a_claim_about_this_tree():
+    """A file token inside a peer's sentence is theirs, not a claim of ours.
+
+    Rows 63 and 96 were read as "not in integ" because a Solus cell quoted a
+    peer's file: hermes_cli/mcp_security.py in row 63 and
+    gateway/platforms/base.py in row 96 are real Hermes files and neither is in
+    this tree. The same defect as a peer's filename written into a Solus cell,
+    from the other side, so the reading rule is pinned here.
+    """
+    n = A.named_in("Wraps Hermes gateway/platforms/base.py in one place")
+    assert "base.py" not in n["files"], n
+    n = A.named_in("Hermes hermes_cli/mcp_security.py guards the gate")
+    assert "mcp_security.py" not in n["files"], n
+    # a file of ours stays ours even when the same sentence names a peer
+    n = A.named_in("Hermes reads base.py; our own threatscan.py holds the table")
+    assert "threatscan.py" in n["files"], n
+    # and a path of ours is never dropped for its folder
+    n = A.named_in("solus/threatscan.py holds the pattern table")
+    assert "threatscan.py" in n["files"], n

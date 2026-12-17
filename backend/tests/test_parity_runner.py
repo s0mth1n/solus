@@ -50,12 +50,23 @@ def test_a_crashing_check_is_a_failure_too():
     assert line["status"] == "FAIL" and "kaboom" in line["detail"], line
 
 
-def test_the_register_covers_every_id_the_docs_name():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    doc = os.path.join(os.path.dirname(root), "docs", "COMPARISON.md")
-    if not os.path.exists(doc):
-        return                      # the docs are not in this checkout
-    with open(doc, encoding="utf-8") as fh:
-        ids = set(re.findall(r"PARITY ([A-Z]\d+)", fh.read()))
-    missing = sorted(ids - set(parity.REGISTER))
-    assert not missing, f"the register is missing {missing}"
+def test_the_register_is_non_empty_and_every_id_reaches_a_status():
+    """The register is the source of truth; the doc no longer cites its ids.
+
+    docs/COMPARISON.md used to name PARITY ids in its Instinct column, and this
+    test used to check that every id the doc named was in the register. The doc
+    stopped citing ids on 12-18 because they collided three ways with the ids in
+    docs/BEHAVIOUR-FROM-INS-CHATS.md, so that assertion now passes on an empty
+    set - a green test holding nothing. The property worth holding is
+    register-only: the register has entries, and every entry comes back from a
+    run with a status rather than being silently dropped.
+    """
+    assert parity.REGISTER, "the register is empty"
+    out = parity.run(checks={})
+    got = [r["id"] for r in out]
+    assert sorted(got) == sorted(parity.REGISTER), (
+        "a register id was dropped from the run: "
+        f"{sorted(set(parity.REGISTER) - set(got))}")
+    allowed = {"PASS", "FAIL", "UNCOVERED", "SKIP", "UNPROVEN", "STALE"}
+    bad = [r["id"] for r in out if r["status"] not in allowed]
+    assert not bad, f"ids with a status the report cannot read: {bad}"
