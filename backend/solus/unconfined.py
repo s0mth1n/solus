@@ -6,10 +6,17 @@ files, his keys included. The only signal today is a parenthetical on the
 result, which reads as a success. That is the box this covers, and a note is
 not a wall.
 
-This is the floor under that case, and it is deliberately NOT wired to
-anything yet: `unconfined_refuse` defaults False and nothing sets it, so the
-behaviour of every path is exactly what it was. Turning it on is a separate
-decision, taken once the box has been measured.
+This is the floor under that case, and it is WIRED AND ON BY DEFAULT (row
+131, 12-17). It was written inert - `unconfined_refuse` defaulted False and
+nothing called it - and the row could not be scored closed while a box with
+no wall behaved as it always had. It is called by the shell tool and by
+start_command before anything is launched, and `will_be_confined()` decides
+whether the wall is really there, so a call site cannot pass a setting off as
+a proof.
+
+It is a floor, not a blanket refusal: a command that names nothing off
+limits, wants no network and can be read still runs on such a box, with the
+note that says so.
 
 THE PROTECTED SET IS THE DENY RULE'S OWN FUNCTION, CALLED (condition 3). It
 does not re-derive a list. deny.refuse_command() is the same check every other
@@ -62,6 +69,12 @@ import re
 _ENV_DUMP = re.compile(
     r"(?<![\w.-])(env|printenv|set)\b(?![\w.-])"
     r"|\$\{?[A-Z_][A-Z0-9_]*\}?")
+# AND THE OTHER WAY TO THE SAME VARIABLES (12-17): a process's environment is
+# a file, and on a box that runs the command as the daemon that file is the
+# daemon's - provider keys and the bot token included. `cat /proc/1234/environ`
+# is neither an env dump by the pattern above nor a path the deny rule names,
+# so it was measured running and returning the keys.
+_PROC_ENVIRON = re.compile(r"/proc/\S*environ\b")
 
 
 def _line(why: str) -> str:
@@ -71,12 +84,32 @@ def _line(why: str) -> str:
             f"so it would run as me with my keys: {w}. Nothing was run.")
 
 
-def refusal(cmd: str, cfg, confined: bool = False) -> str:
+def will_be_confined(cfg) -> bool:
+    """Whether a command launched right now would run inside a proven sandbox.
+
+    THE SETTING IS NOT THE ANSWER (12-17): shell_sandbox says what was asked
+    for, and the probe says what is in force. A box with the setting on and a
+    probe that fails is exactly the box this module covers, so the probe is
+    what is read here - and anything that cannot be read counts as no wall.
+    """
+    try:
+        from . import shellrun
+        if not bool(getattr(cfg, "shell_sandbox", True)):
+            return False
+        return shellrun.sandbox_state().get("state") == "passed"
+    except Exception:                      # noqa: BLE001
+        return False
+
+
+def refusal(cmd: str, cfg, confined: bool = False,
+            network_allowed: bool = False) -> str:
     """Why this command may not run unconfined, or "" when it may.
 
-    Inert unless the flag is set: nothing sets it yet, so every existing path
-    behaves exactly as before. Every check here fails closed - an exception
-    inside a rule means the command cannot be cleared, not that it may run.
+    `confined` is what the box PROVED, not what the config asked for: pass
+    `will_be_confined(cfg)` rather than `cfg.shell_sandbox`. It defaults to
+    False, which is the fail-closed reading for a caller that did not work it
+    out. Every check here fails closed - an exception inside a rule means the
+    command cannot be cleared, not that it may run.
     """
     if confined or not getattr(cfg, "unconfined_refuse", False):
         return ""
@@ -106,9 +139,16 @@ def refusal(cmd: str, cfg, confined: bool = False) -> str:
         wants_net = shellrun.wants_network(text)
     except Exception:                      # noqa: BLE001 - cannot tell, so refuse
         return _line("whether this reaches the network could not be read")
-    if wants_net:
+    # `network_allowed` is a caller saying a rule ahead of this one already
+    # decided the network for this command (an approval for that one call).
+    # The environment-dump arm below still runs: an approval for the network
+    # is not an approval to send the daemon's own variables with it.
+    if wants_net and not network_allowed:
         return _line("this one could reach the network as me and carry "
                      "anything it can read")
+    if _PROC_ENVIRON.search(text):
+        return _line("this one reads a process's environment, which is where "
+                     "my keys are kept")
     if _ENV_DUMP.search(text) and ("|" in text or ">" in text):
         return _line("this one passes my own environment somewhere")
     return ""

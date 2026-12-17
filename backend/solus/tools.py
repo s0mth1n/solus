@@ -2908,6 +2908,25 @@ async def _shell(args, ctx, app):
         return ("I didn't run that: it needs the network, and a command only "
                 "gets the network when that one call is approved. Nothing was "
                 "run and nothing was changed.")
+    # THE FLOOR UNDER A BOX WITH NO WALL (row 131, 12-17). AFTER the rules
+    # above, so a case they already answer keeps its own sentence - the
+    # network refusal names the way forward and this one would only repeat
+    # that the wall is missing. What it adds is the command that names an
+    # off-limits place in a spelling those rules read past, an environment
+    # dump, and a command whose structure cannot be read at all: on a box
+    # that cannot prove confinement those run as the daemon with his keys,
+    # and the note on the result reads as a success.
+    from . import unconfined as _unconfined
+    _floor = _unconfined.refusal(
+        cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg),
+        network_allowed=net_ok)
+    if _floor:
+        ctx.refusal_verbatim = _floor
+        ctx.refusal_superseded = False
+        if hasattr(app, "trace"):
+            from .redact import cut as _cut
+            app.trace("shell_unconfined_refused", cmd=_cut(cmd, 120))
+        return _floor
     with tempfile.TemporaryFile(prefix="solus-shell-") as tf:
         # in a thread: a long command must never freeze the chat loop
         rc, note = await asyncio.to_thread(
@@ -3039,6 +3058,14 @@ async def _start_command(args, ctx, app):
                 "job cannot be shown on a card. Run it in the turn, where he "
                 "can approve that one command, and it gets the network "
                 "confined. Nothing was started.")
+    # THE SAME FLOOR, FOR A JOB (row 131, 12-17): a detached command has no
+    # card and outlives the turn, so the one thing it may not do is run as the
+    # daemon against a place that is off limits.
+    from . import unconfined as _unconfined
+    floor = _unconfined.refusal(
+        cmd, ctx.cfg, confined=_unconfined.will_be_confined(ctx.cfg))
+    if floor:
+        return floor.replace("Nothing was run.", "Nothing was started.")
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
