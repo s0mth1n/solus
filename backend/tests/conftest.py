@@ -146,9 +146,11 @@ def pytest_configure(config):
         return
     _orig = _t.run_tool
 
-    async def _counting(name, args, ctx, app=None):
+    async def _counting(name, args, ctx, app=None, **kw):
+        # **kw so a caller can pass the new origin (row 61) through the
+        # counting wrapper without the wrapper silently dropping it
         REACHED_TOOLS.add(str(name))
-        return await _orig(name, args, ctx, app)
+        return await _orig(name, args, ctx, app, **kw)
     _t.run_tool = _counting
     _t._reach_counted = True
 
