@@ -271,3 +271,44 @@ def test_an_expired_cache_is_not_read(tmp_path):
         json.dump(blob, f)
     pricing.set_snapshot({})
     assert pricing.load(str(tmp_path)) == {}
+
+
+def test_the_real_default_getter_is_the_guarded_one_and_records(tmp_path,
+                                                                monkeypatch):
+    """The record line, not the call: only solus/egress.py writes one.
+
+    Found by the network lane on 12-18. Every other test in this file injects
+    a getter, so swapping refresh's default for a plain httpx.AsyncClient left
+    the file green - measured, 39 passed with the swap. The property the row
+    claims is that the fetch is visible to the record, so this drives refresh
+    with no getter and asserts the line.
+    """
+    import httpx
+
+    from solus import egress
+
+    monkeypatch.setattr(egress, "check_addresses",
+                        lambda url, allowed=None: (None, "models.dev", None,
+                                                   ["93.184.216.34"]))
+    monkeypatch.setattr(egress, "resolve_addresses",
+                        lambda host, declared=None: (["93.184.216.34"], None))
+    body = json.dumps({"nvidia": {"models": {
+        "m": {"cost": {"input": 1.0, "output": 2.0}}}}}).encode()
+    monkeypatch.setattr(
+        egress, "_pinned_transport",
+        lambda host, pin: httpx.MockTransport(
+            lambda req: httpx.Response(200, content=body)))
+    egress.configure_log(str(tmp_path))
+    egress.reset()
+
+    cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
+                 data_dir=str(tmp_path))
+    asyncio.run(pricing.refresh(cfg))
+
+    recs = egress.records()
+    assert any(r["url"] == pricing.CATALOG_URL and r["verdict"] == "allowed"
+               for r in recs), recs
+    with open(tmp_path / "egress.jsonl", encoding="utf-8") as f:
+        lines = [json.loads(l) for l in f if l.strip()]
+    assert any(r["url"] == pricing.CATALOG_URL for r in lines), lines
+    assert pricing.current(), "the fetch completed, so the snapshot is not empty"
