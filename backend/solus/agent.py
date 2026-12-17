@@ -1366,6 +1366,18 @@ def _offered_names(offered: list, keep: int = 20) -> list:
 # turn ends, so this only has to outlast a fast task - it is not the armed delay
 # and must not grow into it.
 _ACK_FLUSH_GRACE_S = 1.5
+#: A TURN A RESTART CUT IS NEWS ONLY WHILE IT IS STILL TODAY (12-17). Nothing
+#: bounded how old a cut turn could be before boot announced it, so a turn
+#: from four days ago went out as "I restarted while I was working on ...",
+#: which is a line about work he has forgotten presented as news. Past this it
+#: is closed quietly and the trace says so; the task row is still there for
+#: anyone who looks.
+TURN_CUT_MAX_AGE_S = 24 * 3600.0
+#: A TURN THAT DIES EVERY BOOT IS NOT A TURN ANY MORE (12-17). With no
+#: counter, a turn that crashed the process on every start was announced at
+#: every start, for ever, with no terminal state. Three attempts, then it
+#: stops being announced and he is told plainly instead.
+TURN_CUT_MAX_TRIES = 3
 
 
 def _reports_ids(tg) -> bool:
@@ -4960,6 +4972,28 @@ class Solus:
         except Exception as e:  # noqa: BLE001 - boot never dies on a line
             self.trace("restart_line_failed", err=type(e).__name__)
 
+    def _sending_evidence(self, row) -> str:
+        """Why a turn caught mid-send is being closed as answered.
+
+        "recorded" when a line landed in his chat after the turn opened,
+        "no_record" when nothing in the record can say either way. The close is
+        the same in both cases - a reply that did arrive must not be announced
+        as unfinished - but the trace is not: the second case is the one that
+        needs the record to be made able to answer it."""
+        try:
+            # THE SAID LEDGER IS THE RECORD THAT ANSWERS THIS (12-17): one row
+            # per line that went to him, carrying the transport's id and the
+            # turn it came from, written by _say the moment the send returns.
+            # A row here means the line landed, whatever the process did next.
+            _said = self.store.said_for_turn(row["id"])
+            if _said:
+                return "recorded" if str(_said.get("mid") or "").strip() \
+                    else "recorded_no_mid"
+            return "no_record"
+        except Exception as e:      # noqa: BLE001 - never block boot
+            self.trace("sending_evidence_failed", err=type(e).__name__)
+            return "no_record"
+
     async def _boot_recovery(self) -> None:
         """Tasks left running by a restart are parked and announced once,
         never silently lost and never auto-revived into the queue. The
@@ -4978,18 +5012,70 @@ class Solus:
         # and never answered again; an unfinished one is named to him in one
         # line, so he is never left believing it is still being handled.
         cut = []
+        too_old = 0
+        gave_up = 0
         try:
             for row in self.store.turns_open():
                 if row["stage"] == "sending":
-                    # caught mid-send: the reply may well have arrived, so it
-                    # is closed quietly rather than reported as unfinished
+                    # ASK THE RECORD, DO NOT GUESS (12-17). This used to close
+                    # the row as "answered" on the assumption that a reply
+                    # caught mid-send had arrived. That is a guess, and it is
+                    # the one direction where being wrong is invisible to him.
+                    # The turn row carries since_msg (the last messages.id when
+                    # the turn opened), so an assistant row written after it is
+                    # evidence the line landed; without one the close stays
+                    # quiet - a reply that did arrive must not be announced as
+                    # unfinished - but the trace says the record could not
+                    # answer it, instead of a comment asserting it did.
+                    _why = self._sending_evidence(row)
                     self.store.turn_close(row["id"], "answered")
-                    self.trace("turn_closed_sending", id=row["id"])
+                    self.trace("turn_closed_sending", id=row["id"], why=_why)
+                    continue
+                _age = max(0.0, time.time() - float(row["ts"] or 0))
+                if _age > TURN_CUT_MAX_AGE_S:
+                    too_old += 1
+                    self.store.turn_close(row["id"], "interrupted")
+                    self.trace("turn_cut_too_old", id=row["id"],
+                               hours=round(_age / 3600.0, 1))
+                    continue
+                # KEYED ON THE ASK, NOT THE ROW (12-17): a message the app
+                # replays on reconnect is a NEW turn row every boot, so a
+                # per-row counter would never accumulate and the turn that
+                # crashes every boot would be announced for ever - which is
+                # the shape this counter exists for.
+                _ask = (row["text"] or "").strip().lower()
+                if row["msg_id"]:
+                    _key = f"turn_cut_tries:m{row['msg_id']}"
+                else:
+                    import hashlib
+                    _key = ("turn_cut_tries:t"
+                            + hashlib.sha1(_ask.encode()).hexdigest()[:12])
+                try:
+                    _tries = int(self.store.kv_get(_key, "0") or 0) + 1
+                except (TypeError, ValueError):
+                    _tries = 1
+                self.store.kv_set(_key, str(_tries))
+                if _tries > TURN_CUT_MAX_TRIES:
+                    gave_up += 1
+                    self.store.turn_close(row["id"], "interrupted")
+                    self.store.kv_del(_key)
+                    self.trace("turn_cut_gave_up", id=row["id"],
+                               tries=_tries - 1)
+                    _m = (row["text"] or "").strip()
+                    _line = (f'"{_clip(_m, 60)}" keeps dying with the process '
+                             "before it can answer. I have stopped trying to "
+                             "bring it back. Ask me again if you still want "
+                             "it.")
+                    try:
+                        self.store.add_message(CHAT_SESSION, "assistant", _line)
+                    except Exception:       # noqa: BLE001
+                        pass
+                    await self._say(_line)
                     continue
                 cut.append((row["text"] or "").strip())
                 self.store.turn_close(row["id"], "interrupted")
                 self.trace("turn_interrupted", id=row["id"],
-                           text=(row["text"] or "")[:60])
+                           text=(row["text"] or "")[:60], tries=_tries)
         except Exception as e:          # noqa: BLE001 - never block boot
             self.trace("turn_recovery_failed", err=str(e)[:120])
         if cut:
@@ -5008,7 +5094,8 @@ class Solus:
                 except Exception:       # noqa: BLE001
                     pass
                 await self._say(line)
-            self.trace("turn_interrupted_notice", n=len(cut))
+            self.trace("turn_interrupted_notice", n=len(cut),
+                       too_old=too_old, gave_up=gave_up)
         # A BACKGROUND JOB THAT DID NOT SURVIVE THE BOX (solus/bgjob.py): the
         # registry says "running" and the process is gone, so it is marked
         # rather than claimed - nothing is left unaccounted for, and no row
