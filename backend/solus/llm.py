@@ -2569,6 +2569,31 @@ class LLM:
             raise _BadResponse(
                 f"{p.name} {r.status_code}: {_err_body(p, r.text)}")
 
+        # A PROVIDER THAT IGNORES stream=false IS ANSWERING, NOT FAILING (main
+        # 12-17, measured): a 200 whose body is an event stream, on a request
+        # that asked for one JSON answer, fell through to r.json(), raised
+        # "malformed: non-JSON body", and a _BadResponse is classified 5xx -
+        # so the chain retried it once, benched the key for the 5xx cooldown,
+        # and the turn ended with "all my models are rate-limited" on a
+        # provider that had just answered. Measured against a server that
+        # streams at every POST: 2 POSTs, down_reason "_BadResponse: p1
+        # malformed: non-JSON body", AllProvidersDown retry 300s. Some
+        # providers stream whatever the flag says, so the answer is in the
+        # body and it is read here instead of being counted as a fault. The
+        # content type is the signal, and a body that starts with a data
+        # frame is the same thing from a provider that mislabels it.
+        _headers = getattr(r, "headers", None)
+        _ctype = ""
+        if _headers is not None:
+            try:
+                _ctype = str(_headers.get("content-type") or "").lower()
+            except AttributeError:
+                _ctype = ""
+        _text = getattr(r, "text", "") or ""
+        if "text/event-stream" in _ctype \
+                or _text.lstrip().startswith("data:"):
+            return self._sse_completion(p, _text)
+
         try:
             data = r.json()
         except ValueError as e:      # a 200 with an HTML or empty body
@@ -2595,6 +2620,66 @@ class LLM:
         if rs:
             res["reasoning"] = rs
         return res
+
+    def _sse_completion(self, p: Provider, text: str) -> dict:
+        """A normal completion assembled from an event-stream body.
+
+        The streaming path reads these frames off a socket as they land; this
+        reads the same frames from a body that has already arrived, because a
+        provider that streams when it was asked for one answer must not cost
+        the turn. Same assembly rules as _call_stream: content joined, tool
+        calls merged by index, reasoning dropped (the reply is the answer).
+        """
+        parts: list[str] = []
+        calls: dict[int, dict] = {}
+        usage: dict = {}
+        finish = None
+        for line in (text or "").splitlines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if not data or data == "[DONE]":
+                continue
+            try:
+                ev = json.loads(data)
+            except ValueError:
+                continue
+            if ev.get("usage"):
+                usage = ev["usage"]
+            choice = (ev.get("choices") or [{}])[0]
+            delta = choice.get("delta") or {}
+            piece = delta.get("content")
+            if isinstance(piece, str) and piece:
+                parts.append(piece)
+            for tc in delta.get("tool_calls") or []:
+                i = int(tc.get("index") or 0)
+                slot = calls.setdefault(
+                    i, {"id": "", "type": "function",
+                        "function": {"name": "", "arguments": ""}})
+                if tc.get("id"):
+                    slot["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                if fn.get("name"):
+                    slot["function"]["name"] += fn["name"]
+                if fn.get("arguments"):
+                    slot["function"]["arguments"] += fn["arguments"]
+            if choice.get("finish_reason"):
+                finish = choice["finish_reason"]
+        content = "".join(parts)
+        out_calls = [calls[i] for i in sorted(calls)]
+        if not out_calls and _LEAK_MARK.search(content):
+            content, out_calls = recover_leaked_calls(content)
+        if is_void_text(content) and not out_calls:
+            raise _EmptyCompletion(f"{p.name} returned an empty completion")
+        cb = getattr(self, "trace_cb", None)
+        if cb:
+            try:
+                cb("sse_body_as_answer", provider=p.name, chunks=len(parts))
+            except Exception:
+                pass
+        return {"content": content, "tool_calls": out_calls,
+                "truncated": (finish == "length" and not out_calls),
+                "usage": usage or {}}
 
     async def _call_stream(self, p: Provider, messages: list,
                            tools: list | None, max_tokens: int | None,
