@@ -249,6 +249,18 @@ def test_every_send_goes_through_the_funnel():
                     per_fn.setdefault(fn.name, True)
     for name in ("_say_boot_backup", "_say_boot_disk", "_worker"):
         assert per_fn.get(name), name
+    # and the voice backstop calls the voice funnel by name (12-17): it
+    # called tg.send_voice directly, which is how the scan above found it,
+    # and a revert to that is caught here as well
+    voice_callers = set()
+    for fn in ast.walk(tree):
+        if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and isinstance(
+                        node.func, ast.Attribute) and \
+                        node.func.attr == "_say_voice":
+                    voice_callers.add(fn.name)
+    assert "_voice_backstop" in voice_callers, voice_callers
     # and every caption funnel goes through the one caption guard
     assert src.count("self._caption(caption, guard_key)") == 3, \
         src.count("self._caption(caption, guard_key)")
