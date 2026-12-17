@@ -834,6 +834,35 @@ class LLM:
             except Exception:
                 pass
 
+    def window_shortfall(self, need: int) -> tuple:
+        """(name, window) of the entry a turn would use when the floor is
+        bigger than anything in the chain. ("", 0) when nothing is short.
+
+        Asked at refusal time rather than remembered from the last pick: the
+        refusal is raised while the message is being built, before the chain
+        is consulted, so a note from the previous turn would name the previous
+        turn's entry. The pin and the cooldown ladder are honoured, because
+        the point is to name the model he would actually get."""
+        try:
+            need = int(need or 0)
+        except (TypeError, ValueError):
+            return ("", 0)
+        if need <= 0:
+            return ("", 0)
+        try:
+            provs = self._available()
+        except Exception:
+            return ("", 0)
+        declared = [p for p in (provs or [])
+                    if int(getattr(p, "context", 0) or 0)]
+        if not declared:
+            return ("", 0)
+        big = max(declared, key=lambda p: int(getattr(p, "context", 0) or 0))
+        have = int(getattr(big, "context", 0) or 0)
+        if have >= need:
+            return ("", 0)
+        return (big.name, have)
+
     def _window_filter(self, providers: list) -> list:
         """A provider whose window cannot hold the floor is not a candidate.
 

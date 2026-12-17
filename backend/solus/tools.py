@@ -440,8 +440,8 @@ FRONT_TOOLS = [
          "key": {"type": "string"},
          "value": {"type": "string"}},
         ["action"]),
-    _fn("manage_schedule", "A scheduled job: list, pause, resume, delete, "
-        "done, move it to a new time, or change how often it repeats. Name "
+    _fn("manage_schedule", "A scheduled job: move it to a new time, or "
+        "change how often it repeats. Name "
         "it in his words in 'query', never an id; give the new time in "
         "'when' for move ('7am', 'tomorrow 9am') and the new repeat in "
         "'when' for change ('every 3 hours', 'every day at 8am'). Changing "

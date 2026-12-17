@@ -83,3 +83,19 @@ def test_the_front_turn_tells_the_chain_the_floor():
         assert want and want <= 16000
     finally:
         srv.stop()
+
+
+def test_the_refusal_names_the_entry_and_two_numbers():
+    """Actionable, not "pick a bigger model": what it needs and what the entry
+    he would get has, in one sentence."""
+    app, srv = _app(8000)
+    app.llm.window_shortfall = lambda need: ("nim-main", 8000)
+    try:
+        with pytest.raises(Exception) as exc:
+            app._front_messages("what did i say")
+        said = exc.value.say()
+        assert "nim-main" in said and "8000" in said
+        assert said.count(".") == 1, said        # one sentence
+        assert "nothing was sent" in said
+    finally:
+        srv.stop()

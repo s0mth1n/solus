@@ -79,3 +79,16 @@ def test_no_floor_means_no_filter():
     llm = _llm([_p("small", 8000)])
     got = [p.name for p in llm._window_filter(llm._available())]
     assert got == ["small"], got
+
+
+def test_window_shortfall_names_the_entry_he_would_get():
+    llm = _llm([_p("small", 8000), _p("biggish", 9000)])
+    assert llm.window_shortfall(11750) == ("biggish", 9000)
+    # nothing short: no note, so the refusal does not invent an entry
+    assert llm.window_shortfall(8000) == ("", 0)
+    # an unknown context is not a number to report
+    llm2 = _llm([_p("declared", 0)])
+    assert llm2.window_shortfall(11750) == ("", 0)
+    # and it honours the pin: the entry named is the one he would get
+    llm3 = _llm([_p("small", 8000), _p("biggish", 9000)], pin="small")
+    assert llm3.window_shortfall(11750) == ("small", 8000)
