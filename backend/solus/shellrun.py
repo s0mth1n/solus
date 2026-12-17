@@ -315,6 +315,10 @@ def _wants_network(cmd: str, depth: int) -> bool:
 # registry is what lets a stop reach the process itself.
 _LIVE: dict = {}
 
+#: bumped by every stop, so a command that is still STARTING when the stop
+#: lands can tell that it was overtaken and kill itself (12-18)
+_STOP_GEN = 0
+
 
 def running() -> list:
     """The pids of the commands this process is running now."""
@@ -344,7 +348,13 @@ def kill_running() -> int:
     same count the port's own docstring forbids. A command is counted only
     once its process is confirmed gone, and one that could not be confirmed
     is left out of the count and named by last_unstopped() instead."""
-    global _UNSTOPPED
+    global _UNSTOPPED, _STOP_GEN
+    # THE STOP IS ANNOUNCED BEFORE THE LIST IS TAKEN (12-18): a command whose
+    # thread has not reached Popen yet is not in _LIVE, so the sweep cannot
+    # see it - and it then started anyway and ran to completion after the
+    # owner had been told everything stopped (measured 30.5s for sleep 30).
+    # The generation moves first; run() compares it after it registers.
+    _STOP_GEN += 1
     stopped = 0
     unstopped = []
     for pid, p in list(_LIVE.items()):
@@ -1798,12 +1808,30 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
     if wall:
         pre = _with_landlock(pre, wall, deny_network=landlock_deny_network)
+    _gen = _STOP_GEN          # what the stop generation was as we started
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=(subprocess.STDOUT if err_file is None
                                  else err_file),
                          stdin=subprocess.DEVNULL,
                          preexec_fn=pre, **kw)
     _LIVE[p.pid] = p
+    if _STOP_GEN != _gen:
+        # A STOP LANDED WHILE THIS COMMAND WAS STARTING (12-18): the sweep
+        # had already run and could not see a pid that did not exist yet, so
+        # the command would have run to completion after "Stopped". It dies
+        # here instead, by the same ladder the timeout uses.
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                break
+            try:
+                p.wait(timeout=2)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        _LIVE.pop(p.pid, None)
+        return 130, " (stopped as it started)"
     try:
         p.wait(timeout=timeout)
         return p.returncode, note

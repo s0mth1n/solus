@@ -425,5 +425,26 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "the stop reply says stopped and nothing stops",
+  "file": "backend/solus/agent.py",
+  "find": "            n = await self.stop_all()",
+  "replace": "            n = 1  # the reply says stopped, nothing is stopped",
+  "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
+ },
+ {
+  "name": "the stop counts a command it never confirmed dead",
+  "file": "backend/solus/shellrun.py",
+  "find": "        if gone or p.poll() is not None:\n            stopped += 1\n        else:\n            unstopped.append(pid)",
+  "replace": "        stopped += 1          # counts before it knows\n        if not gone:\n            unstopped.append(pid)",
+  "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
+ },
+ {
+  "name": "a command that starts during a stop runs anyway",
+  "file": "backend/solus/shellrun.py",
+  "find": "    if _STOP_GEN != _gen:",
+  "replace": "    if False:  # the stop cannot see a command that was still starting",
+  "test": "tests/test_stop_covers_the_start_window.py::test_a_command_overtaken_by_a_stop_kills_itself"
  }
 ]
