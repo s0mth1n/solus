@@ -419,6 +419,11 @@ CHAT_SESSION = "chat"
 # into app_history and logged task_ack_not_sent. 64 rows, nothing ever
 # delivered. A promise re-made every half minute is worse than silence.
 ACK_TRIES_MAX = 3
+# HOW LONG ONE ACK ATTEMPT MAY HOLD THE CLAIM (12-18). The sweep and
+# the delegating turn can both reach _ack_task for the same task; the
+# claim is written before the send and ignored once it is this old, so
+# a pass that died does not silence the ack it never sent.
+ACK_CLAIM_S = 120.0
 
 
 def _ledger_chat(item: dict) -> str:
@@ -31616,6 +31621,24 @@ class Solus:
         if not task_id or origin is None:
             self._ack_pending_clear(task_id)
             return False
+        # ONE ACK AT A TIME (12-18). The sweep and the delegating turn both
+        # call this, and ack_pending is written before the send but never
+        # read, so it guarded _milestone and not the ack: two callers in the
+        # same window each saw an unacked task and each spoke the start line.
+        # The claim is about the SEND, so it is its own key, and it expires -
+        # a pass that died must not silence the ack it never sent.
+        _now_c = time.time()
+        try:
+            _claim = float(self.store.kv_get(f"ack_sending:{task_id}") or 0)
+        except (TypeError, ValueError):
+            _claim = 0.0
+        if _claim and _now_c - _claim < ACK_CLAIM_S:
+            self.trace("task_ack_in_flight", id=task_id)
+            return False
+        try:
+            self.store.kv_set(f"ack_sending:{task_id}", str(_now_c))
+        except Exception:      # noqa: BLE001 - the ack still goes out
+            pass
         if self._ack_dropped(task_id):
             # the answer is in hand: an ack now would be the second message
             self.trace("task_ack_skipped_answer_first", id=task_id)
@@ -31701,6 +31724,10 @@ class Solus:
         except Exception as e:  # noqa: BLE001
             self.trace("task_ack_not_recorded", id=task_id,
                        err=type(e).__name__)
+        try:
+            self.store.kv_set(f"ack_sending:{task_id}", "")
+        except Exception:      # noqa: BLE001
+            pass
         # the ack is this task's progress line: its name is the line
         # without the promise that follows it, by the same rule a route's
         # own line is named with
