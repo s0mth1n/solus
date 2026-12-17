@@ -9658,7 +9658,11 @@ class Solus:
             self._react_pick(origin, reacts.FAILED, failure=True)
             # SAID ONLY IF IT WAS SAID (12-17): the row is the funnel's to
             # write, and the trace and the delivered mark follow the send.
-            self.trace("empty_delivery_told" if _went
+            # TOLD MEANS TOLD (12-17): an app-only host answers 0 with no id,
+            # so this trace said not_told for a line the app received. The
+            # delivered mark below already asks _went_ok; the trace now asks
+            # the same question, so the record and the row cannot disagree.
+            self.trace("empty_delivery_told" if self._went_ok(_went)
                        else "empty_delivery_not_told", id=tid)
             if tid and self._went_ok(_went):
                 # the message went out, so the row is delivered: without
