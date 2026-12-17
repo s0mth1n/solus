@@ -402,11 +402,21 @@ def _with_flush_note(messages: list, context: int) -> list:
 
 class AllProvidersDown(Exception):
     def __init__(self, retry_after: float, provider: str = "",
-                 model: str = "", reason: str = "", permanent: bool = False):
+                 model: str = "", reason: str = "", permanent: bool = False,
+                 kind: str = "unavailable"):
         self.retry_after = retry_after
         self.provider = provider
         self.model = model
         self.reason = reason
+        # WHY THE CHAIN ENDED, for callers that must not treat every ending
+        # alike (12-17). "unavailable" is a rate limit, a cooldown or a dead
+        # provider: something frees up, so a wait is a real wait. "empty" is
+        # a 200 whose model said nothing, and it frees up when the model
+        # chooses to answer rather than when a clock runs out; a caller that
+        # sleeps on it parks a run that had nothing to say (measured: twelve
+        # 5s parks, a minute of the owner's time, for one quiet model).
+        # "rejected" is a request the provider refused outright.
+        self.kind = kind
         # permanent: the provider rejected the request itself - a model that
         # does not exist, a malformed body. Nothing frees up, so no wait is
         # named and the turn is not parked and retried (measured 12-16)
@@ -1855,7 +1865,10 @@ class LLM:
                 reason=(_why or self.pool_line() or self.refused_line()
                         or (str(last_err)[:200]
                             if isinstance(last_err, _RequestError) else "")),
-                permanent=_perm) from last_err
+                permanent=_perm,
+                kind=("empty" if isinstance(last_err, _EmptyCompletion)
+                      else "rejected" if _perm else "unavailable")
+                ) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
             model=soonest.model if soonest else "",
