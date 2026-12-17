@@ -1361,10 +1361,24 @@ def _offered_names(offered: list, keep: int = 20) -> list:
     return names[:keep] + names[-keep:]
 
 
-def _words_in(text: str) -> set:
-    """The words in a text, for naming what a strip would have removed."""
-    return {w.strip(".,;:!?()[]\"'").lower()
-            for w in str(text or "").split() if w.strip()}
+def _removed_words(old: str, new: str) -> list:
+    """The phrases a strip would have taken out of a text, whole.
+
+    A word-by-word set difference splits a phone number into "020, 0958,
+    7946"; what he needs to see in the warning is the number as it stood."""
+    import difflib
+    a = str(old or "").split()
+    b = str(new or "").split()
+    out, run = [], []
+    for tag, i1, i2, _j1, _j2 in difflib.SequenceMatcher(None, a, b).get_opcodes():
+        if tag in ("delete", "replace"):
+            run.extend(a[i1:i2])
+        if tag == "equal" and run:
+            out.append(" ".join(run).strip(".,;:()"))
+            run = []
+    if run:
+        out.append(" ".join(run).strip(".,;:()"))
+    return [x for x in out if x]
 
 
 class Solus:
@@ -9907,34 +9921,18 @@ class Solus:
         for _p in files:
             if self._ground_deliverable(_p, tid):
                 _fit.append(_p)
-        if len(_fit) != len(files):
-            _unfit = [os.path.basename(str(p)) for p in files
-                      if p not in _fit]
-            # WITHHOLDING IS A DECISION HE CAN OVERTURN (main 12-17): the
-            # file is his, it stays where it is, and one word sends it as it
-            # is. Without the offer the protection becomes a decision made
-            # for him, which is the thing this row was about.
-            _note = ("I couldn't clean " + ", ".join(_unfit[:2])
-                     + " before sending, so I haven't sent it: it may have "
-                     "had details in it that I could not check. Say send "
-                     "anyway and I'll send it as it is.")
-            self.trace("deliverable_withheld_unclean", id=tid, n=len(_unfit))
-            try:
-                self.store.add_message(CHAT_SESSION, "assistant", _note)
-            except Exception:              # noqa: BLE001
-                pass
-            await self._say(_note, reply_to=origin)
         files = _fit
-        _gnotes = self.__dict__.get("_ground_notes") or {}
-        _gnote = _gnotes.pop(tid, "")
+        sent_files = await self._deliver_files(
+            files, origin, title=(row["title"] if row else ""))
+        # the warning about what a file contains comes after the file, so he
+        # reads it against something he already has, and it is said once
+        _gnote = (self.__dict__.get("_ground_notes") or {}).pop(tid, "")
         if _gnote:
             try:
                 self.store.add_message(CHAT_SESSION, "assistant", _gnote)
             except Exception:              # noqa: BLE001
                 pass
             await self._say(_gnote, reply_to=origin)
-        sent_files = await self._deliver_files(
-            files, origin, title=(row["title"] if row else ""))
         self.trace("deliver_step", id=tid, step="files_done",
                    n=len(files))
         # A BRIEF IS AN INSTRUCTION, NOT A GUARANTEE (main 12-17): a rebuild
@@ -10584,32 +10582,6 @@ class Solus:
                     "the edit against the prior version.")
         return f"I've attached the {subject}."
 
-    async def _release_withheld(self, text: str, item: dict) -> bool:
-        """Send a file that was held back, when he says to send it anyway."""
-        if not isinstance(text, str) or not text.strip():
-            return False
-        if not re.search(r"(?i)\b(send|post)\b[^.\n]{0,24}\banyway\b|"
-                         r"\bas (?:it )?is\b", text):
-            return False
-        try:
-            paths = json.loads(self.store.kv_get("withheld_files", "[]"))
-        except (TypeError, ValueError):
-            return False
-        paths = [p for p in paths if os.path.isfile(str(p))]
-        if not paths:
-            return False
-        mid = item.get("message_id")
-        sent = await self._deliver_files(paths, mid, title="")
-        self.store.kv_set("withheld_files", "[]")
-        self.trace("withheld_released", n=len(sent))
-        self.store.add_message(CHAT_SESSION, "user", text)
-        line = ("Sending it as it is: " + ", ".join(
-            os.path.basename(str(p)) for p in paths[:2])
-            + ". The details I could not check are still in it.")
-        self.store.add_message(CHAT_SESSION, "assistant", line)
-        await self._say(line, reply_to=mid)
-        return True
-
     def _ground_deliverable(self, path: str, task_id) -> bool:
         """A text file the worker wrote gets the same grounding check as
         the chat reply, inside the file (dogfood 12-09: a delivered
@@ -10625,82 +10597,81 @@ class Solus:
         except OSError:
             return True
         led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
+        # NOTHING IS WRITTEN INTO HIS FILE (main 12-17). His own rule from
+        # 12-09: trimming a delivered file without asking is "very bad", and a
+        # sentence afterwards explaining the trim is the same thing done
+        # politely. Both the contact strip and the "Unverified:" footer used to
+        # edit the file he already had. What the run found is said in the
+        # delivery instead, naming the file and the field, and he decides.
+        _bits = []
         _cut_text, _ncut = _cut_unbacked_contacts(
             text, "\n".join((e.get("text") or "") + " "
                              + (e.get("place") or "") for e in led),
             getattr(self, "_live_turn_text", "") or "")
+        _bit = ""
         if _ncut:
-            # HIS FILE IS NOT EDITED BEHIND HIS BACK (main 12-17). His own
-            # rule from 12-09: trimming a delivered file without asking is
-            # "very bad". So the file goes out exactly as the worker wrote it,
-            # and the delivery says what was found and where. He decides; if
-            # he wants it stripped, he says so and it is stripped then.
-            _gone = _words_in(text) - _words_in(_cut_text)
-            _bit = ", ".join(sorted(w for w in _gone if len(w) > 2)[:3]) or \
+            _bit = ", ".join(_removed_words(text, _cut_text)[:3]) or \
                 "a contact detail"
-            _note = ("Heads up: " + (os.path.basename(str(path)) or "the file")
-                     + " contains " + _bit + ", which appears nowhere in your "
-                     "own data. I sent it as it was written - say strip it and "
-                     "I'll take it out.")
-            self.__dict__.setdefault("_ground_notes", {})[task_id] = _note
-            self.trace("deliverable_fabricated_contact", id=task_id,
-                       n=_ncut, path=str(path)[-40:])
-            # and nothing is appended to his file either: the warning is said
-            # in the delivery, not written into what he already has
-            return True
+            _bits.append("names " + _bit
+                         + ", which appears nowhere in your own data")
+        low = text.lower()
         if not text.strip():
-            self.trace("deliverable_ground_empty", id=task_id, path=str(path)[-40:])
-            return True
-        if not led and not re.search(r"https?://", text):
+            self.trace("deliverable_ground_empty", id=task_id,
+                       path=str(path)[-40:])
+        elif not led and not re.search(r"https?://", text):
             # a how-to built from what it already knew carries no
-            # unverified-facts footer: there were no web facts
+            # unverified-facts note: there were no web facts
             self.trace("deliverable_ground_nosrc", id=task_id,
                        path=str(path)[-40:])
-            return True
-        notes = []
-        low = text.lower()
-        roundup_led = bool(led) and all(
-            _AGGREGATOR_HINT.search((e.get("place") or "") + " "
-                                    + (e.get("text") or "")[:200])
-            or _BLOG_HINT.search(e.get("place") or "") for e in led)
-        if roundup_led:
-            led = []        # a roundup never verifies a name or a figure
-        if "unverified" not in low:
-            if led:
-                gaps, srcs = _ground(text, led)
-                gaps = gaps + [g for g in _name_gaps(text, led)
-                               if g not in gaps]
-            else:
-                gaps, srcs = [], []
-                for m in _MODEL_TOKEN.finditer(text):
-                    tok = m.group(0).strip()
-                    if len(tok) >= 4 and tok not in gaps:
-                        gaps.append(tok)
-                for m in _MODEL_SLUG.finditer(text):
-                    tok = m.group(0).strip()
-                    if tok not in gaps:
-                        gaps.append(tok)
-            gaps = _clean_gaps(gaps)
-            if gaps:
-                notes.append("Unverified: " + ", ".join(gaps[:8])
-                             + " - not found in anything this job read.")
-            urls = srcs or re.findall(r"https?://[^\s)\]>\"'<]+", text)
-            if roundup_led or (urls and all(
-                    _AGGREGATOR_HINT.search(u) or _BLOG_HINT.search(u)
-                    for u in urls)):
-                notes.append("These figures come from third-party blogs and "
-                             "roundups, not the provider's own docs.")
-        if not notes:
+        else:
+            roundup_led = bool(led) and all(
+                _AGGREGATOR_HINT.search((e.get("place") or "") + " "
+                                        + (e.get("text") or "")[:200])
+                or _BLOG_HINT.search(e.get("place") or "") for e in led)
+            if roundup_led:
+                led = []        # a roundup never verifies a name or a figure
+            if "unverified" not in low:
+                if led:
+                    gaps, srcs = _ground(text, led)
+                    gaps = gaps + [g for g in _name_gaps(text, led)
+                                   if g not in gaps]
+                else:
+                    gaps, srcs = [], []
+                    for m in _MODEL_TOKEN.finditer(text):
+                        tok = m.group(0).strip()
+                        if len(tok) >= 4 and tok not in gaps:
+                            gaps.append(tok)
+                    for m in _MODEL_SLUG.finditer(text):
+                        tok = m.group(0).strip()
+                        if tok not in gaps:
+                            gaps.append(tok)
+                gaps = _clean_gaps(gaps)
+                # a value the contact clause already named is not named twice
+                if _bit:
+                    gaps = [g for g in gaps
+                            if g.lower() not in _bit.lower()]
+                if gaps:
+                    _bits.append("names " + ", ".join(gaps[:8])
+                                 + ", which nothing this job read backs")
+                urls = srcs or re.findall(r"https?://[^\s)\]>\"'<]+", text)
+                if roundup_led or (urls and all(
+                        _AGGREGATOR_HINT.search(u) or _BLOG_HINT.search(u)
+                        for u in urls)):
+                    _bits.append("quotes figures from third-party blogs and "
+                                 "roundups, not the provider's own docs")
+        if not _bits:
             self.trace("deliverable_ground_none", id=task_id,
                        ledger=len(led), has_unverified="unverified" in low,
                        urls=len(re.findall(r"https?://", text)))
             return True
-        try:
-            with open(path, "a", encoding="utf-8") as fh:
-                fh.write("\n\n" + "\n".join(notes) + "\n")
-        except OSError:
-            return True
-        self.trace("deliverable_grounded", id=task_id, notes=len(notes))
+        _note = ((os.path.basename(str(path)) or "the file") + " "
+                 + "; ".join(_bits)
+                 + ". I sent it as it was written - say strip it and I'll "
+                 "take it out.")
+        self.__dict__.setdefault("_ground_notes", {})[task_id] = _note
+        self.trace("deliverable_grounded", id=task_id, notes=len(_bits),
+                   cut=_ncut)
+        return True
 
     async def _deliver_files(self, paths, reply_to, title="") -> list:
         """Send finished files: consecutive photos go as one album (Telegram
@@ -14857,12 +14828,6 @@ class Solus:
                    cb=bool(item.get("callback_id")),
                    mid=item.get("message_id"),
                    channel=self._channel_now())
-        # A WITHHELD FILE IS HIS TO RELEASE (main 12-17): the strip could not
-        # run, so the file was held back with an offer to send it as it is.
-        # "Send anyway" sends the same bytes that are already on disk; it does
-        # not re-run the strip and it does not touch the file.
-        if await self._release_withheld(t, item):
-            return
         # A GROUP IS A DIFFERENT ROOM (solus/groups). Off until he enables it,
         # answered only when addressed, one refusal line to a stranger, and a
         # silent return writes nothing at all: no row, no memory, no task.

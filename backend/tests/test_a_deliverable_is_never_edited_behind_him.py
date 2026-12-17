@@ -59,3 +59,48 @@ def test_a_clean_file_gets_no_warning_and_is_untouched(tmp_path, monkeypatch):
         assert not (app.__dict__.get("_ground_notes") or {}).get(8)
     finally:
         srv.stop()
+
+
+def test_the_warning_reaches_him_once_after_the_file_and_the_bytes_hold(
+        tmp_path):
+    """End to end through the real delivery funnel (main 12-17).
+
+    A unit test on _ground_deliverable proves the note is recorded; it says
+    nothing about whether he ever sees it, or where in the delivery it lands.
+    This drives _deliver, the way a finished job does, and reads what actually
+    went out: the document, then one warning, in that order, and the file on
+    disk is still the worker's bytes.
+    """
+    from test_core import run
+
+    app, srv = make_app(tmp_path, [])
+    try:
+        app.cfg.quiet_start = app.cfg.quiet_end = 0      # not his night
+        tid = app.store.task_create(
+            "model list file", "make me a file listing the model names")
+        d = os.path.join(app.cfg.data_dir, "out", f"w{tid}")
+        os.makedirs(d, exist_ok=True)
+        p = os.path.join(d, "summary.txt")
+        BODY = ("Gemini 3.8 Flash is the fastest free one.\n\n"
+                "Sources: https://medium.com/@x/top-free-llms\n")
+        with open(p, "w", encoding="utf-8") as fh:
+            fh.write(BODY)
+        run(app._deliver({"task_id": tid, "ok": True,
+                          "text": "Here is the model list file.",
+                          "files": [p]}))
+        # the file he has is the worker's, byte for byte
+        with open(p, "r", encoding="utf-8") as fh:
+            assert fh.read() == BODY
+        kinds = [k for k, _ in app.tg.sent]
+        docs = [i for i, (k, v) in enumerate(app.tg.sent)
+                if k == "doc" and str(v).endswith("summary.txt")]
+        notes = [(i, v) for i, (k, v) in enumerate(app.tg.sent)
+                 if k == "text" and "3.8 Flash" in str(v)
+                 and "say strip it" in str(v)]
+        assert docs, app.tg.sent
+        assert len(notes) == 1, notes            # said once, not per file
+        assert notes[0][0] > docs[0], app.tg.sent  # and after the file
+        assert "summary.txt" in notes[0][1], notes[0][1]
+        assert "doc" in kinds
+    finally:
+        srv.stop()
