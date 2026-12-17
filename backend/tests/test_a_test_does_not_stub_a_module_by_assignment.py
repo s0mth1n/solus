@@ -38,15 +38,7 @@ ALLOWED = {
         "five sites assign it with no restore; to be fixed",
     ("test_fixes.py", "_T._fetched_urls"):
         "five sites assign it with no restore; to be fixed",
-    ("test_docs_create.py", "gauth._token"):
-        "assigns the module's token cache with no restore; to be fixed",
-    ("test_drive_upload.py", "gauth._token"):
-        "assigns the module's token cache with no restore; to be fixed",
-    ("test_sheet_create.py", "gauth._token"):
-        "assigns the module's token cache with no restore; to be fixed",
-    ("test_side_chats.py", "tools._battery"):
-        "assigns the battery reader with no restore; to be fixed",
-}
+                }
 
 
 def _module_names(tree) -> set:

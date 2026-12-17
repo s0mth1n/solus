@@ -37,12 +37,19 @@ WRITE_SCOPE = ("https://www.googleapis.com/auth/documents "
                "https://www.googleapis.com/auth/drive.file")
 
 
-def _token(scope):
-    gauth._token = {"value": "t", "expires": 9e9, "scope": scope}
+def _token(monkeypatch, scope):
+    """A token for this test only.
+
+    Through monkeypatch, not a bare assignment: gauth._token is the module's
+    cache, and writing it directly left this test's scope behind for every file
+    that ran afterwards (guard, 12-17).
+    """
+    monkeypatch.setattr(gauth, "_token",
+                        {"value": "t", "expires": 9e9, "scope": scope})
 
 
-def test_a_read_only_token_gets_the_link_and_not_a_403():
-    _token(READ_SCOPE)
+def test_a_read_only_token_gets_the_link_and_not_a_403(monkeypatch):
+    _token(monkeypatch, READ_SCOPE)
     out = run(gdocs.docs_create({"title": "Notes", "body": "hi"}, Ctx()))
     assert "needs one more permission" in out
     assert "accounts.google.com/o/oauth2/v2/auth" in out
@@ -58,7 +65,7 @@ def test_no_client_id_yet_gets_the_setup_hint_not_a_broken_link(tmp_path):
 
 
 def test_a_write_token_creates_the_doc_and_returns_the_link(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
     calls = []
 
     async def fake(method, url, params=None, json=None, headers=None,
@@ -82,7 +89,7 @@ def test_a_write_token_creates_the_doc_and_returns_the_link(monkeypatch):
 
 
 def test_a_doc_whose_text_does_not_read_back_is_not_called_created(monkeypatch):
-    _token(WRITE_SCOPE)
+    _token(monkeypatch, WRITE_SCOPE)
 
     async def fake(method, url, params=None, json=None, headers=None,
                    expect=(200, 201, 204)):
