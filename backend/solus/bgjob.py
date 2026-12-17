@@ -120,7 +120,7 @@ def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
 
 def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
           net: bool = False, require: bool = False, mem_mb: int = 2048,
-          nproc: int = 512) -> dict:
+          nproc: int = 512, landlock_allow=None) -> dict:
     """Start the command detached. Returns its record, or {"refused": ...}.
 
     A refusal is not a record: when require is set and this box cannot prove a
@@ -182,15 +182,23 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
                             + _cap(_WHY_ONLY.get(
                                 _why, _WHY_ONLY["could_not_run"]))
                             + ". Nothing was started.")}
+    # A DETACHED JOB GETS THE WALL TOO (row 131, 12-17): it outlives the turn
+    # and has no card, so a job that cannot be sandboxed is exactly the case a
+    # filesystem wall exists for. The wall is recorded beside the sandbox flag
+    # so the note can say which confinement the job had.
+    _wall = None if _confined else (landlock_allow or None)
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
                  "started": time.time(), "status": "starting",
                  "token": token, "sandboxed": _confined,
+                 "landlocked": bool(_wall),
                  "sandbox_reason": _why}
     _write_registry(data_dir, rows)          # BEFORE the process exists
     # the limits the turn's commands get, plus the output cap. _limits
     # already starts a new session, so Popen must not also do it.
     pre = shellrun._limits(3600, mem_mb, OUTPUT_CAP_MB, nproc)
+    if _wall:
+        pre = shellrun._with_landlock(pre, _wall)
     with open(log_path, "ab") as out:
         p = subprocess.Popen(argv, env=env, cwd=cwd, stdout=out,
                              stderr=subprocess.STDOUT,

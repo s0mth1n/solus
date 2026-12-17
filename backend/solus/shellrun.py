@@ -1072,6 +1072,25 @@ def task_count() -> int:
     return total
 
 
+def _with_landlock(inner, rules):
+    """The child's last act before exec: put up the wall.
+
+    Fail closed. A ruleset that cannot be applied means the command runs with
+    less than the caller asked for, which is exactly the state this exists to
+    prevent, so it is refused here with the reason on stderr and 126 - the
+    same code the sandbox refusal uses.
+    """
+    def run_it():
+        inner()
+        from . import landlock
+        why = landlock.restrict(rules)
+        if why:
+            os.write(2, ("solus: the filesystem wall could not be applied ("
+                         + why + "), so nothing was run.\n").encode())
+            os._exit(126)
+    return run_it
+
+
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
@@ -1266,7 +1285,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         env_set=None, err_file=None,
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
-        require: bool | None = None, network_unsandboxed: bool | None = None):
+        require: bool | None = None, network_unsandboxed: bool | None = None,
+        landlock_allow=None):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -1276,6 +1296,13 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
 
     err_file: when given, stderr goes there instead of into out_file, so a
     caller can report the two streams apart (codeexec does).
+
+    landlock_allow: what a landlock wall may let this command reach, from
+    landlock.allow_list(). It is applied in the child after fork and before
+    exec, and ONLY on the unconfined branch - bwrap mounts inside its own
+    namespace and a wall around the launcher would break it. A wall that
+    cannot be applied refuses the command (exit 126) rather than running it
+    with less than the caller asked for.
 
     env_set: values THIS CALLER sets itself, never ones taken from the app's
     environment - an allowlisted name is not a value (PYTHONUNBUFFERED=1).
@@ -1297,6 +1324,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     # net=True, which is what an approval for that call does.
     allow_net = False if net is None else bool(net)
     note = ""
+    wall = None            # a landlock allowlist, on the unconfined branch
     cmd, moved = reroute_absolute_paths(cmd, cwd)
     _bad = [a for a, _ in moved if is_workspace_path(a)]
     if _bad:
@@ -1355,7 +1383,18 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     else:
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
-        if sandbox:
+        if landlock_allow:
+            wall = list(landlock_allow)
+        if sandbox and wall:
+            # A WALL IS NOT A SANDBOX, AND THE NOTE SAYS WHICH ONE IT HAS
+            # (12-17): landlock confines the filesystem view and does nothing
+            # about the network, so saying "nothing confines this command"
+            # next to it would be a false claim in the other direction.
+            note = (" (no bubblewrap sandbox: " + sandbox_reason() +
+                    "; landlock confines this command to "
+                    + str(wall[0].get("path") or "its own folder")
+                    + ", and no network is withheld)")
+        elif sandbox:
             # AND THE NETWORK IS NOT WITHHELD THERE (main 12-16): the netns
             # is what withholds it, so on a box that cannot prove a sandbox
             # the command has the host's own network. Saying "no network" here
@@ -1381,6 +1420,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             + "; ".join(f"{a} is {b}" for a, b in moved[:3]) \
             + ". Use those paths from now on.)"
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
+    if wall:
+        pre = _with_landlock(pre, wall)
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=(subprocess.STDOUT if err_file is None
                                  else err_file),

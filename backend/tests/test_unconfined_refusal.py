@@ -227,6 +227,11 @@ def test_the_default_alone_refuses_at_the_shell_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "failed",
                                  "reason": "launcher_missing", "launcher": ""})
+    # NO WALL EITHER (12-17): on a box with landlock the command runs inside
+    # a filesystem wall and the floor's path arms stand down by design, so
+    # this test is about the box that has neither - the floor alone.
+    from solus import landlock
+    monkeypatch.setattr(landlock, "abi", lambda: 0)
     cfg = Config(telegram_token_env="T", allowed_users=[1], providers=[],
                  data_dir=str(tmp_path), shell_timeout=10)
     assert cfg.unconfined_refuse is True
