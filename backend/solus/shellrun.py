@@ -34,6 +34,62 @@ _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
 _NET_GIT = {"push", "pull", "fetch", "clone", "ls-remote", "submodule"}
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# A COMMAND THAT CANNOT REACH THE NETWORK IS NOT A NETWORK COMMAND (12-17).
+# The list above refuses a VERB, and `pip --version` needs nothing at all:
+# gate 7 found it refused as a network command, which is the kind of false
+# positive that makes the whole floor look unreliable. These flags print
+# something and exit, and a bare invocation prints usage, so neither can open
+# a socket. Everything else about the verb is unchanged - the refusal is still
+# by name for a real invocation, and the wall is what catches the rest.
+_PRINT_ONLY = {"--version", "-V", "--help", "-h", "-v", "help", "version"}
+
+
+# GIT'S GLOBAL OPTIONS SIT BETWEEN THE VERB AND THE SUBCOMMAND (12-17), and
+# the rule read positions instead of the subcommand: `git -C /repo pull` was
+# not a network command, so a push with a path would have been allowed as one.
+#
+# TWO LISTS, BECAUSE THE ARGUMENT IS WHAT SWALLOWS THE SUBCOMMAND. An option
+# that takes a following word eats it, so `git --shallow-file /tmp/x push`
+# reads as `git <path>` unless the option is known to take the path; an option
+# that takes no argument leaves the next word as the subcommand. Every entry
+# here was checked against the real binary, and test_git_global_options.py
+# walks both lists against git itself so a wrong side fails loudly. That test
+# exists because this list is hand-written and git's option set drifts: the
+# first version of it was missing --shallow-file, which git does take with a
+# space, so a push could hide behind it.
+_GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                 "--config-env", "--shallow-file", "--super-prefix"}
+#: No argument: the next word is the subcommand. --exec-path belongs here
+#: rather than above: `git --exec-path /tmp status` prints the exec path and
+#: exits, it does not consume /tmp.
+_GIT_FLAGS = {"--version", "-v", "--help", "-h", "--html-path", "--man-path",
+              "--info-path", "-p", "--paginate", "-P", "--no-pager",
+              "--no-replace-objects", "--bare", "--literal-pathspecs",
+              "--glob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+              "--exec-path"}
+
+
+def _git_subcommand(args) -> str:
+    """The subcommand of a git invocation, past its global options."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in _GIT_ARG_OPTS:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        return tok
+    return ""
+
+
+def _prints_and_exits(args) -> bool:
+    """True when this invocation only prints something and exits."""
+    if not args:
+        return True
+    return all(a in _PRINT_ONLY for a in args)
 
 
 def scrub_env(extra=()) -> dict:
@@ -43,21 +99,58 @@ def scrub_env(extra=()) -> dict:
 
 def wants_network(cmd: str) -> bool:
     """True when a command word is a known network tool. Everything else
-    runs with the network unshared where bubblewrap is available."""
+    runs with the network unshared where bubblewrap is available.
+
+    THIS IS THE FLOOR, NOT THE LAST LINE OF DEFENCE, and on some boxes it is
+    the only line. It reads the words of a command, so anything that reaches
+    the network without looking like a network command gets past it - a python
+    one-liner opening a socket, a host built at run time, a git subcommand
+    hidden behind an option this rule does not know.
+
+    What catches what the words hide depends on which layer is up, and that is
+    not the same question as which binary is installed: it is bubblewrap when
+    the sandbox runs, and landlock's TCP rule only when it does not (the wall
+    is the unconfined branch's, shellrun.py's `wall = None` above the run).
+    Where neither is available the floor is the only layer, and these two
+    shapes get through it today: `git -c x=1 push` until 12-17, and
+    `git --shallow-file /tmp/x push` until the option list learned that git
+    takes its argument with a space. That history is why the option lists are
+    tested against the binary rather than trusted - a hand-written list of
+    another program's flags is a list of the flags that existed when it was
+    written.
+    """
     for seg in re.split(r"[;&|\n]+|&&|\|\|", cmd or ""):
         try:
             toks = shlex.split(seg)
         except ValueError:
             toks = seg.split()
-        toks = [t for t in toks if "=" not in t.split("/")[-1]
-                or t.startswith("-")]
+        # ONLY A LEADING ENV ASSIGNMENT IS DROPPED (12-17): the old filter
+        # dropped any token with an "=" in it, so `git -c user.name=x fetch`
+        # lost the value, -c ate the subcommand, and a fetch read as a local
+        # command.
+        #
+        # LEADING, AND ONLY LEADING. The first fix for that dropped every
+        # token that looked like NAME=value wherever it sat, which ate the
+        # ARGUMENT of `git -c a=b push`: -c then swallowed the subcommand and
+        # a real push read as local. `git -c user.name=x push` survived only
+        # because the dot makes it not look like an assignment, which is
+        # exactly why the hole was invisible - the pair is pinned in
+        # test_git_global_options.py so the next person sees both.
+        while toks and _ENV_ASSIGN.match(toks[0]):
+            toks = toks[1:]
         if not toks:
             continue
         verb = os.path.basename(toks[0])
+        rest = toks[1:]
         if verb == "git":
-            if any(t in _NET_GIT for t in toks[1:3]):
+            sub = _git_subcommand(rest)
+            if not sub or sub in _PRINT_ONLY:
+                continue
+            if sub in _NET_GIT:
                 return True
         elif verb in _NET_VERBS:
+            if _prints_and_exits(rest):
+                continue
             return True
     return False
 
