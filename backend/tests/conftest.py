@@ -114,3 +114,26 @@ def pytest_configure(config):
         return await _orig(name, args, ctx, app)
     _t.run_tool = _counting
     _t._reach_counted = True
+
+
+# A SLOW TEST IS EXCLUDED BY DEFAULT, AND RUNNABLE BY NAME (main 12-17).
+# The only `slow` test pays the deploy's real 120-second soak, which is the
+# point of it: it exists so the property the rehearsals stopped paying is still
+# held by something. Nobody should meet it in a normal run, and nobody should
+# have to edit a file to ask for it - naming it, or SOLUS_RUN_SLOW=1, is enough.
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers", "slow: pays a real soak or install; excluded from the "
+                   "default run, runnable by name or with SOLUS_RUN_SLOW=1")
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.environ.get("SOLUS_RUN_SLOW") == "1":
+        return
+    named = " ".join(config.args or [])
+    if "slow" in named or "soak" in named or "rehearsal" in named:
+        return
+    skip = _pytest.mark.skip(reason="slow: name it, or set SOLUS_RUN_SLOW=1")
+    for item in items:
+        if "slow" in item.keywords:
+            item.add_marker(skip)
