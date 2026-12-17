@@ -769,3 +769,35 @@ def test_a_lock_that_cannot_be_removed_stops_the_run_and_says_so(tmp_path):
     assert "could not be removed" in out, out
     assert "Nothing was started" in out, out
     assert "index.lock" in out, out
+
+
+def test_a_lock_left_by_a_killed_checkout_does_not_stop_an_update(tmp_path):
+    """The case that failed on wayset-gpu. The tree was torn while moving to a
+    DIFFERENT commit, so the re-run took the update path - not the "already
+    current" branch where the lock removal first lived - and exited 128 with
+    "Unable to create '.git/index.lock': File exists", restoring nothing. The lock
+    is now removed before any git command that writes the index."""
+    env, prefix = _installed_root(tmp_path)
+    repo = tmp_path / "src"
+    (repo / "backend/solus/__init__.py").write_text("# two\n")
+    subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qm", "two"], check=True)
+    second = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()
+    lock = prefix / ".git/index.lock"
+    lock.write_text("")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    env["SOLUS_BRANCH"] = second
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    # the fixture's package has no releases module, so this run stops later on
+    # that; what is under test is that the lock no longer stops the update
+    assert "left .git/index.lock behind: removing it" in out, out
+    assert not lock.exists(), "the stale lock is still there"
+    # and the update path carried on past the lock to the checkout it wanted
+    assert "updating the existing checkout to the commit" in out, out
