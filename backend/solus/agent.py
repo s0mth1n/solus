@@ -20733,9 +20733,22 @@ class Solus:
             return reply
         label = _late_brief_label(task_brief) if task_brief else ""
         if label:
-            article = "" if re.match(r"(?i)^(?:the|a|an)\b", label) else "the "
-            line = (f"This answers your earlier message about "
-                    f"{article}{label} - here it is.")
+            if _brief_is_a_request(label):
+                # A REQUEST IS NOT A THING (12-17). The article rule below
+                # turned "build the deserts table" into "about the build the
+                # deserts table" - a verb phrase wearing an article, which he
+                # reads as the bot talking badly. A brief that opens with a
+                # verb is his instruction, so it joins as "asking me to ...".
+                # A "me" the brief already carries is dropped: "get me the
+                # price" was coming out as "asking me to get me the price".
+                _ask = re.sub(r"(?i)^(\w+)\s+me\s+", r"\1 ", label).strip()
+                line = ("This answers your earlier message asking me to "
+                        f"{_ask} - here it is.")
+            else:
+                article = ("" if re.match(r"(?i)^(?:the|a|an)\b", label)
+                           else "the ")
+                line = (f"This answers your earlier message about "
+                        f"{article}{label} - here it is.")
         else:
             try:
                 txt = re.sub(r"\s+", " ",
@@ -40200,6 +40213,34 @@ _TIME_IMPERATIVE = re.compile(
     r"at \d{1,2}(?::\d{2})?|on (?:mon|tues|wednes|thurs|fri|satur|sun)day|"
     r"next (?:mon|tues|wednes|thurs|fri|satur|sun)day|next week|"
     r"\d{1,2}(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))")
+
+
+# The verbs a brief opens with when it is a request rather than a thing
+# (12-17). Not a parser: the words a brief in this product actually starts with,
+# minus the ones that are also ordinary nouns (below). A verb followed by "of"
+# or "for" is deliberately NOT excluded: "search for hotels in goa" and "plan
+# for the trip" are requests, and the noun phrases that worried this rule -
+# "list of flights", "book recommendations" - start with the ambiguous words
+# instead.
+_BRIEF_OPENS_WITH_A_VERB = re.compile(
+    r"(?i)^(?:build|make|write|find|plan|buy|compare|research|draft|"
+    r"create|prepare|calculate|compute|check|summari[sz]e|analy[sz]e|"
+    r"collect|fix|update|review|translate|design|generate|produce|"
+    r"search|look|get|send|add|remove|clean|organi[sz]e|rename|install|"
+    r"set|turn|convert|extract|rewrite|improve|explain)\b")
+
+# The verb words that are also ordinary nouns - book, list, test, order - are a
+# request only when a determiner or a pronoun follows ("book a table", "list the
+# files"). "test results", "order status" and "book recommendations" are things.
+_BRIEF_AMBIGUOUS_VERB = re.compile(
+    r"(?i)^(?:book|list|test|order)\s+(?:the|a|an|me|my|your|our|all|every|"
+    r"this|that|these|those|it|them|us)\b")
+
+
+def _brief_is_a_request(label: str) -> bool:
+    """Whether a late answer's brief is his instruction rather than a thing."""
+    return bool(_BRIEF_OPENS_WITH_A_VERB.match(label)
+                or _BRIEF_AMBIGUOUS_VERB.match(label))
 
 
 def _late_brief_label(brief: str | None, limit: int = 70) -> str:
