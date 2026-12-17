@@ -29951,6 +29951,31 @@ class Solus:
                 progress_id = int(_mid_now) if _mid_now else None
             except (TypeError, ValueError):
                 progress_id = None
+        # A TASK THAT WILL BE ANSWERED IN THIS TURN MUST NOT SPEAK FIRST
+        # (main 12-17, the triple reply). This line exists to be an EDIT of
+        # the start line. When there is no line to edit, sending it as a new
+        # message is the defect: the ack already carries the promise, and the
+        # answer is about to arrive, so the middle message says nothing the
+        # first did not - one ask, three sends.
+        #
+        # THE PREDICATE IS THE TASK'S OWN ROW, NOT THE ACK'S (gate 2). Keying
+        # it on "an ack line was recorded" was wrong in the case the deferred
+        # ack created: a fast task's ack is DROPPED when the answer wins, so
+        # no ack row is ever written, and the guard could not fire - the
+        # milestone went out as the first thing he saw. A task with an owner
+        # origin is answered in this same turn by the delivery whatever
+        # happened to its start line, and a task without one (a schedule, a
+        # watch) has nothing else to name it, which is exactly the case this
+        # must not eat.
+        if progress_id is None and task_id is not None:
+            try:
+                _answered_here = self.store.task_origin(task_id) is not None
+            except Exception:          # noqa: BLE001
+                _answered_here = False
+            if _answered_here:
+                self.trace("milestone_suppressed_answered_in_turn",
+                           id=task_id, kind=fname)
+                return progress_id
         # the store is the record, not this process's memory: the worker
         # runs in a child process and a bounce starts a fresh one, so an
         # in-memory dict let the same line go out twice (live 12-09)

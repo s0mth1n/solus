@@ -285,3 +285,127 @@ def test_a_message_that_already_got_its_ack_is_not_acked_again(tmp_path):
         assert rows == ["call the bank"], rows
     finally:
         srv.stop()
+
+
+ASK_DEPLOY = "deploy check 8b996b40"
+
+
+def test_a_fast_task_says_the_answer_and_nothing_before_it(tmp_path):
+    """THE FIRST LINE HE GETS IS THE ANSWER (gate 2, main 12-17).
+
+    With the start line on its wait, a task that answers quickly has its ack
+    dropped - so no ack row is ever written. That made the research milestone
+    the first thing he saw: "deploy check 8b996b40, researching" instead of
+    the answer. The suppression is keyed on the task's own row now (it has an
+    owner origin, so this same turn will answer it), not on whether an ack
+    happened to be recorded, and this drives the exact case: one send, and it
+    is the answer.
+    """
+    script = {
+        "front": [{"tool_calls": [("delegate_task",
+                                   {"title": "check the deploy",
+                                    "brief": "check deploy 8b996b40"})]},
+                  {"content": "On it."}],
+        "worker": [{"tool_calls": [("web_search",
+                                    {"query": "deploy check"})]},
+                   {"content": "STATUS: DONE\nThe deploy check passed."}],
+    }
+    app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = 4.0            # the shipped wait: the ack is dropped
+    sent = []
+    orig = app.tg.send
+
+    async def send(text, *a, **k):
+        sent.append(str(text))
+        return await orig(text, *a, **k)
+    app.tg.send = send
+    try:
+        async def go():
+            await app.handle({"text": ASK_DEPLOY, "message_id": 126})
+            quiet, last = 0.0, -1
+            for _ in range(200):
+                await asyncio.sleep(0.05)
+                if len(sent) != last:
+                    last, quiet = len(sent), 0.0
+                else:
+                    quiet += 0.05
+                if quiet >= 2.0 and sent:
+                    return
+        asyncio.run(asyncio.wait_for(go(), timeout=60))
+    finally:
+        srv.stop()
+    assert len(sent) == 1, sent
+    assert "researching" not in sent[0].lower(), sent
+    assert "deploy" in sent[0].lower(), sent
+
+
+def test_a_task_with_no_owner_message_still_names_itself(tmp_path):
+    """THE GUARD IS NOT ALLOWED TO EAT A SCHEDULE (gate 2).
+
+    A task with no origin - a schedule, a watch - has no answer being
+    delivered into a turn it belongs to and no ack to carry the promise, so
+    its progress line is the only thing that names it. Widening the guard to
+    "suppress every milestone with no progress_id" left every other test
+    green, which is why this one exists: the line must still go out.
+    """
+    app, srv = make_app(tmp_path, {"front": []})
+    tid = app.store.task_create("check the news", "summarise the news")
+    try:
+        asyncio.run(app._milestone("web_search", "check the news", None,
+                                   task_id=tid))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts, "a scheduled task lost its only progress line"
+    assert "researching" in texts[0].lower(), texts
+
+
+def test_the_pdf_line_is_not_sent_before_an_answer_either(tmp_path):
+    """The pdf milestone sits after the same guard, and that is on purpose:
+    "writing the PDF now" is the same state word the answer is about to
+    replace. Pinned rather than assumed."""
+    app, srv = make_app(tmp_path, {"front": []})
+    tid = app.store.task_create("build the report", "build a pdf",
+                                origin_msg=7)
+    try:
+        asyncio.run(app._milestone("pdf", "build the report", None,
+                                   task_id=tid))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts == [], texts
+
+def test_an_ack_with_no_editable_id_does_not_become_a_research_line(
+        tmp_path):
+    """THE ROW'S ORIGINAL SHAPE, held directly: an ack that went out, a task
+    with no editable message id, and a research milestone that must say
+    nothing.
+
+    This is the case that produced the live triple on 88569275 - the ack
+    recorded by text, the milestone unable to edit it, "Researching that now"
+    sent as a second message, then the answer as a third. Driven here at the
+    milestone rather than through the front door because the front-door drive
+    is the test above: with the start line on its wait the ack is dropped
+    before it can exist, which is a different case and a different fix.
+    """
+    app, srv = make_app(tmp_path, {"front": []})
+    tid = app.store.task_create("check the deploy", "check deploy 8b996b40",
+                                origin_msg=126)
+    app.store.kv_set(f"ack_line:{tid}",
+                     "Checking that now. I'll send you the result when it's "
+                     "done.")
+    try:
+        asyncio.run(app._milestone("web_search", "check the deploy", None,
+                                   task_id=tid))
+    finally:
+        srv.stop()
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    assert texts == [], texts
+    assert not any("Researching that now" in t for t in texts), texts
+    # AND NO ROW FOR A LINE THAT NEVER WENT OUT (gate 2). Sends and rows
+    # disagreeing is the whole family tonight: a row written here would tell
+    # every later reader that he was told the work was researching when
+    # nothing reached him. Removing the guard keeps this red on its own.
+    rows = [str(r["content"]) for r in app.store.history("chat", 20)
+            if str(r["role"]) == "assistant"]
+    assert not any("researching" in r.lower() for r in rows), rows
