@@ -17,7 +17,7 @@ from test_core import make_app
 from solus import llm
 
 FILLER = ("so anyway i was walking past the market and thinking about the "
-          "week ahead " * 8)
+          "week ahead " * 40)
 
 
 def _faithful_summary(prompt: str) -> str:
@@ -42,7 +42,7 @@ def _ask_after_a_compaction(tmp_path, said, question):
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 60,
                                    "worker": [{"content": "done"}] * 4})
     for p in app.cfg.providers:
-        p.context = 1200
+        p.context = 14000
         p.enabled = True
 
     async def summ(prompt):
