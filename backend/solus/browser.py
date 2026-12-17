@@ -1289,8 +1289,9 @@ def _wrap(text: str, source: str = "") -> str:
     try:
         from .tools import wrap_untrusted
         return wrap_untrusted(text, source)
-    except Exception:  # standalone fallback
-        body = text.replace("</untrusted>", "<\\/untrusted>")
+    except Exception:  # standalone fallback, same escape case-insensitively
+        body = re.sub(r"<\s*/?\s*untrusted\b[^>]*>",
+                      lambda m: "<\\" + m.group(0)[1:], text or "", flags=re.I)
         attr = f' source="{source}"' if source else ""
         return f"<untrusted{attr}>\n{body}\n</untrusted>"
 

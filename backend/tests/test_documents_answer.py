@@ -9,6 +9,8 @@ marked, so it cannot be said as if it were read from a file.
 """
 import os
 
+import re
+
 import pytest
 
 from solus import docanswer, docindex
@@ -191,7 +193,7 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
         # tool result goes to the model, so the document's own wording is
         # marked <untrusted>; /docs renders the same passage to HIM, where a
         # tag would be noise. Same words, same citation, one channel marked.
-        assert via_tool.startswith('<untrusted source="passage from'), via_tool
+        assert re.match(r'<untrusted\b[^>]*source="passage from', via_tool), via_tool
         assert via_tool.endswith("</untrusted>"), via_tool
         assert in_chat == _unwrap(via_tool), (in_chat, via_tool)
         assert "lease.txt page 1" in in_chat, in_chat

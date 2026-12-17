@@ -716,8 +716,21 @@ _MCP_DENY = re.compile(r"(?i)(sms|call|dial|pay|wallet|install|uninstall|"
 
 
 def wrap_untrusted(text: str, source: str = "phone screen") -> str:
-    body = text.replace("</untrusted>", "<\\/untrusted>")
-    return f'<untrusted source="{source}">\n{body}\n</untrusted>'
+    """Screen and app text as untrusted data, through the ONE wrapper.
+
+    This was a second copy with a case-sensitive escape, so a `</UNTRUSTED>` on
+    a phone screen ended the block and everything after it read as trusted
+    (12-17). A copy beside the original is how two classifiers drift, and the
+    drift here was a hole. The fallback keeps the same escape case-insensitively
+    for a standalone import of this module.
+    """
+    try:
+        from .tools import wrap_untrusted as _wrap   # lazy: import cycle
+        return _wrap(text, source)
+    except Exception:                                # standalone fallback
+        body = re.sub(r"<\s*/?\s*untrusted\b[^>]*>",
+                      lambda m: "<\\" + m.group(0)[1:], text or "", flags=re.I)
+        return f'<untrusted source="{source}">\n{body}\n</untrusted>'
 
 
 def _wake_note(res) -> str:

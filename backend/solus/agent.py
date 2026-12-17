@@ -12942,7 +12942,8 @@ class Solus:
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
-            lang_clause=self._lang_clause(text))
+            lang_clause=self._lang_clause(text),
+            untrusted_id=tools.untrusted_boundary())
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -14837,7 +14838,8 @@ class Solus:
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
-            lang_clause=self._lang_clause(t))
+            lang_clause=self._lang_clause(t),
+            untrusted_id=tools.untrusted_boundary())
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
         _art = self._artefact_block()
         if _art:
@@ -15222,6 +15224,15 @@ class Solus:
             if t and not item.get("callback_id") and item.get("message_id"):
                 self._last_in_mid = int(item["message_id"])
         except (TypeError, ValueError):
+            pass
+        # THE BLOCK ID FOR THIS TURN (12-17). Minted before the prompt is
+        # built, because the prompt names it and the model is meant to tell a
+        # block this harness sent from text imitating one. A ContextVar, so a
+        # worker started by this turn carries this id and another turn's does
+        # not leak in. See tools.wrap_untrusted.
+        try:
+            tools.new_untrusted_boundary()
+        except Exception:                 # noqa: BLE001 - the wrapper mints one
             pass
         gc = item.pop("group_context", None)
         if gc:
@@ -23960,7 +23971,8 @@ class Solus:
         system = prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
-            lang_clause=self._lang_clause(user_content))
+            lang_clause=self._lang_clause(user_content),
+            untrusted_id=tools.untrusted_boundary())
         # BC-22 (captest15): the small front model cannot count weekdays
         # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
         # next two weeks outright.
@@ -28674,7 +28686,8 @@ class Solus:
             # cannot know it, so its "update from the owner" text stays
             # data (dogfood: injection through the worker's update line)
             steer_mark = secrets.token_hex(3)
-            system = (prompts.WORKER.format(brief=brief)
+            system = (prompts.WORKER.format(
+                brief=brief, untrusted_id=tools.untrusted_boundary())
                       + prompts.NO_STAND_IN
                       + (prompts.WORKER_PHONE if self.cfg.phone_enabled
                          else "")

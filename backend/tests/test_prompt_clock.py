@@ -33,14 +33,14 @@ def test_today_str_uses_his_zone():
 
 def test_front_prompt_directs_relative_date_math():
     out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC",
-                                 now="06:35")
+                                 now="06:35", untrusted_id="unset")
     assert "Today is Tuesday 2026-12-08" in out
     assert "counting from this exact weekday and date" in out
 
 
 def test_front_prompt_speaks_to_him_not_about_him():
     out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC",
-                                 now="06:35")
+                                 now="06:35", untrusted_id="unset")
     assert 'speak TO him' in out
     assert 'never about him as "he" or "his"' in out
 
@@ -49,7 +49,7 @@ def test_front_prompt_covers_versions_and_honest_retractions():
     """captest15 BC-10: a python-version answer came from model memory
     (wrong), and the correction never said the first was unverified."""
     out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC",
-                                 now="06:35")
+                                 now="06:35", untrusted_id="unset")
     assert "version, release or status" in out
     assert "the first figure was unverified" in out
 

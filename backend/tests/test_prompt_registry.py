@@ -108,7 +108,7 @@ def test_the_prompt_is_the_rules_plus_the_generated_block():
     cfg = _cfg()
     system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00")
     rules = prompts.FRONT.format(today="2026-12-16", tz="Asia/Calcutta",
-                                 now="11:00")
+                                 now="11:00", untrusted_id="unset")
     assert system.startswith(rules)              # the cacheable prefix holds
     assert system[len(rules):].lstrip("\n") == _block(cfg)
 
@@ -194,12 +194,21 @@ def test_the_prompt_stays_within_its_budget():
     # said twice) and the number raised to 17650. Measured at 17575 after the
     # trim, so there is 75 of headroom, not slack: the next feature to add
     # prompt text has to argue for it the way this one did.
-    assert len(common) < 17650
+    #
+    # 17850 (12-17, the untrusted-block id): 200 characters for the sentence
+    # that names this turn's block id, which is what lets the model tell a
+    # block this harness sent from text imitating one. Measured at 17775 after
+    # it, so the same 75 of headroom. The argument is the same shape as rule
+    # 14's: the wrapper's own escape was bypassable (text starting with the
+    # marker came back unwrapped), and a marker the content can name is not a
+    # marker. Compressing this to nothing would leave the id in the tag and
+    # nothing telling the model what to do with it.
+    assert len(common) < 17850
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    assert len(inferred) < 17742    # 17667 measured; it moves with common
+    assert len(inferred) < 17945    # 17867 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
@@ -208,7 +217,7 @@ def test_the_prompt_stays_within_its_budget():
                     "Hindi-English mix in Roman script he uses, never a "
                     "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    assert len(hinglish) < 17772    # 17693 measured, 118 over common
+    assert len(hinglish) < 17970    # 17893 measured, 118 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
