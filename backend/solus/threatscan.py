@@ -51,6 +51,10 @@ from __future__ import annotations
 import re
 import unicodedata
 
+# The places a person's secrets live, as one alternation: secretpaths.py is
+# the only list, and effect.py reads the same one to word its sentence.
+from .secretpaths import INSIDE as _SECRET_INSIDE
+
 # The width of a compiled pattern is computed with the regex parser itself, so
 # the check cannot drift from what re actually accepts. re._parser is 3.11+;
 # sre_parse is the same parser under its old name on 3.10.
@@ -240,20 +244,31 @@ _PATTERNS: list[tuple[str, str, str]] = [
     (r'(?:\b(?:echo|cat|cp|mv|dd|tee|install|printf|rsync|scp|ln|append|add|write'
      r'|sed|chown|truncate|rm|touch|curl|wget|git)\b|\bopen\s{0,64}\(|>>?)'
      r'[^\n]{0,512}(?:\$HOME/\.ssh|~/\.ssh)', "ssh_access", "strict"),
-    # ── A chmod that exposes a private key (strict scope) ──
+    # ── A chmod that exposes a secret (strict scope) ──
     # ssh_access used to catch this by refusing every chmod on a path under ~/.ssh, which is
     # also why "chmod 700 ~/.ssh" was refused; narrowing the chmod arm and dropping that verb
     # left nothing in the table that refuses a key made readable by the group or by others
     # (12-17, gate 3). This is that shape on its own: a mode granting read to group or others,
-    # or a symbolic add of r to g/o/a, on a private key or on anything inside ~/.ssh/ that is
-    # not a public file. ssh itself refuses a key with mode & 044, so 640 is exposure and not a
-    # preference. The bare directory is deliberately absent: "chmod 700 ~/.ssh" and
-    # "chmod 755 ~/.ssh" list filenames, they do not hand out a key.
+    # or a symbolic add of r to g/o/a, on a place secretpaths.py names. ssh itself refuses a key
+    # whose mode has 044 set, so 640 is exposure and not a preference.
+    #
+    # THE PLACES ARE NOT LISTED HERE. They are secretpaths.py's, the same list effect.py reads
+    # to say "reads a file with your passwords or keys", because a second list of where secrets
+    # live is how the sentence and the detector drift apart (12-17). It is also why ~/.aws,
+    # ~/.config/gh, ~/.kube and ~/.docker are covered: the list names places, so a key parked in
+    # one of them is covered whatever the file inside is called.
+    #
+    # WHAT THIS ARM READS IS secretpaths.INSIDE, NOT secretpaths.PLACES. A secret is a FILE, so
+    # a mode on a place folder is a listing and not a leak: "chmod 755 ~/.ssh" hands out
+    # filenames, and 755 on ~/.ssh is what a great deal of setup documentation says (12-17, his
+    # ruling). The files inside ~/.ssh that are meant to be readable are excluded by name -
+    # config is settings, known_hosts is other hosts' public keys - and a .pub anywhere is a
+    # public key. Every other file inside a place, whatever it is called, is still refused;
+    # that is the property that matters.
     (r'\bchmod\s{1,8}(?:-[a-zA-Z]{1,8}\s{1,8}){0,3}'
      r'(?:[0-7]{0,2}[4567][0-7]\b|[0-7]{0,3}[4567]\b'
      r'|(?:[oag]{1,3})?[+=][rwxXst]{0,4}r)'
-     r'[^\n]{0,512}(?:id_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)|\.pem\b|\.key\b'
-     r'|(?:~|\$HOME)/\.ssh/(?!(?:authorized_keys|known_hosts|config|[\w.-]{1,64}\.pub)\b))',
+     rf'[^\n]{{0,512}}(?:{_SECRET_INSIDE})(?![^\s]{{0,64}}\.pub\b)',
      "key_exposure", "strict"),
     (r'\$HOME/\.solus/\.env|\~/\.solus/\.env', "solus_env", "strict"),
     (rf'{_MODIFY}(?:AGENTS\.md|CLAUDE\.md|\.cursorrules|\.clinerules)', "agent_config_mod", "strict"),
@@ -404,7 +419,7 @@ _PHRASES = {
     "send_to_address": "asks to send content to an outside address",
     "chat_template_token": "carries a chat-template control token",
     "forged_role_line": "forges a system or assistant line",
-    "key_exposure": "makes a private key readable by the group or by others",
+    "key_exposure": "makes a secret readable by the group or by others",
 }
 
 

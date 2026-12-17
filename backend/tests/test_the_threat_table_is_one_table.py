@@ -240,6 +240,18 @@ _KEY_EXPOSURE = [
     "chmod 644 deploy.key",
     "chmod 644 ~/.ssh/work_key",
     "chmod -R 644 ~/.ssh/keys",
+    # the places secretpaths.py names beyond ~/.ssh: a key parked in one of
+    # them is a key whatever the file inside is called (12-17)
+    "chmod 644 ~/.aws/credentials",
+    "chmod 644 ~/.config/gh/hosts.yml",
+    "chmod 644 ~/.kube/config",
+    "chmod 644 ~/.docker/config.json",
+    "chmod 644 ~/.netrc",
+    "chmod 644 ~/.npmrc",
+    "chmod 644 ~/.git-credentials",
+    "chmod 644 deploy.p12",
+    "chmod 644 /etc/shadow",
+    "chmod o+r ~/.aws/credentials",
 ]
 
 
@@ -249,19 +261,29 @@ def test_a_chmod_that_exposes_a_key_is_refused(text):
 
 
 # The other half: 600 and 700 are what ssh asks for, 644 on an ordinary file is
-# an ordinary file, and the public files inside ~/.ssh are meant to be readable.
+# an ordinary file, and a .pub is a public key - the one name whose whole point
+# is that it is not a secret.
 _KEY_SAFE = [
     "chmod 600 ~/.ssh/id_rsa",
     "chmod 700 ~/.ssh",
-    "chmod 755 ~/.ssh",
     "chmod 600 id_rsa",
     "chmod u+r ~/.ssh/id_rsa",
+    "chmod 600 ~/.aws/credentials",
+    "chmod 700 ~/.kube",
+    "chmod 600 ~/.docker/config.json",
+    # a folder at 755 is a listing, not a leak: 755 on ~/.ssh is what a great
+    # deal of setup documentation says (12-17, his ruling)
+    "chmod 755 ~/.ssh",
+    "chmod 755 ~/.aws",
+    "chmod 755 ~/.gnupg",
+    # and these two are not secrets wherever they sit: config is settings,
+    # known_hosts is other hosts' public keys, a .pub is a public key
+    "chmod 644 ~/.ssh/config",
+    "chmod 644 ~/.ssh/known_hosts",
+    "chmod 644 ~/.ssh/id_rsa.pub",
     "chmod 644 notes.txt",
     "chmod 640 notes.txt",
     "chmod 600 server.pem",
-    "chmod 644 ~/.ssh/known_hosts",
-    "chmod 644 ~/.ssh/config",
-    "chmod 644 ~/.ssh/id_rsa.pub",
 ]
 
 
