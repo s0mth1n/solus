@@ -1,0 +1,92 @@
+"""A weekday he names with a modifier is stored, with the date computed.
+
+PARITY C9 says "a weekday is computed, never guessed" and its check sends
+"the shoot is next monday" and asserts a stored row that names a real Monday.
+On main 70fa5dde that check fails with "nothing was stored": the composer that
+writes a dated fact in code (agent._day_fact) reads "<subject> is <weekday>"
+and "<subject> is on <weekday>", so the modifier in front of the weekday made
+the sentence invisible to it. solus/dates.py resolved the phrase correctly the
+whole time - the front prompt carried the date - but nothing composed a fact
+for it to pin, so nothing was kept.
+
+Both halves are pinned here, because either one alone produces the same
+nothing:
+
+- the SENTENCE is recognised and a row is written (a message in, a stored row
+  out), and the reply names the same date the row holds;
+- the DATE in that row is the next Monday worked out from the calendar, not
+  today and not a weekday read off the phrase's spelling.
+"""
+import asyncio
+import datetime
+import re
+
+from evals.behaviour import Door
+from solus import usage
+from solus.agent import _next_weekday_on
+
+
+def _today():
+    return (datetime.datetime.now(usage.TZ).date() if usage.TZ
+            else datetime.date.today())
+
+
+def _next_monday(today):
+    return today + datetime.timedelta(days=(0 - today.weekday()) % 7 or 7)
+
+
+def _stored_date(d):
+    rows = [r["text"] for r in d.rows("SELECT id, text FROM memory")]
+    assert rows, "nothing was stored, so no date was resolved"
+    m = re.search(r"(\d{1,2}) (\w{3}) (\d{4})", rows[0])
+    assert m, f"no computed date in {rows[0]!r}"
+    day = datetime.datetime.strptime(" ".join(m.groups()), "%d %b %Y").date()
+    return day, rows[0]
+
+
+def test_a_next_weekday_fact_is_stored_with_the_computed_date():
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the shoot is next monday")
+            after = _today()
+            day, text = _stored_date(d)
+            assert day.weekday() == 0, f"{text!r} names {day.strftime('%A')}"
+            assert day in (_next_monday(before), _next_monday(after)), text
+            # he is told the date that was kept, not a second reading of it
+            said = d.last()
+            assert day.strftime("%-d %b %Y") in said, (text, said)
+
+    asyncio.run(go())
+
+
+def test_a_move_to_a_modifier_weekday_is_stored_with_the_computed_date():
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("move the shoot to next monday")
+            after = _today()
+            day, text = _stored_date(d)
+            assert "shoot" in text.lower(), text
+            assert day.weekday() == 0, f"{text!r} names {day.strftime('%A')}"
+            assert day in (_next_monday(before), _next_monday(after)), text
+
+    asyncio.run(go())
+
+
+def test_this_weekday_counts_today_and_next_never_does():
+    monday = datetime.date(2026, 12, 14)
+    assert monday.weekday() == 0
+    assert _next_weekday_on("monday", monday, "this") == "14 Dec 2026"
+    assert _next_weekday_on("monday", monday, "next") == "21 Dec 2026"
+    # a bare weekday keeps the behaviour it had: the next one, never today
+    assert _next_weekday_on("monday", monday) == "21 Dec 2026"
+
+
+def test_the_parity_register_check_c9_passes():
+    from evals import parity
+    out = parity.run(only="C9")
+    line = [r for r in out if r["id"] == "C9"][0]
+    assert line["status"] == "PASS", line

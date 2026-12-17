@@ -16320,7 +16320,7 @@ class Solus:
             r"ok(?:ay)?|um|so|well)\b[\s,]*)+", "", subject).strip(" .,'")
         # the hedge is his uncertainty, never part of the subject
         subject = _HEDGE.sub("", subject).strip(" .,'")
-        day = m.group(2).lower()
+        _mod, day = _day_parts(m.group(2))
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
             return None
         if re.search(r"(?i)\bremind", subject):
@@ -16337,7 +16337,7 @@ class Solus:
         if _fp is None and _ft in ("he", "she", "they", "you", "it",
                                    "there"):
             return None     # "he flies to delhi on monday" is not a subject
-        when = _next_weekday_on(day, self._local_now().date())
+        when = _next_weekday_on(day, self._local_now().date(), _mod)
         if _fp:
             # FIRST PERSON IS UNAMBIGUOUS: it is him, so his own sentence is
             # the fact with the day resolved. No invented article and no
@@ -41313,20 +41313,29 @@ _WORK_ASK = re.compile(
     r"arrange|organi[sz]e|renew|apply)\b")
 
 
-_DAY_WORDS = (r"(monday|tuesday|wednesday|thursday|friday|saturday|sunday)")
+_DAY_RE = "|".join(_DAY_NAMES)
+_DAY_WORDS = "(" + _DAY_RE + ")"
+# THE MODIFIER HE SAID IT WITH IS PART OF THE DAY (PARITY C9, 12-17):
+# "the shoot is next monday" names a day and a thing and composed nothing,
+# because the readers below took only the bare weekday after the copula -
+# so no row was written and the date resolver in solus/dates.py, which had
+# the phrase right all along, was never reached. "next" and "coming" are
+# the one after today; "this" is today when today is that day, the same
+# convention dates.resolve gives the prompt hint.
+_DAY_PHRASE = r"((?:(?:next|this|coming)\s+)?(?:" + _DAY_RE + r"))"
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
-    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_WORDS)
+    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
-    + _DAY_WORDS)
+    + _DAY_PHRASE)
 
 # A DAY IN FRONT: "friday I'm at the dentist" is the same statement as
 # "I'm at the dentist on friday" and used to be dropped without a word
-# (12-16). group 1 is the day, group 2 is the rest of the sentence.
+# (12-16). group 1 is the day with its modifier, group 2 is the rest.
 _FRONTED_DAY = re.compile(
-    r"(?i)^\s*(?:on\s+)?" + _DAY_WORDS + r"\b[\s,]+(.+)$")
+    r"(?i)^\s*(?:on\s+)?" + _DAY_PHRASE + r"\b[\s,]+(.+)$")
 
 _DAY_ANY = re.compile(
     r"(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
@@ -41949,13 +41958,28 @@ def _first_token(text: str) -> str:
     return tok
 
 
-def _next_weekday_on(word: str, today) -> str:
-    """The next date for a weekday, computed from the calendar, never
-    recalled (_WEEKDAYS is a cron map where sunday is 0, so it must not
-    be used for date arithmetic: dogfood 12-09 said Sunday 14 Dec, which
-    is a Monday)."""
+def _day_parts(phrase: str) -> tuple:
+    """The modifier and the weekday he said: "next monday" -> ("next",
+    "monday"), "monday" -> ("", "monday"). The modifier decides the date
+    and never becomes part of the subject."""
+    words = (phrase or "").lower().split()
+    if not words:
+        return ("", "")
+    return (words[0], words[-1]) if len(words) > 1 else ("", words[0])
+
+
+def _next_weekday_on(word: str, today, modifier: str = "") -> str:
+    """The date for a weekday, computed from the calendar, never recalled
+    (_WEEKDAYS is a cron map where sunday is 0, so it must not be used for
+    date arithmetic: dogfood 12-09 said Sunday 14 Dec, which is a Monday).
+
+    "next" and "coming" are the one after today, and a bare weekday keeps
+    that same behaviour; "this" counts today when today is that day, which
+    is how dates.resolve reads the phrase for the prompt hint."""
     from datetime import timedelta
-    delta = (_WD_NUM[word] - today.weekday()) % 7 or 7
+    delta = (_WD_NUM[word] - today.weekday()) % 7
+    if delta == 0 and modifier != "this":
+        delta = 7
     return (today + timedelta(days=delta)).strftime("%-d %b %Y")
 
 

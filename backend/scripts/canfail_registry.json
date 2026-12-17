@@ -133,6 +133,13 @@
   "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
  },
  {
+  "name": "a weekday named with its modifier composes nothing",
+  "file": "backend/solus/agent.py",
+  "find": "_DAY_PHRASE = r\"((?:(?:next|this|coming)\\s+)?(?:\" + _DAY_RE + r\"))\"",
+  "replace": "_DAY_PHRASE = r\"((?:\" + _DAY_RE + r\"))\"",
+  "test": "tests/test_day_fact_next_weekday.py::test_a_next_weekday_fact_is_stored_with_the_computed_date"
+ },
+ {
   "name": "an expired cooldown is honoured after a restart",
   "file": "backend/solus/llm.py",
   "find": "            if name in names and _num(until) > now:\n                self._down_until[name] = _num(until)",
@@ -166,6 +173,13 @@
   "find": "    words = _his_words(middle)\n    if words:",
   "replace": "    words = []\n    if words:  # mutation: no verbatim section",
   "test": "tests/test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "next monday is computed as the day after it",
+  "file": "backend/solus/agent.py",
+  "find": "    delta = (_WD_NUM[word] - today.weekday()) % 7\n    if delta == 0 and modifier != \"this\":",
+  "replace": "    delta = (_WD_NUM[word] - today.weekday() + 1) % 7\n    if delta == 0 and modifier != \"this\":",
+  "test": "tests/test_day_fact_next_weekday.py::test_this_weekday_counts_today_and_next_never_does"
  },
  {
   "name": "quiet hours never hold a watch fire",
