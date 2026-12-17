@@ -189,7 +189,13 @@ def backup(db_path: str, data_dir: str, tag: str) -> str:
         os.makedirs(bdir, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         dst = os.path.join(bdir, f"pre-migration-{tag}-{stamp}.db")
-        src = sqlite3.connect(db_path)
+        # READ-ONLY, LIKE EVERY OTHER INSPECTOR (main 12-17): this runs on
+        # the LIVE data dir while the agent may still be running it (install.sh
+        # runs --migrate before the restart), and it only needs to read. A
+        # read-only source backs up just as well and cannot change anything on
+        # the way out - the same reason the snapshot and the upgrade preflight
+        # already open this way.
+        src = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
         try:
             out = sqlite3.connect(dst)
             try:
