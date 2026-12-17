@@ -2515,12 +2515,30 @@ class Solus:
             _r = {"task_id": row["id"],
                   "ok": row["status"] == "done", "text": text,
                   "files": files, "caveat": "", "verbatim": False}
+            # THE PASS THAT SPOKE AND NEVER CAME BACK (12-17). _deliver sends
+            # the text and then the files, so a raise in the second half
+            # leaves the words out and the row still undelivered: the next
+            # pass read the same row and said the same result again, a
+            # duplicate to a real person with no crash involved. The claim is
+            # written before _deliver speaks and read before it, so a row a
+            # dead pass was inside is closed as unconfirmed instead of
+            # spoken twice. A normal return releases it: whatever was said,
+            # the row is not mid-send any more and the next pass may decide.
+            if self.store.kv_get(f"delivery_sending:{row['id']}"):
+                self._delivery_close_unconfirmed(
+                    row["id"], text,
+                    "the pass that spoke for it did not come back")
+                continue
+            self.store.kv_set(f"delivery_sending:{row['id']}", str(now))
             self.trace("delivery_sweep", id=row["id"],
                        status=row["status"])
             try:
                 await self._deliver(_r)
                 spoke += 1
+                self.store.kv_set(f"delivery_sending:{row['id']}", "")
             except Exception as e:  # noqa: BLE001
+                # the claim stays: the line may have gone, and a second copy
+                # is worse than a result he can ask for again
                 self.trace("delivery_sweep_error", id=row["id"],
                            err=type(e).__name__)
         # A ROW STILL RUNNING WITH NO WORKER LEFT IS SILENCE (verifier
@@ -2567,6 +2585,34 @@ class Solus:
                 self.trace("ack_sweep_error", id=row["id"],
                            err=type(e).__name__)
         return spoke
+
+    def _delivery_close_unconfirmed(self, tid: int, text: str,
+                                    why: str) -> None:
+        """A row whose speaking pass died: closed, and never spoken again.
+
+        The line may have gone and nothing can say whether it did, so the one
+        true record is the ledger's own word for it - unconfirmed, "it left
+        and nothing said it landed" - and the row is marked delivered so
+        neither sweep speaks for it a second time. Marking it delivered is not
+        the same lie the silence sweep tells: that one marks a row delivered
+        when nothing was said and nothing recorded the doubt, and this one
+        records the doubt in the place /deliveries reads."""
+        first = str(text or "").strip().split("\n")[0][:60]
+        did = None
+        try:
+            did = self.store.delivery_add("telegram", "task", first)
+            self.store.delivery_unconfirmed(did, why)
+        except Exception as e:      # noqa: BLE001 - never lose the close
+            self.trace("delivery_unconfirmed_row_failed", id=tid,
+                       err=type(e).__name__)
+        try:
+            self.store.task_mark_delivered(tid)
+        except Exception as e:      # noqa: BLE001
+            self.trace("delivery_close_mark_failed", id=tid,
+                       err=type(e).__name__)
+        self.store.kv_set(f"delivery_sending:{tid}", "")
+        self.trace("delivery_claim_unconfirmed", id=tid,
+                   chars=len(str(text or "")), delivery=did)
 
     async def _silence_loop(self) -> None:
         """The sweep's clock: a task can be parked by a process that never

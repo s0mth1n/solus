@@ -306,6 +306,58 @@ def test_the_sweep_delivers_an_aged_undelivered_row(tmp_path):
         srv.stop()
 
 
+def test_a_result_whose_delivery_raised_is_never_spoken_twice(tmp_path):
+    """THE PASS THAT SPOKE AND NEVER CAME BACK (12-17).
+
+    _deliver sends the text and then the files. A raise in the second half
+    leaves the words out and the row still undelivered, so the next 20s pass
+    read the same row and said the same result again - a duplicate to a real
+    person with no crash in the process, only an exception in one half of one
+    delivery. The row is claimed before _deliver speaks, and a claim left by
+    a pass that never came back closes the row instead of re-spoken it.
+    """
+    import time as _t
+
+    script = {"front": _quiet_front(), "worker": []}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        tid = app.store.task_create("Best llm apis", ASK, origin_msg=7)
+        app.store.task_mark_acked(tid)
+        app.store.task_finish(tid, "done", "Anthropic leads on long "
+                                           "context.", [])
+        app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
+                             (_t.time() - 600, tid))
+        app.store.db.commit()
+        real_deliver = app._deliver
+
+        async def deliver_then_die(res):
+            # the line really goes, and then the record of it does not:
+            # the row is left exactly as a death after the send leaves it
+            await real_deliver(res)
+            app.store.db.execute("UPDATE tasks SET delivered=0 WHERE id=?",
+                                 (tid,))
+            app.store.db.commit()
+            raise RuntimeError("the pass died after the line went")
+
+        app._deliver = deliver_then_die
+        await app._delivery_sweep()
+        app._deliver = real_deliver
+        await app._delivery_sweep()
+        return tid
+
+    try:
+        tid = run(go())
+        assert _texts(app) == ["Anthropic leads on long context."], app.tg.sent
+        # closed, not left for a third pass to speak again
+        assert app.store.task_get(tid)["delivered"] == 1
+        # and the ledger says the one true thing about it: it may have landed
+        states = [r["state"] for r in app.store.delivery_rows()]
+        assert states == ["unconfirmed"], states
+    finally:
+        srv.stop()
+
+
 def test_a_cancelled_worker_still_ends_in_a_line(tmp_path):
     """A worker torn down mid-run used to leave the ack as the last word."""
     script = {"front": _quiet_front(), "worker": []}
