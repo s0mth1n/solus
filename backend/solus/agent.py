@@ -12883,6 +12883,51 @@ class Solus:
                                       json.dumps(pend[-20:]))
                 except Exception:
                     pass
+        self._fact_drop_check(text, msg_id)
+
+    _DROP_TOKEN_RES = (
+        re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I),
+        re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday"
+                   r"|sunday|today|tomorrow|tonight|yesterday)\b", re.I),
+        re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun"
+                   r"|jul|aug|sep|oct|nov|dec)[a-z]*\b", re.I),
+        re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+                   r"[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?\b", re.I),
+        re.compile(r"(?i)\b(?:rs\.?|inr|\u20b9|\$)\s?\d[\d,]*"),
+        re.compile(r"\b\d[\d,.]*\s?(?:lakh|lakhs|crore|crores|k)\b", re.I),
+    )
+
+    def _fact_drop_check(self, text: str, msg_id=None) -> None:
+        """Every time, date and amount he states either lands in a row or is
+        logged as dropped (COMPARISON row 17).
+
+        A ledger, not a second extractor: the extraction can answer NOTHING,
+        the self-fallback can miss a sentence that is not first-person, and
+        until now nothing in the run said so - 'mom's flight lands 6pm
+        sunday' could vanish with a clean trace. Each token is looked for in
+        the live rows; an absent one is traced with its value, so the next
+        turn (and the person reading the log) can see what was lost instead
+        of inferring it from silence."""
+        try:
+            q = text or ""
+            toks = []
+            for rx in self._DROP_TOKEN_RES:
+                for m in rx.finditer(q):
+                    t = re.sub(r"\s+", " ", m.group(0).strip().lower())
+                    if t and t not in toks:
+                        toks.append(t)
+            if not toks:
+                return
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()
+            blob = "\n".join((r["text"] or "").lower() for r in rows)
+            for t in toks:
+                if t in blob:
+                    continue
+                self.trace("fact_dropped", msg_id=msg_id, token=t[:40])
+        except Exception as e:                      # noqa: BLE001
+            self.trace("fact_drop_check_error", error=str(e)[:120])
 
     async def _second_person(self, reply: str) -> str:
         """A reply that talks ABOUT the owner ("He's got a standing rule")
