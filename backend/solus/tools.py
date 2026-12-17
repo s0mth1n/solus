@@ -11300,11 +11300,22 @@ async def _watch_add(args, ctx, app):
     try:
         import hashlib
 
-        import httpx
-        async with httpx.AsyncClient(
-                timeout=20, follow_redirects=True,
-                headers={"User-Agent": "solus-watch/1.0"}) as c:
-            body = (await c.get(url)).text
+        from . import egress
+        # THE BASELINE FETCH WAS A BARE HTTPX CLIENT (12-17): no scheme check,
+        # no netpolicy, no address rule, no pin, and follow_redirects on top.
+        # A watch armed on http://127.0.0.1:8000/ or on the metadata address
+        # read that page and stored the body as the baseline, which the model
+        # then reads back - so asking to watch a URL was a way to fetch
+        # anything this box can reach. Measured: the local test server was hit
+        # once by a watch armed on it while every other path refused it.
+        try:
+            resp = await egress.guarded_get(
+                url, timeout=20, headers={"User-Agent": "solus-watch/1.0"})
+        except egress.EgressRefused as refused:
+            ctx.store.watch_cancel(wid)
+            return (f"error: I will not fetch {url}: {refused.why}. "
+                    "The watch was not set")
+        body = resp.text
         if mode == "contains" and pattern:
             if pattern.lower() in body.lower():
                 note = (f'; note: the page already contains "{pattern}"'
