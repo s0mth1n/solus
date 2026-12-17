@@ -428,16 +428,24 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # ack is the reaction, not a filler line: no text until the result
     assert not any(k == "text" and "On it" in b for k, b in app.tg.sent)
     assert app.tg.reacts  # 👀 on arrival
-    # the first text is the ack, in our words for the work: the work is
-    # named, and his own sentence is not handed back to him (main 12-16:
-    # this used to read "compare obsidian and notion, pdf please, writing
-    # the PDF"). It is the task's one progress message, closed out below.
-    assert kinds[0] == "text"
-    assert app.tg.sent[0][1] == (
-        "Comparing that now. I'll send you the result when it's done.")
-    assert "obsidian and notion" not in app.tg.sent[0][1].lower()
+    # THE START LINE WAITS NOW (12-17, 5cb4a761 "the start line waits, so a
+    # task that answers quickly says one thing"). It is armed on ACK_DELAY_S
+    # and dropped when the answer is already in hand, so a worker that
+    # finishes in milliseconds - this fixture's - costs one message, the
+    # answer. The pin that sat here was "kinds[0] is the ack, in these words":
+    # with the hold in place that ordering is the hold's decision and not the
+    # product's shape, and it is green or red depending on whether the scripted
+    # worker beats the 1.5s grace, so a green would mean nothing.
+    # What the product still promises is asserted instead: no filler, at most
+    # one start line, and when it goes out it names the work in our words and
+    # never hands his sentence back (main 12-16).
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Obsidian" in b for b in texts[1:])
+    _ACK = "Comparing that now. I'll send you the result when it's done."
+    assert [t for t in texts
+            if t.endswith("when it's done.")] in ([], [_ACK]), texts
+    assert "obsidian and notion" not in " ".join(texts).lower()
+    assert any("Pick Obsidian" in b for b in texts), texts
+    assert texts[-1].startswith("Pick Obsidian"), texts
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[-1].endswith("cmp.pdf")
     # the feed he sees: at most four NEW messages. The progress line is
