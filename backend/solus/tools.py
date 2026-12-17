@@ -204,6 +204,18 @@ _NEED_ACCESS_FN = _fn(
 
 
 FRONT_TOOLS = [
+    _fn("tool_search",
+        "Find a tool this build has that you were not offered this turn. "
+        "Search by what you want to do ('send a message to someone on "
+        "WhatsApp', 'make a spreadsheet', 'read a pdf'). It answers with the "
+        "matching tools and the group each belongs to; a tool in a group you "
+        "do not have needs use_toolsets to switch that group on. If nothing "
+        "matches it says so and nothing changes: the tools you already have "
+        "stay exactly as they are.",
+        {"query": {"type": "string"},
+         "limit": {"type": "integer",
+                   "description": "how many matches to name, default 5"}},
+        ["query"]),
     _fn("group_state",
         "Every group it knows and where each stands: on, off because he has "
         "not enabled it, or not his so it stays silent there. op leave + "
@@ -8543,6 +8555,99 @@ def _edit_document(args, ctx, app):
     return f"Written: {os.path.basename(p)}. The new slide is on the end."
 
 
+# SEARCH HINTS, PORTED FROM THE PEER (row 61, main 12-17). Their catalog
+# scores a per-tool search hint at weight 2, above the description's 1 and
+# below the name's 3, precisely because a description written for a reader
+# does not always carry the words a person searches with: send_person's says
+# nothing about WhatsApp. These are the words a person uses, one line each,
+# and only for the tools where the description and the ask disagree.
+TOOL_SEARCH_HINTS = {
+    "send_person": "send a message to someone on whatsapp or telegram, text a "
+                   "person, forward something to a contact",
+    "mail_search": "search my email, find an email, look in my inbox",
+    "mail_read": "read an email, open a message in my inbox",
+    "mail_draft": "write or send an email, reply to an email",
+    "calendar_manage": "add, move or cancel a calendar event, appointment, "
+                       "meeting",
+    "calendar_list": "what is on my calendar, my schedule, my diary",
+    "drive_search": "find a file in my drive, search my google drive",
+    "spreadsheet": "make a spreadsheet, an excel file, a table of numbers",
+    "slides": "make a presentation, a slide deck, slides",
+    "edit_document": "add a slide to a deck I sent, edit a document I already "
+                     "have",
+    "remember": "remember this about me, keep a fact, note that",
+    "documents": "ask my files a question, search the documents I sent",
+}
+
+
+def _tool_search(args, ctx, app):
+    """Search the whole tool list for one the turn was not offered.
+
+    ADDITIVE, AND THAT IS THE DESIGN (row 61, main 12-17). This changes what a
+    turn can SEE, never what it can do: nothing is removed from the list the
+    turn already has, so a search that finds nothing changes nothing at all -
+    and the answer says how much there was to search.
+    """
+    from . import toolsearch
+    query = str((args or {}).get("query") or "").strip()
+    if not query:
+        return ("error: tool_search needs a query - what you want to do, in "
+                "your own words")
+    try:
+        limit = max(1, min(10, int((args or {}).get("limit") or 5)))
+    except (TypeError, ValueError):
+        limit = 5
+
+    def group_of(name: str) -> str:
+        for group, names in TOOLSETS.items():
+            if name in names:
+                return group
+        return ""
+
+    # EVERY TOOL THIS BUILD HAS, NOT ONLY THE WORKER'S (main 12-17): the
+    # point of the search is the tool a turn was NOT offered, and send_person
+    # is front-only while most file tools are worker-only, so a catalog built
+    # from either list alone misses half the answer.
+    # AND THE CONDITIONAL LISTS (main 12-17): mail, calendar, Drive, Sheets and
+    # Docs are schemas of their own, added to a turn only when the ask matches,
+    # so a catalog of FRONT_TOOLS + WORKER_TOOLS does not contain a single
+    # calendar tool - the exact tool a search is most likely to be asked for.
+    seen, everything = {"tool_search"}, []      # never answers with itself
+    _lists = (list(FRONT_TOOLS) + list(WORKER_TOOLS) + list(MAIL_TOOLS)
+              + list(CAL_TOOLS) + list(DRIVE_TOOLS) + list(SHEETS_TOOLS)
+              + list(DOCS_TOOLS))
+    for td in _lists:
+        name = (td.get("function") or {}).get("name") or ""
+        if name and name not in seen:
+            seen.add(name)
+            everything.append(td)
+    catalog = toolsearch.build_catalog(everything, group_of=group_of,
+                                       hints=TOOL_SEARCH_HINTS)
+    found = toolsearch.resolve(catalog, query, limit=limit)
+    hits = found["entries"]
+    if not hits:
+        groups = sorted({group_of(n) for n in _IMPLS if group_of(n)})
+        return (f"Nothing in the tool list matches \"{query}\". There are "
+                f"{len(catalog)} tools in {len(groups)} groups ("
+                + ", ".join(groups) + "). Nothing changed: every tool you "
+                "already had is still there, so carry on with those or say "
+                "what you are trying to do.")
+    lines = [f'{len(hits)} of {len(catalog)} tools match "{query}"'
+             + ("" if found["outcome"] == "found"
+                else " (closest matches)") + ":"]
+    for entry in hits:
+        group = entry.source_name or "ungrouped"
+        lines.append(f"- {entry.name} [{group}] - "
+                     f"{toolsearch._short_desc(entry.description)}")
+    if found.get("unmatched"):
+        lines.append("Words that matched no tool: "
+                     + ", ".join(found["unmatched"][:4]) + ".")
+    if any(entry.source_name for entry in hits):
+        lines.append("A tool whose group you were not offered needs that group "
+                     "switched on with use_toolsets before you can call it.")
+    return "\n".join(lines)
+
+
 def _spreadsheet(args, ctx, app):
     """A local .xlsx: the file path with nothing connected (row 67).
 
@@ -12621,6 +12726,7 @@ _IMPLS = {
     "image_generate": _image_generate,
     "pdf": _pdf,
     "spreadsheet": _spreadsheet,
+    "tool_search": _tool_search,
     "slides": _slides,
     "edit_document": _edit_document,
     "restore_file": _restore_file,
