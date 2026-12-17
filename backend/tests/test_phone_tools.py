@@ -1,6 +1,7 @@
 """solus.phone: transports, stable refs, risk gate."""
 
 import asyncio
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -15,6 +16,13 @@ from solus.phone import (PhoneError, PhoneTools, RefTable, assess,
 
 def run(c):
     return asyncio.run(c)
+
+
+#: a real one-pixel PNG: the product sniffs the header before it writes
+_PNG_1PX = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000a49444154789c6300010000050001"
+    "0d0a2db40000000049454e44ae426082")
 
 
 # ---- fake MCP server -------------------------------------------------------
@@ -126,7 +134,13 @@ class FakeApp:
         elif req["method"] == "global" and req["params"].get("action") == "x":
             out = {"id": req["id"], "ok": False, "error": "denied"}
         elif req["method"] == "screenshot":
-            out = {"id": req["id"], "ok": True, "result": "/sdcard/s.png"}
+            # THE CONTRACT IS BASE64 PIXELS, NOT A PATH (12-17): the product
+            # sniffs the bytes before it writes the file, so a stub answering
+            # "/sdcard/s.png" was refused as "not a readable image" and the
+            # test read that as the product's fault. This is a real one-pixel
+            # PNG, encoded the way the bridge answers.
+            out = {"id": req["id"], "ok": True,
+                   "result": base64.b64encode(_PNG_1PX).decode()}
         else:
             out = {"id": req["id"], "ok": True, "result": "done"}
         wr.write((json.dumps(out) + "\n").encode())
@@ -264,7 +278,9 @@ def test_other_methods_and_validation():
         assert app.calls[-1][1]["duration_ms"] == 300
         assert (await pt.call("phone_awake", {"on": False})
                 ).startswith("awake lease released")
-        assert "/sdcard/s.png" in await pt.call("phone_screenshot")
+        shot = await pt.call("phone_screenshot")
+        assert shot.startswith("screenshot: "), shot
+        assert os.path.exists(shot.split(": ", 1)[1]), shot
         assert await pt.call("phone_text", {"text": "hi"}) == "typed 2 chars"
         assert (await pt.call("phone_nope")).startswith("error: unknown")
         assert (await pt.call("phone_tap", {})).startswith("error")
