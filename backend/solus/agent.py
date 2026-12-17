@@ -419,6 +419,12 @@ CHAT_SESSION = "chat"
 # into app_history and logged task_ack_not_sent. 64 rows, nothing ever
 # delivered. A promise re-made every half minute is worse than silence.
 ACK_TRIES_MAX = 3
+# HOW LONG A LINE IS TOO RECENT TO SAY AGAIN (12-18). Every
+# protection against a duplicate is a mark written after the line went
+# out, so the one place a line leaves had none of its own. Short on
+# purpose: two identical sentences a minute apart are a person talking,
+# and the suppression is recorded, never silent.
+DUPLICATE_WINDOW_S = 10.0
 
 
 def _ledger_chat(item: dict) -> str:
@@ -26523,6 +26529,38 @@ class Solus:
         # telling him a turn did not finish when its reply may well have
         # arrived. Inferring it from the messages table could not tell a
         # reply from an acknowledgement written in the same turn.
+        # A LINE THAT JUST LEFT FOR THE SAME ASK IS NOT SAID AGAIN (12-18).
+        # Every other guard against a duplicate is a mark written after the
+        # send, so the funnel itself had none: a sweep that ran twice, or a
+        # retry ladder whose first attempt landed, put the same sentence in
+        # front of him twice with nothing to stop it.
+        #
+        # THE ASK IS PART OF THE KEY (12-18). On channel and text alone the
+        # backstop went quiet on a new question - two different asks that both
+        # answer "Done." inside ten seconds, or the same question asked twice -
+        # and handing the caller the first id made the retry ladder believe a
+        # line had gone that never did. One line delivered twice for ONE
+        # request is what this is for, so the request is in the key.
+        try:
+            _origin = (reply_to if reply_to is not None
+                       else (guard_key if guard_key is not None else ""))
+            _dk = (str(kw.get("chat_id") or ""), str(text or ""),
+                   str(_origin))
+            _now = time.time()
+            _seen = self.__dict__.setdefault("_said_recently", {})
+            if len(_seen) > 64:
+                for _k, _v in list(_seen.items()):
+                    if _now - _v[0] > DUPLICATE_WINDOW_S:
+                        _seen.pop(_k, None)
+            _prev = _seen.get(_dk)
+            if _prev is not None and _now - _prev[0] < DUPLICATE_WINDOW_S:
+                self.trace("duplicate_suppressed", chars=len(str(text or "")),
+                           window=DUPLICATE_WINDOW_S, ask=str(_origin),
+                           text=str(text or "")[:60])
+                return _prev[1] or 0
+            _seen[_dk] = (_now, None)
+        except Exception as e:      # noqa: BLE001 - never lose a reply
+            self.trace("duplicate_guard_failed", err=type(e).__name__)
         _row = getattr(self, "_turn_row", None)
         if _row:
             try:
@@ -26530,6 +26568,14 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - never lose the reply
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
+        try:
+            _k2 = (str(kw.get("chat_id") or ""), str(text or ""),
+                   str(reply_to if reply_to is not None
+                       else (guard_key if guard_key is not None else "")))
+            if _k2 in self.__dict__.get("_said_recently", {}):
+                self._said_recently[_k2] = (time.time(), _went)
+        except Exception:      # noqa: BLE001
+            pass
         if _went:
             self.__dict__["_turn_said"] = int(
                 self.__dict__.get("_turn_said") or 0) + 1
