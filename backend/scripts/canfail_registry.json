@@ -371,6 +371,13 @@
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_the_sweep_refuses_it_instead_of_picking_it_up"
  },
  {
+  "name": "the spawn-shape check is off, so a shell server is accepted",
+  "file": "backend/solus/mcp.py",
+  "find": "            bad = _shape.validate_entry(\n",
+  "replace": "            bad = None      # MUTATION: the spawn-shape check is off\n",
+  "test": "tests/test_mcp_shape.py::test_the_config_loader_refuses_the_entry_before_anything_spawns"
+ },
+ {
   "name": "the start line is not dropped when the answer came first",
   "file": "backend/solus/agent.py",
   "find": "the line never will.\"\"\"\n        if task_id is None:",
