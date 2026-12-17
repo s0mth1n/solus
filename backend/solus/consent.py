@@ -98,6 +98,13 @@ _base = ""
 _ttl = DEFAULT_TTL
 _ready = False
 
+# THE CODE CHECK BELONGS WHERE THE GATE IS CLEARED (12-17). It used to live
+# in the HTTP handler that rendered the page, so clearing the gate was only
+# as safe as every caller remembering to ask first. The process that owns
+# the store installs the verifier; a process with none cannot clear a gated
+# gate at all, which is the fail-closed direction.
+_factor_verifier = None
+
 
 class ConsentError(ValueError):
     """A refused consent operation, with a plain reason safe to show."""
@@ -175,6 +182,28 @@ def configure(data_dir: str, base_url: str = "", ttl: int = DEFAULT_TTL
     except (TypeError, ValueError):
         _ttl = DEFAULT_TTL
     _ready = False
+
+
+def set_factor_verifier(fn) -> None:
+    """Install the second-factor check this process can perform.
+
+    Called by whoever holds the store (the app API that serves the page).
+    None means the check cannot be run here, and `resolve` refuses to clear a
+    gated gate rather than approving it without one."""
+    global _factor_verifier
+    _factor_verifier = fn
+
+
+def _check_factor(code) -> tuple[bool, str]:
+    fn = _factor_verifier
+    if fn is None:
+        return False, ("the second factor cannot be checked here, so this "
+                       "was not approved")
+    try:
+        return fn(code)
+    except Exception as e:                 # noqa: BLE001 - refuse, never pass
+        return False, (f"the code could not be checked "
+                       f"({type(e).__name__})")
 
 
 def configured() -> bool:
@@ -367,6 +396,23 @@ def get(gate_id: str) -> dict | None:
     return _pub(_by_id(gate_id))
 
 
+def cleared_by_link(gate_id: str) -> bool:
+    """True when the gate was cleared by its page (a link principal).
+
+    The durable answer to "did the page clear this card". The card's own
+    answer path asks this instead of trusting a `via` argument or an
+    in-memory flag, which is what makes a page answer work across processes
+    and a claimed one impossible (12-17)."""
+    row = _by_id(gate_id)
+    if row is None or str(row["state"]) != APPROVED:
+        return False
+    try:
+        p = json.loads(row["principal"] or "{}")
+    except (TypeError, ValueError):
+        return False
+    return str((p or {}).get("source") or "") == "link"
+
+
 def by_token(token: str) -> dict | None:
     """The gate a link token names, for the page that renders it."""
     row = _by_token(token)
@@ -406,11 +452,17 @@ def sweep(now: float | None = None) -> int:
 
 
 def resolve(token: str, decision, principal: Principal, *,
-            reason: str = "", choice: str = "once") -> dict:
+            reason: str = "", choice: str = "once", code: str = "") -> dict:
     """THE one gate-clearing entry point.
 
     Returns {"outcome", "gate"}: approved | denied | already_answered |
-    expired | unknown | wrong_kind | self_approval_refused."""
+    expired | unknown | wrong_kind | self_approval_refused | needs_factor |
+    code_refused.
+
+    A gate marked needs_factor is cleared by the page and nothing else, and
+    only with a code this process verified. Both rules are enforced HERE,
+    not in the handler that happens to call it: the check is part of
+    clearing the gate, so a second caller cannot skip it (12-17)."""
     if not isinstance(principal, Principal):
         raise ConsentError("a principal is required")
     row = _by_token(token)
@@ -441,6 +493,23 @@ def resolve(token: str, decision, principal: Principal, *,
     now = time.time()
     yes = decision is True or str(decision).lower() in ("approve", "yes",
                                                         "true", "1")
+    if yes and int(row["needs_factor"] or 0):
+        # THE PAGE IS THE ONLY SURFACE THAT CAN ANSWER THIS (row 56): the
+        # conversation that asked for the command can also press a button in
+        # it, and the code comes from a device that conversation cannot
+        # reach. A non-link principal is refused, not checked.
+        if principal.source != "link":
+            _ledger(str(row["id"]), "refused", principal, "needs_factor")
+            return {"outcome": "needs_factor", "gate": _pub(row),
+                    "why": ("this one cannot be undone, and only its page, "
+                            "with a code from the authenticator, can clear "
+                            "it")}
+        ok, why = _check_factor(code)
+        if not ok:
+            # a wrong code does not spend the gate: a typo must not cost him
+            # the action
+            _ledger(str(row["id"]), "refused", principal, "wrong_code", why)
+            return {"outcome": "code_refused", "gate": _pub(row), "why": why}
     want = APPROVED if yes else DENIED
     if choice not in ("once", "session", "always"):
         choice = "once" if yes else "deny"

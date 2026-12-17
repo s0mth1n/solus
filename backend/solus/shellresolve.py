@@ -203,6 +203,15 @@ def program(cmd: str) -> list[Simple] | None:
         if quote != "'" and ch == "$":
             begin(i)
             nxt = text[i + 1] if i + 1 < len(text) else ""
+            if nxt in ('"', "'"):
+                # $"..." IS A DOUBLE-QUOTED WORD (12-17). Bash locale-
+                # translates its content and the characters are the word, so
+                # `r$"m"` is `rm`. Keeping the `$` made the name `r$m`, which
+                # no rule reads as rm - measured through canonical() and
+                # classify_shell before this line existed, while the peer's
+                # own catalogue xfails only the harder ANSI-C spelling that
+                # decode_ansi_c already handles here.
+                continue
             if nxt and (nxt.isalnum() or nxt in "_@*!#?$"):
                 parts = None           # $VAR, $1, $@, $?, $$: dynamic
             else:

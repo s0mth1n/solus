@@ -7,6 +7,13 @@
   "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
  },
  {
+  "name": "a URL where a file belongs is read as an upload source",
+  "file": "backend/solus/egress.py",
+  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+  "replace": "        if False:\n            return False",
+  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
+ },
+ {
   "name": "a bare tree is read as though it were a checkpoint",
   "file": "backend/solus/agent.py",
   "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
@@ -42,6 +49,13 @@
   "test": "tests/test_fixes.py::test_rehearsal_never_signals_a_pid_it_did_not_start"
  },
  {
+  "name": "a clock in a second clause is read as the day's clock",
+  "file": "backend/solus/agent.py",
+  "find": "    return t[start:end]",
+  "replace": "    return t  # mutation: the whole sentence is one clause",
+  "test": "tests/test_day_fact_keeps_the_clock.py::test_a_clock_in_a_second_clause_is_not_the_days_clock"
+ },
+ {
   "name": "a compacted summary is clipped like an ordinary ask",
   "file": "backend/solus/llm.py",
   "find": "    if _is_summary(text):",
@@ -63,6 +77,13 @@
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  },
  {
+  "name": "a family name the turn did not offer still runs",
+  "file": "backend/solus/tools.py",
+  "find": "    if name.startswith(FRONT_FAMILIES):\n        return schema_names is None or name in schema_names",
+  "replace": "    if name.startswith(FRONT_FAMILIES):\n        return True      # MUTATION: a family name runs whatever the turn offered",
+  "test": "tests/test_the_door_matches_the_offer.py::test_a_family_name_the_turn_did_not_offer_is_refused"
+ },
+ {
   "name": "a form upload is invisible to the upload rule",
   "file": "backend/solus/egress.py",
   "find": "            if \"=@\" not in raw and \"=<\" not in raw:\n                continue          # -F name=value: data the command carries",
@@ -82,6 +103,13 @@
   "find": "    return text[:head] + \" [...] \" + text[-tail:]",
   "replace": "    return text[:head + tail] + \" [...]\"",
   "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
+ },
+ {
+  "name": "a name he used gets an article of ours",
+  "file": "backend/solus/agent.py",
+  "find": "            if _has_verb and not _has_det:",
+  "replace": "            if False:  # mutation: every subject gets an article",
+  "test": "tests/test_time_fact_subject.py::test_a_verb_subject_on_a_day_keeps_his_clause"
  },
  {
   "name": "a new instruction is read as an answer to the pending question",
@@ -119,6 +147,13 @@
   "test": "tests/test_egress.py::test_a_search_engine_on_a_private_address_is_refused"
  },
  {
+  "name": "a subject with its own verb gets a second copula",
+  "file": "backend/solus/agent.py",
+  "find": "        if _FINITE_VERB.search(subject):",
+  "replace": "        if False:  # mutation: his verb is ignored and a copula is added",
+  "test": "tests/test_time_fact_subject.py::test_a_verb_subject_is_not_given_a_second_copula"
+ },
+ {
   "name": "a tool result that answers no call in the tree is accepted",
   "file": "backend/solus/checkpoint.py",
   "find": "        if tcid not in calls:",
@@ -133,6 +168,13 @@
   "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
  },
  {
+  "name": "a weekday named with its modifier composes nothing",
+  "file": "backend/solus/agent.py",
+  "find": "_DAY_PHRASE = (r\"(\" + _REL_DAY + r\"|(?:(?:next|this|coming)\\s+)?(?:",
+  "replace": "_DAY_PHRASE = (r\"(\" + _REL_DAY + r\"|(?:",
+  "test": "tests/test_day_fact_next_weekday.py::test_a_next_weekday_fact_is_stored_with_the_computed_date"
+ },
+ {
   "name": "an expired cooldown is honoured after a restart",
   "file": "backend/solus/llm.py",
   "find": "            if name in names and _num(until) > now:\n                self._down_until[name] = _num(until)",
@@ -145,6 +187,13 @@
   "find": "    out = _UNTRUSTED_TAGS.sub(\"\", text or \"\")",
   "replace": "    out = text or \"\"",
   "test": "tests/test_outgoing_untrusted_tags.py::test_a_worker_report_carrying_a_wrapper_reaches_him_without_it"
+ },
+ {
+  "name": "an unwritable record breaks the fetch",
+  "file": "backend/solus/egress.py",
+  "find": "    except OSError as e:",
+  "replace": "    except ZeroDivisionError as e:",
+  "test": "tests/test_egress_durable_record.py::test_a_write_failure_does_not_break_the_fetch"
  },
  {
   "name": "boot announces a resume it will refuse",
@@ -168,6 +217,13 @@
   "test": "tests/test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction"
  },
  {
+  "name": "next monday is computed as the day after it",
+  "file": "backend/solus/agent.py",
+  "find": "    delta = (_WD_NUM[word] - today.weekday()) % 7\n    if delta == 0 and modifier != \"this\":",
+  "replace": "    delta = (_WD_NUM[word] - today.weekday() + 1) % 7\n    if delta == 0 and modifier != \"this\":",
+  "test": "tests/test_day_fact_next_weekday.py::test_this_weekday_counts_today_and_next_never_does"
+ },
+ {
   "name": "quiet hours never hold a watch fire",
   "file": "backend/solus/quiet.py",
   "find": "    if not in_window(hour, win):\n        return \"send\"",
@@ -189,11 +245,39 @@
   "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
  },
  {
+  "name": "the app boots and never points the egress record at the data dir",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            _egress.configure_log(cfg.data_dir)\n        except Exception:                 # noqa: BLE001 - never block boot\n            pass",
+  "replace": "        pass  # mutation: the wiring removed",
+  "test": "tests/test_egress_durable_record.py::test_the_app_s_boot_is_what_points_the_record_at_the_data_dir"
+ },
+ {
+  "name": "the clock in a day statement is dropped again",
+  "file": "backend/solus/agent.py",
+  "find": "    m = _CLOCK_IN.search(text or \"\")",
+  "replace": "    m = None  # mutation: the clock is dropped again",
+  "test": "tests/test_day_fact_keeps_the_clock.py::test_a_day_and_a_clock_are_both_stored"
+ },
+ {
   "name": "the compaction prompt stops asking for preferences and conditions",
   "file": "backend/solus/compact.py",
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
   "replace": "",
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "the egress record is never written to disk",
+  "file": "backend/solus/egress.py",
+  "find": "    _append_line(entry)",
+  "replace": "    pass  # mutation: memory only",
+  "test": "tests/test_egress_durable_record.py::test_the_record_survives_a_restart"
+ },
+ {
+  "name": "the egress record is world-readable",
+  "file": "backend/solus/egress.py",
+  "find": "            os.chmod(_LOG_PATH, 0o600)",
+  "replace": "            os.chmod(_LOG_PATH, 0o644)",
+  "test": "tests/test_egress_durable_record.py::test_the_file_is_created_0600"
  },
  {
   "name": "the failure streak is lost, so the ladder restarts at its first rung",
@@ -285,5 +369,12 @@
   "find": "                            msgs, did = await _compact.compact(\n                                msgs, win, self._summarize_light)",
   "replace": "                            msgs, did = await _compact.compact(\n                                msgs, win, lambda _p: _empty_summary())",
   "test": "tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises"
+ },
+ {
+  "name": "tomorrow is not a day the composer reads",
+  "file": "backend/solus/agent.py",
+  "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
+  "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
+  "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
  }
 ]

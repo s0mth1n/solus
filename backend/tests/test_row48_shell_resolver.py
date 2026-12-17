@@ -331,3 +331,23 @@ def test_disabling_the_option_table_loses_the_catch(monkeypatch):
                         lambda args, basename="": (False, None, False))
     for command in shapes:
         assert tier(command) != risk.BLOCK, command
+
+
+# ---------- the locale-quoted spelling, measured 12-17 ----------
+
+def test_a_locale_quoted_name_is_the_name_the_shell_builds():
+    """`r$"m"` is `rm`.
+
+    Bash's `$"..."` is a double-quoted word (locale translation, same
+    characters in C), so the `$` is not part of the name. The resolver kept it
+    and read `r$m`, which no rule calls a delete: measured through canonical()
+    and classify_shell at current main before this case existed. The peer's
+    catalogue xfails only the ANSI-C spelling, which this tree already decodes,
+    so this is the one shape in that family it was still missing.
+    """
+    res, _why = shellresolve.canonical('r$"m" ' + _RF + ' /')
+    assert res.splitlines()[0] == "rm " + _RF + " /", res
+    assert risk.classify_shell('r$"m" ' + _RF + ' /', risk.HIGH_PATTERNS,
+                               "./data") == risk.BLOCK
+    assert risk.classify_shell('$"rm" ' + _RF + ' /', risk.HIGH_PATTERNS,
+                               "./data") == risk.BLOCK

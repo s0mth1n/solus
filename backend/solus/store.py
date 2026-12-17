@@ -244,6 +244,18 @@ CREATE TABLE IF NOT EXISTS memory_periods (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_periods
   ON memory_periods(kind, key);
 
+CREATE TABLE IF NOT EXISTS pending_work (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  msg_id INTEGER,
+  created REAL NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0,
+  next_at REAL NOT NULL DEFAULT 0,
+  lease_until REAL NOT NULL DEFAULT 0,
+  last_error TEXT,
+  status TEXT NOT NULL DEFAULT 'queued'
+);
+
 CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
@@ -301,6 +313,16 @@ CREATE TABLE IF NOT EXISTS sent_files (
   task_id INTEGER                         -- the job behind it, when known
 );
 CREATE INDEX IF NOT EXISTS idx_sent_files_ts ON sent_files(ts);
+
+CREATE TABLE IF NOT EXISTS photo_cache (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  path TEXT NOT NULL UNIQUE,        -- where the photo is kept, under photos/
+  conversation TEXT NOT NULL,       -- the session it was shown in
+  message_id TEXT,                  -- the message it came with, when known
+  bytes INTEGER NOT NULL DEFAULT 0,
+  added REAL NOT NULL               -- when it was kept
+);
+CREATE INDEX IF NOT EXISTS idx_photo_cache_conv ON photo_cache(conversation);
 
 CREATE TABLE IF NOT EXISTS delivery (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -455,6 +477,7 @@ CREATE TABLE IF NOT EXISTS people (
   merged_into INTEGER,       -- the record this one was folded into
   merged_at REAL,            -- when that merge happened
   tg_chat_id INTEGER,        -- how to reach them on Telegram, when known
+  wa_phone TEXT,             -- how to reach them on WhatsApp, when known
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
@@ -666,6 +689,32 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   note TEXT NOT NULL DEFAULT ''
 );
 
+-- SCHEDULE INCIDENTS (row 41, ported from Hermes cron/incidents.py): a
+-- failed run's durable record, separate from schedule_runs because those are
+-- pruned (50 per job, 500 overall) and a postmortem needs the one that
+-- happened last month. One row per (job, error signature): the same failure
+-- refreshes it, a changed error mints a new one, a good run resolves the open
+-- ones, and a repeat of a resolved failure re-opens it so he is told once more.
+CREATE TABLE IF NOT EXISTS schedule_incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL,
+  sig TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'detected',   -- detected | resolved | closed
+  failure_type TEXT NOT NULL DEFAULT 'unknown',
+  first_seen REAL NOT NULL,
+  last_seen REAL NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1,
+  acked REAL,
+  closed REAL,
+  error TEXT NOT NULL DEFAULT ''
+);
+-- a unique INDEX, not a table-level UNIQUE(...): the adoption pass reads
+-- every line inside a CREATE TABLE as a column (tests/test_schema_columns_are_real.py)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sched_incident
+  ON schedule_incidents(schedule_id, sig);
+CREATE INDEX IF NOT EXISTS idx_sched_incident_state
+  ON schedule_incidents(state);
+
 CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
@@ -745,7 +794,12 @@ CREATE TABLE IF NOT EXISTS todos (
   created REAL NOT NULL,
   done_at REAL,
   task_id INTEGER,                -- set when it was promoted into a task
-  project_id INTEGER              -- reserved for projects; unused today
+  project_id INTEGER,             -- reserved for projects; unused today
+  -- low | med | high, defaulting to med (COMPARISON row 121, ported from
+  -- Iva agent/tools/tasks.ts: their Task carries priority and every add
+  -- without one gets "med"). Our todos ordered by what is due; a line he
+  -- said was urgent had no way to say so.
+  priority TEXT NOT NULL DEFAULT 'med'
 );
 
 -- A name with todos filed under it. todos.project_id was reserved from the
@@ -2645,6 +2699,20 @@ class Store:
     def clear_session(self, session: str) -> None:
         self.db.execute("DELETE FROM messages WHERE session=?", (session,))
         self.db.commit()
+        # THE PHOTOS GO WITH THE CONVERSATION (12-17). After a clear the model
+        # cannot be asked about them, so keeping them is the only wrong
+        # answer: this is the one deletion that is exact rather than a policy.
+        self._forget_photos(session)
+
+    def _forget_photos(self, session: str) -> int:
+        """Delete the photos kept for a cleared conversation, through the one
+        module that owns the cache. Never raises: a clear must not fail
+        because a file could not be removed."""
+        try:
+            from . import photocache
+            return photocache.forget_conversation(self, self.data_dir, session)
+        except Exception:                 # noqa: BLE001 - see the docstring
+            return 0
 
     def archive_and_clear(self, session: str, key: str | None = None,
                           title: str | None = None) -> int:
@@ -2666,6 +2734,7 @@ class Store:
             self.db.execute("DELETE FROM messages WHERE session=?",
                             (session,))
             self.db.commit()
+            self._forget_photos(session)
             self.session_gen += 1
             return n
         except Exception:
@@ -4070,7 +4139,7 @@ class Store:
 
     def people_upsert(self, name: str, relation: str = "",
                       notes: str = "", trust: str = "agent",
-                      source: str = "dream") -> int:
+                      source: str = "dream", wa_phone: str = "") -> int:
         """Insert a new person or merge into the existing row: a nonempty
         new relation wins, a new note is appended (never duplicated),
         and trust only upgrades. Returns the row id, 0 for no name."""
@@ -4085,9 +4154,10 @@ class Store:
         if row is None:
             cur = self.db.execute(
                 "INSERT INTO people(name, relation, notes, trust, source,"
-                " created, updated) VALUES (?,?,?,?,?,?,?)",
+                " created, updated, wa_phone) VALUES (?,?,?,?,?,?,?,?)",
                 (name, (relation or "")[:120], (notes or "")[:600],
-                 trust, source, now, now))
+                 trust, source, now, now,
+                 "".join(ch for ch in str(wa_phone or "") if ch.isdigit())[:15]))
             self.db.commit()
             self._vault_route_cache = None
             try:
@@ -4105,9 +4175,15 @@ class Store:
         if self._TRUST_RANK.get(row["trust"], 1) \
                 >= self._TRUST_RANK[trust]:
             trust = row["trust"]            # never a downgrade
+        if wa_phone:
+            rel_phone = "".join(ch for ch in str(wa_phone)
+                                if ch.isdigit())[:15]
+        else:
+            rel_phone = row["wa_phone"] if "wa_phone" in row.keys() else ""
         self.db.execute(
-            "UPDATE people SET relation=?, notes=?, trust=?, updated=?"
-            " WHERE id=?", (rel, merged, trust, now, row["id"]))
+            "UPDATE people SET relation=?, notes=?, trust=?, updated=?,"
+            " wa_phone=? WHERE id=?",
+            (rel, merged, trust, now, rel_phone, row["id"]))
         self.db.commit()
         self._vault_route_cache = None
         try:
@@ -4720,6 +4796,8 @@ class Store:
         self._date_conflict = None
         return out
 
+    SUPERSEDE_REL_FLOOR = 0.5
+
     def supersede_candidates(self, text: str, exclude_id: int | None = None,
                              limit: int = 5) -> list:
         """Top FTS matches among live rows for a write-time supersede
@@ -4743,13 +4821,27 @@ class Store:
             return []
         fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
         try:
+            # A RELATIVE FLOOR, NOT JUST THE TOP FIVE (COMPARISON row 16's
+            # open item). The window was the five best rows whatever their
+            # score, so a write that shares one common word with a long
+            # unrelated row still handed that row to the light model and
+            # asked whether one replaces the other. The window is now four
+            # times the limit and a row survives only if it is at least half
+            # the best match in this query - bm25 is negative, so "half" is
+            # best * floor and the comparison is <=.
             rows = self.db.execute(
-                "SELECT m.id, m.kind, m.text, m.trust, m.status, m.ts FROM "
+                "SELECT m.id, m.kind, m.text, m.trust, m.status, m.ts, "
+                "bm25(memory_fts) AS score FROM "
                 "memory_fts f JOIN memory m ON m.id=f.rowid WHERE "
                 "memory_fts MATCH ? AND m.superseded_by IS NULL "
                 "AND m.pinned=0 AND m.id != ? "
                 "ORDER BY bm25(memory_fts), m.id DESC LIMIT ?",
-                (fts_q, int(exclude_id or 0), int(limit))).fetchall()
+                (fts_q, int(exclude_id or 0), int(limit) * 4)).fetchall()
+            if rows:
+                best = min(float(r["score"]) for r in rows)
+                floor = best * self.SUPERSEDE_REL_FLOOR
+                rows = [r for r in rows
+                        if float(r["score"]) <= floor][:int(limit)]
         except sqlite3.OperationalError:
             clause = " OR ".join("text LIKE ?" for _ in words)
             rows = self.db.execute(
@@ -7821,6 +7913,104 @@ class Store:
             " (SELECT id FROM schedule_runs ORDER BY id DESC LIMIT ?)",
             (self.SCHEDULE_RUNS_TOTAL,))
 
+    # ---- schedule incidents (row 41) ----
+
+    INCIDENT_STATES = ("detected", "resolved", "closed")
+
+    @staticmethod
+    def _incident_sig(sid: int, error: str) -> str:
+        """Same job + same error, with measured durations masked out.
+
+        "timed out after 12s" and "timed out after 30s" are one incident; a
+        different error is a different one. Hermes masks the same way
+        (cron/incidents.py _DURATION_RE) and for the same reason: the number
+        changes every run, the failure does not."""
+        import hashlib
+        import re as _re
+        text = _re.sub(r"\s+", " ", str(error or "")).strip().lower()
+        text = _re.sub(r"\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|"
+                       r"minutes?|h|hrs?|hours?)\b", "#s", text)[:200]
+        return hashlib.sha256(
+            f"{sid}:{text}".encode()).hexdigest()[:12]
+
+    @staticmethod
+    def incident_type(error: str) -> str:
+        """Classified from the words, `unknown` when nothing matches."""
+        t = str(error or "").lower()
+        for kind, needles in (
+                ("rate_limit", ("429", "rate limit", "quota", "usage limit")),
+                ("timeout", ("timeout", "timed out")),
+                ("auth", ("401", "403", "unauthorized", "authentication")),
+                ("delivery", ("delivery", "deliver", "sending")),
+                ("config", ("config", "validation", "missing key")),
+                ("agent", ("model", "provider", "inference"))):
+            if any(n in t for n in needles):
+                return kind
+        return "unknown"
+
+    def incident_open(self, sid: int, error: str) -> tuple:
+        """Record or refresh the incident for this job + error.
+
+        -> (id, is_new). A resolved incident re-opens on the same error so he
+        is told again; a closed one (he acknowledged it) stays quiet, which is
+        what makes acknowledging worth doing."""
+        from .redact import redact
+        text = str(redact(error or ""))[:500]
+        sig = self._incident_sig(sid, text)
+        now = time.time()
+        row = self.db.execute(
+            "SELECT id, state FROM schedule_incidents"
+            " WHERE schedule_id=? AND sig=?", (sid, sig)).fetchone()
+        if row is not None:
+            reopened = row["state"] == "resolved"
+            self.db.execute(
+                "UPDATE schedule_incidents SET last_seen=?, count=count+1,"
+                " error=?, state=CASE WHEN state='resolved' THEN 'detected'"
+                " ELSE state END, closed=CASE WHEN state='resolved' THEN NULL"
+                " ELSE closed END WHERE id=?",
+                (now, text, row["id"]))
+            self.db.commit()
+            return int(row["id"]), reopened
+        cur = self.db.execute(
+            "INSERT INTO schedule_incidents(schedule_id, sig, state,"
+            " failure_type, first_seen, last_seen, error)"
+            " VALUES (?,?,'detected',?,?,?,?)",
+            (sid, sig, self.incident_type(text), now, now, text))
+        self.db.commit()
+        return int(cur.lastrowid or 0), True
+
+    def incident_resolve(self, sid: int) -> int:
+        """A good run closes what was open for this job. Returns how many."""
+        n = self.db.execute(
+            "UPDATE schedule_incidents SET state='resolved', closed=?"
+            " WHERE schedule_id=? AND state='detected'",
+            (time.time(), sid)).rowcount
+        self.db.commit()
+        return int(n or 0)
+
+    def incident_ack(self, iid: int) -> bool:
+        """He has seen it: closed, and that signature stays quiet."""
+        n = self.db.execute(
+            "UPDATE schedule_incidents SET state='closed', acked=?"
+            " WHERE id=? AND state!='closed'",
+            (time.time(), iid)).rowcount
+        self.db.commit()
+        return bool(n)
+
+    def incidents(self, state: str | None = "detected") -> list:
+        q = "SELECT * FROM schedule_incidents"
+        args: tuple = ()
+        if state:
+            q += " WHERE state=?"
+            args = (state,)
+        return self.db.execute(q + " ORDER BY last_seen DESC", args).fetchall()
+
+    def incident_count_open(self, sid: int) -> int:
+        return int(self.db.execute(
+            "SELECT COUNT(*) AS n FROM schedule_incidents"
+            " WHERE schedule_id=? AND state='detected'", (sid,)
+        ).fetchone()["n"] or 0)
+
     def schedule_run_add(self, sid: int, status: str, note: str = "",
                          ms: int = 0) -> int:
         """One row per fire that is over when it is written (a skip, a
@@ -9653,29 +9843,126 @@ class Store:
 
     # ---- todos: a line to check off, which can become work ----
 
-    def todo_add(self, text: str, project_id: int | None = None) -> int:
+    # ---- pending work: an ask that could not be answered yet ----
+
+    PENDING_MAX_TRIES = 8
+
+    def pending_work_add(self, text: str, msg_id=None, next_at: float = 0.0,
+                         why: str = "") -> int:
+        """Record an ask that no model could answer, so it is worked later
+        instead of only acknowledged (COMPARISON copy candidates: Palui
+        docs/rfc/flows.md keeps a run queue with wake_at, a leased claim and a
+        recover-on-start; a held ask that is never re-run is the failure their
+        queue exists to prevent). Deduped on the text, because a turn that
+        fails twice is one ask."""
+        norm = " ".join(str(text or "").split())[:1500]
+        if not norm:
+            return 0
+        row = self.db.execute(
+            "SELECT id FROM pending_work WHERE text=? AND status='queued'",
+            (norm,)).fetchone()
+        if row:
+            return int(row["id"])
+        cur = self.db.execute(
+            "INSERT INTO pending_work(text, msg_id, created, next_at,"
+            " last_error) VALUES (?,?,?,?,?)",
+            (norm, int(msg_id) if msg_id else None, time.time(),
+             float(next_at or 0.0), (why or "")[:200]))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def pending_work_claim(self, now: float, lease: float = 120.0):
+        """Claim the oldest due row, atomically: the update is the guard, so
+        two heartbeats cannot both take it."""
+        for _ in range(4):
+            row = self.db.execute(
+                "SELECT id, text, msg_id, tries FROM pending_work"
+                " WHERE status='queued' AND next_at<=? AND lease_until<=?"
+                " ORDER BY next_at, id LIMIT 1", (now, now)).fetchone()
+            if row is None:
+                return None
+            cur = self.db.execute(
+                "UPDATE pending_work SET lease_until=?, tries=tries+1"
+                " WHERE id=? AND lease_until<=?",
+                (now + lease, row["id"], now))
+            self.db.commit()
+            if cur.rowcount:
+                return dict(row)
+        return None
+
+    def pending_work_done(self, wid: int) -> None:
+        self.db.execute(
+            "UPDATE pending_work SET status='done', lease_until=0 WHERE id=?",
+            (int(wid),))
+        self.db.commit()
+
+    def pending_work_fail(self, wid: int, error: str = "",
+                          next_at: float | None = None) -> str:
+        """Back off and requeue, or give up. Returns the new status."""
+        row = self.db.execute(
+            "SELECT tries FROM pending_work WHERE id=?", (int(wid),)).fetchone()
+        tries = int((row["tries"] if row else 0) or 0)
+        if tries >= self.PENDING_MAX_TRIES:
+            self.db.execute(
+                "UPDATE pending_work SET status='failed', lease_until=0,"
+                " last_error=? WHERE id=?", ((error or "")[:200], int(wid)))
+            self.db.commit()
+            return "failed"
+        wait = (next_at if next_at is not None
+                else min(30 * (2 ** max(0, tries - 1)), 1800))
+        self.db.execute(
+            "UPDATE pending_work SET status='queued', lease_until=0,"
+            " next_at=?, last_error=? WHERE id=?",
+            (time.time() + float(wait), (error or "")[:200], int(wid)))
+        self.db.commit()
+        return "queued"
+
+    def pending_work_recover(self, now: float) -> int:
+        """A lease that expired belongs to a process that is gone: put it
+        back in the queue. Returns how many were recovered."""
+        cur = self.db.execute(
+            "UPDATE pending_work SET lease_until=0"
+            " WHERE status='queued' AND lease_until>0 AND lease_until<=?",
+            (float(now),))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
+    def pending_work_count(self) -> int:
+        row = self.db.execute(
+            "SELECT count(*) AS n FROM pending_work WHERE status='queued'"
+        ).fetchone()
+        return int(row["n"] if row else 0)
+
+    TODO_PRIORITIES = ("low", "med", "high")
+
+    def todo_add(self, text: str, project_id: int | None = None,
+                 priority: str = "med") -> int:
         text = " ".join(str(text or "").split())
         if not text:
             raise ValueError("a todo needs words")
+        pr = str(priority or "med").strip().lower()
+        if pr not in self.TODO_PRIORITIES:
+            pr = "med"
         cur = self.db.execute(
-            "INSERT INTO todos(text, created, project_id) VALUES (?,?,?)",
+            "INSERT INTO todos(text, created, project_id, priority) "
+            "VALUES (?,?,?,?)",
             (text[:500], time.time(),
-             int(project_id) if project_id else None))
+             int(project_id) if project_id else None, pr))
         self.db.commit()
         return int(cur.lastrowid)
 
     def todo_get(self, tid: int):
         return self.db.execute(
-            "SELECT id, text, done, created, done_at, task_id, project_id"
-            " FROM todos WHERE id=?", (int(tid),)).fetchone()
+            "SELECT id, text, done, created, done_at, task_id, project_id,"
+            " priority FROM todos WHERE id=?", (int(tid),)).fetchone()
 
     def todo_list(self, include_done: bool = False, limit: int = 50,
                   project_id: int | None = None) -> list:
         """Open todos only by default. A promoted todo is not open: it is a
         task now, and showing it in both places is the failure promotion
         invites. A project_id narrows the list to one project."""
-        sql = ("SELECT id, text, done, created, done_at, task_id, project_id"
-               " FROM todos")
+        sql = ("SELECT id, text, done, created, done_at, task_id, project_id,"
+               " priority FROM todos")
         where, args = [], []
         if not include_done:
             where.append("done=0 AND task_id IS NULL")
@@ -9684,8 +9971,14 @@ class Store:
             args.append(int(project_id))
         if where:
             sql += " WHERE " + " AND ".join(where)
-        sql += " ORDER BY done, id DESC LIMIT ?" if include_done \
-            else " ORDER BY id LIMIT ?"
+        # high first, then med, then low; newest first inside a band, so a
+        # line he just added is not buried under older ones of the same
+        # weight (row 121: the peer's tasks carry priority, ours ordered by
+        # what was due and had nowhere to put "this one matters")
+        band = ("CASE priority WHEN 'high' THEN 0 WHEN 'med' THEN 1 "
+                "ELSE 2 END")
+        sql += (f" ORDER BY done, {band}, id DESC LIMIT ?" if include_done
+                else f" ORDER BY {band}, id DESC LIMIT ?")
         args.append(int(limit))
         return self.db.execute(sql, tuple(args)).fetchall()
 
@@ -9870,6 +10163,17 @@ class Store:
         for r in self._people_chain(person_id):
             best = max(best, float(r.get("last_spoke") or 0))
         return best
+
+    def people_set_phone(self, person_id: int, wa_phone: str) -> bool:
+        """The WhatsApp number for one person, digits only. A number he gives
+        for someone is his record of that person, so it is stored, never
+        guessed at, and an empty string clears it."""
+        digits = "".join(ch for ch in str(wa_phone or "") if ch.isdigit())
+        cur = self.db.execute(
+            "UPDATE people SET wa_phone=?, updated=? WHERE id=?",
+            (digits[:15], time.time(), int(person_id)))
+        self.db.commit()
+        return bool(cur.rowcount)
 
     def person_due(self, now: float, limit: int = 50) -> list:
         """Person follow-ups whose day has come, oldest first, each with the

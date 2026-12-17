@@ -197,7 +197,12 @@ def resolve_origin(name: str, origin: str) -> str:
     """The value of a stored secret, only when this exact origin is one the
     item is bound to. Exact means scheme, host and port as one string: a
     plain-http page, a different port or a lookalike host never matches, and
-    the error names the origin, never the value."""
+    the error names the origin, never the value.
+
+    THE REFUSAL IS A SENTENCE, NOT A SILENCE (12-17). A credential that
+    quietly fails to appear is the failure this check exists to avoid, so the
+    refusal names the record, the site it was saved for and the page it was
+    asked on, and says how to make it work there."""
     store = _load()
     ent = store.get(name)
     if not isinstance(ent, dict) or "value" not in ent:
@@ -205,10 +210,42 @@ def resolve_origin(name: str, origin: str) -> str:
     want = origins_of(name)
     have = (origin or "").rstrip("/").lower()
     if not want or have not in want:
+        saved = ", ".join(want) or "no origin"
+        here = have or "not an http(s) page"
         raise SecretError(
-            f"secret {name} is bound to {', '.join(want) or 'no origin'}, "
-            f"not {origin or 'this page'}")
+            f"{name} was saved for {saved}, and this page is {here}. "
+            f"It only fills on the site it was saved for, so save it again "
+            f"for {here} to use it here.")
     return str(ent["value"])
+
+
+def resolve_for_origin(text, origin: str):
+    """Replace placeholders for a fill into a BROWSER page, exact origin only.
+
+    THE ONE PLACE A BROWSER CREDENTIAL IS RESOLVED (12-17). browser_type on
+    the accessibility path, browser_type on the selector path and the
+    whole-form browser_fill all called `resolve`, which matches the host and
+    accepts any scheme or port; only browser_vault asked for the exact
+    origin. A page on another port, or a plain-http page, therefore got a
+    value the item was never bound to. Every browser path now comes through
+    here, and browser_vault's fill is the behaviour this copies rather than a
+    fourth implementation.
+
+    A value with no placeholder is returned unchanged: typing an ordinary
+    string is not a credential fill. Non-browser consumers (the OAuth token
+    exchange, MCP request headers) keep `resolve`, which is a host policy and
+    not an origin one."""
+    if not isinstance(text, str) or not _PH.search(text):
+        return text
+    have = str(origin or "").rstrip("/").lower()
+    if not have:
+        raise SecretError(
+            "this page has no http(s) origin, so a saved credential cannot "
+            "be bound to it")
+
+    def sub(m):
+        return resolve_origin(m.group(1), have)
+    return _PH.sub(sub, text)
 
 
 def kind_of(name: str) -> str:

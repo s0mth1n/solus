@@ -636,3 +636,61 @@ def test_a_narrow_table_with_a_link_arrives_with_the_address():
     assert "https://example.com/x" in text
     assert tags_balanced(text)
     run(tg.close())
+
+# ---- the markers that never close (measured 12-17, pinned here) ----
+
+def test_an_unclosed_bold_stays_literal():
+    """`**unclosed bold` reaches him as those characters, not as half a tag.
+
+    Measured behaviour with no test: the bold pattern needs its closing `**`,
+    so nothing matches and the asterisks are escaped through as text. The
+    failure this guards is the next person widening the ladder so an opening
+    marker converts what follows it - a model that forgets a closing `**`
+    would then send him a message with a stray tag in it, which Telegram
+    rejects outright and the whole message falls back to plain.
+    """
+    # `**a *b** c` is the case that used to be half-converted: the inner pair
+    # became italics even though the bold never closed, so he typed asterisks
+    # and got one word styled. An unclosed bold is now entirely literal.
+    for text in ("**unclosed bold", "**", "a ** b", "**a", "**a *b** c"):
+        out = _md_to_html(text)
+        assert out == text, (text, out)
+        assert "<b>" not in out and "<i>" not in out, out
+        assert tags_balanced(out)
+
+
+def test_an_unclosed_single_asterisk_stays_literal():
+    """One asterisk, no pair: literal, and it never becomes an italic tag."""
+    for text in ("*unclosed italic", "*", "text with * in middle", "2 * 3"):
+        out = _md_to_html(text)
+        assert out == text, (text, out)
+        assert "<i>" not in out and "<b>" not in out, out
+        assert tags_balanced(out)
+
+
+def test_an_unclosed_underscore_stays_literal():
+    """The underscore branch of the same ladder: `_x` with no closing `_`."""
+    for text in ("_unclosed underscore", "a_b c", "_"):
+        out = _md_to_html(text)
+        assert out == text, (text, out)
+        assert "<i>" not in out and "<b>" not in out, out
+        assert tags_balanced(out)
+
+
+def test_an_unclosed_bold_only_suppresses_its_own_line():
+    """The suppression is line-scoped because italic is: a stray `**` on one
+    line must not turn the italics off for the rest of the message."""
+    out = _md_to_html("**a *b** c\n*it* here")
+    assert out == "**a *b** c\n<i>it</i> here", out
+    # and a stray marker at the end leaves the italics before it alone
+    assert _md_to_html("x *y* z **stray") == "x <i>y</i> z **stray"
+
+
+def test_an_unclosed_marker_never_breaks_the_tag_structure():
+    """Whatever the ladder does with a stray marker, what reaches Telegram is
+    balanced - an unbalanced tag is a parse error and the message degrades to
+    plain text, which is the real cost of getting this wrong."""
+    for text in ("**a *b** c", "*a **b* c", "**a _b** c", "a * b ** c _ d",
+                 "**bold** and *it* and `code` and [l](https://x.io)"):
+        out = _md_to_html(text)
+        assert tags_balanced(out), (text, out)

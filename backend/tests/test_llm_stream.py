@@ -158,9 +158,13 @@ def test_stream_empty_completion_walks_chain(tmp_path):
         {"chunks": []}, {"chunks": []},     # p1: empty, then boosted retry empty
         {"chunks": []}, {"chunks": []},     # p2 same
     ], two=True)
-    out = run(llm.chat_stream(MSGS, on_delta=lambda t: None))
-    assert out == {"content": "", "tool_calls": [], "truncated": False,
-                   "usage": {}, "empty": True}
+    # TWO EMPTIES IN A ROW IS A FAILED ANSWER, NOT AN EMPTY REPLY (main
+    # 12-17): this used to return {"content": "", "empty": True}, a success
+    # shape carrying a key nothing in the tree reads, so the turn was handed
+    # nothing and said nothing. It ends the ladder the way every other
+    # failure does.
+    with pytest.raises(AllProvidersDown):
+        run(llm.chat_stream(MSGS, on_delta=lambda t: None))
     srv.stop()
 
 

@@ -2694,8 +2694,27 @@ def _md_to_html(text: str) -> str:
     text = _LINK_RE.sub(lambda m: stash(_link_html(m)), text)
     text = _BOLD_RE.sub(
         lambda m: "<b>%s</b>" % (m.group(1) or m.group(2)), text)
-    text = _ITALIC_RE.sub(
-        lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), text)
+    # AN UNCLOSED BOLD SUPPRESSES ITALIC (main 12-17). `**a *b** c` used to
+    # render as `**a <i>b*</i> c`: the inner pair converted even though the
+    # bold never closed, so he typed asterisks and got one word in italics.
+    # After the bold pass any `**` still in the text is a marker no bold match
+    # consumed, and the rule is that the REST OF ITS LINE stays literal -
+    # line-scoped because italic is line-scoped. Nothing here can unbalance a
+    # tag: it only ever converts less.
+    _stray = text.find("**")
+    if _stray < 0:
+        text = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), text)
+    else:
+        _nl = text.find("\n", _stray)
+        _line_end = len(text) if _nl < 0 else _nl
+        _before, _literal, _after = (text[:_stray], text[_stray:_line_end],
+                                     text[_line_end:])
+        _before = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), _before)
+        _after = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), _after)
+        text = _before + _literal + _after
     for i, html in enumerate(stashed):
         text = text.replace(_STASH % i, html)
     return text

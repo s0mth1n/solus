@@ -428,16 +428,30 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # ack is the reaction, not a filler line: no text until the result
     assert not any(k == "text" and "On it" in b for k, b in app.tg.sent)
     assert app.tg.reacts  # 👀 on arrival
-    # the first text is the ack, in our words for the work: the work is
-    # named, and his own sentence is not handed back to him (main 12-16:
-    # this used to read "compare obsidian and notion, pdf please, writing
-    # the PDF"). It is the task's one progress message, closed out below.
-    assert kinds[0] == "text"
-    assert app.tg.sent[0][1] == (
-        "Comparing that now. I'll send you the result when it's done.")
-    assert "obsidian and notion" not in app.tg.sent[0][1].lower()
+    # THE START LINE WAITS NOW (12-17, 5cb4a761 "the start line waits, so a
+    # task that answers quickly says one thing"). It is armed on ACK_DELAY_S
+    # and dropped when the answer is already in hand, so a worker that
+    # finishes in milliseconds - this fixture's - costs one message, the
+    # answer. The pin that sat here was "kinds[0] is the ack, in these words":
+    # with the hold in place that ordering is the hold's decision and not the
+    # product's shape, and it is green or red depending on whether the scripted
+    # worker beats the 1.5s grace, so a green would mean nothing.
+    # What the product still promises is asserted instead: no filler, at most
+    # one start line, and when it goes out it names the work in our words and
+    # never hands his sentence back (main 12-16).
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert any("Obsidian" in b for b in texts[1:])
+    _ACK = "Comparing that now. I'll send you the result when it's done."
+    assert [t for t in texts
+            if t.endswith("when it's done.")] in ([], [_ACK]), texts
+    assert "obsidian and notion" not in " ".join(texts).lower()
+    assert any("Pick Obsidian" in b for b in texts), texts
+    assert texts[-1].startswith("Pick Obsidian"), texts
+    # THIS PIN AND test_generic_ack_suppressed_after_delegate ARE TWO HALVES OF
+    # ONE PROPERTY (main 12-17): the slow case - a task that is still running
+    # does say its start line - is pinned there, and this one only bounds that
+    # line when a fast worker drops it. Deleting either because "the other one
+    # covers it" leaves the start line pinned by nothing, so read both before
+    # removing one.
     docs = [b for k, b in app.tg.sent if k == "doc"]
     assert docs and docs[-1].endswith("cmp.pdf")
     # the feed he sees: at most four NEW messages. The progress line is
@@ -870,7 +884,14 @@ def test_step_exhaustion_still_delivers(tmp_path):
     assert any("Pick X" in t for t in texts)
     # the step cap is not completion (W1): the file is handed over, but
     # the status and the line stay honest
-    assert app.store.tasks()[0]["status"] == "failed"
+    # THE STATE VOCABULARY GAINED "partial" (12-17, e63433a2 "The runner
+    # seals the verdict for a worker run"): a soft stop - the step cap here -
+    # is partial when there is a file, a row or text to hand over, and failed
+    # only when there is nothing at all. The property this test exists for is
+    # unchanged and is still pinned twice: the cap is not completion (the
+    # status is never "done"), and the line he reads still says "Couldn't
+    # finish". "failed" was the only non-done value when this was written.
+    assert app.store.tasks()[0]["status"] == "partial"
     assert any("Couldn't finish" in t for t in texts)
     srv.stop()
 
@@ -1343,8 +1364,13 @@ def test_drifty_loop_capped_and_delivers(tmp_path):
     run(asyncio.wait_for(go(), timeout=60))
     kinds = [k for k, _ in app.tg.sent]
     assert "doc" in kinds
-    # the repeat/error cap is not completion (W1): honest status, file kept
-    assert app.store.tasks()[0]["status"] == "failed"
+    # the repeat/error cap is not completion (W1): honest status, file kept.
+    # "partial", not "failed", since e63433a2: a soft stop with a file to hand
+    # over is partial, and only a run that produced nothing is failed. The
+    # "not completion" half is the status never being "done", and the delivery
+    # for this shape still carries "Couldn't finish" (pinned by
+    # test_step_exhaustion_still_delivers).
+    assert app.store.tasks()[0]["status"] == "partial"
     # the per-tool cap fired: the model was told to stop and report
     calls = [json.dumps(r) for r in srv.requests]
     assert any("enough material" in c for c in calls)
@@ -1621,8 +1647,27 @@ def test_generic_ack_suppressed_after_delegate(tmp_path):
         {"content": "worker report"},
     ]
     app, srv = make_app(tmp_path, script)
-    ordered_workers(app)
-    run(app.handle({"text": "do the thing", "message_id": 1}))
+
+    async def hang(*a, **k):
+        await asyncio.sleep(60)
+
+    # the worker is parked, so the only thing that can speak for this turn is
+    # the start line: this pin is about that line, not about a scripted report
+    # racing it
+    app._worker_run = hang
+
+    async def go():
+        await app.handle({"text": "do the thing", "message_id": 1})
+        # THE START LINE IS NOT SYNCHRONOUS ANY MORE (12-17, 5cb4a761 and
+        # 5185d104). It is armed on ACK_DELAY_S and, when the turn itself said
+        # nothing, re-armed at turn end on _ACK_FLUSH_GRACE_S = 1.5s. This pin
+        # used to read app.tg.sent the instant handle() returned - before
+        # either could fire - so it read [] and called a line that was on its
+        # way a line that was never sent. The wait is inside the loop, and it
+        # is a wait rather than a fixed sleep: a sleep after run() would stop
+        # the clock and never let the flush run at all.
+        assert await wait_for_text(app, wait=10.0), app.tg.sent
+    run(go())
     # the model's filler is dropped; the one line he gets is the app's own
     # ack, which says what is being done instead of "On it" (main 12-16)
     texts = [b for k, b in app.tg.sent if k == "text"]
@@ -2798,7 +2843,15 @@ def test_send_retries_and_never_raises(tmp_path):
     async def flaky(method, **kw):
         calls["n"] += 1
         if calls["n"] < 3:
-            raise ConnectionError("blip")
+            # A PROVABLE NON-DELIVERY (12-17, 449703cf "a send that may have
+            # landed is never queued for a second attempt"). The retry this
+            # half pins now exists only for a failure that proves the request
+            # never left: refused connection, DNS, TLS, a dead target. "blip"
+            # is an error nobody recognises, and the product stopped re-sending
+            # those, because a send that may have landed is the same words to a
+            # real person twice. The other half of that rule is pinned by
+            # tests/test_a_send_that_may_have_landed.py and by phase three.
+            raise ConnectionError("[Errno 111] Connection refused")
         return {"message_id": 9}
 
     tg._post = flaky
@@ -2806,11 +2859,18 @@ def test_send_retries_and_never_raises(tmp_path):
     assert mid == 9 and calls["n"] == 3
 
     async def dead(method, **kw):
+        calls["n"] += 1
         raise ConnectionError("down")
 
     tg._post = dead
+    calls["n"] = 0
     mid = run(tg.send("hello again"))   # swallowed, no exception
     assert mid is None
+    # AND NOT SENT TWICE: "down" is an error nobody recognises, which is not
+    # proof the request never left, so the send stops at the first attempt and
+    # the ledger records the doubt instead of repeating it. The old pin
+    # asserted a retry of every failure, which is the shape that duplicates.
+    assert calls["n"] == 1, calls
 
 
 def test_task_ids_never_reach_user():

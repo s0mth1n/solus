@@ -102,7 +102,15 @@ def _docs(app):
 
 
 def test_two_pages_become_one_pdf_in_order(tmp_path):
-    app, srv = _wired(tmp_path, {"front": [{"content": json.dumps(READ)}]})
+    # ONE CALL PER PAGE (12-17): two photos are two reads, so the script is
+    # two replies - the album used to be one call with both pages in one
+    # answer, and two dense pages exhausted the whole token budget there.
+    app, srv = _wired(tmp_path, {"front": [
+        {"content": json.dumps({"pages": [READ["pages"][0]],
+                                "document": READ["document"]})},
+        {"content": json.dumps({"pages": [READ["pages"][1]],
+                                "document": READ["document"]})},
+    ]})
     run(_send_album(app, "scan these into a pdf", ["page-1.jpg",
                                                    "page-2.jpg"]))
     docs = _docs(app)
@@ -149,8 +157,12 @@ def test_the_page_is_straightened_cropped_and_not_washed_out(tmp_path):
 
 
 def test_a_photo_that_is_not_a_page_is_left_out_and_named(tmp_path):
-    app, srv = _wired(tmp_path, {"front": [{"content":
-                                            json.dumps(WITH_SHELF)}]})
+    app, srv = _wired(tmp_path, {"front": [
+        {"content": json.dumps({"pages": [WITH_SHELF["pages"][0]],
+                                "document": WITH_SHELF["document"]})},
+        {"content": json.dumps({"pages": [WITH_SHELF["pages"][1]],
+                                "document": WITH_SHELF["document"]})},
+    ]})
     run(_send_album(app, "scan these into a pdf", ["page-1.jpg",
                                                    "not-a-page.jpg"]))
     pytest.importorskip("pypdf")
@@ -225,3 +237,61 @@ def test_a_failed_read_says_so_and_promises_no_file(tmp_path):
         assert not _docs(app), _docs(app)
     finally:
         srv.stop()
+
+
+def _page(n, text, readable=True, why=""):
+    return {"content": json.dumps({"pages": [{
+        "photo": 1, "is_document": True, "what": f"page {n}",
+        "readable": readable, "text": text if readable else "",
+        "why_not": why}], "document": "Rent Agreement"})}
+
+
+def test_three_pages_come_back_in_the_order_they_were_sent(tmp_path):
+    """One call per page means the provider never sees the album, so the order
+    is the loop's job: page 3 must not land second because its read finished
+    first."""
+    app, srv = _wired(tmp_path, {"front": [
+        _page(1, "PAGE ONE HEADING"), _page(2, "PAGE TWO BODY"),
+        _page(3, "PAGE THREE SIGNATURE"),
+    ]})
+    run(_send_album(app, "scan these into a pdf",
+                    ["page-1.jpg", "page-2.jpg", "page-1.jpg"]))
+    pytest.importorskip("pypdf")
+    from pypdf import PdfReader
+    reader = PdfReader(_docs(app)[0])
+    assert len(reader.pages) == 3
+    got = [(p.extract_text() or "").strip() for p in reader.pages]
+    assert "PAGE ONE" in got[0], got
+    assert "PAGE TWO" in got[1], got
+    assert "PAGE THREE" in got[2], got
+    srv.stop()
+
+
+def test_a_page_whose_read_comes_back_empty_does_not_lose_the_others(tmp_path):
+    """Measured 12-17: a dense page at a small token cap returned HTTP 200 with
+    content null and finish_reason "length" - nothing raised. The page that
+    did that is named, and the pages around it still become the file."""
+    app, srv = _wired(tmp_path, {"front": [
+        _page(1, "PAGE ONE HEADING"),
+        {"content": "The page is too blurry to read."},   # no JSON: unusable
+        _page(3, "PAGE THREE SIGNATURE"),
+    ]})
+    run(_send_album(app, "scan these into a pdf",
+                    ["page-1.jpg", "page-2.jpg", "page-1.jpg"]))
+    pytest.importorskip("pypdf")
+    from pypdf import PdfReader
+    reader = PdfReader(_docs(app)[0])
+    assert len(reader.pages) == 2, "the pages that came back are the file"
+    reply = _texts(app)[-1]
+    assert "Page 2: the read came back empty" in reply, reply
+    assert "from 2 photos" in reply, reply
+    srv.stop()
+
+
+def test_an_empty_read_is_unusable_not_a_blank_page():
+    """The shape measured 12-17: content null, finish_reason "length", HTTP
+    200. Nothing raises, so the lane has to treat an empty answer as a page it
+    did not get rather than as a page with no text on it."""
+    assert photo_pdf.parse("") is None
+    assert photo_pdf.parse("   \n  ") is None
+    assert photo_pdf.parse("The page is too blurry to read.") is None

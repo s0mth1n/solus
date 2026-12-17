@@ -76,6 +76,14 @@ def test_an_optional_box_with_a_wall_says_the_wall_is_what_confines_it(
     either, so the note has to say which one it has.
     """
     from solus import landlock
+    if not landlock.probe()["available"]:
+        # THE SENTENCE THIS TEST ASSERTS NEEDS A KERNEL THAT CAN BUILD THE
+        # WALL. Forcing the probe to say yes on a kernel with no landlock
+        # makes the child fail closed (126, "the filesystem wall could not be
+        # applied") - a refusal, not the note - so the assertion below would
+        # be measuring this box's kernel rather than the code.
+        pytest.skip("no landlock on this kernel: the wall cannot be built "
+                    "here, so this box cannot produce the sentence")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "Solus-live"))
     (tmp_path / "Solus-live").mkdir()
     (tmp_path / "out").mkdir(exist_ok=True)

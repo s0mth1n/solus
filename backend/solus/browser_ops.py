@@ -59,8 +59,20 @@ const SET=(e,v)=>{
 """
 
 
-def fill_js(fields: list[dict], submit: bool = False) -> str:
+def fill_js(fields: list[dict], submit: bool = False, origin: str = "") -> str:
+    """The page script that types the fields.
+
+    `origin` is the origin the credential was checked against, and the script
+    re-asserts it before it writes anything: a redirect between the check in
+    this process and the typing in the page is the whole attack, so the page
+    checks again (the same guard browser_vault's fill has always had). Empty
+    means no credential was resolved, so there is nothing to re-check.
+    """
     return ("(()=>{" + _FIND + "const out=[];const items=" + _js(fields) + ";"
+            "const wantOrigin=" + _js(origin) + ";"
+            "if(wantOrigin&&location.origin!==wantOrigin){"
+            "return JSON.stringify(items.map(it=>({k:it.selector||it.label,"
+            "ok:false,why:'the page moved to another origin'})))}"
             "let last=null;"
             "for(const it of items){"
             " const e=F(it.selector,it.label);"
@@ -230,8 +242,9 @@ class FormOps:
     async def _changed(self) -> None:        # pragma: no cover
         await asyncio.sleep(0.6)
 
-    async def fill(self, fields: list[dict], submit: bool = False) -> list[dict]:
-        raw = await self._js(fill_js(fields, submit))
+    async def fill(self, fields: list[dict], submit: bool = False,
+                   origin: str = "") -> list[dict]:
+        raw = await self._js(fill_js(fields, submit, origin))
         try:
             res = json.loads(raw) if isinstance(raw, str) else list(raw or [])
         except (ValueError, TypeError):

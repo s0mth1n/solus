@@ -14,6 +14,10 @@ belongs.
 |---|---|
 | K3 same-message chat+tool dual write, bolero insurance dedupe | backend/tests/test_worker_w3.py (k3 repro) |
 | C9 "next monday" resolved to wrong date | backend/tests/test_a4_a5_c9.py |
+| C9 "the shoot is next monday" stored nothing (the modifier was not part of the day) | backend/tests/test_day_fact_next_weekday.py |
+| a day statement dropped the clock ("the shoot is on friday at 5pm" kept the day only) | backend/tests/test_day_fact_keeps_the_clock.py |
+| a clock in a second clause was stored as the day's clock ("the shoot is on friday, sam arrives at 6pm" kept 6pm) | backend/tests/test_day_fact_keeps_the_clock.py |
+| a subject carrying its own verb got a second copula and an invented article ("the sam arrives are at 6pm") | backend/tests/test_time_fact_subject.py |
 | A4 reply speaks of owner in third person | backend/tests/test_a4_a5_c9.py |
 | A5 two questions where one is the bar | backend/tests/test_a4_a5_c9.py |
 | shell isolation, secret paths, pipe-to-interpreter | backend/tests/test_shell_isolation.py |
