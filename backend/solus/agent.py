@@ -30159,6 +30159,9 @@ class Solus:
                 text = (text.rstrip() + "\n(Read from the phone screen with "
                         "some failed taps, so this list or count may be "
                         "incomplete.)")
+            # ONE SENTENCE FOR THE RUN, IN THE REPORT, where he reads it
+            # (main 12-17): a task that could not read his screen says so once.
+            text = _with_screen_look_note(text, ctx)
             if status == "done" and _is_page_action_request(f"{title} {brief}") \
                     and not any(n.startswith(("browser_", "phone_"))
                                 for n in tool_counts) \
@@ -31838,9 +31841,19 @@ class Solus:
                     args = {**args, "expect": m.group(1)}
             # the worker's own scratch: a screenshot belongs with this
             # task's files, not at the top of out/ beside another task's
-            return redact(await self.phone.call(
+            _out = redact(await self.phone.call(
                 name, args,
                 where=os.path.join(self.cfg.data_dir, "out", f"w{task_id}")))
+            # A FAILED LOOK IS SAID ONCE, AT THE TASK BOUNDARY (main 12-17).
+            # Not here: from a task run what reaches him is the task's report,
+            # and a product line from inside a worker is a second voice for one
+            # problem. This only records that it happened; the report composes
+            # the one sentence, beside the other notes it already adds.
+            if name in _SCREEN_LOOK_LINES and _tool_failed(_out):
+                _seen = getattr(ctx, "screen_look_failed", None) or set()
+                _seen.add(name)
+                ctx.screen_look_failed = _seen
+            return _out
         mcp = getattr(self, "mcp", None)
         if mcp is not None and mcp.owns(name):
             if getattr(ctx, "scheduled_reduced", False):
@@ -33913,6 +33926,33 @@ _SCREEN_LOOK_LINES = {
     "phone_tree": "I couldn't read your phone's screen just now.",
     "phone_screenshot": "I couldn't take a screenshot of your phone just now.",
 }
+
+
+def _screen_look_report_line(seen) -> str:
+    """The one sentence a task report adds for a look that failed (12-17).
+
+    A task run is where read, tap, read again happens most, and what reaches
+    him from one is the report. So the failure is said there, once, beside the
+    other notes the report already carries - never from inside the worker,
+    where it would be a second voice for one problem.
+    """
+    seen = set(seen or ())
+    if not seen:
+        return ""
+    if seen >= {"phone_tree", "phone_screenshot"}:
+        return ("I couldn't read your phone's screen or take a screenshot on "
+                "this run.")
+    if "phone_screenshot" in seen:
+        return "I couldn't take a screenshot of your phone on this run."
+    return "I couldn't read your phone's screen on this run."
+
+
+def _with_screen_look_note(text: str, ctx) -> str:
+    """``text`` with the one look sentence appended, or unchanged (12-17)."""
+    line = _screen_look_report_line(getattr(ctx, "screen_look_failed", None))
+    if not line or not text:
+        return text
+    return text.rstrip() + "\n(" + line + ")"
 
 
 def _tool_failed(out: str) -> bool:
