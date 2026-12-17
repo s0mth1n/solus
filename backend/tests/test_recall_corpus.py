@@ -32,16 +32,35 @@ big to sit in this file), 20 were answered from something other than a memory
 row - a merged person line, a linked page, a semantic hit. 141 remained, 94
 were distinct, and all 94 replay to the same top row.
 
-RETIRED ROWS ARE NOT CARRIED, and this was measured rather than assumed. The
-harvest records the retired rows too, because bm25 is relative to the whole
-index and they are in it. Seeding them changes the answer in ZERO of the 94
-cases: exactly one case has a retired row in its harvest ("wifi password"), and
-it replays identically with and without it. So the field was dropped rather
-than shipped as a mechanism that never fires. If a future case does depend on a
-retired row, the harvest has it and the field comes back with a case that needs
-it. An earlier version of this file implied the mechanism was load-bearing: the
-case that looked like evidence for it was the passport one, and that turned out
-to be the knob below, not the rows.
+RETIRED ROWS ARE NOT CARRIED: no case in this file has one, because the field
+is not in the format. The harvest records the retired rows - bm25 is relative
+to the whole index and they are in it - and exactly one harvested call had one
+("wifi password"). Seeding it changes no outcome, so the field was dropped
+rather than shipped as a mechanism that never fires, and the check is now
+vacuous rather than passing. If a future case does depend on a retired row the
+harvest has it and the field comes back with a case that needs it. An earlier
+version of this file implied the mechanism was load-bearing: the case that
+looked like evidence for it was the passport one, and that was the knob below,
+not the rows.
+
+WHAT A CASE CARRIES IS NOT WHAT A CASE NEEDS. The format can carry four things
+the first version could not - the chat a fact was said in, the arguments a call
+was made with (merge, dated, chat_id), the people table, and the recall knobs -
+and the data uses them unevenly. Measured by removing each and re-running the
+case (numbers are positions in `cases`):
+  merge=False in args        2 cases (41, 42)                  both change their
+                                                               top row without it
+  chat_id as an argument     5 cases (81, 82, 84, 85, 86)      4 change
+  chat_id on a fact row      9 cases (3, 4, 5, 81-86)          6 change
+                                                               (3, 4, 81, 84,
+                                                               85, 86)
+  people rows               11 cases (34-40, 46, 64, 65, 66)   1 changes (64,
+                                                               the shopkeeper)
+  a knob override            1 case (51, the passport)         1 changes
+So the people table is carried by more cases than need it, and the knob is
+carried by exactly the case that needs it. The six calls that did not replay
+before the rebuild are the ones that needed these: two provenance, two
+merge=False, one knob, one people table.
 
 WHAT IT BITES, measured rather than assumed (main 12-17): breaking one rule at
 a time and re-running the 94.
