@@ -234,7 +234,11 @@ def test_supersede_candidates_fts_top5_live_only(tmp_path):
 
 def test_write_time_supersede_replaces_old_job(tmp_path):
     # dogfood T1 shape: Fleetline stated, then Crux; recall must say Crux
-    script = {"front": [{"content": "noted"}, {"content": "noted"}],
+    # KEYED (12-17): "noted" trips the claim-without-call retry, so each turn
+    # makes two calls. One shared list let turn 1's retry eat the step written
+    # for turn 2, and every step said "noted" so nothing noticed.
+    script = {"front": {1: [{"content": "noted"}, {"content": "noted"}],
+                        2: [{"content": "noted"}, {"content": "noted"}]},
               "memory": [
                   {"content": "fact: works at Fleetline"},
                   {"content": "fact: works at Crux"}],

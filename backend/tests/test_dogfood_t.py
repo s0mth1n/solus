@@ -33,7 +33,11 @@ def test_T1_supersede_job_current_answer_only(tmp_path):
 def test_T1b_supersede_city(tmp_path):
     # full front path: Goa stated, then "back in Pune"; the supersede
     # lane retires Goa, and no recall wording brings it back
-    script = {"front": [{"content": "noted"}, {"content": "noted"}],
+    # KEYED (12-17): "noted" trips the claim-without-call retry, so each turn
+    # makes two calls. One shared list let turn 1's retry eat the step written
+    # for turn 2, and every step said "noted" so nothing noticed.
+    script = {"front": {1: [{"content": "noted"}, {"content": "noted"}],
+                        2: [{"content": "noted"}, {"content": "noted"}]},
               "memory": [
                   {"content": "fact: living in Goa right now"},
                   {"content": "fact: back in Pune now"}],
@@ -118,7 +122,11 @@ def test_T7_owner_correction_supersedes(tmp_path):
     # the heuristic supersede misses "standup is at 6" -> "standup
     # moved to 7" (one shared word): the write-time supersede check's
     # light call is the path that retires it
-    script = {"front": [{"content": "noted"}, {"content": "noted"}],
+    # KEYED (12-17): "noted" trips the claim-without-call retry, so each turn
+    # makes two calls. One shared list let turn 1's retry eat the step written
+    # for turn 2, and every step said "noted" so nothing noticed.
+    script = {"front": {1: [{"content": "noted"}, {"content": "noted"}],
+                        2: [{"content": "noted"}, {"content": "noted"}]},
               "memory": [
                   {"content": "fact: standup is at 6"},
                   {"content": "fact: standup moved to 7"}],
