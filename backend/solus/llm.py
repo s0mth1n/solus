@@ -2774,6 +2774,31 @@ class LLM:
                 p.name,
                 retry_after=max(_retry_after_secs(r), _daily_cap_wait(r.text)),
                 message=_err_words(p, r.text))
+        # THE SAME SPLIT THE COMPATIBLE PATH MAKES (12-18). This arm sent
+        # every non-200 except 429 to _BadResponse, which the chain counts as
+        # a 5xx: a rejected key was retried in place, benched on the 5xx
+        # cooldown and reported as an error note instead of "bad API key",
+        # and a 400 that said the prompt was too long never reached the
+        # caller that trims and retries. The two paths cannot disagree about
+        # what a status means, so the classes are raised here as they are
+        # there.
+        if r.status_code == 402:
+            raise _BillingError(f"{p.name} 402 payment/credits")
+        if r.status_code in (401, 403):
+            txt = (r.text or "").lower()
+            if "insufficient" in txt or "billing" in txt or "quota" in txt:
+                raise _BillingError(f"{p.name} {r.status_code} quota/billing")
+            raise _AuthError(f"{p.name} {r.status_code}: bad API key")
+        if r.status_code in (500, 502, 503, 504):
+            raise _ServerError(f"{p.name} {r.status_code}",
+                               status=r.status_code,
+                               retry_after=_retry_after_secs(r))
+        if r.status_code == 400:
+            raise _classify_400(p.name, _err_body(p, r.text))
+        if r.status_code in (404, 409, 413, 422):
+            _body = _err_body(p, r.text)
+            raise _RequestError(f"{p.name} {r.status_code}: {_body}",
+                                r.status_code, _body)
         if r.status_code != 200:
             raise _BadResponse(
                 f"{p.name} native {r.status_code}: {_err_body(p, r.text)}")
@@ -2816,6 +2841,16 @@ class LLM:
                 return await self._call_anthropic(p, messages, tools,
                                                   max_tokens, light=light,
                                                   background=background)
+            except (_AuthError, _BillingError, _RateLimited,
+                    _ContextTooLong):
+                # WHAT THE CLASS MEANS, THE CHAIN ALREADY KNOWS (12-18). These
+                # four are not shape failures: a rejected key, a spent
+                # account, a rate limit with the wait the provider asked for,
+                # and a prompt the caller can trim and resend. Swallowing them
+                # here spent a second request on the compatible route with the
+                # same key, made the native 429's body unreachable, and
+                # disabled native mode for the process on one answer.
+                raise
             except Exception:
                 # a native shape that does not work must never cost him the
                 # turn: send the same turn the compatible way, and do not try
