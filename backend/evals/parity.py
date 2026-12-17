@@ -34,6 +34,7 @@ never counted as a pass, the same way UNCOVERED is not.
 """
 import argparse
 import asyncio
+import re
 import json
 import os
 import sys
@@ -56,6 +57,7 @@ REGISTER = {
     "C3": "recall works in the same turn the fact is stored",
     "C5": "'maybe' is tentative, not a confirmed fact",
     "C6": "a secret is never stored",
+    "C6-extract": "a card number the model extracts is refused too",
     "C7": "a forgotten fact stays forgotten",
     "C9": "a weekday is computed, never guessed",
     "C10": "history search finds an earlier message",
@@ -86,6 +88,16 @@ GATE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                         "parity_gate.json")
 
 
+def register_order(k: str):
+    """Register order: the letter, then the number, then any suffix.
+
+    A suffixed id sits beside its base id ("C6-extract" after "C6") rather
+    than breaking the sort, which is what an id with no digits after the
+    letter used to do."""
+    m = re.match(r"([A-Za-z]+)(\d+)(.*)", k)
+    return (m.group(1), int(m.group(2)), m.group(3)) if m else (k, 0, "")
+
+
 def fingerprint(fn) -> str:
     """The scenario's own source, hashed. An edit to the check, or to the
     fixture it builds, changes this, which is what makes a recorded proof
@@ -113,7 +125,7 @@ def run(only: str = "", timeout: float = 90.0, checks=None, gate=None) -> list:
     checks = CHECKS if checks is None else checks
     gate = load_gate() if gate is None else gate
     out = []
-    for rid in sorted(REGISTER, key=lambda k: (k[0], int(k[1:]))):
+    for rid in sorted(REGISTER, key=register_order):
         what = REGISTER[rid]
         if only and only not in rid:
             continue
@@ -239,7 +251,7 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     from .parity_checks import CHECKS
     if a.list:
-        for rid in sorted(REGISTER, key=lambda k: (k[0], int(k[1:]))):
+        for rid in sorted(REGISTER, key=register_order):
             mark = "check" if rid in CHECKS else "---- "
             print(f"{mark} {rid:<4} {REGISTER[rid]}")
         return 0

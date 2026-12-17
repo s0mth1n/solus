@@ -42,6 +42,37 @@ async def c6_a_secret_is_never_stored():
         assert "4111" not in d.last(), d.last()
 
 
+async def the_extractor_refuses_a_fact_line_with_a_card_number():
+    """THE SECOND DOOR ON THE SECRET PATH (main 12-17).
+
+    C6 pins the day-fact writer. This pins the auto-remember extractor, the
+    door that refuses a fact line the MODEL extracted from his message. Two
+    doors, two checks: disabling either one alone leaves the other green,
+    which is why C6 on its own could not say "a card number is never stored".
+
+    The model is scripted to extract the card number as a fact line, so the
+    extractor really does hand it over - a message the model declines to
+    extract could not fail this check, and the first version of it could
+    not."""
+    import asyncio
+    script = {"front": [{"content": "Noted."}],
+              "memory": [{"content":
+                          "fact: my card number 4111 1111 1111 1111 "
+                          "expires on friday"}]}
+    async with Door(script) as d:
+        d.app.cfg.auto_memory = True
+        await d.say("my card number 4111 1111 1111 1111 expires on friday")
+        await asyncio.sleep(1.0)
+        # the extractor ran, so the guard is the only thing that can refuse it
+        calls = [r for r in d.srv.requests
+                 if "extract durable facts" in str(r.get("messages", ""))]
+        assert calls, "the extractor never ran, so nothing was refused"
+        rows = [dict(r) for r in d.app.store.db.execute(
+            "SELECT kind, text FROM memory ORDER BY id")]
+        stored = " ".join(r["text"] for r in rows).replace(" ", "")
+        assert "4111111111111111" not in stored, rows
+
+
 async def c9_a_weekday_is_computed_not_guessed():
     """C9: 'next monday' resolves to a real Monday, computed in code"""
     async with Door({"front": [{"content": "Got it."}], "worker": []}) as d:
@@ -183,6 +214,7 @@ async def a5_a_long_job_reports_progress_and_a_result():
 
 CHECKS = {
     "A1": a1_a_burst_of_messages_is_one_turn,
+    "C6-extract": the_extractor_refuses_a_fact_line_with_a_card_number,
     "A5": a5_a_long_job_reports_progress_and_a_result,
     "C1": c1_a_split_thought_is_one_turn,
     "C5": c5_a_maybe_is_tentative,
