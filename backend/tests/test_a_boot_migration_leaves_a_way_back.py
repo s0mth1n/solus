@@ -83,3 +83,32 @@ def test_a_schema_only_migration_still_leaves_a_way_back(tmp_path,
     assert rec["backup"] == made[0], rec
     plan = upgrade.rollback_plan(d)
     assert plan["action"] == "restore", plan
+
+
+def test_a_store_with_data_and_no_recorded_version_still_gets_a_record(tmp_path,
+                                                                     monkeypatch):
+    """The case the first cut missed, and it would have shipped silent.
+
+    `found > 0` is not "this store has something of his in it": a data dir with
+    rows and PRAGMA user_version=0 is a real case, and the narrower test took
+    the backup, wrote no record, and left rollback_plan answering "no previous
+    version recorded" while the copies sat on disk. The predicate is the same
+    one the notice two lines above already uses.
+    """
+    import sqlite3
+    d = _store_at_current(tmp_path)
+    con = sqlite3.connect(os.path.join(d, "solus.db"))
+    con.execute("PRAGMA user_version=0")
+    con.commit()
+    con.close()
+    assert sqlite3.connect(os.path.join(d, "solus.db")).execute(
+        "SELECT count(*) FROM kv").fetchone()[0] >= 1
+    _bump_to_5(monkeypatch)
+    s = store.Store(d)
+    s.close()
+    made = _backups(d)
+    assert made, "a store with data and no version got no backup"
+    rec = json.load(open(os.path.join(d, ".previous-version")))
+    assert rec["backup"] == made[0], rec
+    plan = upgrade.rollback_plan(d)
+    assert plan["action"] == "restore", plan

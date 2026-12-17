@@ -2335,10 +2335,14 @@ class Store:
         # classifier called data=True: a file copy costs nothing next to the
         # moments that matter, and rollback must not depend on someone having
         # classified a migration correctly.
-        # only for a store that already has a version: a brand-new one is
-        # being created, not migrated, and a backup of it would be an empty
-        # file a later rollback could restore over his real data
-        if todo and found > 0:
+        # NOT FOR A BRAND-NEW STORE, WHICH IS THE SAME QUESTION THE NOTICE
+        # ABOVE ASKS (gate, 8-26): `found > 0` alone is not "has something of
+        # his in it" - a store with data and no recorded version is a real
+        # case, and with the narrower test it got backups and no record, so
+        # rollback_plan answered "no previous version recorded" while the
+        # copies sat on disk. A genuinely new store has no data, so has_data
+        # is False there and nothing is written.
+        if todo and (found > 0 or migrations.has_data(self.db)):
             try:
                 _bk = migrations.backup(
                     path, self.data_dir,
