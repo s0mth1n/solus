@@ -2956,7 +2956,8 @@ async def _shell(args, ctx, app):
             require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
             network_unsandboxed=bool(
                 getattr(ctx.cfg, "shell_network_unsandboxed", False)),
-            landlock_allow=_wall)
+            landlock_allow=_wall,
+            landlock_deny_network=bool(_wall) and not net_ok)
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -3098,7 +3099,7 @@ async def _start_command(args, ctx, app):
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
         nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4,
-        landlock_allow=_wall)
+        landlock_allow=_wall, landlock_deny_network=bool(_wall))
     if rec.get("refused"):
         return str(rec["refused"])
     if hasattr(app, "trace"):
@@ -3767,7 +3768,8 @@ async def _execute_code(args, ctx, app):
             mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
             nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
-            landlock_allow=_wall)
+            landlock_allow=_wall,
+            landlock_deny_network=bool(_wall) and not _network_granted(ctx))
     except codeexec.CodeError as e:
         if hasattr(app, "trace"):
             app.trace("code_exec_refused", reason=e.reason)

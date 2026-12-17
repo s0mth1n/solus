@@ -197,7 +197,7 @@ def run(language: str, code: str, cwd: str, *,
         confined: bool = True, sandbox: bool = True, require: bool = False,
         mem_mb: int = 256, fsize_mb: int = 64, nproc: int = 64,
         env_extra=(), out_cap: int = MAX_OUTPUT_CHARS,
-        landlock_allow=None) -> dict:
+        landlock_allow=None, landlock_deny_network: bool = False) -> dict:
     """Run one snippet; returns exit code, stdout, stderr and the wall time.
 
     Raises CodeError (with the sentence to show) for anything refused before
@@ -287,7 +287,8 @@ def run(language: str, code: str, cwd: str, *,
                          "PYTHONDONTWRITEBYTECODE": "1"},
                 mem_mb=mem_mb, fsize_mb=fsize_mb, nproc=nproc,
                 sandbox=sandbox, net=net, require=require,
-                landlock_allow=landlock_allow)
+                landlock_allow=landlock_allow,
+                landlock_deny_network=landlock_deny_network)
             wall_ms = int((time.monotonic() - t0) * 1000)
             out = _read_capped(fo, out_cap)
             err = _read_capped(fe, out_cap)

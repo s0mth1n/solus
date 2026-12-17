@@ -74,3 +74,44 @@ Measured with the wall up: `git init`, `git commit`, `git status` and `git log`
 all rc 0 (they were 128 before the config lines), `python3 -c` rc 0, and the
 store and `/etc/solus/solus.env` denied by literal path and by a path built
 from character codes.
+
+# The network half (ABI 4)
+
+The same ruleset can handle `CONNECT_TCP`. With that access handled and **no
+rule allowing a port**, the kernel refuses every TCP connect with EACCES - so a
+command that reaches out is stopped whether or not it looks like a network
+command. That is the case the name-based network rule cannot see: `python3 -c`
+opening a socket, or a host assembled at run time from character codes.
+
+`BIND_TCP` is deliberately **not** handled: a listening socket is not a route
+out, and handling it would break every local server a command starts.
+
+## What it does not cover, measured not claimed
+
+| Case | Result inside the wall | Why |
+|---|---|---|
+| TCP connect, literal host | denied (EACCES) | CONNECT_TCP handled, no port allowed |
+| TCP connect, host built from character codes | denied (EACCES) | the wall is on the socket call, not on the text |
+| TCP connect to `127.0.0.1` | denied (EACCES) | no port is allowed, local or not |
+| UDP `sendto` | **SENT** | landlock has no UDP rule at ABI 4 |
+| local `bind` + `listen` | **BOUND** | bind is not handled |
+
+`python3 -m solus.landlock --net-proof host:port ...` prints exactly that table
+for the box it runs on, and exits non-zero unless every TCP target is denied.
+
+## Who is NOT behind this wall
+
+The wall applies to a **tool command** - the shell tool, execute_code, and a
+detached `start_command` job - and nothing else. The product's own network work
+runs outside it, on purpose:
+
+- `solus/update.py` runs `git fetch` and the installer with `subprocess.run`
+  directly, not through `shellrun.run`, so a self-update is unaffected.
+- `deploy/install.sh` runs as root from systemd, before or outside the app.
+- a `pip install` during an upgrade is run by the installer, not by a tool.
+
+The one thing to keep in mind: a tool command that is **approved** for the
+network is run with the wall's network handling switched off for that one
+command (`landlock_deny_network=False`), because an approval that the wall then
+denies would be a no-op. The approval is the same one the network rule asks
+for; the wall is what catches what that rule cannot see.
