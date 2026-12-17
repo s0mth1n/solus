@@ -7526,10 +7526,21 @@ def test_a_superseded_reminder_that_is_not_reasked_is_not_silent(tmp_path):
     assert "NOT set" in out or "not set" in out, out
     assert app._approved_tool_failure, "the reply must be forced to say it"
 
-    # a newer message that does re-ask: silence is honest
+    # a newer message that does re-ask: silence is honest, and since 12-17
+    # the instruction to be silent travels as the app's own note rather than
+    # as the tail of this tool result ("the instruction is the app's, so it
+    # travels as the app's message and not as the tail of this tool result"),
+    # so the result carries the superseded line and the note carries the ask.
+    # The newer message's own turn is what answers him; that is pinned end to
+    # end in tests/test_card_steering.py, not here, because this harness
+    # injects the newer text instead of running it.
     app._approved_tool_failure = None
+    app._app_notes = []
     out = run(go("actually remind me two weeks before the boiler service"))
-    assert "NOTHING" in out, out
+    assert "superseded" in out.lower(), out
+    assert "NOTHING" not in out, out
+    assert any("Reply with exactly NOTHING" in n
+               for n in app._app_notes), app._app_notes
     assert not app._approved_tool_failure
     srv.stop()
 
