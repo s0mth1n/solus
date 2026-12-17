@@ -136,3 +136,21 @@ def test_a_detached_job_gets_the_wall_too(tmp_path, monkeypatch, wall):
 def _shell_start(ctx, command):
     return str(asyncio.run(tools._IMPLS["start_command"](
         {"command": command}, ctx, None)))
+
+
+def test_the_proc_arm_stays_even_with_the_wall_up():
+    """The wall allows /proc read-only, so /proc/<pid>/environ is readable to
+    the same uid and the floor's arm is the guard for that spelling. The
+    filesystem arms stand down when a wall is up; this one must not."""
+    from types import SimpleNamespace
+
+    from solus import unconfined
+
+    cfg = SimpleNamespace(unconfined_refuse=True, data_dir="/tmp",
+                          deny_paths=[])
+    line = unconfined.refusal("cat /proc/1/environ", cfg, filesystem=False)
+    assert line.startswith("I didn't run that"), line
+    assert "environment" in line, line
+    # and the network arm too, which the wall does not touch either
+    assert unconfined.refusal("curl -s https://x.example", cfg,
+                              filesystem=False)

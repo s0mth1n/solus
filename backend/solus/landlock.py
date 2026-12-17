@@ -13,6 +13,17 @@ lockdown,capability,landlock,yama,apparmor on kernel 6.8.0-151-generic, so
 the feature is loaded there. `python3 -m solus.landlock` prints what it can
 actually do on any box, and the ABI number decides which access bits exist.
 
+WHAT IT MUST NOT BREAK (accepted on his box, 12-17). The shape that was
+working before this module existed, and which the wall must not take away:
+sandbox_state reads passed with no_proc and bwrap, workspace_root is
+/var/lib/solus-work, and through shellrun.run as solus a bare `echo ok`, a
+write to /tmp, and a mkdir plus a write in the working folder all return rc 0,
+with /proc absent inside the namespace by design. That is the acceptance the
+next change is measured against: a wall that makes any of those three fail is
+not a wall, it is an outage. It is also why the allowlist allows /usr as a
+whole rather than the venv: on his box the venv's python3 is a symlink to
+/usr/bin/python3, so there is no venv tree to name.
+
 WHAT IT CANNOT DO, said plainly:
   - per-process and irreversible: apply it after the privilege drop and
     before exec, never in the daemon itself;
@@ -20,9 +31,13 @@ WHAT IT CANNOT DO, said plainly:
     rule and, where it works, bwrap's --unshare-net);
   - it does not hide what is already open: an inherited file descriptor stays
     readable;
-  - no deny rules. A path allowed is allowed; /proc read-only therefore
-    leaves /proc/<pid>/environ readable to the same uid, and the unconfined
-    floor's own arm stays the guard for that spelling;
+  - no deny rules. A path allowed is allowed; /proc is read-only in the
+    allowlist because every interpreter reads it, and that leaves
+    /proc/<pid>/environ readable to the same uid. So the unconfined floor's
+    /proc arm HAS TO STAY when the wall is up - tools._shell passes
+    filesystem=False, which disables the parse table and the deny rule
+    because the wall covers those, and deliberately leaves the network and
+    /proc arms running because the wall covers neither;
   - it needs PR_SET_NO_NEW_PRIVS, so any setuid work happens before it.
 
 AVAILABILITY IS A MEASUREMENT, NOT A VERSION CHECK. Three things have to hold:
