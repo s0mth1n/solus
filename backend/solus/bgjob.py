@@ -154,7 +154,15 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     _proven = _st.get("state") == "passed"
     argv = []
     if sandbox and _proven:
-        argv = shellrun.bwrap_argv(wrapped, cwd, shell, net)
+        from . import landlock as _landlock
+        try:
+            argv = shellrun.bwrap_argv(wrapped, cwd, shell, net,
+                                       data_dir=data_dir)
+        except _landlock.UnsafeWorkspace as e:
+            # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
+            # bwrap binds whatever it is handed, and a job outlives the turn,
+            # so the sentence is the whole answer here.
+            return {"refused": str(e)}
     if not argv:
         argv = [shell, "-c", wrapped]
     env = shellrun.scrub_env()

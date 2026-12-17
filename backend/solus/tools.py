@@ -2957,7 +2957,8 @@ async def _shell(args, ctx, app):
             network_unsandboxed=bool(
                 getattr(ctx.cfg, "shell_network_unsandboxed", False)),
             landlock_allow=_wall,
-            landlock_deny_network=bool(_wall) and not net_ok)
+            landlock_deny_network=bool(_wall) and not net_ok,
+            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)
@@ -3769,7 +3770,8 @@ async def _execute_code(args, ctx, app):
             nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
             env_extra=tuple(getattr(ctx.cfg, "shell_env_pass", ()) or ()),
             landlock_allow=_wall,
-            landlock_deny_network=bool(_wall) and not _network_granted(ctx))
+            landlock_deny_network=bool(_wall) and not _network_granted(ctx),
+            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
     except codeexec.CodeError as e:
         if hasattr(app, "trace"):
             app.trace("code_exec_refused", reason=e.reason)

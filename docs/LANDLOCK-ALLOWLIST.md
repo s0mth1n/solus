@@ -1,9 +1,29 @@
 # What a walled command may read, and why
 
-The landlock wall (`solus/landlock.py`) is an allowlist: a command sees the
-paths named in `allow_list()` and nothing else. That makes every line below a
-decision, and the list is written here so the next person changes it in one
-place with a reason rather than adding a path each time a tool breaks.
+The landlock wall (`solus/landlock.py`) is an allowlist: where it is armed, a
+command sees the paths named in `allow_list()` and nothing else. That makes
+every line below a decision, and the list is written here so the next person
+changes it in one place with a reason rather than adding a path each time a
+tool breaks.
+
+## Where this wall is armed, and where it is not
+
+**Only on a box where bubblewrap cannot prove itself.** On a box where bwrap
+passes - his box - bwrap is the confinement and this wall is not armed at all.
+The namespace there does not contain the store, the secrets store or
+`/etc/solus`: they are absent, not denied, every child inherits that, and
+nothing inside has a capability. The shapes a name-based floor misses are
+caught there by the namespace. So the list below describes the fallback box,
+not his.
+
+The one thing bwrap does not protect on a box where it passes is a workspace
+or working folder that covers the data dir, because that folder is bound
+read-write. `allow_list()` refuses such a folder with `UnsafeWorkspace`, and
+bwrap cannot refuse it, so `shellrun.bwrap_argv()` calls the same predicate
+(`landlock.covers_store()`) before it builds the argv and refuses the command.
+Measured 12-17 with bwrap passing and the wall not armed:
+`SOLUS_WORKSPACE_ROOT` at the data dir made `cat solus.db` return the store
+through the shell tool.
 
 The rule that decides it: **allow the config files a tool needs to RUN; never
 the ones whose purpose is a credential.** A command inside the wall has no
@@ -61,6 +81,10 @@ dir or an ancestor of it. Without that, the safety of the wall rests on
 set to the data dir, `cat solus.db` returned the file. A caller that passes the
 wrong folder now gets a refusal that says so instead of a wall that pretends.
 
+That predicate is shared with the bwrap path (`landlock.covers_store()`), so
+the two confinements cannot drift: a folder refused a wall is a folder bwrap
+will not bind either.
+
 ## What was accepted on his box (12-17)
 
 The shape the wall must not break: `sandbox_state` reads passed with `no_proc`
@@ -70,10 +94,15 @@ write in the working folder all return rc 0, with `/proc` absent inside the
 namespace by design. A wall that makes any of those three fail is an outage,
 not a wall.
 
-Measured with the wall up: `git init`, `git commit`, `git status` and `git log`
-all rc 0 (they were 128 before the config lines), `python3 -c` rc 0, and the
-store and `/etc/solus/solus.env` denied by literal path and by a path built
-from character codes.
+Measured on that box, where the wall is not armed, so what refuses the store
+is the namespace: `ls /etc` shows only the bound files and no `solus`
+directory, and the store's path answers "No such file or directory" by
+literal path and `FileNotFoundError` built from character codes.
+
+Measured with the wall up, on a box that needs it: `git init`, `git commit`,
+`git status` and `git log` all rc 0 (they were 128 before the config lines),
+`python3 -c` rc 0, and the store and `/etc/solus/solus.env` denied by literal
+path and by a path built from character codes.
 
 # The network half (ABI 4)
 

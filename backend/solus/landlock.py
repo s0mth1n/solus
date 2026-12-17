@@ -30,6 +30,18 @@ not a wall, it is an outage. It is also why the allowlist allows /usr as a
 whole rather than the venv: on his box the venv's python3 is a symlink to
 /usr/bin/python3, so there is no venv tree to name.
 
+WHERE IT IS ARMED, AND WHAT THAT MEANS FOR THE CLAIM. Only on a box where
+bubblewrap cannot prove itself. On a box where bwrap passes - his box - bwrap
+is the confinement and this wall is not armed at all: the namespace does not
+contain the store, the secrets store or /etc/solus (measured 12-17: absent,
+not denied, and every child inherits that, with no capability inside). The
+shapes a name-based floor misses are caught THERE, by the namespace, not by
+this module. What this module still does on such a box is one predicate and
+no wall: bwrap binds whatever it is handed, so a workspace or working folder
+that covers the data dir would put the store inside the namespace (measured:
+`cat solus.db` returned it), and covers_store() is what refuses that bind.
+The wall itself is the answer for the box that cannot run a namespace.
+
 WHAT IT CANNOT DO, said plainly:
   - per-process and irreversible: apply it after the privilege drop and
     before exec, never in the daemon itself;
@@ -198,6 +210,28 @@ def _covers(entry_path: str, target: str) -> bool:
                                                      + "/")
 
 
+def covers_store(data_dir: str, folder: str) -> str:
+    """The refusal sentence when *folder* would put the store in reach.
+
+    ONE RULE FOR BOTH CONFINEMENTS (12-17). A wall cannot be built around a
+    folder that covers the app's own data folder, and bwrap cannot be talked
+    out of binding one: it binds whatever it is handed. So the same predicate
+    answers both, and both refuse with the same sentence.
+
+    Measured on this box with bwrap passing and the wall not armed:
+    SOLUS_WORKSPACE_ROOT set to the data dir put the store inside the
+    namespace and `cat solus.db` returned it through the shell tool. The wall
+    refused that shape; bwrap did not.
+    """
+    data_dir = str(data_dir or "")
+    if not data_dir or not _covers(folder, data_dir):
+        return ""
+    return ("The folder this command would work in covers the app's own data "
+            f"folder ({os.path.realpath(data_dir)}), so the command could "
+            "read the store and the secrets store. Nothing was run and "
+            "nothing was changed.")
+
+
 def allow_list(cfg, workspace: str) -> list:
     """What a command on a REAL box legitimately needs, line by line.
 
@@ -228,13 +262,9 @@ def allow_list(cfg, workspace: str) -> list:
     # set to the data dir, `cat solus.db` returned the file. So the module
     # refuses to build a wall whose writable folder is the data dir or an
     # ancestor of it, and the caller has to say so instead of pretending.
-    data_dir = str(getattr(cfg, "data_dir", "") or "")
-    if data_dir and _covers(workspace, data_dir):
-        raise UnsafeWorkspace(
-            "the folder this command would work in covers the app's own data "
-            f"folder ({os.path.realpath(data_dir)}), so a wall around it "
-            "would let the command read the store and the secrets store. "
-            "Nothing was run and nothing was changed.")
+    unsafe = covers_store(getattr(cfg, "data_dir", ""), workspace)
+    if unsafe:
+        raise UnsafeWorkspace(unsafe)
     out = [rule(workspace, "rw",
                 "the command's own folder: the only place it may write")]
     seen = {os.path.realpath(workspace)}

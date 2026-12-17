@@ -22,6 +22,10 @@ import subprocess
 import sys
 
 from . import sandbox as _sandbox
+# the one exception a bind can be refused with, so the refusal is a type and
+# not a substring: landlock imports nothing from this package, so this is not
+# a cycle
+from .landlock import UnsafeWorkspace as _UnsafeWorkspace
 
 ENV_ALLOW = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TZ",
              "TMPDIR", "USER", "LOGNAME", "SHELL", "PYTHONIOENCODING",
@@ -1114,18 +1118,31 @@ def confine_cmd(cmd: str, cwd: str, confined: bool = True) -> list:
 
 
 def bwrap_argv(cmd: str, cwd: str, shell: str, net: bool,
-               proc: bool = True) -> list:
+               proc: bool = True, data_dir: str = "") -> list:
     """The sandboxed argv, with the launcher the probe approved.
 
     Empty when confinement is not proven: a caller that gets [] must not run
     the command as if it were sandboxed. proc=False leaves /proc out, for a
     host that will not mount one in a private PID namespace.
+
+    Raises landlock.UnsafeWorkspace when a folder it would bind covers the
+    app's own data folder. BWRAP CANNOT REFUSE THAT FOR US (12-17): it binds
+    whatever it is handed, so a workspace or working folder set to the data
+    dir puts the store and the secrets store inside the namespace - measured
+    through the shell tool, `cat solus.db` returned it. The wall refuses the
+    same shape with the same sentence; this is where the bind is decided, so
+    it is where the bind is judged.
     """
     st = sandbox_state()
     launcher = st.get("launcher") or ""
     if not launcher:
         return []
     ws = workspace_root() if workspace_ready() else os.path.abspath(cwd)
+    from . import landlock as _landlock
+    for _folder in (ws, cwd):
+        _why = _landlock.covers_store(data_dir, _folder)
+        if _why:
+            raise _landlock.UnsafeWorkspace(_why)
     return _sandbox.build_argv(cmd, ws, cwd, launcher=launcher, net=net,
                                shell=shell, proc=proc)
 
@@ -1379,7 +1396,8 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
         require: bool | None = None, network_unsandboxed: bool | None = None,
-        landlock_allow=None, landlock_deny_network: bool = False):
+        landlock_allow=None, landlock_deny_network: bool = False,
+        data_dir: str = ""):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -1401,6 +1419,11 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     caller's decision because it follows the same approval the network rule
     does: an unapproved command gets no TCP at all, and an approved one is
     not denied by the wall it was approved through.
+
+    data_dir: the app's own data folder. The folders bwrap would bind are
+    judged against it before the argv is built, and a folder that covers it
+    refuses the command (126) - bwrap binds whatever it is given, so it would
+    otherwise put the store inside the namespace (12-17).
 
     env_set: values THIS CALLER sets itself, never ones taken from the app's
     environment - an allowlisted name is not a value (PYTHONUNBUFFERED=1).
@@ -1458,8 +1481,15 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         # says so EVERY time, because the command that trips over it is the
         # one where it matters (main 12-16)
         _proc = not bool(st.get("no_proc"))
-        argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell, allow_net,
-                                                proc=_proc)
+        try:
+            argv = _exec_prefix(ident) + bwrap_argv(cmd, cwd, shell,
+                                                    allow_net, proc=_proc,
+                                                    data_dir=data_dir)
+        except _UnsafeWorkspace as e:
+            # A BIND THAT WOULD PUT THE STORE IN THE NAMESPACE IS REFUSED, not
+            # narrowed (12-17): the folder is the command's whole workspace, so
+            # there is no smaller bind that keeps it useful.
+            return 126, f" (refused: {e})"
         note = "" if allow_net else " (no network)"
         if not _proc:
             note += (" (no /proc inside: this host will not mount one in a "
