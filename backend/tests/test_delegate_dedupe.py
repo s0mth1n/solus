@@ -1474,22 +1474,29 @@ def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
     assert not any("lack the necessary" in t.lower() for t in _texts(app))
 
 
-def test_a_delivered_text_file_is_grounded_inside_the_file(tmp_path):
+def test_unverified_names_are_reported_not_written_into_the_file(tmp_path):
     """Dogfood 12-09: the summary file listed "Gemini 4 Hydrogen" and
-    "3.8 Flash" - names in nothing the job read - and said nothing."""
+    "3.8 Flash" - names in nothing the job read - and said nothing.
+
+    Main 12-17: the fix for that was a footer appended to his file, which is
+    an edit to his file made without asking. The file now goes out byte for
+    byte as the worker wrote it, and the delivery carries the warning."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     app._ledger_keep = {tid: [{"text": "Groq free tier: Llama 3.3 70B, "
                                        "30 requests per minute.",
                                "place": "https://console.groq.com/docs"}]}
     f = tmp_path / "summary.txt"
-    f.write_text("1. Groq - Llama 3.3 70B.\n"
-                 "2. Gemini 4 Hydrogen - 3.8 Flash.\n", encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = ("1. Groq - Llama 3.3 70B.\n"
+            "2. Gemini 4 Hydrogen - 3.8 Flash.\n")
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "Hydrogen" in out
-    assert "Groq" not in out.split("Unverified:")[1]
+    assert f.read_text(encoding="utf-8") == BODY      # not one byte changed
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "summary.txt" in note, note
+    assert "3.8 Flash" in note, note
+    assert "Unverified" not in note, note
 
 
 def test_clean_title_keeps_the_subject_and_never_stubs():
@@ -1552,21 +1559,22 @@ def test_blocked_report_is_rendered_not_relayed_verbatim():
 
 
 def test_file_grounding_without_a_ledger_names_models_and_roundups(tmp_path):
-    """Dogfood q1-2bc: the file listed ungrounded model names and its
-    only sources were two blogs, and no note was added."""
+    """Dogfood q1-2bc: the file listed ungrounded model names and its only
+    sources were two blogs. The warning names both; the file is untouched."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     f = tmp_path / "summary.txt"
-    f.write_text("1. Gemini 3.8 Flash\n2. poolside/laguna-s-2.1:free\n"
-                 "3. nvidia/nemotron-3-super-120b-a12b:free\n\n"
-                 "Sources: https://medium.com/@x/free-apis "
-                 "https://someblog.wordpress.com/2026/apis\n",
-                 encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = ("1. Gemini 3.8 Flash\n2. poolside/laguna-s-2.1:free\n"
+            "3. nvidia/nemotron-3-super-120b-a12b:free\n\n"
+            "Sources: https://medium.com/@x/free-apis "
+            "https://someblog.wordpress.com/2026/apis\n")
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "3.8 Flash" in out
-    assert "third-party blogs" in out
+    assert f.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "3.8 Flash" in note, note
+    assert "third-party blogs" in note, note
 
 
 def test_a_file_that_cannot_be_read_says_why_and_what_next():
@@ -1593,8 +1601,9 @@ def test_internal_status_tokens_never_reach_him():
 
 
 def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
-    """Dogfood r1-409: the file had a ledger built from the blog pages,
-    so "Gemini 3.8 Flash" counted as verified and no note was added."""
+    """Dogfood r1-409: the file had a ledger built from the blog pages, so
+    "Gemini 3.8 Flash" counted as verified and no note was added. The warning
+    is said; the file keeps its bytes."""
     app, srv = make_app(tmp_path, {"worker": [{"content": "done"}]})
     tid = app.store.task_create("free llm apis", "research free llm apis")
     app._ledger_keep = {tid: [
@@ -1604,12 +1613,14 @@ def test_a_roundup_only_ledger_never_verifies_a_name(tmp_path):
          "place": "https://someblog.wordpress.com/post"},
     ]}
     f = tmp_path / "summary.txt"
-    f.write_text("1. Gemini 3.8 Flash\n2. qwen/qwen3.8-27b\n", encoding="utf-8")
-    app._ground_deliverable(str(f), tid)
+    BODY = "1. Gemini 3.8 Flash\n2. qwen/qwen3.8-27b\n"
+    f.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(f), tid) is True
     srv.stop()
-    out = f.read_text(encoding="utf-8")
-    assert "Unverified:" in out and "3.8 Flash" in out
-    assert "third-party blogs" in out
+    assert f.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(tid, "")
+    assert "3.8 Flash" in note, note
+    assert "third-party blogs" in note, note
 
 
 def test_a_delivered_txt_never_gets_a_pdf_failure_note():
@@ -2039,25 +2050,32 @@ def test_a_time_is_never_the_place_he_meant():
     assert "bank street cafe" in line.lower() and "7pm" not in line
 
 
-def test_an_invented_contact_detail_is_cut_from_a_delivered_file(tmp_path):
+def test_an_invented_contact_detail_is_reported_not_cut(tmp_path):
+    """His rule (12-09, main 12-17): his delivered file is not edited behind
+    his back. An invented phone and address are named in the delivery and the
+    file goes out exactly as the worker wrote it - he decides."""
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
     app._ledger_keep = {1: [{"text": "the page listed no phone", "place": ""}]}
     bad = tmp_path / "out" / "roundup.md"
     bad.parent.mkdir(parents=True, exist_ok=True)
-    bad.write_text("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
-                   "\n\nIt opens at 8am.\n", encoding="utf-8")
-    app._ground_deliverable(str(bad), 1)
+    BODY = ("The cafe is at 11 Bank St, Galashiels. Call 01896 208735."
+            "\n\nIt opens at 8am.\n")
+    bad.write_text(BODY, encoding="utf-8")
+    assert app._ground_deliverable(str(bad), 1) is True
     srv.stop()
-    out = bad.read_text(encoding="utf-8")
-    assert "01896" not in out and "11 Bank St" not in out
-    assert "8am" in out
-    # a value the ledger carries is kept
+    assert bad.read_text(encoding="utf-8") == BODY
+    note = (app.__dict__.get("_ground_notes") or {}).get(1, "")
+    assert "roundup.md" in note, note
+    assert "01896" in note, note
+    assert "nowhere in your own data" in note, note
+    assert "say strip it" in note, note
     good = tmp_path / "out" / "kept.md"
     app._ledger_keep = {2: [{"text": "Phone: 01896 208735",
                              "place": "the cafe page"}]}
     good.write_text("Call 01896 208735.\n", encoding="utf-8")
-    app._ground_deliverable(str(good), 2)
+    assert app._ground_deliverable(str(good), 2) is True
     assert "01896 208735" in good.read_text(encoding="utf-8")
+    assert not (app.__dict__.get("_ground_notes") or {}).get(2)
 
 
 def _live_day_rows(app, word):
