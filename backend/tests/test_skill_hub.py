@@ -50,7 +50,7 @@ def routes_for(doc, body=GOOD, path="/skills/pdf-fill.md"):
 
 def run(coro):
     import asyncio
-    return asyncio.get_event_loop().run_until_complete(coro)
+    return asyncio.run(coro)
 
 
 # ---- the document is data --------------------------------------------------
@@ -229,3 +229,63 @@ def test_the_tool_refuses_a_malformed_catalogue(tmp_path, monkeypatch):
     out = run(tools.run_tool("skill_hub", {
         "action": "search", "index": f"https://{HOST}/index.json"}, ctx))
     assert out.startswith("error:")
+
+
+# ---- what an install came from, so an update is a comparison --------------
+
+def test_an_install_records_where_it_came_from(tmp_path):
+    from solus import skillprovenance
+    d = str(tmp_path)
+    doc = index(entry())
+    resolve, send = fake(routes_for(doc))
+    run(skillhub.install(d, entry(), f"https://{HOST}/index.json", resolve, send))
+    rec = skillprovenance.entries(d)["pdf-fill"]
+    assert rec["index"] == f"https://{HOST}/index.json"
+    assert rec["digest"] == entry()["digest"]
+    assert rec["at"]
+
+
+def test_an_update_is_the_catalogue_offering_a_different_digest(tmp_path):
+    from solus import skillprovenance
+    d = str(tmp_path)
+    doc = index(entry())
+    resolve, send = fake(routes_for(doc))
+    run(skillhub.install(d, entry(), f"https://{HOST}/index.json", resolve, send))
+    # the catalogue moves on: same name, different digest
+    newer = entry(digest="sha256:" + "b" * 64)
+    entries, _ = skillhub.parse_index(index(newer), f"https://{HOST}/index.json")
+    ups = skillprovenance.updates(d, f"https://{HOST}/index.json", entries)
+    assert [u["name"] for u in ups] == ["pdf-fill"]
+    assert ups[0]["now"] == newer["digest"]
+    # and the catalogue it came from is part of the comparison
+    assert skillprovenance.updates(d, "https://other.example/i.json", entries) == []
+
+
+def test_a_deleted_skill_takes_its_record_with_it(tmp_path):
+    from solus import skillprovenance
+    d = str(tmp_path)
+    doc = index(entry())
+    resolve, send = fake(routes_for(doc))
+    run(skillhub.install(d, entry(), f"https://{HOST}/index.json", resolve, send))
+    assert "pdf-fill" in skillprovenance.entries(d)
+    curator.delete(d, "pdf-fill")
+    assert "pdf-fill" not in skillprovenance.entries(d)
+
+
+def test_the_tool_reports_what_has_a_newer_version(tmp_path, monkeypatch):
+    """The edge again: the updates action through tools.run_tool."""
+    from test_appapi import run as run_tool_call
+    from solus import tools
+
+    _serve(monkeypatch, index(entry()))
+    ctx = _ctx(tmp_path)
+    run_tool_call(tools.run_tool("skill_hub", {
+        "action": "install", "index": f"https://{HOST}/index.json",
+        "name": "pdf-fill"}, ctx))
+    out = run_tool_call(tools.run_tool("skill_hub", {
+        "action": "updates", "index": f"https://{HOST}/index.json"}, ctx))
+    assert "nothing to update" in out, out
+    _serve(monkeypatch, index(entry(digest="sha256:" + "c" * 64)))
+    out = run_tool_call(tools.run_tool("skill_hub", {
+        "action": "updates", "index": f"https://{HOST}/index.json"}, ctx))
+    assert "pdf-fill" in out and "newer version" in out, out

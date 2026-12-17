@@ -1100,7 +1100,8 @@ WORKER_TOOLS = [
     _fn("skill_hub", "Search a skills catalogue, or install one guide from it. "
         "An install lands a DRAFT the owner approves; it is never usable "
         "before that. index is the catalogue's https URL.",
-        {"action": {"type": "string", "enum": ["search", "install"]},
+        {"action": {"type": "string",
+                    "enum": ["search", "install", "updates"]},
          "index": {"type": "string"}, "query": {"type": "string"},
          "name": {"type": "string"}}, ["action", "index"]),
     _fn("skill_save", "Save a learned procedure after a task that took several "
@@ -12084,6 +12085,17 @@ async def _skill_hub(args, ctx, app):
         hits = skillhub.search(entries, str(args.get("query") or ""))
         body = "\n".join(skillhub.describe(e) for e in hits) or "(nothing matched)"
         return f"{len(hits)} of {len(entries)} guides{note}\n{body}"
+    if action == "updates":
+        from . import skillprovenance
+        try:
+            newer = skillprovenance.updates(ctx.data_path("."), index, entries)
+        except Exception as e:                   # noqa: BLE001
+            return f"error: could not read the record ({type(e).__name__})"
+        if not newer:
+            return f"nothing to update from {len(entries)} guides{note}"
+        return (f"{len(newer)} installed guide(s) have a newer version:\n"
+                + "\n".join(f"- {u['name']} (installed {u['at']})"
+                            for u in newer))
     if action == "install":
         name = str(args.get("name") or "").strip().lower()
         match = [e for e in entries if e["name"] == name]

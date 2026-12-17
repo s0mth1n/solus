@@ -630,6 +630,14 @@ def _delete(data_dir: str, name: str) -> bool:
             os.remove(p)
             _forget(data_dir, name)
             gone = True
+    if gone:
+        # a deleted guide's hub record goes with it, or a new guide under the
+        # same name inherits an install it never had (skillprovenance.py)
+        try:
+            from . import skillprovenance
+            skillprovenance.forget_locked(data_dir, name)
+        except Exception:                        # noqa: BLE001 - never block a delete
+            pass
     return gone
 
 

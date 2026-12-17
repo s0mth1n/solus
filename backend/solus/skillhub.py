@@ -49,7 +49,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from . import skillimport
+from . import skillimport, skillprovenance
 
 # The document we know how to read. A different schema is refused rather than
 # guessed at: an unknown shape is a shape whose fields we would be inventing.
@@ -166,4 +166,9 @@ async def install(data_dir: str, entry: dict, index_url: str,
     text = skillimport.decode_text(raw)
     sname, desc, body, foreign = skillimport._validate(text, entry["name"])
     origin = f"{parts.netloc}{parts.path}"[:200]
-    return skillimport.save_draft(data_dir, sname, desc, body, foreign, origin)
+    out = skillimport.save_draft(data_dir, sname, desc, body, foreign, origin)
+    # the record is what makes an update a comparison against the catalogue
+    # rather than a refetch and a text diff (skillprovenance.py, from Hermes'
+    # lock file). Written after the draft, under the same lock.
+    skillprovenance.record(data_dir, out["name"], index_url, entry["digest"])
+    return out
