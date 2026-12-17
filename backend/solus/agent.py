@@ -7974,22 +7974,33 @@ class Solus:
                                  + str(_row["text"] or text)[:80])
                         self.store.add_message(CHAT_SESSION, "assistant",
                                                _line)
-                        await self._say(
+                        # AN ACK THAT WAS REFUSED IS NOT AN ACK HE GOT
+                        # (12-17). The id used to be recorded whether or not
+                        # the send landed, so a refused ack put the mid in
+                        # _approval_acked_mids: the reply path then dropped
+                        # the model's answer as a repeat of something he never
+                        # received, and the never-silent guards stood down on
+                        # the same set. A schedule that exists, and silence.
+                        _sent = await self._say(
                             _line,
                             reply_to=getattr(self, "_current_msg_id", None))
-                        self.trace("approved_schedule_acked",
-                                   id=int(_sid.group(1)), clock=_clock)
-                        _mids = self.__dict__.setdefault(
-                            "_approval_acked_mids", set())
-                        _mids.add(int(getattr(self, "_current_msg_id", 0)
-                                      or 0))
-                        # BOUNDED (gate 6, 12-17): ids are monotonic, so the
-                        # oldest are the ones no live turn can be about. A set
-                        # that only grows is a leak in a long-lived process,
-                        # however small each entry.
-                        while len(_mids) > 50:
-                            _mids.discard(min(_mids))
-                        _said = True
+                        if _sent:
+                            self.trace("approved_schedule_acked",
+                                       id=int(_sid.group(1)), clock=_clock)
+                            _mids = self.__dict__.setdefault(
+                                "_approval_acked_mids", set())
+                            _mids.add(int(getattr(self, "_current_msg_id", 0)
+                                          or 0))
+                            # BOUNDED (gate 6, 12-17): ids are monotonic, so
+                            # the oldest are the ones no live turn can be
+                            # about. A set that only grows is a leak in a
+                            # long-lived process, however small each entry.
+                            while len(_mids) > 50:
+                                _mids.discard(min(_mids))
+                            _said = True
+                        else:
+                            self.trace("approved_schedule_ack_refused",
+                                       id=int(_sid.group(1)))
                     except Exception as e:   # noqa: BLE001
                         self.trace("approved_schedule_ack_failed",
                                    err=type(e).__name__)
