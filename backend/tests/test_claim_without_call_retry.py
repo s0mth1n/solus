@@ -312,3 +312,41 @@ def test_a_string_message_id_still_counts_as_answered(tmp_path):
     said = [b for k, b in app.tg.sent if k == "text"]
     assert len(said) == 1, said
     assert "12:30" in said[0], said
+
+
+def test_the_strip_never_removes_the_only_sentence_that_says_it_was_set():
+    """THE DEPLOYED-HEAD DEFECT (main 12-17). His line was "Reminder set for
+    60 minutes from now, you didn't give a time, so that's the default. Want me
+    to move it to a specific time?" and the stripper removed the first
+    sentence, leaving the question. He was asked about a time while a reminder
+    he had never been told about sat an hour out: the stripped sentence was the
+    only thing that said it had been booked.
+
+    The rule: the stripper may drop a repeated ack, and it must never drop the
+    only sentence that says something was set. A remainder that asks a
+    question and states no setting of its own cannot stand as the answer, so
+    the reply is left whole - and the guard reads the remainder's shape, not
+    the words in it, because a question about a reminder says "reminder".
+    """
+    from solus.agent import _strip_reminder_ack as strip
+    deployed = ("Reminder set for 60 minutes from now, you didn't give a time, "
+                "so that's the default. Want me to move it to a specific "
+                "time?")
+    assert strip(deployed) == deployed, strip(deployed)
+    # the three strings gate 7 named: each remainder is a question that names
+    # the reminder or a time and states no setting of its own
+    for line in [
+        "Reminder set for 60 minutes from now. Want me to move the reminder "
+        "to a specific time?",
+        "Reminder set for 12:30. Do you want it at 7 instead?",
+        "Reminder set for 12:30. Want it at 7?",
+    ]:
+        assert strip(line) == line, (line, strip(line))
+    # a remainder that DOES state a setting is still a fine answer on its own
+    assert strip("Reminder set for 12:30. I've set one for 7 as well.") \
+        == "I've set one for 7 as well."
+    assert strip("Reminder set for 12:30 every day. Your dentist is at 4.") \
+        == "Your dentist is at 4."
+    # and a repeated ack with a fragment behind it is still dropped
+    assert strip("Reminder set for 12:30 every day. And I offered to move it "
+                 "if you want a different time.") == ""
