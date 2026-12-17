@@ -938,7 +938,8 @@ class Telegram:
                     # what it is, to him and on the row, instead of arriving as
                     # a second copy that reads like a new message.
                     kwargs = self._marked_for_repeat(kwargs)
-                    self._doubt_on_row(_did, self._last_error)
+                    self._doubt_on_row(_did, self._last_error,
+                                       attempt=attempt + 1)
                 await asyncio.sleep(delay)
                 delay *= 2
 
@@ -1313,7 +1314,7 @@ class Telegram:
                         # cannot see that is the duplicate this area exists
                         # to prevent. The same sentence, so the mark does not
                         # overwrite what the row already said.
-                        self._store.delivery_dup_risk(_mrow, why)
+                        self._store.delivery_dup_risk(_mrow, err, attempt=1)
                 except Exception as le:  # noqa: BLE001 - the raise wins
                     print(f"[send] send_to row not settled: {le}",
                           flush=True)
@@ -1589,15 +1590,18 @@ class Telegram:
     #: a repeat and not as a new message (12-17).
     DUP_MARK = "(sent again - this may be a repeat)"
 
-    def _doubt_on_row(self, did, error: str = "") -> None:
-        """The row says this redelivery may be a duplicate (12-17).
+    def _doubt_on_row(self, did, error: str = "", attempt: int = 0) -> None:
+        """The row says WHICH attempt may have landed, and what it said (12-17).
 
         The mark he reads is the marker line; this is the same fact in the
-        record, so /deliveries never shows a repeat as a clean send."""
+        record, so /deliveries never shows a repeat as a clean send and a
+        reader can tell a timeout at the second attempt from a 500 at the
+        first."""
         if not did or not self._store:
             return
         try:
-            self._store.delivery_dup_risk(did, str(error or "")[:300])
+            self._store.delivery_dup_risk(did, str(error or "")[:300],
+                                          attempt=attempt)
         except Exception as e:          # noqa: BLE001 - never block a send
             print(f"[send] duplicate mark not written: {e}", flush=True)
 
