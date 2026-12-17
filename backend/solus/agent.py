@@ -18422,7 +18422,10 @@ class Solus:
             landed = await self.tg.edit_message(mid, line, verbatim=verbatim)
         except Exception as e:          # noqa: BLE001 - a card is not a crash
             self.trace("card_edit_failed", mid=mid, err=type(e).__name__)
-        if landed:
+        if landed is not False:
+            # only an explicit failure says the card is still as it was: a
+            # transport that cannot report (an app-only box, a worker) must not
+            # make every closed card say its line twice
             return
         say = getattr(self.tg, "say_raw", None) or self.tg.send
         try:

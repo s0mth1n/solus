@@ -128,3 +128,13 @@ def test_a_card_that_landed_is_not_said_twice():
 def test_a_worker_edit_is_not_a_delivery():
     """The parent does the edit; the child cannot see it land."""
     assert asyncio.run(LineTG().edit_message(41, "Done.")) is False
+
+
+def test_a_card_on_a_transport_that_cannot_report_is_not_said_twice():
+    """An app-only box and a worker cannot tell whether an edit landed. Their
+    silence is not a failure, so the card is not said again - the same reading
+    as a falsy message id that is not an error."""
+    tg = _CardTg(landed=None)
+    asyncio.run(Solus._card_say(_owner(tg), 41, CARD_LINE, verbatim=True))
+    assert tg.edits == [(41, CARD_LINE, True)], tg.edits
+    assert tg.raw == [], tg.raw
