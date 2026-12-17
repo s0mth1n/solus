@@ -1627,8 +1627,12 @@ def test_front_turn_drip_is_dropped_and_socket_closed(tmp_path):
     prov = Provider(name="drip", base_url=drip.url, api_key_env="K1",
                     model="m1", timeout=300)
     cfg = make_cfg(tmp_path, [prov])
-    cfg.front_timeout = 8
-    cfg.front_stall_notice = 3
+    # the numbers are the test's own budget, not the product's defaults: the
+    # behaviour under test is that the stall note fires, the cap drops the
+    # turn and the stream's socket closes, and none of that needs eight
+    # seconds. Measured at 8s: the test took 12.6s of the file's time.
+    cfg.front_timeout = 3
+    cfg.front_stall_notice = 1
     app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
     t0 = time.monotonic()
     try:
