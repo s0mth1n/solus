@@ -2215,6 +2215,17 @@ class Solus:
         self._spawn(self._probe_model_caps())
         self._spawn(self._say_boot_disk())
         self._spawn(self._say_boot_backup())
+        # A FRESH PROCESS OWNS ITS PULSE FROM BOOT (main 12-17): alive_ts is
+        # the alive loop's write, and until that loop turns, the value in the
+        # store belongs to the process before this one. Health read it as this
+        # process's age and said "alive 173 s" about a unit that had just
+        # started. The boot gap is read above, from the same key, before this
+        # write - so the downtime line still gets the previous process's last
+        # pulse, and nothing after this point can mistake it for this one's.
+        try:
+            self.store.kv_set("alive_ts", str(time.time()))
+        except Exception as e:      # noqa: BLE001 - a pulse never stops a boot
+            self.trace("alive_ts_reset_failed", err=type(e).__name__)
         self._loop = asyncio.get_running_loop()
         threading.Thread(target=self._loop_watchdog_thread, daemon=True,
                          name="loop-watchdog").start()
