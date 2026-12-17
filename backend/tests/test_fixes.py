@@ -23256,3 +23256,68 @@ def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
     finally:
         _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
         proc.wait(timeout=10)
+
+
+def test_a_second_run_in_one_process_sends_no_extra_milestone(tmp_path):
+    """THE ACK AND THE WORKER RACE, AND THE ORDER DECIDES WHO WINS (main
+    12-17). Run the weak-run twice in one process and the second one sends an
+    extra line - "check the free tier rate limits for three LLM providers,
+    researching" - that the same run alone never sends. It is not a record
+    outliving a run: it is the worker's first tool call landing before the
+    ack's record is written, so the milestone sees no progress line and sends
+    its own, a fragment of our own title (the REG-700 shape).
+
+    The first run warms everything up, so the second's worker always wins that
+    race - which is why the pair fails whichever test runs second, and why
+    either alone passes. The ack now announces itself in the store before it
+    is sent, and the milestone stays quiet while it is on its way.
+    """
+    from test_core import make_app
+
+    def one(tag):
+        d = tmp_path / tag
+        d.mkdir()
+        app, srv, texts, edits = _dogfood_weak_run(d)
+        srv.stop()
+        return app, texts
+
+    app1, texts1 = one("first")
+    app2, texts2 = one("second")
+    # the promise cannot outlive the ack it guards: after a run, the flag is
+    # cleared in that run's own store (each run has its own, so this is the
+    # assertion with teeth - the milestone_rec one was true by construction)
+    for tag, a in (("first", app1), ("second", app2)):
+        assert str(a.store.kv_get("ack_pending:1") or "") == "", tag
+    for tag, texts in (("first", texts1), ("second", texts2)):
+        assert not [t for t in texts if t.endswith(", researching")], \
+            (tag, texts)
+    assert texts1 == texts2, (texts1, texts2)
+
+
+def test_the_ack_promise_cannot_outlive_the_ack(tmp_path):
+    """A GUARD MUST NOT OUTLIVE THE THING IT GUARDS (gate 7, main 12-17).
+
+    _milestone stays quiet while an ack for the task is on its way, keyed on
+    ack_pending:<id>. Set at delegation and cleared by the ack and by its
+    failure - but not by a SKIP, so a task whose ack was dropped kept the flag
+    for the rest of its life and its progress line went quiet with it.
+
+    Driven exactly as gate 7 drove it: a task with an origin, the flag as
+    delegation sets it, _drop_ack, then _ack_task - which returns False at the
+    dropped check - and the flag must be gone.
+    """
+    import asyncio as aio
+    from test_core import make_app
+
+    app, srv = make_app(tmp_path, [{"content": "ok"}])
+    try:
+        tid = app.store.task_create("check the box", "b", origin_msg=7)
+        app.store.kv_set(f"ack_pending:{tid}", "1")   # as delegate() sets it
+        app._drop_ack(tid)                            # the answer is in hand
+        got = run(aio.wait_for(app._ack_task(tid, 7, "remind me to check"),
+                               timeout=10))
+        assert got is False, got
+        assert str(app.store.kv_get(f"ack_pending:{tid}") or "") == "", \
+            "the promise outlived the ack"
+    finally:
+        srv.stop()
