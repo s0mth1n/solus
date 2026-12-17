@@ -282,6 +282,14 @@ CREATE TABLE IF NOT EXISTS delivery (
   attempts INTEGER NOT NULL DEFAULT 0,
   next_at REAL,
   error TEXT NOT NULL DEFAULT '',
+  -- WHY IT IS WAITING, AS A VALUE RATHER THAN A PREFIX IN error (main 12-17):
+  -- the kind of failure, the wait the platform asked for, and when the last
+  -- attempt happened. With these three the moment this row may be tried
+  -- again is computed from the row itself, so a restart that lost the
+  -- in-memory queue still knows a flood row is not due yet.
+  error_kind TEXT NOT NULL DEFAULT '',
+  wait_s REAL,
+  last_try REAL,
   done_ts REAL
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
@@ -7980,11 +7988,19 @@ class Store:
         return int(cur.lastrowid)
 
     def delivery_attempt(self, did: int, error: str = "",
-                         next_at: float | None = None) -> int:
+                         next_at: float | None = None, kind: str = "",
+                         wait: float = 0.0,
+                         now: float | None = None) -> int:
+        """One failed attempt: the error, the moment it may be tried again,
+        and the two facts that moment is derived from (kind, wait) so the
+        row alone is enough to recompute it after a restart."""
         self.db.execute(
             "UPDATE delivery SET attempts = attempts + 1, error = ?,"
-            " next_at = ? WHERE id = ?",
-            (str(error or "")[:300], next_at, did))
+            " next_at = ?, error_kind = ?, wait_s = ?, last_try = ?"
+            " WHERE id = ?",
+            (str(error or "")[:300], next_at, str(kind or "")[:40],
+             float(wait or 0.0),
+             float(now if now is not None else time.time()), did))
         self.db.commit()
         row = self.db.execute("SELECT attempts FROM delivery WHERE id=?",
                               (did,)).fetchone()
