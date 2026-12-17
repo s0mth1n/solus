@@ -31212,6 +31212,19 @@ class Solus:
                 self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial, "failed_tools": _failed}))
+                # DONE AND ONE STEP DID NOT RUN IS NOT A WHOLE TRUTH
+                # (main 12-18): the answer wins the status word, but a run
+                # whose step failed and whose report never mentions it would
+                # leave the failure on the record where only a developer
+                # looks. One sentence, at the end, naming the step - nothing
+                # more, and only when the seal said done with something
+                # failed.
+                if status == "done" and _failed:
+                    _n = len(_failed)
+                    _what = ("One step did not run: " if _n == 1
+                             else f"{_n} steps did not run: ")
+                    text = (str(text or "").rstrip()
+                            + "\n\n" + _what + ", ".join(_failed) + ".")
                 # THE SENTENCE IS NOT WRITTEN HERE (12-17): the notice
                 # already has one for an empty run - "the work came back with
                 # no answer and no file" - and writing a second one into
