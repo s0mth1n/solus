@@ -75,5 +75,12 @@
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
   "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
   "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "a failed delivery takes the start line with it",
+  "file": "backend/solus/agent.py",
+  "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
+  "replace": "",
+  "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  }
 ]
