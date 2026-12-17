@@ -215,7 +215,14 @@ def test_with_whatsapp_off_telegram_is_untouched(tmp_path):
 def test_the_webhook_lands_in_the_same_conversation(tmp_path, monkeypatch):
     """The wire itself: a signed POST from Meta, through the listener, into
     the turn that already holds what he said on Telegram."""
-    script = {"front": [{"content": "Noted."}, {"content": "Six pm."}]}
+    # AN ANSWER, NOT A CLAIM (main 12-17): "Noted." reads as a memory
+    # claim to the light-turn backstop, which re-runs the turn and eats
+    # the script's next answer. This turn is not a light turn today, so
+    # the trap does not fire - but the next change to the effort tier
+    # would red it with nothing in the test to say why. The shape is
+    # the trap, not the string.
+    script = {"front": [{"content": "Your flight is at 6pm tomorrow."},
+                        {"content": "Six pm."}]}
     app, srv = make_app(tmp_path, script)
 
     async def go():
