@@ -226,6 +226,18 @@ class AppAPI:
                  host: str = HOST, port: int = PORT, now=time.time):
         self.store = store
         self.data_dir = data_dir
+        # THE PAGE'S CODE CHECK IS INSTALLED HERE, ONCE (12-17): the gate
+        # refuses to clear a needs_factor request without a verifier, so the
+        # process that serves the page is the process that must be able to
+        # check the code. It is the store's own verifier, not a flag a caller
+        # passes.
+        try:
+            from . import consent as _cns_init
+            from . import secondfactor as _sf_init
+            _cns_init.set_factor_verifier(
+                lambda code: _sf_init.verify(store, code))
+        except Exception:              # noqa: BLE001 - never block the API
+            pass
         self.out_dir = out_dir or os.path.join(data_dir, "out")
         self.in_dir = os.path.join(data_dir, "in")
         self.on_message = on_message
@@ -819,24 +831,29 @@ class AppAPI:
                 "<p>Saved. The next delete that cannot be undone will ask for "
                 "a code from this authenticator.</p>"))
         if kind == "approve":
-            if gate is not None and gate.get("needs_factor"):
-                # THE CODE IS CHECKED BEFORE THE GATE IS CLEARED, and a wrong
-                # one does not spend the gate: he gets the form back with the
-                # reason, because a single typo must not cost him the action.
-                import html as _hh
-                from . import secondfactor as _sf
-                ok, why = _sf.verify(self.store, (form.get("code") or [""])[0])
-                if not ok:
-                    return await self._html(writer, 200, _consent_page(
-                        "That code did not work",
-                        f"<p>{_hh.escape(why)}. Nothing was approved.</p>"
-                        + self._consent_form(gate).decode("utf-8", "replace")))
+            # THE CODE GOES WITH THE DECISION (12-17). It used to be checked
+            # here, before resolve, so this handler was the only place the
+            # rule lived; resolve now owns it and this passes the code
+            # through. A wrong one does not spend the gate: he gets the form
+            # back with the reason, because a single typo must not cost him
+            # the action.
             decision = (form.get("decision") or [""])[0]
             choice = (form.get("choice") or ["once"])[0]
             reason = (form.get("reason") or [""])[0][:300]
+            code = (form.get("code") or [""])[0]
             r = consent.resolve(token, decision, consent.Principal.link(),
-                                reason=reason, choice=choice)
+                                reason=reason, choice=choice, code=code)
             out = str(r.get("outcome") or "")
+            if out in ("code_refused", "needs_factor"):
+                import html as _hh
+                why = str(r.get("why") or "that answer is not enough")
+                body = (f"<p>{_hh.escape(why)}. Nothing was approved.</p>")
+                if out == "code_refused" and gate is not None:
+                    body += self._consent_form(gate).decode("utf-8",
+                                                            "replace")
+                return await self._html(writer, 200, _consent_page(
+                    "That code did not work" if out == "code_refused"
+                    else "This one needs its own page", body))
             g = r.get("gate") or {}
             if out in ("approved", "denied") and g.get("card") \
                     and self.on_approval is not None:
