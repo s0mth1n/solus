@@ -149,16 +149,20 @@ def test_every_install_site_keeps_the_installs_output():
     assert tails == installs, f"{tails} tails for {installs} installs"
 
 
-def test_a_skipped_soak_is_not_judged_and_every_caller_agrees():
+def test_a_skipped_soak_is_not_judged_and_every_consumer_guards():
     """SOLUS_SOAK_SECONDS=0 skips the soak, so there is nothing to judge.
 
     install.sh prints "soak skipped (SOLUS_SOAK_SECONDS=0)" and returns 0
-    without waiting, and none of the three liveness lines appears. Two of the
-    callers skipped the check on None and two asserted `_soak_ok is True`, so
-    the same install would have been judged differently on different paths
-    (gate 7, 12-17). None means "not judged" everywhere now, and this pins
-    both halves: the verdict for a skipped soak, and that no caller turns None
-    into a failure.
+    without waiting, and none of the three liveness lines appears. Two callers
+    skipped the check on None and two asserted `_soak_ok is True`, so the same
+    install would have been judged differently on different paths.
+
+    This counts CONSUMERS, not guards. The first version counted `if _soak_ok
+    is not None` nodes and checked that the literal "_soak_ok is True" was
+    absent, so gate 7 added `rep.check("probe", bool(_soak_ok), _soak_line)`
+    and the test passed - the guarantee was "these five guards still exist",
+    not "every consumer guards". Now every rep.check that mentions _soak_ok
+    has to sit inside one of those Ifs, whatever shape it takes.
     """
     import ast
     import inspect
@@ -169,14 +173,39 @@ def test_a_skipped_soak_is_not_judged_and_every_caller_agrees():
     assert ok is None, (ok, line)
     assert "soak skipped" in line, line
 
-    src = inspect.getsource(rehearsal)
-    tree = ast.parse(src)
-    guarded = 0
+    tree = ast.parse(inspect.getsource(rehearsal))
+    parent = {}
     for node in ast.walk(tree):
-        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
-            left = node.test.left
-            if (isinstance(left, ast.Name) and left.id == "_soak_ok"
-                    and any(isinstance(o, ast.IsNot) for o in node.test.ops)):
-                guarded += 1
-    assert guarded == 5, guarded        # every consumer, no exceptions
-    assert "_soak_ok is True" not in src
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+
+    def _mentions(node, name):
+        return any(isinstance(n, ast.Name) and n.id == name
+                   for n in ast.walk(node))
+
+    def _guarded_by_soak(call):
+        cur = parent.get(call)
+        while cur is not None:
+            if isinstance(cur, ast.If) and isinstance(cur.test, ast.Compare):
+                left = cur.test.left
+                if (isinstance(left, ast.Name) and left.id == "_soak_ok"
+                        and any(isinstance(o, ast.IsNot)
+                                for o in cur.test.ops)):
+                    return True
+            cur = parent.get(cur)
+        return False
+
+    consumers = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if not (isinstance(fn, ast.Attribute) and fn.attr == "check"):
+            continue
+        if _mentions(node, "_soak_ok"):
+            consumers.append(node)
+    assert consumers, "no consumer found: the counter is looking at nothing"
+    unguarded = [n.lineno for n in consumers if not _guarded_by_soak(n)]
+    assert not unguarded, (
+        f"{len(unguarded)} rep.check consumer(s) of _soak_ok are not inside an "
+        f"`if _soak_ok is not None:` guard, at lines {unguarded}")

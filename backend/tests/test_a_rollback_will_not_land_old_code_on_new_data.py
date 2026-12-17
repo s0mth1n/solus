@@ -64,7 +64,8 @@ def test_a_store_at_the_same_schema_rolls_back_the_code_only(tmp_path):
     plan = upgrade.rollback_plan(d)
     assert plan["action"] == "code", plan
     assert plan["backup"] == "", plan
-    assert "the schema did not move" in plan["reason"], plan
+    assert plan["reason"] == ("the schema did not move forward, so only the "
+                              "code goes back"), plan
 
 
 def test_a_store_at_the_targets_schema_rolls_back_the_code_only(tmp_path):
@@ -87,4 +88,5 @@ def test_a_store_at_the_targets_schema_rolls_back_the_code_only(tmp_path):
     assert plan["action"] == "code", plan
     assert plan["backup"] == "", plan
     assert plan["from"]["schema"] == 3, plan
-    assert "the schema did not move" in plan["reason"], plan
+    assert plan["reason"] == ("the schema did not move forward, so only the "
+                              "code goes back"), plan

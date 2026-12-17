@@ -157,7 +157,8 @@ def rollback_plan(data_dir: str, *, old_schema: int | None = None) -> dict:
                            f"no pre-migration backup was recorded: restore "
                            f"one by hand")}
     return {"action": "code", "from": cur, "to": prev, "backup": "",
-            "reason": "the schema did not move, so only the code goes back"}
+            "reason": ("the schema did not move forward, so only the "
+                             "code goes back")}
 
 
 def restore(backup: str, data_dir: str) -> str:
