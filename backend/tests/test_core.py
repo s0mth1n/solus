@@ -244,7 +244,23 @@ class MockLLMServer:
         return f"http://127.0.0.1:{self.port}/v1"
 
     def stop(self):
-        self.httpd.shutdown()
+        """Stop the mock server without letting the suite hang on it.
+
+        shutdown() blocks until serve_forever returns, and in the full file it
+        does not always return: measured 12-18 with faulthandler on
+        tests/test_core.py, the main thread sat in socketserver.shutdown for
+        the whole 90s window while the server's own thread was still in
+        select. A harness that can hang the suite is a harness that hides
+        every test after it, so the call is given a cap and the socket is
+        closed either way.
+        """
+        t = threading.Thread(target=self.httpd.shutdown, daemon=True)
+        t.start()
+        t.join(5.0)
+        try:
+            self.httpd.server_close()
+        except Exception:      # noqa: BLE001 - a stop never raises
+            pass
 
 
 def _tiny_png(w: int = 64, h: int = 64) -> bytes:
@@ -1090,7 +1106,23 @@ class StaticServer:
         return f"http://127.0.0.1:{self.port}/page"
 
     def stop(self):
-        self.httpd.shutdown()
+        """Stop the mock server without letting the suite hang on it.
+
+        shutdown() blocks until serve_forever returns, and in the full file it
+        does not always return: measured 12-18 with faulthandler on
+        tests/test_core.py, the main thread sat in socketserver.shutdown for
+        the whole 90s window while the server's own thread was still in
+        select. A harness that can hang the suite is a harness that hides
+        every test after it, so the call is given a cap and the socket is
+        closed either way.
+        """
+        t = threading.Thread(target=self.httpd.shutdown, daemon=True)
+        t.start()
+        t.join(5.0)
+        try:
+            self.httpd.server_close()
+        except Exception:      # noqa: BLE001 - a stop never raises
+            pass
 
 
 @pytest.fixture
