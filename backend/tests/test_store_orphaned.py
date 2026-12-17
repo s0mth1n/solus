@@ -109,22 +109,53 @@ def test_the_reconnect_is_never_silent(tmp_path):
         "next time it happens")
 
 
-def test_health_does_not_write_to_the_live_store(tmp_path):
+def test_health_does_not_write_to_a_store_an_agent_holds(tmp_path):
+    """The probe is the other half of this fault: it opens the live store
+    read-write on its own connection, and a read-write connection that closes
+    can unlink the -wal the running agent is holding."""
+    import fcntl
+
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", str(time.time()))
-    health._store(str(tmp_path))
+    fd = os.open(os.path.join(str(tmp_path), "solus.lock"),
+                 os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        got = health._store(str(tmp_path))
+        assert got["writable"] is None, got
+    finally:
+        os.close(fd)
     assert not st.orphaned(), (
-        "the health check opened the live store read-write on its own "
-        "connection and left the running agent's -wal unlinked")
+        "the health check wrote to a store an agent was holding")
 
 
-def test_health_names_an_orphaned_store_not_a_stopped_loop(tmp_path):
+def test_health_names_the_orphaned_store_in_the_incidents_own_state(tmp_path):
+    """THE FIXTURE HAS TO BE THE INCIDENT, not a convenient version of it.
+
+    On the box the path solus.db-wal was a new, empty file whose mtime was
+    frozen at 23:50:28, because the agent was writing into the deleted inode
+    it still held open. A rule that compares freshness sees both halves stale
+    and says "not orphaned", while every write the agent makes goes nowhere.
+    So this fixture unlinks the sides, keeps the writer writing, and pushes
+    the on-disk WAL's mtime ten minutes into the past. Only the inode reading
+    is true here.
+    """
     st = Store(str(tmp_path))
-    st.kv_set("alive_ts", str(time.time() - 300))   # a pulse nobody wrote
+    st.kv_set("alive_ts", "1")
+    _unlink_sides(tmp_path)
+    st.kv_set("alive_ts", "2")          # still writing into the deleted inode
     wal = os.path.join(str(tmp_path), "solus.db-wal")
-    open(wal, "a").close()
-    os.utime(wal, None)                             # but the file just moved
-    got = health._pulse(str(tmp_path))
-    assert got["orphaned"] is True, got
-    assert got["alive_age_s"] > 90, got
-    assert got["wal_age_s"] < 60, got
+    # the other process's open created a new, EMPTY -wal at the path; the
+    # agent's own writes are still going into the deleted inode
+    open(wal, "w").close()
+    old = time.time() - 600
+    os.utime(wal, (old, old))           # the incident's frozen on-disk mtime
+    got = health._pulse(str(tmp_path), pid=os.getpid())
+    assert got["checked"] is True, got
+    assert got["orphaned"] is True, (
+        "health called an orphaned store healthy: this is the sentence it "
+        "said on the box, from a rule that read freshness instead of inodes")
+    assert any(t.endswith("-wal (deleted)") for t in got["targets"]), got
+    assert got["wal_age_s"] > 60, (
+        "fixture: the on-disk WAL is fresh here, so this test cannot catch "
+        "the freshness rule it exists for")

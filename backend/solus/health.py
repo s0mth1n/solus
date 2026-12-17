@@ -92,18 +92,65 @@ def _kv_float(data_dir: str, key: str) -> float | None:
         return None
 
 
-def _pulse(data_dir: str) -> dict:
-    """The agent's own last write, and whether the files on disk agree with it.
+def _fd_identity(data_dir: str, pid: int | None) -> dict:
+    """Is the running agent writing to the file that is on disk?
 
-    Two facts that cannot both be true: the WAL on disk was modified a moment
-    ago, and the pulse the agent writes every 20 s is minutes old. When both
-    hold, the agent is writing to a file this process cannot see - its -wal
-    was unlinked under it - and every other process is reading an empty one.
-    That is the sentence this check could not say on 12-17, when it reported
-    the alive loop and the poller as stopped on a box that was pulsing into a
-    deleted inode the whole time.
+    THE INCIDENT'S OWN STATE IS WHY THIS COMPARES INODES, NOT FRESHNESS (main
+    12-17): on the box the path solus.db-wal was a NEW, EMPTY file whose mtime
+    was frozen at 23:50:28, because the agent was writing into the deleted
+    inode it still held open. Both halves of a freshness test were stale, so a
+    freshness test said "not orphaned" while every write the agent made went
+    nowhere. The descriptor and the path are what differ, and that reading is
+    true in both cases: a target that resolves to " (deleted)", or a
+    descriptor whose inode is not the inode at that path.
+
+    Read-only, and it says nothing when it cannot look: `checked` False means
+    this process could not read the agent's descriptors, not that the store is
+    fine.
     """
-    out = {"alive_age_s": None, "wal_age_s": None, "orphaned": False}
+    out = {"orphaned": False, "targets": [], "checked": False}
+    if not pid:
+        return out
+    want = os.path.join(data_dir, "solus.db")
+    try:
+        fds = os.listdir(f"/proc/{pid}/fd")
+    except OSError:
+        return out
+    out["checked"] = True
+    for fd in fds:
+        link = f"/proc/{pid}/fd/{fd}"
+        try:
+            tgt = os.readlink(link)
+        except OSError:
+            continue
+        deleted = tgt.endswith(" (deleted)")
+        base = tgt[:-len(" (deleted)")] if deleted else tgt
+        if base != want and not base.startswith(want + "-"):
+            continue
+        if deleted:
+            out["targets"].append(base + " (deleted)")
+            continue
+        try:
+            if os.stat(link).st_ino != os.stat(base).st_ino:
+                out["targets"].append(base)
+        except OSError:
+            continue
+    out["targets"] = sorted(set(out["targets"]))
+    out["orphaned"] = bool(out["targets"])
+    return out
+
+
+def _pulse(data_dir: str, pid: int | None = None) -> dict:
+    """The agent's own last write, and whether its descriptors agree with it.
+
+    alive_ts is the agent's write every 20 s, so its age says whether anything
+    is being saved. The inode comparison says whether those saves are reaching
+    the files other processes read. When the second says no, the first is not
+    evidence of a stopped loop: it is evidence of a store the agent can write
+    to and nobody else can see.
+    """
+    out = {"alive_age_s": None, "wal_age_s": None, "orphaned": False,
+           "targets": [], "checked": False}
     alive = _kv_float(data_dir, "alive_ts")
     if alive:
         out["alive_age_s"] = round(max(0.0, time.time() - alive), 1)
@@ -114,8 +161,7 @@ def _pulse(data_dir: str) -> dict:
                 max(0.0, time.time() - os.stat(p).st_mtime), 1)
     except OSError:
         pass
-    if out["alive_age_s"] is not None and out["wal_age_s"] is not None:
-        out["orphaned"] = out["alive_age_s"] > 90 and out["wal_age_s"] < 60
+    out.update(_fd_identity(data_dir, pid if pid is not None else _pid(data_dir)))
     return out
 
 
@@ -198,18 +244,35 @@ def _store(data_dir: str) -> dict:
         from .words import words
         return {"ok": False, "writable": False,
                 "error": "the database would not open: " + words(e)}
-    # A SECOND READ-WRITE CONNECTION IS THE THING THAT BREAKS IT (main 12-17):
-    # this check used to insert and delete a probe row on its own read-write
-    # connection against the LIVE store. A read-write connection that closes
-    # can make SQLite run its last-close checkpoint and unlink the -wal and
-    # -shm the running agent is holding; the agent then writes into a deleted
-    # inode, invisible to this process and lost at the next restart, while
-    # this check reports either a box that is fine or loops that have stopped.
-    # A probe must not be able to do that, so the write probe is now the
-    # agent's own pulse (alive_ts, every 20 s), made by the only process that
-    # should be writing. The read above still says the file opens; `_pulse`
-    # below says whether the agent's writes are reaching it.
-    return {"ok": True, "writable": None, "path": path, "error": ""}
+    # NEVER WRITE TO A STORE AN AGENT IS HOLDING (main 12-17): this probe used
+    # to insert and delete a row on its own read-write connection against the
+    # LIVE store. A read-write connection that closes can make SQLite run its
+    # last-close checkpoint and unlink the -wal and -shm the running agent is
+    # holding; the agent then writes into a deleted inode, invisible to this
+    # process and lost at the next restart, and this check reports either a
+    # box that is fine or loops that have stopped. So the probe only runs when
+    # nothing holds the store: with an agent running, its own pulse (alive_ts,
+    # every 20 s) is the write probe, and `_pulse` says whether those writes
+    # are reaching the file. A store that reads and will not write is still
+    # caught - by this probe when the box is down, and by the pulse when it is
+    # up.
+    if lock_state(data_dir) == "held":
+        return {"ok": True, "writable": None, "path": path, "error": ""}
+    try:
+        con = sqlite3.connect(path, timeout=2.0)
+        try:
+            con.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
+                        ("health_write_probe", str(time.time())))
+            con.commit()
+            con.execute("DELETE FROM kv WHERE k=?", ("health_write_probe",))
+            con.commit()
+        finally:
+            con.close()
+    except sqlite3.Error as e:
+        from .words import words
+        return {"ok": True, "writable": False, "path": path,
+                "error": "the database will not accept a write: " + words(e)}
+    return {"ok": True, "writable": True, "path": path, "error": ""}
 
 
 def _channel(cfg, tg) -> dict:
@@ -402,7 +465,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     up = lock == "held" or _alive(pid_now)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
-    pulse = _pulse(cfg.data_dir)
+    pulse = _pulse(cfg.data_dir, pid_now)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
     loops = _loops(cfg, cfg.data_dir)
@@ -424,9 +487,9 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
         # four minutes while the agent was committing into an unlinked -wal.
         problems.append(
             "the agent is writing to a database file this process cannot "
-            f"see: its pulse is {pulse['alive_age_s']:.0f}s old while the WAL "
-            f"on disk was written {pulse['wal_age_s']:.0f}s ago, so anything "
-            "it saves now is invisible here and will be lost when it "
+            "see: its descriptor points at "
+            + ", ".join(pulse["targets"]) + " and not at the file on disk, so "
+            "anything it saves now is invisible here and will be lost when it "
             "restarts. Restart it, and look for a second process opening the "
             "store read-write (solus --health, a backup, a copy)")
     if not with_key:
