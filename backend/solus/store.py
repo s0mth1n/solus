@@ -214,6 +214,31 @@ CREATE TABLE IF NOT EXISTS daily_notes (
 );
 CREATE INDEX IF NOT EXISTS idx_daily_day ON daily_notes(day);
 
+-- A ROLLUP IS NOT A FACT (main 12-17, row 111). A day summary lives here
+-- and never in `memory`: recall ranks facts, and a summary sitting among
+-- them would be recalled as one. source_ids and input_hash are what make a
+-- rollup checkable and reversible - "what did he actually say" is one join
+-- away, and a fold built from a day that changed underneath it is refused
+-- rather than written. Nothing here ever deletes or rewrites a day.
+CREATE TABLE IF NOT EXISTS memory_periods (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  kind TEXT NOT NULL,                 -- day (week/month/year later)
+  key TEXT NOT NULL,                  -- YYYY-MM-DD
+  body TEXT NOT NULL,
+  source_ids TEXT NOT NULL,           -- json list of the message ids it read
+  input_hash TEXT NOT NULL,           -- hash of those rows as they read
+  tokens INTEGER NOT NULL DEFAULT 0,  -- what the fold cost, from usage
+  model TEXT NOT NULL DEFAULT '',
+  created REAL NOT NULL
+);
+-- a unique INDEX, not a table-level UNIQUE(...) constraint: the adoption
+-- pass in migrations._schema_columns reads every line inside a CREATE TABLE
+-- as a column and only skips a bare PRIMARY/FOREIGN/UNIQUE/CHECK keyword, so
+-- "UNIQUE(kind, key)" there is read as a column named "UNIQUE(kind," and the
+-- ALTER TABLE it builds is a syntax error (12-17).
+CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_periods
+  ON memory_periods(kind, key);
+
 CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
@@ -7565,6 +7590,43 @@ class Store:
         return self.db.execute(
             "SELECT COUNT(*) AS n FROM schedules WHERE active=1"
         ).fetchone()["n"]
+
+    # ---- memory periods: the day fold (row 111) ----
+
+    def memory_period_get(self, kind: str, key: str):
+        """One rollup row, or None."""
+        return self.db.execute(
+            "SELECT * FROM memory_periods WHERE kind=? AND key=?",
+            (kind, key)).fetchone()
+
+    def memory_period_put(self, kind: str, key: str, body: str,
+                          source_ids: list, input_hash: str,
+                          tokens: int = 0, model: str = "") -> int:
+        """Write a rollup, replacing an older one for the same period.
+
+        The caller has already checked the hash: this only stores. Replacing
+        is safe because the row it replaces was built from the same source
+        rows, and the days themselves are untouched either way."""
+        import json as _json
+        cur = self.db.execute(
+            "INSERT INTO memory_periods(kind, key, body, source_ids,"
+            " input_hash, tokens, model, created) VALUES (?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(kind, key) DO UPDATE SET body=excluded.body,"
+            " source_ids=excluded.source_ids, input_hash=excluded.input_hash,"
+            " tokens=excluded.tokens, model=excluded.model,"
+            " created=excluded.created",
+            (kind, key, body, _json.dumps(list(source_ids)), input_hash,
+             int(tokens), model or "", time.time()))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def memory_day_rows(self, start: float, end: float, session: str):
+        """The rows a day fold reads: that day's messages in one chat, in
+        order, with their ids - the ids are what the rollup cites."""
+        return self.db.execute(
+            "SELECT id, role, content, ts FROM messages"
+            " WHERE session=? AND ts>=? AND ts<? ORDER BY ts, id",
+            (session, start, end)).fetchall()
 
     def schedule_set_cadence(self, sid: int, every_seconds,
                              cron: str | None, next_due: float) -> None:

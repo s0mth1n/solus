@@ -4870,6 +4870,14 @@ class Solus:
         today = time.strftime("%Y-%m-%d")
         _rollup.flush(self.store)       # survey 16: day counts into kv
         _rollup.prune(self.store)
+        # THE DAY FOLD (row 111): yesterday, summarised with its sources
+        # named. Its own guard, like the passes below, because a fold that
+        # fails must not take housekeeping with it.
+        try:
+            from . import periods as _periods
+            await _periods.night_fold(self)
+        except Exception as e:      # noqa: BLE001 - never break the night
+            self.trace("day_fold_import_error", err=type(e).__name__)
         await self._weekly_digest()     # survey 17 (Sundays only)
         try:
             res = self.store.prune(out_dir=os.path.join(
