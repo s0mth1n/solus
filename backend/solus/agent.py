@@ -21999,7 +21999,9 @@ class Solus:
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
                     and not getattr(self, "_dup_silence", False) \
-                    and not getattr(self, "_reminder_acked", False):
+                    and not getattr(self, "_reminder_acked", False) \
+                    and reply_to not in (self.__dict__.get(
+                        "_approval_acked_mids") or set()):
                 # never silent: an empty or void completion always gets
                 # one honest line (dogfood 12-09: a bare "?" got nothing).
                 # It may not claim a failure while work is in flight: the
@@ -22028,7 +22030,9 @@ class Solus:
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
                     and not getattr(self, "_dup_silence", False) \
-                    and not getattr(self, "_reminder_acked", False):
+                    and not getattr(self, "_reminder_acked", False) \
+                    and reply_to not in (self.__dict__.get(
+                        "_approval_acked_mids") or set()):
                 # never end a turn with no task, no reply and no reaction
                 self.trace("silent_turn_guard", msg=reply_to)
                 self._acted.add(reply_to)
