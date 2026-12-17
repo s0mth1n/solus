@@ -144,11 +144,11 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 37 | goto-assistant | jolks/goto-assistant | TS assistant with FTS5 episodic index | skim |  |
 | 38 | Troublemaker | tinyfatco/troublemaker | TS agent with yield_no_action | skim | |
 | 39 | PalmClaw | ModalityDance/PalmClaw | Android-native agent, alarms, wakelock lease | read (code) | commercial licence, ideas only |
-| 40 | clawdroid | KarakuriAgent/clawdroid | Android + Go picoclaw fork | read (code) | MIT |
+| 40 | clawdroid | KarakuriAgent/clawdroid | Android + Go picoclaw fork | read (code) | MIT <!--claim: row_40 | test=tests/test_cron_manage.py::test_recurring_missed_beyond_grace_runs_once_late_with_one_note --> |
 | 41 | droidclaw | unitedbyai/droidclaw | adb/accessibility phone agent, stuck hints | read (code) |  |
 | 42 | Open-AutoGLM | zai-org/Open-AutoGLM | Phone GUI agent with Take_over | read (code) |  |
-| 43 | Mobilerun | droidrun/mobilerun | Phone agent with tolerant tool-call parser | read (partial) |  |
-| 44 | Pinky | DIYgod/pinky | Go phone agent with app-category policy | skim + headers |  |
+| 43 | Mobilerun | droidrun/mobilerun | Phone agent with tolerant tool-call parser | read (partial) | <!--claim: row_43 | test=tests/test_heartbeat.py::test_no_file_means_no_model_call --> <!--claim: row_43_quiet | test=tests/test_heartbeat.py::test_quiet_hours_skip_everything --> <!--claim: row_43_silent | test=tests/test_heartbeat.py::test_silent_reply_sends_nothing --> <!--claim: row_43_dedupe | test=tests/test_heartbeat.py::test_message_sent_once_then_deduped --> |
+| 44 | Pinky | DIYgod/pinky | Go phone agent with app-category policy | skim + headers | <!--claim: row_44 | test=tests/test_goals.py::test_tick_starts_one_bounded_pass --> <!--claim: row_44_stop | test=tests/test_goals.py::test_stop_cancels_the_running_pass --> |
 | 45 | Operit | AAswordman/Operit | Large Android agent app | skim |  |
 | 46 | AppAgent | TencentQQGYLab/AppAgent | Phone GUI agent with exploration notes | skim |  |
 | 47 | MobileAgent | X-PLUG/MobileAgent | Research phone agent stacks | skim |  |
