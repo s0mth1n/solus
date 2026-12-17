@@ -85,11 +85,15 @@ def edit_row(text: str, row_id, new_cells: list) -> str:
         got = cells(line)
         if len(got) != COLS or got[0] != row_id:
             continue
-        m = _MARK.search(line)
-        claim = line[m.start():m.end()] if m else ""
+        # EVERY marker, not the first one: a row may carry two (row 34 says
+        # the resume never replays a call and that a checkpoint was validated),
+        # and carrying only the first silently dropped the second - which the
+        # guard then caught and refused the edit, so the row could not be
+        # edited by the one tool meant to edit it.
+        claims = [mm.group(0) for mm in _MARK.finditer(line)]
         escaped = [str(c).replace("|", "\\|") for c in new_cells]
-        if claim:
-            escaped[-1] = escaped[-1] + " " + claim
+        if claims:
+            escaped[-1] = escaped[-1] + " " + " ".join(claims)
         new_line = "| " + " | ".join(escaped) + " |"
         lost = [k for k in markers_of(line) if k not in markers_of(new_line)]
         if lost:

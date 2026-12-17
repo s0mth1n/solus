@@ -1017,3 +1017,16 @@ def test_a_red_this_tree_caused_still_moves_the_row(monkeypatch):
     got = A.audit_row("the thing works", {}, True, _row_with_a_test())
     assert got["state"] == "missing", got
     assert not got["inherited"], got
+
+
+def test_edit_row_carries_every_marker_on_a_row(monkeypatch):
+    """Row 34 carries two markers and edit_row carried only the first, so the
+    guard refused every edit to that row and the row could not be edited by the
+    one tool meant to edit it."""
+    import score_audit as A
+    line = ("| 7 | F | solus/x.py | peer | Unknown | Tie | 2 useful. | gap | D "
+            "<!--claim: row_7 | code=solus/x.py::def f | test=tests/test_a.py --> "
+            "<!--claim: row_7 | code=solus/y.py::def g | test=tests/test_b.py --> |")
+    got = A.edit_row(line, "7", A.cells(line)[:8] + ["2 useful."])
+    assert len(A.markers_of(got)) == 2, A.markers_of(got)
+    assert len(A.cells(got)) == 9, A.cells(got)
