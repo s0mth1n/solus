@@ -385,6 +385,10 @@ class Config:
     # With it on, a failed native call falls back to the compatible route
     # once and the provider is not tried natively again in this process
     anthropic_native: bool = False
+    # Gemini's own generateContent API for generativelanguage.googleapis.com
+    # routes, off by default like the Anthropic one: the OpenAI-compatible
+    # endpoint works until he holds a native key (row 87)
+    gemini_native: bool = False
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -754,6 +758,7 @@ def load(path: str) -> Config:
         telemetry_otlp_endpoint=str(
             (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
         anthropic_native=bool(raw.get("anthropic_native", False)),
+        gemini_native=bool(raw.get("gemini_native", False)),
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),
