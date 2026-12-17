@@ -1543,9 +1543,16 @@ def front_default_toolsets() -> set:
 # "I can't" or burn a turn on use_toolsets first. list_schedules stays an
 # admin tool - its own list action does the listing in chat, and the front
 # schema has a size cap.
+# memory_update IS NOT AN ADMIN TOOL (12-18, row 25): his own chat has to be
+# able to edit the always-on block on a plain "remember this", and parity with
+# Instinct is the standing goal. Keeping it in this set meant the front schema
+# did not carry it and, since 887615c3, the door refused it too, so the only
+# way through was a use_toolsets hop - a regression dressed as a budget saving.
+# Measured cost of the change: the front schema goes from 33 tools / 13,338
+# bytes to 34 / 13,783, so 443 bytes and nothing had to leave to make room.
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                "fact_history",
-               "list_schedules", "memory_update", "device_status",
+               "list_schedules", "device_status",
                # off the front block since 12-16 to hold it under the
                # 5000-byte budget: the fan-out tool. It stays one
                # use_toolsets call away and the front prompt says which
