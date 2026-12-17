@@ -102,7 +102,8 @@ def will_be_confined(cfg) -> bool:
 
 
 def refusal(cmd: str, cfg, confined: bool = False,
-            network_allowed: bool = False) -> str:
+            network_allowed: bool = False, parse: bool = True,
+            filesystem: bool = True) -> str:
     """Why this command may not run unconfined, or "" when it may.
 
     `confined` is what the box PROVED, not what the config asked for: pass
@@ -118,21 +119,34 @@ def refusal(cmd: str, cfg, confined: bool = False,
         return ""
     from . import deny, risk, shellrun
 
+    # TWO OF THE ARMS ARE A FALLBACK WHEN A WALL IS UP (12-17).
+    # `filesystem=False` is a caller saying a landlock wall is on this
+    # command's process: the wall stops a path whatever it is spelled like, so
+    # the parse table and the deny rule are the defence for a box WITHOUT one.
+    # The network and the /proc environ arms stay, because the wall covers
+    # neither. `parse=False` is a caller passing code rather than a command
+    # line: the parse table is shell quoting, and `print("$(unclosed")` is a
+    # python string - a floor that refuses honest code is one people route
+    # around.
+
     # 1. DEFAULT DENY ON ANYTHING IT CANNOT PARSE
-    try:
-        why = risk.cannot_see(text)
-    except Exception as e:                 # noqa: BLE001 - unreadable is refused
-        why = str(e) or "the command could not be read"
-    if why:
-        return _line(f"this command cannot be read: {why}")
+    if parse and filesystem:
+        try:
+            why = risk.cannot_see(text)
+        except Exception as e:             # noqa: BLE001 - unreadable is refused
+            why = str(e) or "the command could not be read"
+        if why:
+            return _line(f"this command cannot be read: {why}")
 
     # 2. THE DENY RULE ITSELF, called rather than rebuilt
-    try:
-        denied = deny.refuse_command(text, cfg)
-    except Exception:                      # noqa: BLE001 - cannot tell, so refuse
-        denied = "the rule that says which places are off limits could not run"
-    if denied:
-        return _line(denied)
+    if filesystem:
+        try:
+            denied = deny.refuse_command(text, cfg)
+        except Exception:                  # noqa: BLE001 - cannot tell, so refuse
+            denied = ("the rule that says which places are off limits could "
+                      "not run")
+        if denied:
+            return _line(denied)
 
     # 3. THE NETWORK, and an environment dump
     try:

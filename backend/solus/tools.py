@@ -3707,6 +3707,19 @@ async def _execute_code(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    # THE SAME FLOOR, FOR A SNIPPET (row 131, 12-17). A snippet is a command
+    # line in another form and reaches the same files, so it is refused on
+    # the same box for the same reasons. parse=False because the parse table
+    # is shell quoting: a python string holding "$(unclosed" is honest code.
+    from . import unconfined as _unconfined
+    _floor = _unconfined.refusal(
+        str(args.get("code") or ""), ctx.cfg,
+        confined=_unconfined.will_be_confined(ctx.cfg),
+        network_allowed=_network_granted(ctx), parse=False)
+    if _floor:
+        if hasattr(app, "trace"):
+            app.trace("code_exec_unconfined_refused")
+        return _floor
     try:
         res = codeexec.run(
             str(args.get("language") or ""), args.get("code"), cwd,
