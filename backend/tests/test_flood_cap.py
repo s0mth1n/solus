@@ -74,25 +74,23 @@ def test_the_platforms_short_wait_is_still_honoured(tmp_path, monkeypatch,
         srv.stop()
 
 
-def test_a_capped_flood_wait_is_actually_retried_before_the_deadline(
-        tmp_path, monkeypatch, clock):
-    """The loss case: with the cap the message gets its retry; without it
-    the row is pruned first and the message is gone."""
-    tried = []
-
+def test_an_hour_long_refusal_is_dropped_not_parked(tmp_path, monkeypatch,
+                                                    clock):
+    """Superseded the cap-then-retry behaviour: a refusal longer than the
+    deadline is a drop with a sentence, not a wait at the cap that comes back
+    inside the window the platform named (12-17)."""
     app, srv = make_app(tmp_path, {})
     try:
         tg = T.Telegram(token="t", allowed_users=[1], store=app.store)
 
         async def post(method, **kw):
-            tried.append(T.time.time())
             raise RuntimeError("429 Too Many Requests: retry after 3600")
         monkeypatch.setattr(tg, "_post", post)
         asyncio.run(tg.send("the answer"))
-        while clock.now < T0 + T.OUTBOX_STALE:
-            clock.now += 60.0
-            asyncio.run(tg._flush_outbox())
-        row = [r for r in tg.deliveries() if r["kind"] == "text"][0]
-        assert row["attempts"] >= 2, row     # it was retried, not just parked
+        asyncio.run(tg._flush_outbox(force=True))
+        owed = [it for it in tg._outbox if not it.get("notice")]
+        assert not owed, ("a message we can never send is still queued", owed)
+        notice = [it for it in tg._outbox if it.get("notice")]
+        assert notice and "longer than I hold" in notice[0]["text"], notice
     finally:
         srv.stop()
