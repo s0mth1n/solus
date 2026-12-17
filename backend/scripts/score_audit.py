@@ -542,62 +542,141 @@ def _stub(source: str, literal: str) -> str | None:
     return head + body + tail
 
 
-def _neuter(source: str, literal: str) -> str | None:
-    """Break what a literal DOES without breaking the module's import.
+def _statement_span(source: str, i: int):
+    """(start, end) of the whole statement around position i.
 
-    A stub of a function body is the only mutation that tests behaviour, but
-    stub= markers name whatever line the row's claim rests on, and half of them
-    are not function bodies: an import, a while loop, a module-level constant.
-    Replacing the body after one of those deletes the rest of the module or
-    removes a name the module needs, so the test file stops importing and the
-    proof comes back uncollectable - which proves nothing, and eleven rows sat
-    in that state on 12-17.
+    A line is not a statement. A signature can span four lines and an
+    initialiser can span six, so a mutation that rewrites one line leaves the
+    rest of the statement behind and the module stops parsing - which is how
+    nine rows came back uncollectable on 12-17. This walks back to the start of
+    a continued statement and forward to its end by bracket balance.
+    """
+    # the statement starts on the literal's own line: a marker names the line
+    # it means, and walking backwards from there swallowed a whole file when
+    # the line above happened to end in a comma
+    start = source.rfind("\n", 0, i) + 1
+    depth, j, quote = 0, start, ""
+    while j < len(source):
+        c = source[j]
+        if quote:
+            if c == "\\":
+                j += 2
+                continue
+            if c == quote:
+                quote = ""
+            j += 1
+            continue
+        if c in "\"'":
+            quote = c
+            j += 1
+            continue
+        if c == "#":
+            nl = source.find("\n", j)
+            j = len(source) if nl < 0 else nl
+            continue
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == "\n" and depth <= 0:
+            return start, j
+        j += 1
+    return start, len(source)
 
-    So the mutation is chosen by the shape of the line:
-      a def or async def      -> body stub, the behaviour change that matters
-      from X import Y         -> Y = None, so the name exists and is wrong
-      import X [as Y]         -> Y = None
-      name = <value>          -> name = None, a frozen initialiser
-      while/if/elif <cond>:   -> the same statement with False, a dead branch
-      anything else           -> body stub, which may still be too coarse
 
-    None means the literal is not in the source, and the caller reports that.
+def _construct(statement: str) -> str:
+    """What kind of thing this statement is, in words a reader can act on."""
+    body = statement.strip()
+    if re.match(r"(async\s+def|def)\s", body):
+        return ("a function definition" if body.count("\n") == 0 else
+                "a function definition whose signature spans lines")
+    if re.match(r"class\s", body):
+        return "a class definition"
+    if re.match(r"from\s+\S+\s+import|import\s", body):
+        return "an import"
+    if re.match(r"(while|if|elif)\s", body):
+        return "a loop or branch header"
+    if re.match(r"[A-Za-z_]\w*(\s*:\s*[^=]+)?\s*=", body):
+        return ("an assignment" if body.count("\n") == 0 else
+                "an assignment whose value spans lines")
+    if re.match(r"(return|raise|await|yield)\s", body):
+        return "a statement inside a function body"
+    return "a statement this cannot rewrite whole"
+
+
+def _neuter(source: str, literal: str):
+    """(mutated source, None) or (None, why it cannot be done whole).
+
+    Break what the statement DOES without breaking the module's import, and
+    work on the whole statement rather than the line: a def keeps its signature
+    however many lines it spans and loses only its body, an import becomes a
+    name bound to None, an assignment is frozen to None, a while/if/elif keeps
+    its statement with a False condition, and a quoted sentence is replaced by
+    another one.
+
+    The second element names the construct that beat the mutation, so a row
+    that cannot be proved says what stopped it instead of the word
+    "uncollectable".
     """
     i = source.find(literal)
     if i < 0:
-        return None
-    line_start = source.rfind("\n", 0, i) + 1
-    line_end = source.find("\n", i)
-    if line_end < 0:
-        line_end = len(source)
-    line = source[line_start:line_end]
-    indent = line[:len(line) - len(line.lstrip())]
-    body = line.strip()
-    new = None
-    m = re.match(r"(async\s+def|def)\s+(\w+)", body)
+        return None, "the literal is not in the file any more"
+    start, end = _statement_span(source, i)
+    stmt = source[start:end]
+    body = stmt.strip()
+    indent = stmt[:len(stmt) - len(stmt.lstrip())]
+
+    if re.match(r"(async\s+def|def)\s+\w+", body):
+        colon = stmt.find(":")
+        while colon >= 0 and stmt[:colon].count("(") != stmt[:colon].count(")"):
+            colon = stmt.find(":", colon + 1)
+        if colon < 0:
+            return None, _construct(stmt) + " with no body to replace"
+        head = source[start:start + colon + 1] + "\n"
+        rest = source[start + colon + 1:].split("\n")
+        keep = 0
+        for ln in rest:
+            if not ln.strip():
+                keep += 1
+                continue
+            if len(ln) - len(ln.lstrip()) <= len(indent):
+                break
+            keep += 1
+        tail = "\n".join(rest[keep:])
+        pad = " " * (len(indent) + 4)
+        return (source[:start] + head + pad + 'raise AssertionError("mutated")'
+                "\n" + tail), None
+
+    if re.match(r"from\s+\S+\s+import\s", body):
+        names = body.split("import", 1)[1].strip().strip("()")
+        names = [n.strip().split(" as ")[-1].strip() for n in names.split(",")
+                 if n.strip()]
+        if not names or not all(re.fullmatch(r"\w+", n) for n in names):
+            return None, _construct(stmt) + " whose imported names are not plain"
+        return (source[:start] + indent + "\n".join(f"{n} = None" for n in names)
+                + source[end:]), None
+
+    if re.match(r"import\s", body):
+        m = re.match(r"import\s+(\w+)(?:\s+as\s+(\w+))?\s*$", body)
+        if not m:
+            return None, "an import this cannot rebind"
+        return (source[:start] + indent + f"{m.group(2) or m.group(1)} = None"
+                + source[end:]), None
+
+    m = re.match(r"([A-Za-z_]\w*)(\s*:\s*[^=]+)?\s*=", body)
+    if m and not re.match(r"(while|if|elif)\s", body):
+        return (source[:start] + indent + f"{m.group(1)} = None"
+                + source[end:]), None
+
+    m = re.match(r"(while|if|elif)\s", body)
     if m:
-        return _stub(source, literal)
-    m = re.match(r"from\s+\S+\s+import\s+(.+)$", body)
-    if m:
-        names = [n.strip().split(" as ")[-1].strip()
-                 for n in m.group(1).strip("()").split(",") if n.strip()]
-        if names and all(re.fullmatch(r"\w+", n) for n in names):
-            new = indent + "\n".join(f"{n} = None" for n in names)
-    if new is None:
-        m = re.match(r"import\s+(\w+)(?:\s+as\s+(\w+))?$", body)
-        if m:
-            new = indent + f"{m.group(2) or m.group(1)} = None"
-    if new is None:
-        m = re.match(r"([A-Za-z_]\w*)(?:\s*:\s*[^=]+)?\s*=", body)
-        if m:
-            new = indent + f"{m.group(1)} = None"
-    if new is None:
-        m = re.match(r"(while|if|elif)\s+", body)
-        if m:
-            new = indent + f"{m.group(1)} False:"
-    if new is None:
-        return _stub(source, literal)
-    return source[:line_start] + new + source[line_end:]
+        return (source[:start] + indent + f"{m.group(1)} False:"
+                + source[end:]), None
+
+    if re.search(r"[\"'][^\"']{4,}[\"']", literal) or re.match(r"[\"']", body):
+        return source[:i] + '"mutated"' + source[i + len(literal):], None
+
+    return None, _construct(stmt)
 
 
 def prove_row(marks: list, test_cache: dict) -> dict | None:
@@ -648,6 +727,7 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
+    unmutable = []
     uncollectable = []
     broke = []
     ambiguous = []
@@ -682,9 +762,9 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             raise RuntimeError(f"refusing to mutate {full}: outside the "
                                f"proof copy {root}")
         if mode == "stub":
-            swapped = _neuter(orig, literal)
+            swapped, why = _neuter(orig, literal)
             if swapped is None:
-                ambiguous.append(f"{literal!r} is not a line this can break")
+                unmutable.append(f"{literal!r}: {why}")
                 continue
             broken = swapped
         elif mode == "freeze":
@@ -724,6 +804,12 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
                 # first red would leave the second file unproven
                 reds.append((literal, path, rel))
     rec["broken"] = broke
+    if unmutable and not reds:
+        rec["result"] = "uncollectable"
+        rec["detail"] = ("; ".join(unmutable[:3]) + " - the mutation cannot be "
+                         "made without breaking the module's import, so this "
+                         "proves nothing either way")
+        return rec
     if uncollectable:
         rec["result"] = "uncollectable"
         rec["detail"] = ("; ".join(uncollectable[:3])
