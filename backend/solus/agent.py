@@ -7646,6 +7646,21 @@ class Solus:
             self.trace("outgoing_guards_failed", err=str(e)[:200], where=where)
             return text
 
+    def _voice_ask(self, text: str, reply_to=None):
+        """(language, want, plan): the voice he asked for, read from his own
+        words, in one place.
+
+        Two paths speak and both dropped it - the reply path read the ask,
+        the backstop and the speak tool did not - so "reply in a male voice,
+        a bit slower" was honoured only when the model happened to answer in
+        text, and a backstop note arrived in the default voice (12-17)."""
+        from . import tts as _tts
+        lang = (getattr(self, "_voice_lang", "")
+                if reply_to in getattr(self, "_voice_in", set()) else "")
+        lang = lang or _tts.detect_language(text)
+        want = dict(getattr(self, "_voice_want", {}) or {})
+        return lang, want, _tts.voice_plan(self.cfg, lang, want)
+
     async def _voice_backstop(self, reply: str, reply_to) -> str:
         """Speak a reply he asked to hear, once, and return what is left to
         send as text.
@@ -7662,10 +7677,19 @@ class Solus:
             if not _tts.engine(self.cfg):
                 self.trace("voice_backstop_no_engine", chars=len(reply))
                 return reply
+            # he asked for a voice this host cannot give: the words go as
+            # text rather than in a different voice than he asked for
+            lang, want, plan = self._voice_ask(reply, reply_to)
+            if "why" in plan:
+                self.trace("voice_backstop_no_voice",
+                           why=str(plan["why"])[:80])
+                return reply
             # synthesize returns (bytes, ext), not bytes: the note carried
             # the tuple itself and a hardcoded "ogg" until now, so against
             # the real engine the upload was refused and he got text (12-17)
-            got = await _tts.synthesize(reply, self.cfg, trace=self.trace)
+            got = await _tts.synthesize(reply, self.cfg, trace=self.trace,
+                                        voice=plan.get("voice") or "",
+                                        language=lang, want=want)
         except Exception as e:      # noqa: BLE001 - the text still goes
             self.trace("voice_backstop_failed", err=type(e).__name__)
             return reply
@@ -17574,11 +17598,7 @@ class Solus:
             # the language he used, not a setting: a Hinglish note is answered
             # by a voice that can say it, and an English one still gets the
             # English voice
-            lang = (getattr(self, "_voice_lang", "")
-                    if reply_to in self._voice_in else "")
-            lang = lang or _tts.detect_language(reply)
-            want = getattr(self, "_voice_want", {}) or {}
-            plan = _tts.voice_plan(self.cfg, lang, want)
+            lang, want, plan = self._voice_ask(reply, reply_to)
             if "why" in plan:
                 # never a wrong-accented read-out and never silence: say why
                 # it is text, then the caller sends the words

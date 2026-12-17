@@ -9381,7 +9381,15 @@ async def _speak(args, ctx, app):
     # and _say_voice only guards a caption (12-17)
     mid = getattr(app, "_current_msg_id", None)
     text = app._guard_spoken(text, mid, where="speak")
-    got = await _tts.synthesize(text, app.cfg, trace=app.trace)
+    # THE VOICE HE ASKED FOR (12-17): this spoke in the default voice no
+    # matter what he said, because only the text reply path read the ask
+    lang, want, plan = app._voice_ask(text, mid)
+    if "why" in plan:
+        return ("error: " + str(plan["why"]).strip()
+                + " Reply in text and say voice is not set up.")
+    got = await _tts.synthesize(text, app.cfg, trace=app.trace,
+                                voice=plan.get("voice") or "",
+                                language=lang, want=want)
     if got:
         # the turn spoke, so the voice backstop must not speak it again, and
         # the never-silent guard must not call an answered turn empty
