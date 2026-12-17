@@ -328,7 +328,17 @@ def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
     assert rows, "no task row: the delegate path did not complete"
     got = app.store.task_get(rows[0]["id"])
     assert got["depth"] == 1, dict(got)
-    assert said, "the turn answered nothing"
+    # THE ACK IS THE REACTION, NOT A TEXT LINE (5bcaafa4, 12-09). This used to
+    # assert `said` - a scripted "On it." from the model - and it passed until
+    # the front learned to fast-delegate a clear work request in code:
+    # agent.py:21103 says the reaction is the instant ack and a filler line on
+    # top would be a second one. So the turn here never reaches the model, the
+    # scripted reply is never consumed, and `said` is empty by design. Driven
+    # by hand on a store at this shape the trace reads: turn_start -> delegate
+    # -> task_origin id=1 -> reaction work_started -> fast_delegate ->
+    # turn_end, tasks [1] with depth 1, tg.sent empty. He is not left
+    # unanswered; the reaction is the answer. Do not put the "On it." back.
+    assert app.tg.reacts, "the turn gave no ack at all: no reaction, no text"
 
 
 # ---------------------------------------------------------------------------
@@ -392,7 +402,10 @@ def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
         srv.stop()
     assert rows, "no task row: the delegate path did not complete"
     assert app.store.task_get(rows[0]["id"])["depth"] == 1
-    assert said, "the turn answered nothing"
+    # the ack is the reaction, not a text line - see the longer note in
+    # test_a_turn_completes_on_a_store_that_predates_the_column, and
+    # agent.py:21103 for why (5bcaafa4, 12-09)
+    assert app.tg.reacts, "the turn gave no ack at all: no reaction, no text"
 
 
 def test_the_doctor_says_the_version_and_what_the_last_start_added(tmp_path):
