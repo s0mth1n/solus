@@ -5,6 +5,11 @@ library only, kept under their names so it can be diffed against theirs. Every
 case reads the file back through docread.extract_text's .pptx branch, which
 predates the writer and was not written to agree with it.
 """
+import shutil
+import subprocess
+
+import pytest
+
 from solus import docread, slidewrite
 
 
@@ -69,3 +74,36 @@ def test_the_peer_names_are_kept_so_the_file_can_be_diffed():
     for name in ("pptx_from_text", "slides_from_text", "normalize_slides",
                  "_clean_slide_line", "_pptx_slide_xml", "_zip_map"):
         assert hasattr(slidewrite, name), name
+
+
+def _soffice():
+    for name in ("soffice", "libreoffice"):
+        got = shutil.which(name)
+        if got:
+            return got
+    return ""
+
+
+@pytest.mark.skipif(not _soffice(), reason="no LibreOffice on this box")
+def test_the_deck_opens_in_a_real_consumer(tmp_path):
+    """The format's own reader, not ours (main 12-17).
+
+    Our reader globs the slide parts, so it cannot tell a deck PowerPoint would
+    refuse from one it would open. LibreOffice is the consumer available on this
+    box: convert headless to PDF and count the pages. Skipped where there is no
+    LibreOffice, because a box without one is not a box where the deck is
+    broken.
+    """
+    from pypdf import PdfReader
+    path = tmp_path / "deck.pptx"
+    body = "Q3 plan\n---\nRevenue\n- up 12%\n---\nRisks\n- hiring"
+    assert slidewrite.write_pptx(str(path), "Q3 plan", body)["slides"] == 3
+    out = tmp_path / "out"
+    out.mkdir()
+    r = subprocess.run([_soffice(), "--headless", "--convert-to", "pdf",
+                        "--outdir", str(out), str(path)],
+                       capture_output=True, text=True, timeout=180)
+    assert r.returncode == 0, r.stdout + r.stderr
+    pdf = out / "deck.pdf"
+    assert pdf.exists(), r.stdout + r.stderr
+    assert len(PdfReader(str(pdf)).pages) == 3
