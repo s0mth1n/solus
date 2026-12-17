@@ -22752,17 +22752,20 @@ def test_a_semantic_row_scores_on_its_cosine_share():
     # weaker semantic row above the weak lexical one
     assert order == [1, 4, 3, 2], order
 
-def test_migrate_does_not_open_or_unlink_a_live_store(tmp_path):
+def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
     """--migrate against a live data dir must not open the store at all.
 
-    THE UNLINKER, NAMED (main 12-17): install.sh runs --migrate at step 4c/9
-    minutes after it starts, on the live data dir. It printed "already at
-    schema 4, nothing to do" and on the way out removed the live store's
-    -wal and -shm from disk while the agent still held them as (deleted),
-    because opening a Store and closing it is SQLite's last-close
-    checkpoint. The agent then wrote into a deleted inode: its pulse, its
-    loop registry and its poll stamp were invisible to every reader, which
-    is what "the alive loop and the poll loop have stopped" was.
+    THE UNLINKER, NAMED (main 12-17): install.sh runs `solus --migrate` at
+    step 4c/9, minutes after it starts, on the live data dir. It printed
+    "already at schema 4, nothing to do" and its close was SQLite's
+    last-close checkpoint - the harm is a chain (the agent's boot leaves it
+    holding deleted fds, a later connection recreates the files, and the
+    next open-and-close removes those). So the claim this test pins is the
+    only one that is true at every link: the store is NOT OPENED.
+
+    The live store is held open here with a write transaction, so an open
+    attempt cannot succeed: it fails with "database is locked" and the
+    command exits 1 on a traceback. The guard exits 3 without touching it.
     """
     import json as _j
     import os as _os
@@ -22773,6 +22776,7 @@ def test_migrate_does_not_open_or_unlink_a_live_store(tmp_path):
     data = tmp_path / "d"
     live = Store(str(data))          # the agent, holding its WAL open
     live.kv_set("alive_ts", "1")
+    live.db.execute("BEGIN IMMEDIATE")     # and holding the write lock
     wal = str(data / "solus.db-wal")
     assert _os.path.exists(wal)
     before = _os.stat(wal).st_ino
@@ -22789,11 +22793,16 @@ def test_migrate_does_not_open_or_unlink_a_live_store(tmp_path):
                     cwd=str(_os.path.dirname(_os.path.dirname(
                         _os.path.abspath(__file__)))),
                     env={**_os.environ, "K1": "k"})
-        assert r.returncode != 0, (
-            "migrate ran against a live data dir: " + r.stdout[-300:])
+        assert r.returncode == 3, (
+            "migrate did not refuse a live data dir (rc=%s): %s"
+            % (r.returncode, (r.stdout + r.stderr)[-400:]))
         assert _os.path.exists(wal), "the live store's -wal was removed"
         assert _os.stat(wal).st_ino == before, (
             "the live store's -wal was replaced under the running agent")
     finally:
+        try:
+            live.db.execute("ROLLBACK")
+        except Exception:
+            pass
         _os.close(lock_fd)
         live.db.close()
