@@ -24288,8 +24288,14 @@ class Solus:
                 mem_lines.append(f"- {m}")
         core = self.store.kv_get("core_memory", "")
         # behaviour rules + the capability block built from the registry
+        from . import sysprompt as _sysp
         _lt = self._local_now()
-        system = prompts.front_system(
+        # A RECORDER, NOT A STRING (row: his box meets a small window). Every
+        # `system += ...` below is unchanged; keeping the segments is what
+        # lets the message be fitted to the serving model's window at the end
+        # without guessing where one block stopped and the next began.
+        system = _sysp.Recorder()
+        system += prompts.front_system(
             self.cfg, self._today_str(), self._zone_for_prompt(),
             _lt.strftime("%H:%M"), _utc_stamp(_lt),
             lang_clause=self._lang_clause(user_content),
@@ -24422,6 +24428,21 @@ class Solus:
         system += ("\nMemory you hold right now:\n"
                    + (tools.neutralize_untrusted(
                        "\n".join(mem_lines[:20])) or "(empty)") + "\n")
+        # FIT IT TO THE MODEL IT IS GOING TO. His box measures 30325
+        # characters - about 7.5k tokens - before a single message or tool
+        # result, and free models run 8k to 32k windows, so a message that
+        # cannot fit loses blocks in a stated order rather than being sent to
+        # a model that cannot hold it. An unknown window drops nothing: a
+        # config that does not say is not a licence to guess.
+        _info = self._context_info() or {}
+        _win = int(_info.get("full_tokens") or 0)
+        system, _dropped, _reduced = _sysp.assemble(system.parts, _win)
+        if _reduced:
+            # NOT SILENTLY: a turn on a reduced message is a behaviour
+            # difference, so it is recorded even when it is not worth telling
+            # him. The names are the ones the order in sysprompt chose.
+            self.trace("system_prompt_reduced", dropped=",".join(_dropped),
+                       window=_win, chars=len(system))
         msgs = [{"role": "system", "content": system}]
         if summ.get("text"):
             # everything after the summary, so nothing falls in a gap
