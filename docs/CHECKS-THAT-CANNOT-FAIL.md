@@ -267,3 +267,15 @@ unstaged, so the drive was real and the commit was not, and a gate caught it
 twice. So: check out the pushed commit in a clean worktree, drive from there, and
 quote `git show --stat <sha>` for the files the commit actually carries. A tree
 that is green and a commit that is not are indistinguishable from a test run.
+
+**3. A test whose power depends on a fixture constant is not a guard until
+it is shown red at the value the suite runs with.** Four times in one night a
+pin's discriminating power came down to a fixture detail rather than to the
+product. The clearest: a test proved that a second promise line was not sent,
+and it did - but only with `ack_delay_s = 0.0`. The suite runs that fixture at
+0.05, and at 0.05 the instant mock answer drops the ack whether or not the fix
+is in, so the test agreed with whatever the code did. Mutating the product reds
+it at 0.0 and leaves it green at 0.05, which is the same file passing on a
+broken tree. So: mutate the product, run the test at the constant the suite
+actually uses, and only then call it a pin. If the pin needs a different value
+to bite, that value is part of the claim and has to be the one that runs.
