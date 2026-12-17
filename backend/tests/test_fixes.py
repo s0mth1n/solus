@@ -4140,6 +4140,13 @@ def test_oversize_file_is_explained_not_dropped(tmp_path):
 
     async def doc(path, caption=""):
         docs.append(path)
+        # THE DOUBLE ANSWERS LIKE THE CHANNEL IT STANDS IN FOR (12-17). It
+        # returned None, and None is what a transport says when it took
+        # nothing - so the product kept the parts on disk, correctly, and the
+        # last assertion here forbids leftovers. Same unfaithfulness as the two
+        # file doubles on the counting branch: a stub that answers nothing on
+        # success measures the stub, not the product.
+        return True
 
     app.tg.send_document = doc
     run(app._deliver({"task_id": tid, "ok": True,
