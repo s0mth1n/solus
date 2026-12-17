@@ -244,6 +244,18 @@ CREATE TABLE IF NOT EXISTS memory_periods (
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_periods
   ON memory_periods(kind, key);
 
+CREATE TABLE IF NOT EXISTS pending_work (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  text TEXT NOT NULL,
+  msg_id INTEGER,
+  created REAL NOT NULL,
+  tries INTEGER NOT NULL DEFAULT 0,
+  next_at REAL NOT NULL DEFAULT 0,
+  lease_until REAL NOT NULL DEFAULT 0,
+  last_error TEXT,
+  status TEXT NOT NULL DEFAULT 'queued'
+);
+
 CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
@@ -9677,6 +9689,96 @@ class Store:
         return cur.rowcount > 0
 
     # ---- todos: a line to check off, which can become work ----
+
+    # ---- pending work: an ask that could not be answered yet ----
+
+    PENDING_MAX_TRIES = 8
+
+    def pending_work_add(self, text: str, msg_id=None, next_at: float = 0.0,
+                         why: str = "") -> int:
+        """Record an ask that no model could answer, so it is worked later
+        instead of only acknowledged (COMPARISON copy candidates: Palui
+        docs/rfc/flows.md keeps a run queue with wake_at, a leased claim and a
+        recover-on-start; a held ask that is never re-run is the failure their
+        queue exists to prevent). Deduped on the text, because a turn that
+        fails twice is one ask."""
+        norm = " ".join(str(text or "").split())[:1500]
+        if not norm:
+            return 0
+        row = self.db.execute(
+            "SELECT id FROM pending_work WHERE text=? AND status='queued'",
+            (norm,)).fetchone()
+        if row:
+            return int(row["id"])
+        cur = self.db.execute(
+            "INSERT INTO pending_work(text, msg_id, created, next_at,"
+            " last_error) VALUES (?,?,?,?,?)",
+            (norm, int(msg_id) if msg_id else None, time.time(),
+             float(next_at or 0.0), (why or "")[:200]))
+        self.db.commit()
+        return int(cur.lastrowid or 0)
+
+    def pending_work_claim(self, now: float, lease: float = 120.0):
+        """Claim the oldest due row, atomically: the update is the guard, so
+        two heartbeats cannot both take it."""
+        for _ in range(4):
+            row = self.db.execute(
+                "SELECT id, text, msg_id, tries FROM pending_work"
+                " WHERE status='queued' AND next_at<=? AND lease_until<=?"
+                " ORDER BY next_at, id LIMIT 1", (now, now)).fetchone()
+            if row is None:
+                return None
+            cur = self.db.execute(
+                "UPDATE pending_work SET lease_until=?, tries=tries+1"
+                " WHERE id=? AND lease_until<=?",
+                (now + lease, row["id"], now))
+            self.db.commit()
+            if cur.rowcount:
+                return dict(row)
+        return None
+
+    def pending_work_done(self, wid: int) -> None:
+        self.db.execute(
+            "UPDATE pending_work SET status='done', lease_until=0 WHERE id=?",
+            (int(wid),))
+        self.db.commit()
+
+    def pending_work_fail(self, wid: int, error: str = "",
+                          next_at: float | None = None) -> str:
+        """Back off and requeue, or give up. Returns the new status."""
+        row = self.db.execute(
+            "SELECT tries FROM pending_work WHERE id=?", (int(wid),)).fetchone()
+        tries = int((row["tries"] if row else 0) or 0)
+        if tries >= self.PENDING_MAX_TRIES:
+            self.db.execute(
+                "UPDATE pending_work SET status='failed', lease_until=0,"
+                " last_error=? WHERE id=?", ((error or "")[:200], int(wid)))
+            self.db.commit()
+            return "failed"
+        wait = (next_at if next_at is not None
+                else min(30 * (2 ** max(0, tries - 1)), 1800))
+        self.db.execute(
+            "UPDATE pending_work SET status='queued', lease_until=0,"
+            " next_at=?, last_error=? WHERE id=?",
+            (time.time() + float(wait), (error or "")[:200], int(wid)))
+        self.db.commit()
+        return "queued"
+
+    def pending_work_recover(self, now: float) -> int:
+        """A lease that expired belongs to a process that is gone: put it
+        back in the queue. Returns how many were recovered."""
+        cur = self.db.execute(
+            "UPDATE pending_work SET lease_until=0"
+            " WHERE status='queued' AND lease_until>0 AND lease_until<=?",
+            (float(now),))
+        self.db.commit()
+        return int(cur.rowcount or 0)
+
+    def pending_work_count(self) -> int:
+        row = self.db.execute(
+            "SELECT count(*) AS n FROM pending_work WHERE status='queued'"
+        ).fetchone()
+        return int(row["n"] if row else 0)
 
     def todo_add(self, text: str, project_id: int | None = None) -> int:
         text = " ".join(str(text or "").split())

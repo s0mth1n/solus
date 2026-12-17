@@ -7917,10 +7917,58 @@ class Solus:
         start, end = self.cfg.quiet_start, self.cfg.quiet_end
         return h >= start or h < end if start > end else start <= h < end
 
+    async def _drain_pending_work(self) -> None:
+        """Work an ask that no model could answer, once a beat, when one can.
+
+        COMPARISON copy candidates: Palui docs/rfc/flows.md keeps a run queue
+        with wake_at, a leased claim and a recover-on-start, and their reason
+        is the one that matters here - a held ask that is never re-run is the
+        failure a queue exists to prevent. Ours held the ask in a KV list and
+        told him it would be picked up, but nothing ever picked it up.
+
+        One row per beat, leased before the attempt so two beats cannot take
+        the same ask, and put back with a doubling backoff if the model is
+        still unreachable. A run of failures ends as failed rather than as an
+        infinite retry.
+        """
+        try:
+            now = time.time()
+            self.store.pending_work_recover(now)
+            row = self.store.pending_work_claim(now)
+        except Exception as e:                     # noqa: BLE001
+            self.trace("pending_work_claim_error", err=str(e)[:120])
+            return
+        if not row:
+            return
+        from . import offline as _offline
+        try:
+            if _offline.every_provider_down(self):
+                self.store.pending_work_fail(row["id"], "still down")
+                self.trace("pending_work_waiting", id=row["id"])
+                return
+        except Exception:                          # noqa: BLE001
+            pass
+        try:
+            await self._front_turn(row["text"], None, None, _queue=False)
+            self.store.pending_work_done(row["id"])
+            self.trace("pending_work_done", id=row["id"],
+                       tries=row.get("tries"))
+        except Exception as e:                     # noqa: BLE001
+            status = self.store.pending_work_fail(row["id"],
+                                                  type(e).__name__)
+            self.trace("pending_work_failed", id=row["id"], status=status,
+                       err=type(e).__name__)
+
     async def _heartbeat_once(self) -> None:
         if self._in_quiet_hours():
             self.trace("heartbeat_quiet")
             return
+        # an ask held while no model was reachable is worked before anything
+        # else the beat does: it is his words waiting, not housekeeping
+        try:
+            await self._drain_pending_work()
+        except Exception as e:                     # noqa: BLE001
+            self.trace("pending_work_drain_error", err=type(e).__name__)
         # ONE BOUNDED SLICE OF THE DOCUMENT BACKFILL PER BEAT (12-16): his
         # existing folder is walked over turns rather than in one pass, so a
         # big folder never blocks a reply, and it resumes from what was
