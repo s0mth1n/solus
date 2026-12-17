@@ -7778,9 +7778,13 @@ class Solus:
             self.trace("schedule_superseded", reasked=bool(_same),
                        newer=_newer[:60])
             if _same:
+                # the instruction is the app's, so it travels as the app's
+                # message and not as the tail of this tool result (12-17)
+                self._app_note("Reply with exactly NOTHING: the owner "
+                               "restated this request in a newer message, "
+                               "and that message has its own turn.")
                 return ("superseded: the owner restated this request in a "
-                        "newer message; that message has its own turn. "
-                        "Reply with exactly NOTHING.")
+                        "newer message; that message has its own turn.")
             self._approved_tool_failure = (
                 "the reminder was not set: a newer message replaced the "
                 "request and it does not ask for the same reminder")
@@ -7858,8 +7862,13 @@ class Solus:
                         self.trace("approved_schedule_ack_failed",
                                    err=type(e).__name__)
             if _said:
-                out += (" I have already told him this in my own line; "
-                        "reply with exactly NOTHING.")
+                # the second directive site, and the same rule (12-17): the
+                # instruction is the app's, so it rides the app's own message
+                # rather than the tail of this tool result, where it reads
+                # exactly like a sentence inside a page or a file
+                self._app_note("Reply with exactly NOTHING: the reminder is "
+                               "already confirmed to him in the app's own "
+                               "line, so do not repeat it.")
             out += (" It runs with reduced tools (not read-only: it can "
                     "still read/write files and fetch pages; no shell, "
                     "phone, browser, MCP, memory or skill writes).")
@@ -7981,6 +7990,32 @@ class Solus:
             self.trace("direct_deliver_failed",
                        id=(res or {}).get("task_id"),
                        err=type(e).__name__)
+
+    # THE APP'S INSTRUCTIONS RIDE THEIR OWN CHANNEL (12-17). A directive the
+    # product needs the model to follow - "reply with exactly NOTHING" for a
+    # superseded turn - used to be the last sentence of a tool result, which
+    # made it indistinguishable from the same sentence inside a file, a page
+    # or a command's output. Obeying that one ends the turn with the owner
+    # told nothing. Tool results are the world's words; these are ours, so
+    # they arrive as their own message with their own marker. A user-role
+    # note, never a second system message: providers reject system-not-first
+    # (llm.py says so where the compaction digest does the same thing).
+    def _app_note(self, text: str) -> None:
+        notes = getattr(self, "_app_notes", None)
+        if notes is None:
+            notes = self._app_notes = []
+        if text:
+            notes.append(str(text))
+
+    def _drain_app_notes(self, msgs: list) -> None:
+        notes = getattr(self, "_app_notes", None)
+        if not notes:
+            return
+        for note in notes:
+            msgs.append({"role": "user",
+                         "content": "<app-instruction>" + note
+                                    + "</app-instruction>"})
+        notes.clear()
 
     def _worker_acts(self, task_id) -> tuple:
         """(the tool names this run's audit rows record as having succeeded,
@@ -25157,6 +25192,7 @@ class Solus:
                             (_u, not _tool_failed(out), str(out)))
                 msgs.append({"role": "tool", "tool_call_id": call["id"],
                              "content": out})
+                self._drain_app_notes(msgs)
             if (msg["content"] or "").strip() and (_is_generic_ack(
                     msg["content"]) or len(msg["content"].split()) >= 60) \
                     and getattr(
@@ -28106,6 +28142,7 @@ class Solus:
                         # bounded on the phone (RSS profiling: fix 5)
                         msgs.append({"role": "tool", "tool_call_id": call["id"],
                                      "content": out[:16000]})
+                        self._drain_app_notes(msgs)
                         if fname == "file_done" and not _tool_failed(out):
                             delivered_now = True
                     # benchmark 1: the tree after real tool results is the
