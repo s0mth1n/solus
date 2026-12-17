@@ -7748,6 +7748,33 @@ class Solus:
                 mids.discard(min(mids))
         except (TypeError, ValueError):
             pass
+    @property
+    def _reminder_acked(self) -> bool:
+        """Whether THIS TURN gave some message its reminder ack.
+
+        A VIEW, not a flag (12-17): the state is a set of message ids, because
+        a flag cannot say which message spoke. Every existing reader keeps its
+        meaning - "an ack happened in this turn" - while the reply path asks
+        the question that matters, "did THIS message get its ack", and finds
+        the line under its own id.
+        """
+        return bool(getattr(self, "_reminder_ack_mids", None))
+
+    @_reminder_acked.setter
+    def _reminder_acked(self, value) -> None:
+        """The older writers, kept working (12-17).
+
+        tools.py sets this when the tool itself sent the ack and the turn
+        reset clears it; neither site knows a message id. So the setter
+        clears the set on False and keys True on the message the turn is
+        about, which is the same state the backstop and the reply path write
+        by id. Reading stays the property above.
+        """
+        mids = self.__dict__.setdefault("_reminder_ack_mids", set())
+        if value:
+            mids.add(getattr(self, "_current_msg_id", None))
+        else:
+            mids.clear()
 
     async def _reminder_backstop(self, text: str, reply: str = "") -> None:
         """Create the reminder his own message asks for when the turn set
@@ -7783,14 +7810,11 @@ class Solus:
         try:
             clock = _tz_dt(parsed[1], self.cfg.timezone).strftime("%-I:%M %p")
             day = _tz_dt(parsed[1], self.cfg.timezone).strftime("%a %d %b")
-            self._reminder_ack_line = (f"Reminder set for {day}, {clock}: "
-                                       f"{obj[:80]}")
-            self._reminder_acked = True
+            _line = (f"Reminder set for {day}, {clock}: {obj[:80]}")
+            self.__dict__.setdefault("_reminder_ack_mids", set()).add(mid)
             _r = str(reply or "").strip()
             if not _r or _reminder_restate_or_fail(_r):
-                _went = await self._say(self._reminder_ack_line,
-                                        reply_to=mid)
-                self._reminder_ack_line = ""
+                _went = await self._say(_line, reply_to=mid)
                 if _went:
                     self.trace("reminder_ack_sent_alone", text=_r[:60])
                 else:
@@ -7798,13 +7822,17 @@ class Solus:
                     # transport says so - _say returns the message id it
                     # went out with, or False when it was refused - and this
                     # site used to throw that away. A refused ack left the
-                    # flag set, so the reply path stripped the model's copy
-                    # as a repeat AND the never-silent guard stood down: a
-                    # reminder written to the store and nothing at all said.
+                    # mid in the set, so the reply path stripped the model's
+                    # copy as a repeat AND the never-silent guard stood down:
+                    # a reminder written to the store and nothing at all said.
                     self.trace("reminder_ack_not_sent", text=_r[:60])
-                    self._reminder_acked = False
+                    self._reminder_ack_mids.discard(mid)
             else:
-                self.trace("reminder_ack_held_for_reply", text=_r[:60])
+                # held UNDER THE MESSAGE THAT ASKED, so the reply path can
+                # only pick it up for that message and no other
+                self._reminder_ack_lines[mid] = _line
+                self.trace("reminder_ack_held_for_reply", mid=str(mid),
+                           text=_r[:60])
         except Exception:
             pass
 
@@ -20697,7 +20725,8 @@ class Solus:
             self._browser_used_turn = False
             self._front_wrote_file = False
             self._dup_silence = False
-            self._reminder_acked = False
+            self._reminder_ack_mids = set()   # mids that got their ack
+            self._reminder_ack_lines = {}     # mid -> the ack it was given
             self._reminder_defer_used = False
             self._turn_saw_photo = False
             self._seen_this_turn = False
@@ -21995,15 +22024,25 @@ class Solus:
                     self.trace("reminder_reply_contradicts_ack",
                                text=reply[:60])
                     reply = ""
-                _held = getattr(self, "_reminder_ack_line", "")
+                _lines = getattr(self, "_reminder_ack_lines", None) or {}
+                _held = _lines.pop(reply_to, "")
+                if not _held and _lines:
+                    # AN ACK HELD FOR ANOTHER MESSAGE IS NOT THIS ONE'S TO
+                    # CARRY, AND NOT OURS TO LOSE (12-17): it goes on its own
+                    # rather than riding a reply it does not belong to.
+                    for _m, _l in list(_lines.items()):
+                        await self._say(_l, reply_to=_m)
+                        self.trace("reminder_ack_sent_for_its_own_mid",
+                                   mid=str(_m))
+                    _lines.clear()
                 if _held:
                     # THE HELD ACK RIDES WITH THE REPLY (main 12-17): one
                     # message that says what was set and whatever else the turn
                     # had to say, instead of an ack and a second message that
                     # can contradict it.
-                    self._reminder_ack_line = ""
                     reply = (_held if not reply else _held + "\n\n" + reply)
-                    self.trace("reminder_ack_merged", chars=len(reply))
+                    self.trace("reminder_ack_merged", mid=str(reply_to),
+                               chars=len(reply))
             if getattr(self, "_reminder_defer_used", False) and reply:
                 # THE DEFERRAL IS VERIFIED, NOT TRUSTED (main 12-17): the
                 # claim guard stepped back for the backstop on the assumption

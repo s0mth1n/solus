@@ -146,3 +146,42 @@ def test_a_refused_ack_is_not_a_reason_for_silence(tmp_path):
         assert "Reminder set" in str(texts[0]), texts
     finally:
         srv.stop()
+
+def test_the_contradiction_never_rides_along_with_the_ack(tmp_path):
+    """The same count, one step further: the single message says the reminder
+    is set and does not also say it was not."""
+    sent = _drive(tmp_path, "I wasn't able to set that reminder.")
+    joined = "\n".join(sent)
+    assert "Reminder set for" in joined, sent
+    assert "wasn't able" not in joined, sent
+
+
+def _drive_ids(tmp_path, answer, ask=ASK, mid=910):
+    """The same drive, keeping the message id each send answers."""
+    app, srv = make_app(tmp_path, {"front": [{"content": answer}] * 6,
+                                   "worker": [{"content": "done"}] * 4})
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append((str(t), k.get("reply_to")))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+    try:
+        asyncio.run(app.handle({"text": ask, "message_id": mid}))
+        asyncio.run(asyncio.sleep(0.4))
+    finally:
+        srv.stop()
+    return sent
+
+
+def test_the_ack_rides_with_the_message_that_asked(tmp_path):
+    """THE ACK IS KEYED ON THE MESSAGE, NOT ON A FLAG (12-17). One message
+    leaves, it carries the ack and the answer, and it answers the message that
+    asked - an ack that cannot name its message is how the tool's line and the
+    model's line ended up in two bubbles."""
+    sent = _drive_ids(tmp_path, "MODEL ANSWER", mid=910)
+    assert len(sent) == 1, sent
+    text, reply_to = sent[0]
+    assert "Reminder set for" in text and "MODEL ANSWER" in text, text
+    assert reply_to == 910, reply_to
