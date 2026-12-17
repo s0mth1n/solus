@@ -80,3 +80,25 @@ def test_an_uninterrupted_run_still_gives_its_verdict():
     assert "1 entries, 0 could not be failed" in proc.stdout, proc.stdout
     assert "tree clean" in proc.stdout, proc.stdout
     assert not _dirty(TARGET), _dirty(TARGET)
+
+
+@pytest.mark.skipif(not _have_git(), reason="not a git checkout")
+def test_a_sigkilled_run_is_recovered_from_the_journal():
+    """The one case no handler can catch: SIGKILL takes the process group, so
+    a killed bash call leaves the mutation behind. The journal is the only
+    shape that survives it, and the next run must put the file back and say so
+    before it measures anything."""
+    before = open(TARGET, encoding="utf-8").read()
+    assert not _dirty(TARGET), "the target is dirty before the test starts"
+    killed = _run({"CANFAIL_SELFTEST_KILL": "9"})
+    assert killed.returncode == -9, (killed.returncode, killed.stdout,
+                                     killed.stderr)
+    assert open(TARGET, encoding="utf-8").read() != before, \
+        "the killed run did not leave the mutation it was meant to leave"
+    again = _run()
+    assert again.returncode == 0, (again.returncode, again.stdout,
+                                   again.stderr)
+    assert "A PREVIOUS RUN WAS KILLED" in again.stderr, again.stderr
+    assert open(TARGET, encoding="utf-8").read() == before, \
+        "the journal did not put the file back"
+    assert not _dirty(TARGET), _dirty(TARGET)

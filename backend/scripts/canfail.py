@@ -25,12 +25,14 @@ stays green under its own mutation, or when a manual entry's test does not
 carry its command. The tree is restored even when the run is interrupted.
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -99,6 +101,76 @@ def _restore_all() -> list:
         except OSError as e:
             print("canfail: COULD NOT RESTORE %s: %s" % (path, e),
                   file=sys.stderr)
+    return done
+
+
+def _journal_dir() -> str:
+    """Where a live mutation is written down before it is applied.
+
+    A signal handler cannot cover SIGKILL, and a killed bash call takes the
+    whole process group with it - that is exactly how a mutation outlived its
+    run (12-17). So the original bytes go to a journal on disk before the file
+    is touched: a run that never comes back leaves the journal behind, and the
+    next run puts the file back from it. It lives outside the tree so it can
+    never be committed and never shows up as a dirty file.
+    """
+    tag = hashlib.sha1(ROOT.encode("utf-8")).hexdigest()[:12]
+    return os.path.join(tempfile.gettempdir(), "canfail-journal-" + tag)
+
+
+def _journal_write(path: str, src: str) -> None:
+    d = _journal_dir()
+    try:
+        os.makedirs(d, exist_ok=True)
+        name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+        tmp = os.path.join(d, name + ".tmp")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"path": os.path.abspath(path), "src": src}, f)
+        os.replace(tmp, os.path.join(d, name + ".json"))
+    except OSError as e:
+        print("canfail: could not write the mutation journal: %s" % e,
+              file=sys.stderr)
+
+
+def _journal_clear(path: str) -> None:
+    name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+    try:
+        os.unlink(os.path.join(_journal_dir(), name + ".json"))
+    except OSError:
+        pass
+
+
+def recover_journal() -> list:
+    """Put back anything a killed run left mutated. Returns what it restored.
+
+    Loud on purpose: a file coming back from a journal means a run died with
+    the product carrying a mutation, and the person reading the output has to
+    know that before they trust anything measured after it.
+    """
+    d = _journal_dir()
+    done = []
+    try:
+        names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
+    except OSError:
+        return done
+    for n in names:
+        full = os.path.join(d, n)
+        try:
+            with open(full, encoding="utf-8") as f:
+                got = json.load(f)
+            path, src = got["path"], got["src"]
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(src)
+            shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
+                          ignore_errors=True)
+            os.unlink(full)
+            done.append(path)
+            print("canfail: A PREVIOUS RUN WAS KILLED with %s mutated - put "
+                  "back from the journal. Nothing it measured is trustworthy."
+                  % os.path.relpath(path, ROOT), file=sys.stderr)
+        except (OSError, ValueError, KeyError) as e:
+            print("canfail: could not restore %s from the journal: %s"
+                  % (full, e), file=sys.stderr)
     return done
 
 
@@ -171,17 +243,22 @@ def run_entry(entry: dict, root: str = "") -> dict:
                 "why": "the mutation changes nothing, so no test could fail"}
     try:
         _MUTATED[path] = src
+        _journal_write(path, src)
         with open(path, "w", encoding="utf-8") as f:
             f.write(src.replace(find, replace))
         if os.environ.get("CANFAIL_SELFTEST_KILL"):
-            # a seam for the test that proves the restore survives a signal:
-            # the mutation is on disk and the process kills itself here
-            os.kill(os.getpid(), signal.SIGTERM)
+            # a seam for the tests that prove the restore survives a signal
+            # and a kill: the mutation is on disk and the process dies here.
+            # 9 means SIGKILL, which no handler can catch - only the journal.
+            _how = os.environ.get("CANFAIL_SELFTEST_KILL")
+            os.kill(os.getpid(),
+                    signal.SIGKILL if _how == "9" else signal.SIGTERM)
         mutated = _pytest(test, where)
     finally:
         _MUTATED.pop(path, None)
         with open(path, "w", encoding="utf-8") as f:
             f.write(src)
+        _journal_clear(path)
         # A same-size mutation inside one second leaves a .pyc that Python
         # still trusts (it compares mtime and size), so the clean run would
         # read the mutated bytecode and the entry would look unfalsifiable.
@@ -233,6 +310,10 @@ def main(argv=None) -> int:
             signal.signal(_sig, _on_signal)
         except (ValueError, OSError):
             pass
+    recovered = recover_journal()
+    if recovered:
+        print("canfail: restored %d file(s) a killed run left mutated"
+              % len(recovered), file=sys.stderr)
     entries = load(args.registry)
     if args.only:
         entries = [e for e in entries if args.only in (e.get("name") or "")]
