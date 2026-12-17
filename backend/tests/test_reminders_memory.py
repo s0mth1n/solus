@@ -960,3 +960,38 @@ def test_the_longest_clock_window_wins(tmp_path):
     assert out.startswith("error"), (ask, out)
     assert "09:30" in out, (ask, out)
     assert app.store.reminders_upcoming(5) == [], "a row was written"
+
+
+def test_a_polite_ask_is_a_request_and_the_time_question_is_asked_of_the_resolver():
+    """TWO LISTS BESIDE THE RESOLVER (main 12-17, gate 7's step).
+
+    The request gate refused "can you remind me at 6 to call mom" - a modal
+    opener with no question mark, the commonest way he asks - so the
+    deterministic lane never saw it. A modal followed by "you" and a request
+    cue is a request; a modal followed by "my" is a question about a reminder
+    that exists, and those still refuse.
+
+    And "does his sentence carry a time" was a regex with its own word-number
+    list, one sentence away from the next miss. It is now put to the resolver:
+    an offset by _relative_minutes, a clock by _clock_candidates.
+    """
+    from solus import agent as ag
+    for ask in ("remind me at 6 to call mom",
+                "can you remind me at 6 to call mom",
+                "could you remind me tomorrow at 9 to call the bank",
+                "can you set a reminder for 6 to call mom",
+                "would you remind me at 6pm to leave"):
+        assert ag._is_a_reminder_request(ask), ask
+    for ask in ("what is my reminder at 12:30 every day?",
+                "can my reminder at 12:30 be moved?",
+                "cancel my reminder at 12:30 every day",
+                "reminders at 12:30 every day annoy me",
+                "I already have a reminder at 12:30 every day"):
+        assert not ag._is_a_reminder_request(ask), ask
+    for turn in ("remind me in an hour to call the electrician",
+                 "remind me in forty five minutes to call the bank",
+                 "remind me at nine to call mom",
+                 "remind me at half past nine to call mom"):
+        assert ag._turn_has_a_time(turn), turn
+    for turn in ("remind me to check the box", "call mom tomorrow"):
+        assert not ag._turn_has_a_time(turn), turn

@@ -9620,7 +9620,9 @@ async def _set_reminder(args, ctx, app):
             return ("error: his message gives no time and no cadence. Ask "
                     "him when, in one short line, and never say it is set.")
         if _turn and _ag._TIME_ASK.search(_turn) \
-                and not _ag._TIME_IN_TEXT.search(_turn) \
+                and not _ag._turn_has_a_time(
+                    _turn, app.cfg.timezone,
+                    app._local_now().timestamp()) \
                 and not _DAY_WORDS.search(_turn) \
                 and not _ag._recurrence_from_turn(_turn):
             # HE ASKED FOR A REMINDER AND GAVE NO TIME (owner ruling 12-17).

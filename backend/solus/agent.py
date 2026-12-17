@@ -22403,7 +22403,8 @@ class Solus:
         from . import tools as _tools
         turn = text if isinstance(text, str) else ""
         if not turn or not _TIME_ASK.search(turn) \
-                or _TIME_IN_TEXT.search(turn) \
+                or _turn_has_a_time(turn, self.cfg.timezone,
+                                    self._local_now().timestamp()) \
                 or _tools._DAY_WORDS.search(turn):
             return reply
         body = self._reminder_action_from(turn)
@@ -30504,8 +30505,18 @@ def _is_a_reminder_request(turn: str) -> bool:
         return False
     if "?" in t:
         return False
-    if re.match(r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
-                r"was|were|can|could|should|would|will|have|has|am)\b", t):
+    # A POLITE ASK IS STILL AN ASK (12-17). "can you remind me at 6 to call
+    # mom" opens with a modal and carries no question mark; the opener check
+    # below refused it, so the commonest way he asks for a reminder went to
+    # the model and the deterministic lane never saw it. A modal followed by
+    # "you" and a request cue is a request; a modal followed by "my/I" is a
+    # question about a reminder that exists, and the checks below still catch
+    # those.
+    _polite = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:can|could|would|"
+                            r"will|are|do)\s+you\b", t))
+    if not _polite and re.match(
+            r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
+            r"was|were|can|could|should|would|will|have|has|am)\b", t):
         return False
     if re.search(r"(?i)\b(i already|i have|i've|there is|there's|"
                  r"i had|i got)\b", t):
@@ -31229,20 +31240,31 @@ def _relative_minutes(turn: str):
     return None
 
 
-_TIME_IN_TEXT = re.compile(
-    r"(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b"
-    r"|\b\d{1,2}:\d{2}\b"
-    r"|\b(?:noon|midnight|morning|afternoon|evening|tonight)\b"
-    # THE WAYS PEOPLE SAY A TIME, NOT THE WAYS THE PARSER ALREADY READS ONE
-    # (main 12-17). The numeric arm alone refused "remind me in an hour to
-    # call the electrician" - _TIME_ASK true, _TIME_IN_TEXT false - so an
-    # ordinary phrasing was answered with "his message gives no time". Word
-    # forms of the small numbers are a time he gave, and a guard that decides
-    # whether his sentence contains one has to know them.
-    r"|\bin\s+(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|"
-    r"a\s+few|a\s+couple\s+of|half\s+an?)\s*"
-    r"(?:min(?:ute)?|hour|hr|day|week)s?\b"
-    r"|\bhalf\s+an?\s+hour\b)")
+_DAY_PART_IN_TEXT = re.compile(
+    r"(?i)\b(?:noon|midday|midnight|morning|afternoon|evening|tonight)\b")
+
+
+def _turn_has_a_time(turn: str, tz: str = "", now: float | None = None) -> bool:
+    """Does HIS sentence carry a time? Asked of the resolver, not a list.
+
+    A WORD-NUMBER LIST BESIDE THE RESOLVER IS THE SAME FAULT (main 12-17).
+    The first version of this check knew "in 60 minutes" and not "in an hour",
+    so an ordinary phrasing was answered with "his message gives no time"; the
+    second added the word numbers as a phrase list, which is one sentence away
+    from the next miss. The resolver already knows what a time looks like, so
+    the question is put to it: an offset by _relative_minutes, a clock by
+    _clock_candidates. What is left over is a part of day or a day word, which
+    is a time he gave but not a clock, and is named here once.
+    """
+    t = turn or ""
+    if not t:
+        return False
+    if _relative_minutes(t) is not None:
+        return True
+    if _clock_candidates(t, tz or "UTC",
+                         time.time() if now is None else now):
+        return True
+    return bool(_DAY_PART_IN_TEXT.search(t) or re.search(_DAY_WORDS, t, re.I))
 
 
 # a clock time he actually gave. A part of day ("friday morning") is not
