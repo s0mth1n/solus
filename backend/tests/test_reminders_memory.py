@@ -1043,3 +1043,51 @@ def test_a_time_he_said_reaches_the_tool_without_the_model(tmp_path):
         assert "midnight or noon" in str(e), str(e)
     else:
         raise AssertionError("tomorrow 12 did not ask")
+
+
+def test_a_cadence_is_his_or_it_is_not_set(tmp_path):
+    """THE CADENCE GUARD HAD TWO HOLES, AND BOTH WERE LIVE (main 12-17).
+
+    One refused a cadence he stated: "remind me every day at nine to stretch"
+    came back "his message gives no time and no cadence", because the
+    recurrence reader knew "at 9" and not "at nine" - the word-clock hole
+    again, one layer up.
+
+    The other let an invented cadence through: "remind me tomorrow at nine"
+    set the model's "daily at 9" as a DAILY cron. He asked for tomorrow and got
+    every day, through the door built for a different case.
+
+    A cadence in his own words is the only thing that makes a cadence his.
+    """
+    from solus import agent as ag
+    # EVERY CADENCE CASE ASSERTS THE RESOLVED TIME, not just that no error
+    # came back: a cadence that fires at the wrong hour is the same harm as
+    # one that fires on the wrong days, and a test that only checks "no
+    # error" agrees with the product instead of pinning the property.
+    cases = (("remind me every day at nine to stretch", "daily at 9",
+              "0 9"), ("remind me every day at 9am to stretch", "daily at 9",
+                       "0 9"),
+             ("remind me every day at half past nine to stretch",
+              "daily at 9", "30 9"),
+             ("remind me every day at nine pm to stretch", "daily at 9",
+              "0 21"),
+             ("remind me tomorrow at nine to stretch", "daily at 9", None),
+             ("remind me at nine to stretch", "daily at 9", None),
+             ("remind me at 9 to stretch", "daily at 9", None))
+    for i, (ask, when, cron) in enumerate(cases):
+        app, srv = make_app(tmp_path / f"c{i}", [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            out = run(tools.run_tool("set_reminder",
+                                     {"text": "stretch", "when": when},
+                                     ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        if cron:
+            assert not out.startswith("error"), (ask, out)
+            assert f"cron {cron} * * *" in out, (ask, cron, out)
+        else:
+            assert out.startswith("error"), (ask, out)
+            assert "no cadence" in out, (ask, out)

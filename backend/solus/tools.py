@@ -9623,12 +9623,16 @@ async def _set_reminder(args, ctx, app):
         _cad_offered = bool(when) and bool(re.search(
             r"(?i)\b(every|daily|each|weekly|monthly|weekdays)\b",
             str(when)))
-        if _cad_offered and _turn \
-                and not _ag._recurrence_from_turn(_turn) \
-                and not _ag._CLOCK_IN_TEXT.search(_turn) \
-                and not _DAY_WORDS.search(_turn):
-            return ("error: his message gives no time and no cadence. Ask "
-                    "him when, in one short line, and never say it is set.")
+        # A CADENCE IS HIS OR IT IS NOT SET (main 12-17). The clock and day
+        # escape hatches below let "remind me tomorrow at nine" set the
+        # model's "daily at 9" as a DAILY cron: he asked for tomorrow and got
+        # every day, which is the invention this guard exists to stop, arriving
+        # through the door built for a different case. A cadence in his words
+        # is the only thing that makes a cadence his; anything else is a
+        # question.
+        if _cad_offered and _turn and not _ag._recurrence_from_turn(_turn):
+            return ("error: his message gives no cadence. Ask him when, in "
+                    "one short line, and never say it is set.")
         if _turn and _ag._TIME_ASK.search(_turn) \
                 and not _ag._turn_has_a_time(
                     _turn, app.cfg.timezone,
@@ -9701,6 +9705,18 @@ async def _set_reminder(args, ctx, app):
                 and not _re.search(r"(?i)\bin\s+\d+\s*(min|hour|hr|day)",
                                    _t):
             when = "at " + _m.group(1).lower().replace(" ", "")
+    # A CADENCE IN HIS WORDS BEATS A MODEL-SUPPLIED when (main 12-17). The
+    # recurrence override above sits inside "if not when", so a model that
+    # offered "daily at 9" for "remind me every day at half past nine" won:
+    # cron 0 9, at 09:00, when he said 09:30. That is the offset defect
+    # wearing the other coat - the model standing between him and a time he
+    # gave - and the fix is the same shape: his words win, not only when the
+    # model said nothing.
+    if app is not None and _gate_id(ctx) is None:
+        from . import agent as _ag
+        _his_rec = _ag._recurrence_from_turn(_ag._TURN_TEXT.get() or "")
+        if _his_rec and _his_rec != when:
+            when = _his_rec
     if when and app is not None:
         return await app.schedule_gated(when, args["text"],
                                         _gate_id(ctx))
