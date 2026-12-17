@@ -199,8 +199,11 @@ def _addr_verdict(ip: str, declared: bool) -> str:
     if a.is_loopback or a.is_private:
         if declared:
             return ""      # the tool named this host: that is the grant
-        return (f"resolves to {ip}, a private address, and it was not the "
-                "host this tool declared")
+        # ONE SENTENCE FOR BOTH CASES: a caller that declared nothing is not
+        # "the host this tool declared" being wrong, it is a call that
+        # declared no host at all (12-17)
+        return (f"resolves to {ip}, a private address, and this call did not "
+                "declare it")
     return ""
 
 

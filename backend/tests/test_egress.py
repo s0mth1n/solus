@@ -349,3 +349,82 @@ def test_both_card_sites_use_the_helper():
     src = inspect.getsource(agent_mod)
     assert src.count("_network_without_a_sandbox(") >= 3, \
         "the helper and its two call sites"
+
+
+# ---- escape 5: the URL declaring itself ---------------------------------
+
+class _Page:
+    """A 200 with a body, so a fetch that got through is visible."""
+
+    def __init__(self, body=b"INTERNAL-ADMIN-PAGE"):
+        self.body = body
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):                      # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(outer.body)))
+                self.end_headers()
+                self.wfile.write(outer.body)
+
+            def log_message(self, *a):
+                pass
+
+        self.httpd = HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.httpd.server_address[1]
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}/secret"
+
+    def stop(self):
+        self.httpd.shutdown()
+
+
+def test_the_fetch_path_cannot_reach_loopback_by_declaring_itself():
+    """MEASURED BEFORE THE FIX (12-17): the check returned "" and the fetch
+    returned 200 with the body, because the path passed the URL's own host as
+    the declaration that exempts a private address. The exemption is for a host
+    a tool names; a URL the model chose is not a tool naming anything."""
+    from solus.egress import EgressRefused
+    page = _Page()
+    try:
+        assert "private" in egress.check(page.url), egress.check(page.url)
+        with pytest.raises(EgressRefused) as e:
+            run(tools._get_with_retry(page.url, timeout=5))
+        assert "127.0.0.1" in e.value.text and "private" in e.value.text
+    finally:
+        page.stop()
+
+
+def test_a_declared_host_still_reaches_it(tmp_path):
+    """The exemption still does its job for a caller that declares a host it
+    owns - which is what it was written for, and what a watch or a tool with a
+    fixed endpoint does. Breaking this would be breaking the feature."""
+    page = _Page()
+    try:
+        r = run(egress.guarded_get(page.url, allowed=["127.0.0.1"], timeout=5))
+        assert r.status_code == 200 and r.content == page.body
+    finally:
+        page.stop()
+
+
+def test_a_private_address_literal_is_refused_without_a_declaration():
+    for url in ("http://10.1.2.3/x", "http://192.168.1.1/",
+                "http://127.0.0.1:8080/admin", "http://[::1]/x",
+                "http://169.254.169.254/latest/meta-data/"):
+        why = egress.check(url)
+        assert why, url
+    assert egress.check("http://10.1.2.3/x", allowed=["10.1.2.3"]) == ""
+
+
+def test_the_web_fetch_tool_says_denied_for_a_loopback_url(tmp_path):
+    page = _Page()
+    try:
+        out = _tool("web_fetch", {"url": page.url}, _ctx(tmp_path))
+        assert "denied:" in out, out
+        assert "private" in out, out
+        assert "INTERNAL-ADMIN-PAGE" not in out, out
+    finally:
+        page.stop()
