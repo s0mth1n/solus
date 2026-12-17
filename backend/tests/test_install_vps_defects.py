@@ -726,3 +726,24 @@ def test_a_tree_torn_by_a_killed_checkout_is_restored(tmp_path):
     assert "Restoring them from" in out, out
     assert "restored:" in out, out
     assert tracked.read_text() == "", tracked.read_text()
+
+
+def test_a_lock_left_by_a_killed_checkout_does_not_stop_the_heal(tmp_path):
+    """A checkout killed mid-write leaves .git/index.lock behind, and the next
+    `git checkout` in that repo dies with "Unable to create '.git/index.lock':
+    File exists" - measured by killing a real checkout. The heal would then fail
+    before it moved HEAD, with a message about a lock instead of about the tree."""
+    env, prefix = _installed_root(tmp_path)
+    lock = prefix / ".git/index.lock"
+    lock.write_text("")
+    manifest = tmp_path / "root/etc/solus/install-manifest.txt"
+    lines = manifest.read_text().splitlines()
+    lines[0] = "# incomplete: this install stopped before its last step"
+    manifest.write_text("\n".join(lines) + "\n")
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=200)
+    out = r.stdout + r.stderr
+    assert r.returncode == 0, out
+    assert "left .git/index.lock behind: removing it" in out, out
+    assert not lock.exists(), "the stale lock is still there"
+    assert "restored:" in out, out

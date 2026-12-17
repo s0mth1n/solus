@@ -850,6 +850,19 @@ if [ "$DRY" != "1" ]; then
       if [ "$PREVIOUS_INCOMPLETE" = "1" ]; then
         printf '  the last install stopped before its last step, so the files in\n'
         printf '  %s are not trusted. Restoring them from %s:\n' "$PREFIX" "${new_rev:0:12}"
+        # A KILLED CHECKOUT LEAVES .git/index.lock BEHIND (main 12-17): the next
+        # `git checkout` in that repo dies with "Unable to create
+        # '.git/index.lock': File exists. Another git process seems to be
+        # running", so the heal could not move HEAD at all - measured by killing
+        # a real checkout mid-write. The manifest already says the last run did
+        # not finish and this run holds the install lock, so a lock here is that
+        # run's leftover; it is removed before the checkout rather than after it
+        # has already failed.
+        if [ -e "$PREFIX/.git/index.lock" ]; then
+          printf '  a run that was killed left .git/index.lock behind: removing it\n'
+          rm -f "$PREFIX/.git/index.lock" \
+            || die "$PREFIX/.git/index.lock is there and could not be removed, so the code cannot be restored. Nothing was started."
+        fi
         git -C "$PREFIX" checkout --quiet -f --detach "$new_rev" \
           || die "the tree in $PREFIX could not be restored to ${new_rev:0:12}. Nothing was started."
         # AND `checkout -f` IS NOT ENOUGH (main 12-17): it still trusts the index
