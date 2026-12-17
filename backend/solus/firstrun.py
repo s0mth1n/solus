@@ -36,7 +36,7 @@ PROVIDERS = {
     "zai": ("https://api.z.ai/api/paas/v4", "glm-4.5-flash", "ZAI_API_KEY"),
 }
 
-CHANNELS = ("telegram", "app")
+CHANNELS = ("telegram", "app", "whatsapp")
 
 
 def _path(data_dir: str, name: str) -> str:
@@ -218,9 +218,16 @@ def question(st: dict) -> str:
                 "back to you.")
     if not st.get("channel"):
         return ("How will you talk to it: \"telegram\" (I need a bot token "
-                "from @BotFather) or \"app\" (the phone app on loopback)?")
+                "from @BotFather), \"whatsapp\" (Meta's Cloud API: three "
+                "values from the app dashboard) or \"app\" (the phone app "
+                "on loopback)?")
     if st.get("channel") == "telegram" and not st.get("tg_token_saved"):
         return "Now paste the bot token @BotFather gave you."
+    if st.get("channel") == "whatsapp" and not st.get("wa_done"):
+        from .waonboard import question as wa_question
+        q = wa_question(st)
+        if q:
+            return q
     # the machine is set up; now the four things that make it HIS (12-17).
     # Asked by the code, not the model, so a box with no provider can still
     # finish setup.
@@ -244,8 +251,12 @@ def _write_config(path: str, st: dict, data_dir: str) -> None:
         "  token_env: SOLUS_TG_TOKEN",
         "  allowed_users: [" + ", ".join(str(u) for u in
                                         st.get("allowed_users") or []) + "]",
+        "whatsapp:",
+        f"  enabled: {'true' if st.get('channel') == 'whatsapp' else 'false'}",
+        "  allowed_numbers: [" + ", ".join(
+            n for n in (st.get("wa_numbers") or "").split(",") if n) + "]",
         "services:",
-        f"  app_api: {'true' if st.get('channel') != 'telegram' else 'false'}",
+        f"  app_api: {'true' if st.get('channel') == 'app' else 'false'}",
         f"quiet_start: {st.get('quiet_start', inf['quiet_start'])}",
         f"quiet_end: {st.get('quiet_end', inf['quiet_end'])}",
         f"name: \"{st.get('name', '')}\"",
@@ -273,6 +284,19 @@ def _save_key(data_dir: str, name: str, value: str) -> None:
     d = store._load()
     d[name] = value
     store._save(d)
+
+
+def _save_wa(app, st: dict) -> None:
+    """The Meta fields into the write-only store the Messaging page uses.
+    Never config.yaml and never the repo: whatsapp.load_credentials reads
+    them from here (or from the environment file)."""
+    from .messaging import Messaging
+    from .redact import register_secret
+    from .waonboard import fields
+    for key in ("wa_access_token", "wa_app_secret"):
+        if st.get(key):
+            register_secret(st[key])
+    Messaging(app.cfg.data_dir).update("whatsapp", True, fields(st), [])
 
 
 def _save_tg(data_dir: str, token: str) -> None:
@@ -334,7 +358,7 @@ def turn(app, text: str) -> str:
                 "I will not repeat it). " + nxt).strip()
     elif not st.get("channel"):
         if low not in CHANNELS:
-            return "Say \"telegram\" or \"app\"."
+            return "Say \"telegram\", \"whatsapp\" or \"app\"."
         st["channel"] = low
     elif st.get("channel") == "telegram" and not st.get("tg_token_saved"):
         if ":" not in t or len(t) < 20:
@@ -343,6 +367,19 @@ def turn(app, text: str) -> str:
         register_secret(t)
         st["tg_token_saved"] = True
         st["allowed_users"] = st.get("allowed_users") or []
+    elif st.get("channel") == "whatsapp" and not st.get("wa_done"):
+        # the Meta fields, one per message, checked before they are kept
+        # (ported from Hermes' whatsapp setup wizard; see waonboard)
+        from .waonboard import take as wa_take
+        reply, done = wa_take(st, t)
+        if done:
+            _save_wa(app, st)
+            st["wa_done"] = True
+        save(data_dir, st)
+        _write_config(config_path(data_dir, getattr(app.cfg,
+                                                   "_loaded_from", "")),
+                      st, data_dir)
+        return reply
     # the personal answers: one per message, and a bad one is asked again
     # rather than kept as a default he never chose
     key, _q = personal(st) if not was_technical else ("", "")
@@ -384,8 +421,11 @@ def apply_live(app, st: dict) -> None:
     from .config import Provider
     inf = inferred(app.cfg.data_dir)
     app.cfg.allowed_users = list(st.get("allowed_users") or [])
-    app.cfg.app_api = st.get("channel") != "telegram"
+    app.cfg.app_api = st.get("channel") == "app"
     app.cfg.telegram_on = st.get("channel") == "telegram"
+    app.cfg.whatsapp_on = st.get("channel") == "whatsapp"
+    app.cfg.whatsapp_allowed = [n for n in (st.get("wa_numbers") or "")
+                               .split(",") if n]
     app.cfg.quiet_start = st.get("quiet_start", inf["quiet_start"])
     app.cfg.quiet_end = st.get("quiet_end", inf["quiet_end"])
     app.cfg.timezone = st.get("timezone") or inf["timezone"]

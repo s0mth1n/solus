@@ -2152,6 +2152,11 @@ class Solus:
             self.trace("shutdown")
         except Exception:
             pass
+        try:
+            from . import hooks as _hooks
+            await _hooks.stop(self)
+        except Exception:       # noqa: BLE001 - a stop never blocks a stop
+            pass
         for t in list(self._queued):
             t.cancel()
         if self._burst_task and not self._burst_task.done():
@@ -2914,6 +2919,17 @@ class Solus:
                     default=("telegram" if cfg.telegram_enabled
                              else "whatsapp"),
                     default_of=self._channel_now)
+        # INBOUND HOOKS (row 46): one authenticated POST /hook/<name> that
+        # becomes a task with the payload wrapped as untrusted. Off unless a
+        # secret is configured; hook.py did the work and nothing constructed
+        # it, which is why the row read as done while there was no endpoint.
+        self.hooks = None
+        if not getattr(self, "_worker_child", False):
+            try:
+                from . import hooks as _hooks
+                self.hooks = _hooks.register(self)
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.trace("hook_register_error", err=type(e).__name__)
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
@@ -3265,6 +3281,8 @@ class Solus:
         ("/wyd", "/wyd", "What the agent is doing", True),
         ("/model", "/model", "Provider and model status", True),
         ("/schedules", "/schedules", "Scheduled jobs", True),
+        ("/incidents", "/incidents [ack <id>]",
+         "Scheduled jobs that failed and are still open", True),
         ("/watches", "/watches", "Page and topic watches", True),
         ("/help", "/help", "List commands", True),
         ("/unschedule", "/unschedule <id>", "Cancel a scheduled job", False),
@@ -3756,6 +3774,20 @@ class Solus:
                     or self.store.kv_get("weekly_digest") == day:
                 return
             self.store.kv_set("weekly_digest", day)
+            # the stale-thread review rides the same Sunday gate, with its
+            # own kv key so a digest that already ran cannot swallow it
+            try:
+                from . import threads as _threads
+                await _threads.weekly_review(self)
+            except Exception as e:      # noqa: BLE001
+                self.trace("threads_review_failed", err=type(e).__name__)
+            try:
+                from . import incidents as _inc
+                _inc_line = _inc.summary(self.store)
+                if _inc_line:
+                    await self._say(_inc_line)
+            except Exception as e:      # noqa: BLE001
+                self.trace("incident_summary_failed", err=type(e).__name__)
             text = _usage.weekly_digest(self.store)
             if text:
                 self.trace("weekly_digest")
@@ -6879,6 +6911,17 @@ class Solus:
                             note = redact(_cause_words(e))[:200]
                             self.trace("schedule_error", id=sid,
                                        error=str(e)[:120])
+                            # THE DURABLE RECORD (row 41): schedule_runs are
+                            # pruned, so the failure he would want to look at
+                            # in a month has to live somewhere else.
+                            try:
+                                _iid, _new = self.store.incident_open(
+                                    sid, note)
+                                if _new:
+                                    self.trace("schedule_incident", id=sid,
+                                               incident=_iid)
+                            except Exception:       # noqa: BLE001
+                                pass
                             # SAID, NOT ONLY TRACED (main 12-16): the row said
                             # error and the log said schedule_error, and he
                             # heard nothing - a check he set simply did not
@@ -6898,6 +6941,12 @@ class Solus:
                                 pass
                         finally:
                             self._schedule_runs.discard(sid)
+                            if str(status).startswith("ok") or \
+                                    str(status).startswith("late"):
+                                try:
+                                    self.store.incident_resolve(sid)
+                                except Exception:   # noqa: BLE001
+                                    pass
                             try:
                                 if not note and tid and tid > 0:
                                     row = self.store.task_get(tid)
@@ -12834,6 +12883,51 @@ class Solus:
                                       json.dumps(pend[-20:]))
                 except Exception:
                     pass
+        self._fact_drop_check(text, msg_id)
+
+    _DROP_TOKEN_RES = (
+        re.compile(r"\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b", re.I),
+        re.compile(r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday"
+                   r"|sunday|today|tomorrow|tonight|yesterday)\b", re.I),
+        re.compile(r"\b\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun"
+                   r"|jul|aug|sep|oct|nov|dec)[a-z]*\b", re.I),
+        re.compile(r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)"
+                   r"[a-z]*\s+\d{1,2}(?:st|nd|rd|th)?\b", re.I),
+        re.compile(r"(?i)\b(?:rs\.?|inr|\u20b9|\$)\s?\d[\d,]*"),
+        re.compile(r"\b\d[\d,.]*\s?(?:lakh|lakhs|crore|crores|k)\b", re.I),
+    )
+
+    def _fact_drop_check(self, text: str, msg_id=None) -> None:
+        """Every time, date and amount he states either lands in a row or is
+        logged as dropped (COMPARISON row 17).
+
+        A ledger, not a second extractor: the extraction can answer NOTHING,
+        the self-fallback can miss a sentence that is not first-person, and
+        until now nothing in the run said so - 'mom's flight lands 6pm
+        sunday' could vanish with a clean trace. Each token is looked for in
+        the live rows; an absent one is traced with its value, so the next
+        turn (and the person reading the log) can see what was lost instead
+        of inferring it from silence."""
+        try:
+            q = text or ""
+            toks = []
+            for rx in self._DROP_TOKEN_RES:
+                for m in rx.finditer(q):
+                    t = re.sub(r"\s+", " ", m.group(0).strip().lower())
+                    if t and t not in toks:
+                        toks.append(t)
+            if not toks:
+                return
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL"
+            ).fetchall()
+            blob = "\n".join((r["text"] or "").lower() for r in rows)
+            for t in toks:
+                if t in blob:
+                    continue
+                self.trace("fact_dropped", msg_id=msg_id, token=t[:40])
+        except Exception as e:                      # noqa: BLE001
+            self.trace("fact_drop_check_error", error=str(e)[:120])
 
     async def _second_person(self, reply: str) -> str:
         """A reply that talks ABOUT the owner ("He's got a standing rule")
@@ -15712,6 +15806,53 @@ class Solus:
                 return
         await self._safe_handle(item)
 
+    def _generation_open(self, item):
+        """A turn is admitted on the config generation that is live now.
+
+        A config change noticed at this boundary becomes the NEXT generation
+        and is held until no turn is running (solus/generations.py, ported
+        from Hermes gateway/session_policy_refresh.py at f19ebcf4), so a turn
+        already running cannot have its model or its approval mode changed
+        under it. A pick the turn carries beats the generation.
+        """
+        try:
+            gens = self.__dict__.get("_generations")
+            if gens is None:
+                from .generations import Generations
+                gens = Generations()
+                gens.seed(self.cfg)
+                self.__dict__["_generations"] = gens
+            path = getattr(self.cfg, "_loaded_from", "") or ""
+            if path:
+                from .config import load as _load_config
+                try:
+                    gens.observe(path, _load_config)
+                except Exception as e:      # noqa: BLE001 - a broken file
+                    self.trace("config_generation_unreadable",
+                               err=type(e).__name__)
+            gen = gens.open(item.get("model") if isinstance(item, dict)
+                            else None)
+            self.trace("config_generation", rev=gen.rev,
+                       approval=gen.approval_mode)
+            return gen
+        except Exception as e:              # noqa: BLE001 - never stop a turn
+            self.trace("config_generation_failed", err=type(e).__name__)
+            return None
+
+    def _generation_close(self):
+        """The turn is over; if it was the last one and a generation was
+        waiting, that generation becomes live and reaches the config."""
+        gens = self.__dict__.get("_generations")
+        if gens is None:
+            return
+        try:
+            from .generations import apply_generation
+            gen = gens.close(apply=lambda g: apply_generation(self.cfg, g))
+            if gen is not None:
+                self.trace("config_generation_committed", rev=gen.rev)
+        except Exception as e:              # noqa: BLE001 - a turn still ends
+            self.trace("config_generation_failed", err=type(e).__name__)
+
     async def _turn(self, item: dict) -> None:
         owner_turn = not item.get("callback_id") and not item.get("edited")
         t0 = time.time()
@@ -15719,6 +15860,7 @@ class Solus:
             if owner_turn else None
         if owner_turn:
             self._emit_app("turn_start", ts_ms=int(t0 * 1000))
+        self._generation_open(item)
         self._front_tasks.add(asyncio.current_task())
         try:
             self._turn_open = True
@@ -15744,6 +15886,7 @@ class Solus:
                 self.trace("ack_flush_failed", err=type(e).__name__)
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
+            self._generation_close()
             if owner_turn:
                 self._end_turn(item.get("message_id"), t0)
             # getattr: _turn is also driven on a partial stand-in in tests,
@@ -19542,6 +19685,31 @@ class Solus:
                 # spans are the one thing the id scrubber must not eat
                 await self._say("\n".join(lines),
                                 verbatim=[f"#{r['id']}" for r in rows])
+            return True
+        if cmd == "/incidents":
+            # THE RECORD HE CAN SEE (row 41): the ledger was written and had
+            # no way to read it, which is a record that cannot be acted on.
+            from . import incidents as _inc
+            if text[len("/incidents"):].strip().lower().startswith("ack"):
+                iid = _sched_id(text[len("/incidents"):])
+                if iid is None:
+                    await self._say("Usage: /incidents ack <id>")
+                    return True
+                if self.store.incident_ack(iid):
+                    await self._say(f"Acknowledged incident #{iid}; it stays "
+                                    "quiet unless the same failure returns "
+                                    "after a good run.", verbatim=[f"#{iid}"])
+                else:
+                    await self._say(f"No open incident #{iid}.",
+                                    verbatim=[f"#{iid}"])
+                return True
+            lines = _inc.lines(self.store, self.cfg.timezone)
+            if not lines:
+                await self._say("No open incidents.")
+            else:
+                await self._say("\n".join(lines),
+                                verbatim=[ln.split(" ", 1)[0]
+                                          for ln in lines if ln.startswith("#")])
             return True
         if cmd == "/runs":
             sid = _sched_id(text)

@@ -465,6 +465,7 @@ CREATE TABLE IF NOT EXISTS people (
   merged_into INTEGER,       -- the record this one was folded into
   merged_at REAL,            -- when that merge happened
   tg_chat_id INTEGER,        -- how to reach them on Telegram, when known
+  wa_phone TEXT,             -- how to reach them on WhatsApp, when known
   created REAL NOT NULL,
   updated REAL NOT NULL
 );
@@ -675,6 +676,32 @@ CREATE TABLE IF NOT EXISTS schedule_runs (
   ms INTEGER NOT NULL DEFAULT 0,
   note TEXT NOT NULL DEFAULT ''
 );
+
+-- SCHEDULE INCIDENTS (row 41, ported from Hermes cron/incidents.py): a
+-- failed run's durable record, separate from schedule_runs because those are
+-- pruned (50 per job, 500 overall) and a postmortem needs the one that
+-- happened last month. One row per (job, error signature): the same failure
+-- refreshes it, a changed error mints a new one, a good run resolves the open
+-- ones, and a repeat of a resolved failure re-opens it so he is told once more.
+CREATE TABLE IF NOT EXISTS schedule_incidents (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  schedule_id INTEGER NOT NULL,
+  sig TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'detected',   -- detected | resolved | closed
+  failure_type TEXT NOT NULL DEFAULT 'unknown',
+  first_seen REAL NOT NULL,
+  last_seen REAL NOT NULL,
+  count INTEGER NOT NULL DEFAULT 1,
+  acked REAL,
+  closed REAL,
+  error TEXT NOT NULL DEFAULT ''
+);
+-- a unique INDEX, not a table-level UNIQUE(...): the adoption pass reads
+-- every line inside a CREATE TABLE as a column (tests/test_schema_columns_are_real.py)
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sched_incident
+  ON schedule_incidents(schedule_id, sig);
+CREATE INDEX IF NOT EXISTS idx_sched_incident_state
+  ON schedule_incidents(state);
 
 CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
@@ -4095,7 +4122,7 @@ class Store:
 
     def people_upsert(self, name: str, relation: str = "",
                       notes: str = "", trust: str = "agent",
-                      source: str = "dream") -> int:
+                      source: str = "dream", wa_phone: str = "") -> int:
         """Insert a new person or merge into the existing row: a nonempty
         new relation wins, a new note is appended (never duplicated),
         and trust only upgrades. Returns the row id, 0 for no name."""
@@ -4110,9 +4137,10 @@ class Store:
         if row is None:
             cur = self.db.execute(
                 "INSERT INTO people(name, relation, notes, trust, source,"
-                " created, updated) VALUES (?,?,?,?,?,?,?)",
+                " created, updated, wa_phone) VALUES (?,?,?,?,?,?,?,?)",
                 (name, (relation or "")[:120], (notes or "")[:600],
-                 trust, source, now, now))
+                 trust, source, now, now,
+                 "".join(ch for ch in str(wa_phone or "") if ch.isdigit())[:15]))
             self.db.commit()
             self._vault_route_cache = None
             try:
@@ -4130,9 +4158,15 @@ class Store:
         if self._TRUST_RANK.get(row["trust"], 1) \
                 >= self._TRUST_RANK[trust]:
             trust = row["trust"]            # never a downgrade
+        if wa_phone:
+            rel_phone = "".join(ch for ch in str(wa_phone)
+                                if ch.isdigit())[:15]
+        else:
+            rel_phone = row["wa_phone"] if "wa_phone" in row.keys() else ""
         self.db.execute(
-            "UPDATE people SET relation=?, notes=?, trust=?, updated=?"
-            " WHERE id=?", (rel, merged, trust, now, row["id"]))
+            "UPDATE people SET relation=?, notes=?, trust=?, updated=?,"
+            " wa_phone=? WHERE id=?",
+            (rel, merged, trust, now, rel_phone, row["id"]))
         self.db.commit()
         self._vault_route_cache = None
         try:
@@ -7846,6 +7880,104 @@ class Store:
             " (SELECT id FROM schedule_runs ORDER BY id DESC LIMIT ?)",
             (self.SCHEDULE_RUNS_TOTAL,))
 
+    # ---- schedule incidents (row 41) ----
+
+    INCIDENT_STATES = ("detected", "resolved", "closed")
+
+    @staticmethod
+    def _incident_sig(sid: int, error: str) -> str:
+        """Same job + same error, with measured durations masked out.
+
+        "timed out after 12s" and "timed out after 30s" are one incident; a
+        different error is a different one. Hermes masks the same way
+        (cron/incidents.py _DURATION_RE) and for the same reason: the number
+        changes every run, the failure does not."""
+        import hashlib
+        import re as _re
+        text = _re.sub(r"\s+", " ", str(error or "")).strip().lower()
+        text = _re.sub(r"\b\d+(?:\.\d+)?\s*(?:ms|s|secs?|seconds?|m|mins?|"
+                       r"minutes?|h|hrs?|hours?)\b", "#s", text)[:200]
+        return hashlib.sha256(
+            f"{sid}:{text}".encode()).hexdigest()[:12]
+
+    @staticmethod
+    def incident_type(error: str) -> str:
+        """Classified from the words, `unknown` when nothing matches."""
+        t = str(error or "").lower()
+        for kind, needles in (
+                ("rate_limit", ("429", "rate limit", "quota", "usage limit")),
+                ("timeout", ("timeout", "timed out")),
+                ("auth", ("401", "403", "unauthorized", "authentication")),
+                ("delivery", ("delivery", "deliver", "sending")),
+                ("config", ("config", "validation", "missing key")),
+                ("agent", ("model", "provider", "inference"))):
+            if any(n in t for n in needles):
+                return kind
+        return "unknown"
+
+    def incident_open(self, sid: int, error: str) -> tuple:
+        """Record or refresh the incident for this job + error.
+
+        -> (id, is_new). A resolved incident re-opens on the same error so he
+        is told again; a closed one (he acknowledged it) stays quiet, which is
+        what makes acknowledging worth doing."""
+        from .redact import redact
+        text = str(redact(error or ""))[:500]
+        sig = self._incident_sig(sid, text)
+        now = time.time()
+        row = self.db.execute(
+            "SELECT id, state FROM schedule_incidents"
+            " WHERE schedule_id=? AND sig=?", (sid, sig)).fetchone()
+        if row is not None:
+            reopened = row["state"] == "resolved"
+            self.db.execute(
+                "UPDATE schedule_incidents SET last_seen=?, count=count+1,"
+                " error=?, state=CASE WHEN state='resolved' THEN 'detected'"
+                " ELSE state END, closed=CASE WHEN state='resolved' THEN NULL"
+                " ELSE closed END WHERE id=?",
+                (now, text, row["id"]))
+            self.db.commit()
+            return int(row["id"]), reopened
+        cur = self.db.execute(
+            "INSERT INTO schedule_incidents(schedule_id, sig, state,"
+            " failure_type, first_seen, last_seen, error)"
+            " VALUES (?,?,'detected',?,?,?,?)",
+            (sid, sig, self.incident_type(text), now, now, text))
+        self.db.commit()
+        return int(cur.lastrowid or 0), True
+
+    def incident_resolve(self, sid: int) -> int:
+        """A good run closes what was open for this job. Returns how many."""
+        n = self.db.execute(
+            "UPDATE schedule_incidents SET state='resolved', closed=?"
+            " WHERE schedule_id=? AND state='detected'",
+            (time.time(), sid)).rowcount
+        self.db.commit()
+        return int(n or 0)
+
+    def incident_ack(self, iid: int) -> bool:
+        """He has seen it: closed, and that signature stays quiet."""
+        n = self.db.execute(
+            "UPDATE schedule_incidents SET state='closed', acked=?"
+            " WHERE id=? AND state!='closed'",
+            (time.time(), iid)).rowcount
+        self.db.commit()
+        return bool(n)
+
+    def incidents(self, state: str | None = "detected") -> list:
+        q = "SELECT * FROM schedule_incidents"
+        args: tuple = ()
+        if state:
+            q += " WHERE state=?"
+            args = (state,)
+        return self.db.execute(q + " ORDER BY last_seen DESC", args).fetchall()
+
+    def incident_count_open(self, sid: int) -> int:
+        return int(self.db.execute(
+            "SELECT COUNT(*) AS n FROM schedule_incidents"
+            " WHERE schedule_id=? AND state='detected'", (sid,)
+        ).fetchone()["n"] or 0)
+
     def schedule_run_add(self, sid: int, status: str, note: str = "",
                          ms: int = 0) -> int:
         """One row per fire that is over when it is written (a skip, a
@@ -9895,6 +10027,17 @@ class Store:
         for r in self._people_chain(person_id):
             best = max(best, float(r.get("last_spoke") or 0))
         return best
+
+    def people_set_phone(self, person_id: int, wa_phone: str) -> bool:
+        """The WhatsApp number for one person, digits only. A number he gives
+        for someone is his record of that person, so it is stored, never
+        guessed at, and an empty string clears it."""
+        digits = "".join(ch for ch in str(wa_phone or "") if ch.isdigit())
+        cur = self.db.execute(
+            "UPDATE people SET wa_phone=?, updated=? WHERE id=?",
+            (digits[:15], time.time(), int(person_id)))
+        self.db.commit()
+        return bool(cur.rowcount)
 
     def person_due(self, now: float, limit: int = 50) -> list:
         """Person follow-ups whose day has come, oldest first, each with the
