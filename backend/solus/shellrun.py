@@ -1072,7 +1072,7 @@ def task_count() -> int:
     return total
 
 
-def _with_landlock(inner, rules):
+def _with_landlock(inner, rules, deny_network: bool = False):
     """The child's last act before exec: put up the wall.
 
     Fail closed. A ruleset that cannot be applied means the command runs with
@@ -1083,7 +1083,7 @@ def _with_landlock(inner, rules):
     def run_it():
         inner()
         from . import landlock
-        why = landlock.restrict(rules)
+        why = landlock.restrict(rules, deny_network=deny_network)
         if why:
             os.write(2, ("solus: the filesystem wall could not be applied ("
                          + why + "), so nothing was run.\n").encode())
@@ -1286,7 +1286,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         mem_mb: int = 2048, fsize_mb: int = 512, nproc: int = 512,
         sandbox: bool = True, net: bool | None = None,
         require: bool | None = None, network_unsandboxed: bool | None = None,
-        landlock_allow=None):
+        landlock_allow=None, landlock_deny_network: bool = False):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -1303,6 +1303,11 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     namespace and a wall around the launcher would break it. A wall that
     cannot be applied refuses the command (exit 126) rather than running it
     with less than the caller asked for.
+
+    landlock_deny_network: also deny TCP connect in that wall. It is the
+    caller's decision because it follows the same approval the network rule
+    does: an unapproved command gets no TCP at all, and an approved one is
+    not denied by the wall it was approved through.
 
     env_set: values THIS CALLER sets itself, never ones taken from the app's
     environment - an allowlisted name is not a value (PYTHONUNBUFFERED=1).
@@ -1387,13 +1392,19 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             wall = list(landlock_allow)
         if sandbox and wall:
             # A WALL IS NOT A SANDBOX, AND THE NOTE SAYS WHICH ONE IT HAS
-            # (12-17): landlock confines the filesystem view and does nothing
-            # about the network, so saying "nothing confines this command"
-            # next to it would be a false claim in the other direction.
+            # (12-17): saying "nothing confines this command" next to a
+            # landlock wall would be false in the other direction. Since the
+            # network half landed it also has to say what happened to TCP -
+            # and that UDP is not covered, because landlock has no UDP rule.
+            net_bit = ("and denies its TCP connects (UDP is not covered: "
+                       "landlock has no rule for it)"
+                       if landlock_deny_network else
+                       "and its TCP connects are allowed for this approved "
+                       "call")
             note = (" (no bubblewrap sandbox: " + sandbox_reason() +
                     "; landlock confines this command to "
                     + str(wall[0].get("path") or "its own folder")
-                    + ", and no network is withheld)")
+                    + ", " + net_bit + ")")
         elif sandbox:
             # AND THE NETWORK IS NOT WITHHELD THERE (main 12-16): the netns
             # is what withholds it, so on a box that cannot prove a sandbox
@@ -1421,7 +1432,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             + ". Use those paths from now on.)"
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
     if wall:
-        pre = _with_landlock(pre, wall)
+        pre = _with_landlock(pre, wall, deny_network=landlock_deny_network)
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=(subprocess.STDOUT if err_file is None
                                  else err_file),
