@@ -151,7 +151,12 @@ soak_check() {
   fi
   printf '  waiting %ss and asking it again: answering once is not the same as\n' "$soak"
   printf '  still answering\n'
-  sleep "$soak"
+  # CLOSE THE INSTALL LOCK IN EVERY CHILD THAT OUTLIVES US (12-17). fd 9 is the
+  # flock that says "one install at a time"; a plain child inherits it, and a
+  # SIGKILLed install then leaves that child holding the lock, so the next run
+  # is told "another install is running on this box" about an install that is
+  # dead. Measured on wayset-gpu: the holder was this sleep.
+  ( exec 9>&- ; sleep "$soak" )
   _pid=$(cat "$DATADIR/solus.pid" 2>/dev/null || echo "")
   if [ -z "$_pid" ] || ! kill -0 "$_pid" 2>/dev/null; then
     printf '\ninstall: it is gone %ss after it started (pid %s).\n' \
@@ -178,14 +183,14 @@ soak_check() {
   _rc=0
   set -m
   _hout=$(mktemp)
-  ( cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
+  ( exec 9>&- ; cd "$PREFIX/backend" && exec "$PREFIX/venv/bin/python" -m solus \
       --health "$ETC/config.yaml" ) > "$_hout" 2>&1 &
   _hp=$!
   set +m
   # the killer is its own group too, so the sleep it is sitting in dies with
   # it instead of outliving the install and holding the caller's pipe open
   set -m
-  ( sleep "$_ht" 2>/dev/null
+  ( exec 9>&- ; sleep "$_ht" 2>/dev/null
     kill -9 -- "-$_hp" 2>/dev/null || kill -9 "$_hp" 2>/dev/null ) &
   _killer=$!
   set +m

@@ -15,6 +15,7 @@ A clone carries committed revisions only, so both rehearse the committed tree.
 import os
 import shutil
 import subprocess
+import time
 
 import pytest
 
@@ -95,6 +96,77 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
 
 
 @pytest.mark.skipif(not _have_git(), reason="git is needed for the clone")
+def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
+    """KILL, NOT REFUSE (12-17). Measured on wayset-gpu: an install SIGKILLed
+    during the soak left the box saying "another install is running on this
+    box" for up to two minutes, because the soak's sleep inherited fd 9 - the
+    flock that says one install at a time - and outlived the installer. The
+    daemon outliving the installer is intended and the incomplete manifest is
+    honest; the held lock is the only lie in that picture."""
+    pytest.importorskip("yaml")
+    pytest.importorskip("httpx")
+    from solus import rehearsal, smoke
+
+    tg = smoke.TelegramStub(initial=False)
+    src, branch, _head, _dirty = rehearsal._source()
+    root = tmp_path / "root"
+    root.mkdir()
+    env = dict(os.environ)
+    env.update(_SAFE_GIT)
+    env.update({
+        "SOLUS_ROOT": str(root), "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
+        "SOLUS_NO_SYSTEMD": "1",
+        "SOLUS_SOAK_SECONDS": "30",
+        "SOLUS_TG_TOKEN": rehearsal.FAKE_TOKEN,
+        "SOLUS_TG_USER_ID": str(rehearsal.OWNER_ID),
+        "SOLUS_TG_API": tg.url,
+        "NVIDIA_API_KEY": rehearsal.REHEARSAL_KEY,
+        "SOLUS_REHEARSAL_KEY": rehearsal.REHEARSAL_KEY,
+    })
+    log = tmp_path / "install.log"
+    with open(log, "wb") as f:
+        proc = subprocess.Popen(["bash", SCRIPT], env=env, stdout=f,
+                                stderr=subprocess.STDOUT)
+    try:
+        # wait until it is inside the soak, then kill it the way a flaky VPS
+        # or an OOM reaper would
+        for _ in range(120):
+            text = log.read_text(errors="replace")
+            if "waiting 30s and asking it again" in text:
+                break
+            if proc.poll() is not None:
+                pytest.skip("the install finished before the soak: %s"
+                            % text[-400:])
+            time.sleep(0.25)
+        proc.kill()
+        proc.wait(timeout=30)
+        time.sleep(1.0)
+        lock = root / "var/lock/solus-install.lock"
+        assert lock.exists(), "the install lock was never made"
+        free = subprocess.run(["flock", "-n", str(lock), "true"],
+                              capture_output=True, timeout=10)
+        assert free.returncode == 0, (
+            "the lock is still held after the installer was killed: %s"
+            % log.read_text(errors="replace")[-600:])
+        pid_file = root / "var/lib/solus/data/solus.pid"
+        assert pid_file.exists(), "the daemon should have been started"
+        daemon = int(pid_file.read_text().strip())
+        alive = subprocess.run(["kill", "-0", str(daemon)],
+                               capture_output=True, timeout=10)
+        assert alive.returncode == 0, (
+            "the daemon started by the killed install is gone; it is meant to "
+            "outlive the installer")
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        pid_file = root / "var/lib/solus/data/solus.pid"
+        if pid_file.exists():
+            try:
+                os.kill(int(pid_file.read_text().strip()), 9)
+            except (OSError, ValueError):
+                pass
+
+
 def test_the_install_leaves_no_installer_process_behind(tmp_path):
     """A leftover installer holding a live daemon is a leak, not a slow test.
 
