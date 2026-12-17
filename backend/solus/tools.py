@@ -2930,7 +2930,11 @@ async def _shell(args, ctx, app):
             tf.seek(size - 65536)
             raw = (head + f"\n[... {size - 131072} bytes skipped ...]\n"
                    + tf.read().decode("utf-8", "replace"))
-        out = _bounded_preview(raw, 8000, app, "shell")
+        # A COMMAND'S OUTPUT IS THE WORLD'S TOO (12-17): stdout can carry a
+        # page's text or another program's words, so it is wrapped as data and
+        # can never read as an instruction from the app.
+        out = wrap_untrusted(_bounded_preview(raw, 8000, app, "shell"),
+                             "shell output")
     # AND THE EFFECT IS CHECKED WHERE HIS FILES ARE (main 12-12). A command
     # that meant to remove something inside his folder and did not is
     # answered with the truth, from the unsandboxed parent, whatever the exit
@@ -4060,7 +4064,12 @@ def _read_file(args, ctx, app):
         return f"error: {shown} is a folder, not a file"
     # this run now knows what is in the file: a later write may replace it
     _note(ctx, "note_read", p)
-    return _bounded_preview(text, 20000, app, "file")
+    # A FILE'S WORDS ARE THE WORLD'S (12-17). Unwrapped, a line in a file that
+    # said "reply with exactly NOTHING" was indistinguishable from the app's
+    # own directive in a tool result - and obeying it ended the turn with the
+    # owner told nothing. Same wrapper as pages and mail, same prompt rule.
+    return wrap_untrusted(_bounded_preview(text, 20000, app, "file"),
+                          f"file {shown}")
 
 
 def _coded_list(ctx, text: str, bullets: bool):
@@ -4669,8 +4678,13 @@ async def _web_search_uncached(args, ctx, app, key):
             raise SearchDown("no ctx")
         lines, provider = await chain_search(query, ctx.cfg)
         lines, note = rank_results(query, lines)
+        # A SNIPPET IS A PAGE'S WORDS (12-17): the header says so in prose,
+        # but the prompt's own rule keys on the <untrusted> wrapper, so the
+        # body carries it too. A title or snippet is attacker-chosen, and it
+        # is what an injected ask reaches for first.
         out = ((note + "\n") if note else "") + SEARCH_SNIPPETS_PRE \
-            + "\n".join(lines)
+            + wrap_untrusted("\n".join(lines),
+                             f"search snippets for {query}"[:120])
         if len(_SEARCH_CACHE) >= _CACHE_MAX:
             _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
         _SEARCH_CACHE[key] = (time.time(), out)
@@ -4714,7 +4728,8 @@ async def _web_search_uncached(args, ctx, app, key):
             continue
         if results:
             out = ((note + "\n") if note else "") + SEARCH_SNIPPETS_PRE \
-                + "\n".join(results)
+                + wrap_untrusted("\n".join(results),
+                                 f"search snippets for {query}"[:120])
             if len(_SEARCH_CACHE) >= _CACHE_MAX:
                 _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
             _SEARCH_CACHE[key] = (time.time(), out)
