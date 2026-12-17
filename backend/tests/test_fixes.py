@@ -3674,29 +3674,32 @@ def test_cron_named_months_and_weekdays():
 
 
 def test_watch_add_baselines_contains_and_changed(tmp_path):
-    # a contains watch doesn't fire its first check on a pattern already
-    # there (owner is told instead), and a changed watch hashes visible
-    # text from a baseline captured at add (survey bugs 4-5)
+    # A WATCH ON A PRIVATE ADDRESS IS REFUSED, AND SAYS WHY (12-17). This
+    # asserted that a watch on a local server works: contains baselines a
+    # pattern already there, changed hashes the visible text. The address
+    # guard landed since, and it is right - a watch is a fetch on a timer, so
+    # one that can be pointed at loopback is an SSRF that runs by itself.
+    # Watching a local server is not supported by design; the property this
+    # test now holds is that the refusal is explicit and nothing is armed.
     from test_core import StaticServer
     page = StaticServer("price 100 in stock")
     app, srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
-    out = run(tools.run_tool("watch", {"url": page.url, "mode": "contains",
-                                       "pattern": "in stock"}, ctx, app))
-    assert 'already contains "in stock"' in out
-    w = app.store.db.execute(
-        "SELECT * FROM watches WHERE mode = 'contains'").fetchone()
-    assert w["active"] == 0 and w["state"] == "1"
-    out = run(tools.run_tool("watch", {"url": page.url, "mode": "changed"},
-                             ctx, app))
-    assert "baseline" in out
-    w2 = [x for x in app.store.watch_list() if x["mode"] == "changed"][0]
-    assert w2["state"]
-    # a nonce-only change in a script tag never fires it
-    page.body = "price 100 in stock<script nonce=abc123>var x=1</script>"
-    run(app._check_watch(w2))
-    assert not any("changed" in b for k, b in app.tg.sent if k == "text")
-    page.stop(); srv.stop()
+    try:
+        for mode, extra in (("contains", {"pattern": "in stock"}),
+                            ("changed", {})):
+            out = run(tools.run_tool("watch", {"url": page.url, "mode": mode,
+                                               **extra}, ctx, app))
+            assert out.startswith("error: I will not fetch"), out
+            assert "address" in out, out        # the reason, named
+            assert "The watch was not set" in out, out
+        # nothing is armed: the refusal cancels the row it had already
+        # written, so an inactive row may remain and no watch is live
+        assert app.store.watch_list() == [], app.store.watch_list()
+        assert all(not r["active"] for r in app.store.db.execute(
+            "SELECT active FROM watches").fetchall())
+    finally:
+        page.stop(); srv.stop()
 
 
 def test_cron_lists_steps_and_sunday():
