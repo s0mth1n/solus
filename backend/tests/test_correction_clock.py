@@ -101,9 +101,16 @@ def test_a_correction_that_landed_is_not_reported_as_refused(tmp_path):
     """
     app, srv = _app(tmp_path, "mom's flight is at 6pm")
     app._corr_line = None
-    assert _swap(app, "no wait, 5pm") is True
+    answered = _swap(app, "no wait, 5pm")
+    # WHAT HE GETS FIRST, and the order is the point: on the tree this fixes,
+    # the first assertion to fail must be the missing line, not a bool that
+    # answered False. A test whose first assertion is the return value proves
+    # a function answered differently; this one proves he was told.
     assert app._corr_line == "Changed it - that now says 5pm.", app._corr_line
     assert _live(app) == ["mom's flight is at 5pm"], _live(app)
+    # and the answer, last, because the contract matters too - just not more
+    # than the line he reads
+    assert answered is True
     srv.stop()
 
 
