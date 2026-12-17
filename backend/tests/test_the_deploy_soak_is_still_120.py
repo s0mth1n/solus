@@ -91,3 +91,36 @@ def test_the_soak_verdict_reads_the_installs_own_words():
 
     ok, line = _soak_verdict("nothing about a soak here")
     assert ok is None and "no post-soak line" in line, (ok, line)
+
+
+def test_a_missing_config_is_a_failed_check_not_a_traceback(tmp_path):
+    """A rehearsal of a broken install has to say why, not raise.
+
+    gate 3 drove this: _stub_config was called unguarded right after the
+    old-revision install check, so a failed install ended the rehearsal in
+    FileNotFoundError instead of a line naming the missing config (12-17).
+    """
+    import pytest as _pytest
+    from solus.rehearsal import _NoConfig, _stub_config
+
+    missing = tmp_path / "etc" / "config.yaml"
+    with _pytest.raises(_NoConfig) as exc:
+        _stub_config(str(missing), str(tmp_path / "out.yaml"), "http://stub")
+    assert str(missing) in str(exc.value), exc.value
+
+
+def test_every_install_site_keeps_the_installs_output():
+    """All four, not two.
+
+    The branch kept the tail at the upgrade sites and not at the two
+    old-revision installs - which is the step that actually failed on the deaf
+    stall lane, with no reason in any log. Counted here so the next install
+    site added has to keep it too."""
+    import inspect
+    from solus import rehearsal
+
+    src = inspect.getsource(rehearsal)
+    installs = src.count('os.path.join(src, "deploy", "install.sh")')
+    tails = src.count("_install_tail(rep, out)")
+    assert installs == 6, installs          # four installs, one upgrade, one rollback
+    assert tails == installs, f"{tails} tails for {installs} installs"
