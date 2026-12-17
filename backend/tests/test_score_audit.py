@@ -556,7 +556,7 @@ def test_the_headline_agrees_with_the_table():
 # It went 38 to 39 on 12-17 when row 70 gained one on solus/row70-cell: the
 # marker names code that is on that branch and not yet in main, so the audit
 # resolves it against the tree it is run on and the row keeps its verdict.
-MARKER_COUNT = 49
+MARKER_COUNT = 53
 
 
 def test_no_row_lost_its_claim_marker():
@@ -790,3 +790,35 @@ def test_the_per_row_view_prints_the_line_the_proof_broke():
         R.show(rec)
     out = buf.getvalue()
     assert "broke solus/agent.py:9" in out, out
+
+
+# ---------- the second mutation mode ----------
+
+def test_freeze_changes_the_value_and_leaves_the_name():
+    """A rename cannot break a value, so constants need a freeze.
+
+    `verify_step = 0` is load-bearing by value: renaming it leaves the code
+    running, freezing it reds tests/test_worker_verify.py. The sentinel has
+    to keep the shape or the file stops parsing, which would be a syntax
+    failure rather than the behaviour the row claims.
+    """
+    assert A._freeze("x = 0") == "x = 1"
+    assert A._freeze("n = 7") == "n = 0"
+    assert A._freeze('s = "abc"') == 's = ""'
+    assert A._freeze("b = True") == "b = False"
+    assert A._freeze("xs = [1, 2]") == "xs = []"
+    assert A._freeze("f = 1.5") == "f = 0.0"
+    # a literal with no value it can change says so instead of guessing
+    assert A._freeze("def f(a, b)") is None
+    assert A._freeze("no assignment here") is None
+
+
+@pytest.mark.timeout(120)
+def test_a_frozen_marker_proves_what_a_rename_cannot():
+    """The case that found the gap: rename vacuous, freeze proven."""
+    lit = "solus/agent.py::verify_step = 0          # last step that verified it"
+    test = "tests/test_worker_verify.py"
+    frozen = A.prove_row([{"frozen": [lit], "test": [test]}], {})
+    renamed = A.prove_row([{"code": [lit], "test": [test]}], {})
+    assert frozen["result"] == "proven", frozen
+    assert renamed["result"] == "vacuous", renamed
