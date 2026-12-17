@@ -412,6 +412,14 @@ REPEAT_HARD_BREAK = 3     # identical tool call count that forces a final report
 _TIMEOUT_GRACE = 120   # seconds past the time cap for the forced final report
 CHAT_SESSION = "chat"
 
+# HOW MANY TIMES THE ACK SWEEP MAY TRY A START LINE THAT WILL NOT GO OUT
+# (12-18). Live on the box: task 22 sat in "partial" for hours while the
+# sweep called _ack_task every 20-40 seconds, and every pass wrote the
+# promise "Checking that now. I'll send you the result when it's done."
+# into app_history and logged task_ack_not_sent. 64 rows, nothing ever
+# delivered. A promise re-made every half minute is worse than silence.
+ACK_TRIES_MAX = 3
+
 
 def _ledger_chat(item: dict) -> str:
     """Which chat a message came from, for the turn ledger: the Telegram
@@ -31585,6 +31593,18 @@ class Solus:
         message: a later milestone edits the message he already has
         instead of sending a second one (main 12-16).
         """
+        # A REFUSED ACK IS RETRIED BY THE SWEEP AND MUST NOT BE RETRIED FOR
+        # EVER (12-18). The sweep is right to speak for a task whose ack was
+        # refused - that is the one line saying the work started - but with no
+        # bound it writes that line into app_history every pass, for hours,
+        # about a channel that is refusing every send. The count lives in the
+        # store so a restart does not start it again.
+        try:
+            _tries = int(self.store.kv_get(f"ack_tries:{task_id}") or 0)
+            if _tries >= ACK_TRIES_MAX:
+                return False
+        except Exception:      # noqa: BLE001 - a count we cannot read is not a stop
+            pass
         if not task_id or origin is None:
             self._ack_pending_clear(task_id)
             return False
@@ -31646,6 +31666,20 @@ class Solus:
             # be lost for good - and on a group delegation every sibling is
             # marked told on the strength of this same line.
             self.trace("task_ack_not_sent", id=task_id)
+            # THE COUNT THAT MAKES THE SWEEP STOP (12-18). One refused send is
+            # worth another try: a channel comes back. A channel that has
+            # refused ACK_TRIES_MAX times is not coming back within this task's
+            # life, and each further try costs another promise in the record -
+            # live, that was the same sentence written every 20-40 seconds for
+            # hours, 64 rows and nothing delivered.
+            try:
+                _tries = int(self.store.kv_get(f"ack_tries:{task_id}") or 0) + 1
+                self.store.kv_set(f"ack_tries:{task_id}", str(_tries))
+                if _tries >= ACK_TRIES_MAX:
+                    self.store.kv_set(f"ack_abandoned:{task_id}", str(_tries))
+                    self.trace("task_ack_abandoned", id=task_id, tries=_tries)
+            except Exception:  # noqa: BLE001 - the next pass tries again
+                pass
             # THE FLAG MUST NOT OUTLIVE THE ACK IT GUARDS (12-17): every other
             # path that decides the ack will not be sent clears it, and this
             # one did not. _milestone stays quiet while the flag is set, so a
