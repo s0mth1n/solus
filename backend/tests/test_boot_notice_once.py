@@ -38,7 +38,7 @@ def _report(message="the shell sandbox did not answer its probe.",
             "summary": {"fail": 1, "warn": 0, "skip": 0}}
 
 
-def _drive(tmp_path, rep=None, twice=False):
+def _drive(tmp_path, rep=None, twice=False, stop_raises=False):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     monkey_report = rep or _report()
     # A BARE ASSIGNMENT LEAKS (main 12-17): this used to be
@@ -55,11 +55,18 @@ def _drive(tmp_path, rep=None, twice=False):
             await app._doctor_boot()
         await asyncio.sleep(0.05)
 
+    if stop_raises:
+        def _boom():
+            raise RuntimeError("stop failed")
+        srv.stop = _boom
     try:
         run(go())
     finally:
-        srv.stop()
+        # the restore comes FIRST: a cleanup that raises must not be able to
+        # skip it (gate, 12-17 - a srv whose stop() raises left the stub in
+        # place, which is the same leak one step further in)
         _doctor.doctor = _real_doctor
+        srv.stop()
     rows = [r[1] for r in app.store.db.execute(
         "SELECT role, content FROM messages WHERE session='chat'"
         " AND role='assistant' ORDER BY id").fetchall()]
@@ -107,3 +114,13 @@ def test_an_empty_reply_is_never_sent(tmp_path):
         assert _trace(app, "empty_send_refused"), "the refusal was not recorded"
     finally:
         srv.stop()
+
+
+def test_the_restore_happens_even_when_the_cleanup_raises(tmp_path):
+    """The gate's residual: a restore that sits after something that can raise
+    is not a restore. The stub must be gone even when srv.stop() blows up."""
+    import pytest as _pytest
+    real = _doctor.doctor
+    with _pytest.raises(RuntimeError):
+        _drive(tmp_path, stop_raises=True)
+    assert _doctor.doctor is real, _doctor.doctor
