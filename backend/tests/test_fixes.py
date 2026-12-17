@@ -16164,7 +16164,7 @@ def test_the_models_row_choice_is_recorded(tmp_path):
     assert recs[-1]["sent"] == 1, recs
 
 
-def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
+def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path, monkeypatch):
     """The same ask again, on the search path.
 
     The front model answers the follow-up by searching. The no-origin guard
@@ -16215,8 +16215,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16258,7 +16258,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_search_with_no_route(tmp_path):
     assert "Answer from that document's rows" in told, told[-400:]
 
 
-def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
+def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path, monkeypatch):
     """The same ask, one path further in.
 
     The front model reads the follow-up as a job and calls delegate_task. The
@@ -16311,8 +16311,8 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16355,7 +16355,7 @@ def test_a_bare_follow_up_is_never_sent_to_a_worker_with_no_route(tmp_path):
     assert "Answer from that document's rows" in told, told[-400:]
 
 
-def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
+def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path, monkeypatch):
     """The sentence he will actually type, pinned.
 
     "and the second flight?" a minute after a table with the route on it was
@@ -16404,8 +16404,8 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16443,7 +16443,7 @@ def test_a_bare_follow_up_is_answered_from_the_delivered_table(tmp_path):
     assert "07:40 to 08:45" not in texts, texts
 
 
-def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
+def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path, monkeypatch):
     """The other direction of the scope check, pinned.
 
     A message that IS about the delivered document still answers from its
@@ -16491,8 +16491,8 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
@@ -16528,7 +16528,7 @@ def test_a_follow_up_about_the_document_still_reads_its_rows(tmp_path):
     assert "07:40 to 08:45" not in texts, texts
 
 
-def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path):
+def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tmp_path, monkeypatch):
     """The contamination, reproduced from the real path.
 
     A worker builds a flights document, the task is delivered, and a minute
@@ -16579,8 +16579,8 @@ def test_a_later_unrelated_question_does_not_cite_the_previous_documents_rows(tm
             got.append("https://ixigo.test/f")
         return got
 
-    _T._page_text_get = _get
-    _T._fetched_urls = _fetched
+    monkeypatch.setattr(_T, "_page_text_get", _get)
+    monkeypatch.setattr(_T, "_fetched_urls", _fetched)
     app, srv = make_app(tmp_path, script)
     ordered_workers(app)
 
