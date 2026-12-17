@@ -63,3 +63,27 @@ def test_every_part_sent_still_gives_the_join_line(tmp_path):
                    for s in said), said
     finally:
         srv.stop()
+
+
+def test_a_part_the_transport_queued_is_not_counted_as_sent(tmp_path):
+    """A FALSE FROM A PART IS NOT A SENT PART (12-17). The raising case above
+    was the only one held. A part the transport did not take and queued comes
+    back False, and it was counted in `sent` and in the "N of M" line - the
+    same sentence, one failure mode over."""
+    app, srv, tid, p = _big(tmp_path)
+    try:
+        calls = {"n": 0}
+        orig = app._send_document
+
+        async def queued(path, name):
+            calls["n"] += 1
+            if calls["n"] == 2:
+                return False
+            return await orig(path, name)
+
+        app._send_document = queued
+        said = _deliver(app, tid, p)
+        assert not [s for s in said if "join them with" in s], said
+        assert any("1 of 2 parts went out" in s for s in said), said
+    finally:
+        srv.stop()
