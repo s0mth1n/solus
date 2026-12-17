@@ -2,6 +2,7 @@
 chat: two groups and a private store, counted before and after.
 """
 import asyncio
+import re
 import time
 
 from solus import groups, tools
@@ -9,6 +10,16 @@ from test_core import make_app
 
 OWNER, RAHUL = 42, 77
 A, B = -1001111, -1002222
+
+
+def _body(text):
+    """What the block says, without the envelope: group chatter is handed to
+    the model wrapped as untrusted data (row 132, 12-17), and these tests are
+    about the words in it."""
+    m = re.search(r'<untrusted\b[^>]*>\n(.*)\n</untrusted>\s*$', str(text),
+                  re.S)
+    return m.group(1) if m else str(text)
+
 
 
 def _run(coro):
@@ -81,7 +92,8 @@ def test_a_fact_from_one_group_is_not_available_in_another(tmp_path):
     got = _tool(app, B, "recall", {"query": "court 3"})
     assert "court 3" not in got
     assert "Nothing in this group's notes matches" in got
-    got = _tool(app, B, "group_memory", {"op": "list", "name": "Chess club"})
+    got = _body(_tool(app, B, "group_memory",
+                      {"op": "list", "name": "Chess club"}))
     assert got == "Nothing is kept from Chess club."
     # and the first group's own answer still works
     got = _tool(app, A, "recall", {"query": "court 3"})

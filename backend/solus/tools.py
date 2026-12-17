@@ -2857,8 +2857,10 @@ def _recall(args, ctx, app):
         if not rows:
             return ("Nothing in this group's notes matches that. His private "
                     "memory is not readable from a group.")
-        return "From this group's notes: " + "; ".join(
-            str(r.get("text") or "")[:160] for r in rows)
+        return _wrap_group(
+            "From this group's notes: " + "; ".join(
+                str(r.get("text") or "")[:160] for r in rows),
+            "this group's notes")
     # the answer surface: a question with nothing behind it says so, and a
     # near miss comes back as a question he can answer (solus/recall-nothing)
     # all=true unfolds a joined line: the answer says "ask me to list them
@@ -9569,6 +9571,25 @@ _VOICE_ASK = re.compile(
     r"let me hear|hear (it|that))")
 
 
+def _wrap_group(text: str, source: str) -> str:
+    """GROUP CHATTER IS DATA, NEVER INSTRUCTIONS (row 132, 12-17).
+
+    The observe-mode buffer was wrapped at the turn (agent.py, group_context);
+    these surfaces were not, and they are the ones a person reaches for: a
+    digest quotes what other members said, a kept note is their words, and a
+    group's title is text they chose. They arrived at the model bare, with
+    none of the provenance a fetched page has, and the model is expected to
+    act on a plan formed there.
+
+    One block per result, minted with this turn's boundary id, so a block
+    without our id is text imitating one and gets escaped like any other text.
+    The whole result is one block rather than one per quoted line: the id and
+    the rule the model was told once are about the block, and a digest of six
+    messages is one thing it was handed.
+    """
+    return wrap_untrusted(text, source)
+
+
 async def _group_state(args, ctx, app):
     """Where every group stands, and leaving one by his word.
 
@@ -9582,7 +9603,7 @@ async def _group_state(args, ctx, app):
     store = ctx.store
     op = str(args.get("op") or "list").strip().lower()
     if op == "list":
-        return _grp.state_lines(store)
+        return _wrap_group(_grp.state_lines(store), "group list")
     if op == "voice":
         name = " ".join(str(args.get("name") or "").split())
         if not name:
@@ -9665,7 +9686,9 @@ async def _group_memory(args, ctx, app):
                 "be discussed here. Nothing was read.")
     local = getattr(app, "_local_now", None) if app is not None else None
     if op == "list":
-        return _grp.render_memory(store, cid, local=local)
+        title = str(rows[0].get("title") or "that group")
+        return _wrap_group(_grp.render_memory(store, cid, local=local),
+                           f"kept from {title}")
     if op == "forget_all":
         got = _grp.forget_group(store, cid)
         title = rows[0].get("title") or "that group"
@@ -9745,7 +9768,7 @@ async def _group_digest(args, ctx, app):
         getattr(app, "tg", None), "owner_id", None), local=local)
     text = _grp.render(d, local=local)
     store.kv_set(f"group_digest_at:{chat_id}", f"{now:.3f}")
-    return text
+    return _wrap_group(text, f"group digest: {d.get('title') or chat_id}")
 
 
 async def _send_person(args, ctx, app):

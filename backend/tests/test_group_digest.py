@@ -2,6 +2,7 @@
 what it was present for.
 """
 import asyncio
+import re
 import time
 
 from solus import groups, tools
@@ -11,6 +12,15 @@ from test_core import make_app
 OWNER, RAHUL, PRIYA = 42, 77, 88
 CHAT = -1001234
 TITLE = "Badminton"
+
+
+def _body(text):
+    """What the block says, without the envelope: group chatter is handed to
+    the model wrapped as untrusted data (row 132, 12-17), and these tests are
+    about the words in it."""
+    m = re.search(r'<untrusted\b[^>]*>\n(.*)\n</untrusted>\s*$', str(text),
+                  re.S)
+    return m.group(1) if m else str(text)
 
 
 def _run(coro):
@@ -62,7 +72,7 @@ def test_the_digest_is_decided_then_asked_then_open_quoted(tmp_path):
         (3400, RAHUL, "Rahul", "yes I will get the net"),
         (3300, RAHUL, "Rahul", "who has the keys?"),
     ])
-    got = _digest(app, name="Badminton", hours=2)
+    got = _body(_digest(app, name="Badminton", hours=2))
     lines = got.splitlines()
     assert lines[0].startswith(f"{TITLE}, since ")
     assert "Decided:" in lines
@@ -80,7 +90,7 @@ def test_the_digest_is_decided_then_asked_then_open_quoted(tmp_path):
 def test_a_quiet_group_is_one_line(tmp_path):
     app, srv = _app(tmp_path)
     _feed(app, [(7200, RAHUL, "Rahul", "let's book court 3")])
-    got = _digest(app, name="Badminton", hours=1)
+    got = _body(_digest(app, name="Badminton", hours=1))
     assert got.startswith("Nothing since ")
     assert got.endswith(f"in {TITLE}.")
     assert len(got.splitlines()) == 1          # one line, not a report
