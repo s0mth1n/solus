@@ -204,6 +204,10 @@ class Telegram:
         #: cannot tell "it did not leave" from "it left and the answer never
         #: came" must not queue the words for a second attempt (12-17)
         self._last_ambiguous = False
+        # the obligation row of the send in flight, and the row a failed
+        # send hands to whoever queues or doubts it (main 12-17)
+        self._open_obligation: int | None = None
+        self._last_obligation: int | None = None
         #: sends that may have landed and are never retried, so the next turn
         #: that reaches him can say so once (12-17). A ledger row is not a
         #: message: he reads the chat, not /deliveries.
@@ -740,6 +744,71 @@ class Telegram:
         except (TypeError, ValueError, Exception):  # noqa: BLE001
             pass
 
+    def _obligation_open(self, method: str, kwargs: dict) -> int | None:
+        """The pending row for a send that is about to happen, or None.
+
+        Kind is the transport call, and the summary is what a person would
+        call the thing: the first line of the words, or the file's name."""
+        if not self._store:
+            return None
+        if getattr(self, "_last_obligation", None):
+            # the same send, trying again (a plain fallback after a markup
+            # rejection, a retry): one row for one send, not one per attempt
+            self._open_obligation = self._last_obligation
+            return self._last_obligation
+        try:
+            payload = kwargs.get("json") or {}
+            data = kwargs.get("data") or {}
+            words = str(payload.get("text") or payload.get("caption")
+                        or kwargs.get("text") or data.get("caption") or "")
+            name = ""
+            files = kwargs.get("files") or {}
+            for key in ("document", "photo", "voice", "audio", "video"):
+                val = files.get(key, data.get(key))
+                if isinstance(val, (tuple, list)) and val:
+                    val = val[0]
+                if isinstance(val, (str, os.PathLike)) and str(val):
+                    name = os.path.basename(str(val))
+                    break
+            summary = (words.strip().split("\n")[0][:120] or name
+                       or "(" + str(method) + ")")
+            kind = {"sendMessage": "text", "sendDocument": "document",
+                    "sendPhoto": "photo", "sendVoice": "voice",
+                    "sendAudio": "voice", "sendVideo": "video"}.get(
+                        str(method), str(method))
+            did = self._store.delivery_add("telegram", kind, summary)
+            self._open_obligation = did
+            return did
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation row not written: {e}", flush=True)
+            self._open_obligation = None
+            return None
+
+    def _obligation_settled(self, did) -> None:
+        """The send landed: the row says so, and no caller needs it."""
+        self._open_obligation = None
+        self._last_obligation = None
+        if not did or not self._store:
+            return
+        try:
+            self._store.delivery_sent(did)
+        except Exception as e:          # noqa: BLE001 - never block a send
+            print(f"[send] obligation row not settled: {e}", flush=True)
+
+    def _obligation_failed(self, did) -> None:
+        """The send did not go: the row stays pending for the caller that
+        queues or doubts it, and that caller adopts it rather than writing a
+        second row for the same words."""
+        if did:
+            self._last_obligation = did
+
+    def _take_obligation(self) -> int | None:
+        """The pending row of the send that just failed, once."""
+        did = getattr(self, "_last_obligation", None)
+        self._last_obligation = None
+        self._open_obligation = None
+        return did
+
     async def _post_quiet(self, method: str, exactly_once: bool = False,
                           **kwargs):
         """Sends retry transient failures with backoff, then log and return
@@ -752,12 +821,21 @@ class Telegram:
         # the mark exists to prevent (measured: nine calls to settle, six
         # more to ignore the answer) (12-16)
         tries = 1 if self.target_dead() else 3
+        # THE ROW EXISTS BEFORE THE SEND (main 12-17). Every other row in the
+        # ledger was written after a failure, so a crash between "the answer
+        # is ready" and the platform's ACK left nothing at all: the words were
+        # gone and nothing said so. This is the obligation row, open in
+        # 'pending' while the send is in flight and settled either way. It is
+        # best-effort like the rest of the ledger: if it cannot be written the
+        # send still goes, and the trace says the row was not written.
+        _did = self._obligation_open(method, kwargs)
         delay = 1.0
         for attempt in range(tries):
             try:
                 res = await self._post(method, **kwargs)
                 self._last_error = ""
                 self._last_ambiguous = False
+                self._obligation_settled(_did)
                 return res
             except Exception as e:
                 self._last_error = f"{type(e).__name__}: {str(e)[:200]}"
@@ -773,10 +851,15 @@ class Telegram:
                     # the caller record the doubt instead of retrying it.
                     print(f"[send] {method} unconfirmed after "
                           f"{attempt + 1} attempt(s): {e}", flush=True)
+                    # the doubtful send keeps its own row too: the caller
+                    # records the doubt against it instead of writing a
+                    # second row for the same words
+                    self._obligation_failed(_did)
                     return None
                 if attempt == tries - 1:
                     print(f"[send] {method} failed after retries: {e}",
                           flush=True)
+                    self._obligation_failed(_did)
                     return None
                 await asyncio.sleep(delay)
                 delay *= 2
@@ -1144,6 +1227,10 @@ class Telegram:
         item.setdefault("next_at", 0.0)
         item.setdefault("queued_at", time.time())
         if self._store and not item.get("id"):
+            _open = self._take_obligation()
+            if _open:
+                item["id"] = _open
+        if self._store and not item.get("id"):
             try:
                 summary = (str(item.get("text") or "")
                            or str(item.get("name") or "")
@@ -1209,10 +1296,11 @@ class Telegram:
         and nothing said it landed, so it is neither sent nor known to have
         failed, and it is never retried automatically (12-17)."""
         first = str(text or "").strip().split("\n")[0][:60]
-        did = None
+        did = self._take_obligation()
         if self._store:
             try:
-                did = self._store.delivery_add("telegram", "text", first)
+                if not did:
+                    did = self._store.delivery_add("telegram", "text", first)
                 self._store.delivery_unconfirmed(did, str(why or "")[:300])
             except Exception:      # noqa: BLE001 - never block on the ledger
                 did = None
