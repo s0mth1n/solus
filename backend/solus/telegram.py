@@ -785,15 +785,31 @@ class Telegram:
             return None
 
     def _obligation_settled(self, did) -> None:
-        """The send landed: the row says so, and no caller needs it."""
+        """The send landed: the row says so, and no caller needs it.
+
+        The id is kept until this send ends, because a send in pieces has
+        something to say about the piece that landed: without it the caller
+        writes a SECOND row for words the ledger already has as sent (main
+        12-17: one landed chunk, two 'sent' rows)."""
         self._open_obligation = None
         self._last_obligation = None
         if not did or not self._store:
             return
         try:
             self._store.delivery_sent(did)
+            self._settled_obligation = did
         except Exception as e:          # noqa: BLE001 - never block a send
             print(f"[send] obligation row not settled: {e}", flush=True)
+
+    def _take_settled_obligation(self) -> int | None:
+        """The row of the part that just landed, once.
+
+        The adopt-don't-duplicate rule, for the other side of a failure: a
+        caller that reports what DID reach him reuses this row instead of
+        writing a second one for the same words."""
+        did = getattr(self, "_settled_obligation", None)
+        self._settled_obligation = None
+        return did
 
     def _obligation_failed(self, did) -> None:
         """The send did not go: the row stays pending for the caller that
@@ -908,8 +924,10 @@ class Telegram:
         # the inbound message this text answers, kept before the payload code
         # clears reply_to: it is what tells a follow-up from a new answer
         _answered = reply_to
-        # a new send starts with no doubt carried over from the last one
+        # a new send starts with no doubt carried over from the last one, and
+        # no row of an earlier send to adopt
         self._last_ambiguous = False
+        self._settled_obligation = None
         if chat_id is None and not buttons:
             # a send that may have landed is never repeated, so the only way
             # he can learn about it is here: the first send that works
@@ -1074,9 +1092,14 @@ class Telegram:
                 # was never said.
                 _tail = "\n\n".join(p[1] for p in pairs[_failed_at or 0:])
                 try:
-                    _did = self._store.delivery_add(
-                        "telegram", "text",
-                        str(pairs[0][1] or "").strip().split("\n")[0][:120])
+                    # the piece that landed already has its row: the one the
+                    # obligation opened and settled. Adopt it; a second row
+                    # for the same words is the record disagreeing with itself.
+                    _did = self._take_settled_obligation()
+                    if not _did:
+                        _did = self._store.delivery_add(
+                            "telegram", "text",
+                            str(pairs[0][1] or "").strip().split("\n")[0][:120])
                     self._store.delivery_sent(_did)
                 except Exception:      # noqa: BLE001 - the ledger never blocks
                     pass
