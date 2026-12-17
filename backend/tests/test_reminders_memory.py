@@ -657,3 +657,34 @@ def test_a_relative_time_said_in_words_is_a_time_he_gave(tmp_path):
         rows = app.store.reminders_upcoming(5)
         assert not out.startswith("error"), (ask, out)
         assert rows, (ask, "no reminder was set for a time he gave in words")
+
+
+def test_a_relative_offset_is_read_from_his_words_not_the_model(tmp_path):
+    """THE MINUTES WRITTEN, NOT JUST THAT A ROW EXISTS (main 12-17). "in an
+    hour and a half" passed the refusal guard and could still be written as
+    sixty minutes, because the minutes came from the model - he asks for
+    ninety, gets sixty, and the confirmation names the time. The offset is
+    arithmetic in his own words, so the row is built from it."""
+    from solus import agent as ag
+    cases = (("remind me in an hour and a half to call the bank",
+              "call the bank", 90),
+             ("remind me in an hour to call the bank", "call the bank", 60),
+             ("remind me in 20 minutes to check the oven", "check the oven",
+              20),
+             ("remind me in half an hour to leave", "leave", 30))
+    for i, (ask, obj, want) in enumerate(cases):
+        app, srv = make_app(tmp_path / f"r{i}", [])
+        ctx = tools.ToolContext(app.cfg, app.store)
+        now = time.time()
+        tok = ag._TURN_TEXT.set(ask)
+        try:
+            # the model offers sixty for all of them: his words decide
+            out = run(tools.run_tool(
+                "set_reminder", {"text": obj, "minutes": 60}, ctx, app=app))
+        finally:
+            ag._TURN_TEXT.reset(tok)
+        srv.stop()
+        rows = app.store.reminders_upcoming(5)
+        assert rows, (ask, out)
+        assert abs(rows[0]["due"] - now - want * 60) < 120, (
+            ask, want, rows[0]["due"] - now)

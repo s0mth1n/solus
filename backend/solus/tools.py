@@ -9516,6 +9516,18 @@ async def _set_reminder(args, ctx, app):
     if app is not None and _gate_id(ctx) is None:
         from . import agent as _ag
         _turn = _ag._TURN_TEXT.get() or ""
+        # HIS OWN OFFSET WINS (main 12-17). "in an hour and a half" passed the
+        # guard and could still be written as sixty minutes, because the
+        # minutes came from the model: he asks for ninety, gets sixty, and the
+        # confirmation names the time. A relative offset in his words is
+        # arithmetic, so it is read here rather than trusted.
+        _rel = _ag._relative_minutes(_turn)
+        if _rel:
+            if minutes is not None and int(minutes) != _rel:
+                when_model, minutes = minutes, _rel
+                when = None
+            else:
+                when, minutes = None, _rel
         # A CADENCE THE MODEL OFFERED FOR AN UNTIMED ASK IS AN INVENTION
         # (main 12-17). On a copy of his store, "remind me to check the box"
         # - no time in it - came back as set_reminder {"when": "every day at
