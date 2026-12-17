@@ -121,6 +121,27 @@ def _turn(tmp_path, data, text="what is this?"):
     return got, (texts[-1] if texts else ""), app
 
 
+def _turn_with_server(tmp_path, data, text="what is this?"):
+    """_turn, but the mock provider is returned instead of stopped, for a test
+    that has to look at what actually reached it."""
+    app, srv = _app(tmp_path)
+
+    async def file_bytes(fid):
+        return data
+
+    app.tg.file_bytes = file_bytes
+
+    async def go():
+        await app._route({"photo_file_id": "p1", "text": text,
+                          "message_id": 1})
+        return await wait_for_text(app, wait=25.0)
+
+    import asyncio
+    got = asyncio.run(go())
+    texts = [t for k, t in app.tg.sent if k == "text"]
+    return got, (texts[-1] if texts else ""), app, srv
+
+
 def test_a_very_large_image_is_accepted(tmp_path):
     got, reply, _app_ = _turn(tmp_path, _big_png())
     assert got, "no reply"
@@ -141,13 +162,18 @@ def test_a_23_mb_picture_is_shrunk_and_sent(tmp_path):
     refused with "12 MB" - our own gate, under the provider's measured
     26,214,400 bytes, for a file _shrink brings under a megabyte. It is sent
     now, and the refusal that survives is the provider's own ceiling, pinned
-    in tests/test_vision.py and tests/test_vision_big.py."""
+    in tests/test_vision.py and tests/test_vision_big.py.
+
+    IT ASSERTS THE PROVIDER WAS REACHED, like its 13 MB twin: a reply alone
+    cannot tell "sent" from "answered without the picture", and a refusal that
+    returns a sentence is still a reply."""
     data = _random_rgb(3200, 2400, 100)
     assert len(data) > 12 * 1024 * 1024, len(data)
-    got, reply, _app_ = _turn(tmp_path, data)
+    got, reply, _app_, srv = _turn_with_server(tmp_path, data)
     assert got, "no reply"
     assert "can't read that image" not in reply, reply
     assert "12 MB" not in reply, reply
+    assert srv.requests, "the picture never reached the provider"
 
 
 def test_a_heic_names_the_format_and_the_way_round(tmp_path):

@@ -87,13 +87,14 @@ import base64
 
 # One image the vision model can be shown. Above this the request body alone
 # is over the provider's 25 MiB cap once base64 and JSON are counted.
-# THE ONLY BYTE LIMIT THAT CAME FROM THE PROVIDER (measured 12-16 on
-# nim-vision: a 400 "payload below 26214400 bytes" at 36 MB, and a 200 at
-# 7.8 MB). A picture above it is refused in those terms. A picture below it is
-# shrunk to fit rather than refused: 12 MB used to be our own gate, so a 19 MB
-# photo was told the most we could send was 12 MB while the provider would
-# have taken it, and shrinking is what we do with it anyway.
-PROVIDER_MAX_BYTES = 26_214_400
+# NO BYTE REFUSAL LIVES HERE (12-17). A size sentence needs a number we can
+# stand behind, and the one we had - 26,214,400 bytes, from a single response
+# on 12-16 - could not be reproduced: the hosted API took a 22.7 MB body and
+# dropped a 25.3 MB one with no status at all, so the boundary is somewhere
+# between and the exact figure was never confirmed. _shrink brings anything to
+# about a megabyte, so a byte gate almost never binds anyway. What is left is
+# the shrink, and a dropped connection on a big picture is answered in
+# llm.VisionTooLarge rather than as a failure of the reader.
 # Everything attached to one turn (an album is up to 10 photos).
 MAX_TURN_BYTES = 20 * 1024 * 1024
 # Telegram caps a media group at 10, so this is the album, not a guess.
@@ -516,11 +517,6 @@ def read(data: bytes, name: str = "") -> dict:
             f"{fmt.upper()} isn't a format the model takes",
             "Send it as a JPEG or PNG and I'll look.")
     size = len(data)
-    if size > PROVIDER_MAX_BYTES:
-        raise ImageRefused(
-            f"it's {size / 1048576:.1f} MB and the provider takes at most "
-            f"{PROVIDER_MAX_BYTES / 1048576:.0f} MB per picture",
-            "Send a smaller copy and I'll look at that.")
     w, h = info["width"], info["height"]
     if w is None or h is None:
         raise ImageRefused(f"its {fmt.upper()} header doesn't say how big it "
