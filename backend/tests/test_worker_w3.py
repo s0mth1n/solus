@@ -411,8 +411,13 @@ def test_stop_watching_stops_the_watch_not_nothing_running(tmp_path):
                     "message_id": 31}))
     srv.stop()
     assert app.store.watch_list() == []
-    texts = " | ".join(str(x) for x in app.tg.sent)
-    assert "Stopped watching" in texts and "Nothing running" not in texts
+    # ONE SENTENCE FOR THE STOP (12-17): joined into one blob, a substring
+    # check could not tell a second sentence or a second message from the
+    # ack. Equality says the stop is exactly one message and it says one
+    # thing.
+    texts = [t for t in app.tg.sent if t[0] == "text"]
+    assert [t[1] for t in texts] == [
+        "Stopped watching https://www.coindesk.com/price/bitcoin."], texts
 
 
 def test_watch_stop_tool_takes_words(tmp_path):

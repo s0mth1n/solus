@@ -76,3 +76,37 @@ def test_a_long_answer_does_not_add_a_third_message(tmp_path):
                             % (len(sent), sent))
     assert "Reminder set for" in sent[0], sent[0][:80]
     assert not any("wasn't able" in m for m in sent), sent[:2]
+
+
+def test_a_refused_ack_is_not_a_reason_for_silence(tmp_path):
+    """THE ACK IS ONLY AN ACK IF IT LANDED (12-17). _say returns what the
+    transport said - the message id it went out with, or False when it was
+    refused - and the ack site used to throw that away and set the flag
+    anyway. Measured on main with the transport refusing the ack: the reminder
+    row was written, _reminder_acked was True, and he got NOTHING - the reply
+    path stripped the model's copy as a repeat and the never-silent guard
+    stood down because of the same flag. One reminder, one message, and the
+    message has to be the one that actually went out."""
+    import asyncio
+    app, srv = make_app(tmp_path, {"front": [
+        {"content": "Reminder set for tomorrow at 12:30 PM: check the box"}]})
+    calls = {"n": 0}
+    orig = app.tg.send
+
+    async def flaky(t, *a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return False            # the transport refuses the first send
+        return await orig(t, *a, **k)
+
+    app.tg.send = flaky
+    try:
+        asyncio.run(asyncio.wait_for(app.handle(
+            {"text": "remind me to check the box at 12:30",
+             "message_id": 1}), 30))
+        texts = [t for t in app.tg.sent]
+        assert texts, "the reminder was set and he was told nothing at all"
+        assert len(texts) == 1, texts
+        assert "Reminder set" in str(texts[0]), texts
+    finally:
+        srv.stop()

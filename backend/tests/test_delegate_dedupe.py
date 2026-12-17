@@ -411,10 +411,13 @@ def test_status_and_cancel_know_about_watches(tmp_path):
 
     run(asyncio.wait_for(go(), timeout=60))
     srv.stop()
-    out = " ".join(_texts(app))
-    assert "Watching: https://example.com/prices" in out
-    assert "Nothing" not in out
-    assert "Stopped watching" in out
+    # TWO REPLIES, EACH ONE SENTENCE (12-17). Joined into one blob these
+    # checks could not tell an appended sentence from the ack, and "Nothing"
+    # was doing the work of "no second message". Equality says exactly what
+    # he got, in order.
+    assert _texts(app) == [
+        "Watching: https://example.com/prices every 1h",
+        "Stopped watching https://example.com/prices."], _texts(app)
     assert app.store.watch_list() == []
 
 
