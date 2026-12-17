@@ -30,10 +30,6 @@ ALLOWED = {
     ("conftest.py", "_t._reach_counted"):
         "the flag that keeps the wrapper from being installed twice; it must "
         "outlive every test, which is the opposite of what monkeypatch does",
-    # FOUND BY THIS GUARD ON ITS FIRST RUN, NOT YET FIXED (12-17). Each of
-    # these is the same defect as test_boot_notice_once's doctor stub, and
-    # each is a separate fix. They are listed rather than ignored so the guard
-    # names them instead of pretending the suite is clean.
                         }
 
 

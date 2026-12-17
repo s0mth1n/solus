@@ -66,3 +66,117 @@ def test_the_soak_has_one_default_and_the_rehearsal_says_what_it_pays():
     text = inspect.getsource(rehearsal)
     assert "a deploy waits" in text
     assert '"SOLUS_SOAK_SECONDS": str(soak)' in text
+
+
+def test_the_soak_verdict_reads_the_installs_own_words():
+    """A liveness failure reported as itself, not as a failed upgrade.
+
+    install.sh's soak_check returns 1 from two places, both about liveness after
+    the soak. The rehearsal used to read that exit code as "the upgrade
+    finished", so a dead agent at 120s was reported as a broken upgrade while
+    every later check read a tree the upgrade had updated correctly (main
+    12-17). These are the three lines the install can print, and the verdict
+    the rehearsal now takes from them."""
+    from solus.rehearsal import _soak_verdict
+
+    ok, line = _soak_verdict("install: it is gone 120s after it started (pid 12).")
+    assert ok is False and "it is gone 120s" in line, (ok, line)
+
+    ok, line = _soak_verdict("install: it answered at boot and not 120s later "
+                             "(health deadline 60s), so it has wedged.")
+    assert ok is False and "has wedged" in line, (ok, line)
+
+    ok, line = _soak_verdict("  still answering 5s after it started")
+    assert ok is True and line.startswith("still answering"), (ok, line)
+
+    ok, line = _soak_verdict("nothing about a soak here")
+    assert ok is None and "no post-soak line" in line, (ok, line)
+
+
+def test_a_missing_config_is_a_failed_check_not_a_traceback(tmp_path):
+    """A rehearsal of a broken install has to say why, not raise.
+
+    gate 3 drove this: _stub_config was called unguarded right after the
+    old-revision install check, so a failed install ended the rehearsal in
+    FileNotFoundError instead of a line naming the missing config (12-17).
+    """
+    import pytest as _pytest
+    from solus.rehearsal import _NoConfig, _stub_config
+
+    missing = tmp_path / "etc" / "config.yaml"
+    with _pytest.raises(_NoConfig) as exc:
+        _stub_config(str(missing), str(tmp_path / "out.yaml"), "http://stub")
+    assert str(missing) in str(exc.value), exc.value
+
+
+def test_every_install_site_keeps_the_installs_output():
+    """All six, counted as CALLS, not as text.
+
+    The first version counted the string "_install_tail(rep, out)" in the
+    source, and gate 3 broke it by replacing a real call with a comment that
+    still contained the string: 6 passed with a site that had no tail. A
+    comment does not parse as a call, so this counts ast.Call nodes - the
+    _install_tail calls against the install.sh _run sites, found the same way.
+    """
+    import ast
+    import inspect
+    from solus import rehearsal
+
+    tree = ast.parse(inspect.getsource(rehearsal))
+
+    def _is_attr(node, name):
+        return (isinstance(node, ast.Attribute) and node.attr == name)
+
+    tails = 0
+    installs = 0
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        if isinstance(fn, ast.Name) and fn.id == "_install_tail":
+            tails += 1
+        elif isinstance(fn, ast.Name) and fn.id == "_run":
+            # an install site is a _run whose argv names deploy/install.sh
+            for arg in node.args:
+                if not isinstance(arg, ast.List):
+                    continue
+                names = [n.value for el in arg.elts for n in ast.walk(el)
+                         if isinstance(n, ast.Constant)
+                         and isinstance(n.value, str)]
+                if any(n.endswith("install.sh") for n in names):
+                    installs += 1
+    assert installs == 6, installs
+    assert tails == installs, f"{tails} tails for {installs} installs"
+
+
+def test_a_skipped_soak_is_not_judged_and_every_caller_agrees():
+    """SOLUS_SOAK_SECONDS=0 skips the soak, so there is nothing to judge.
+
+    install.sh prints "soak skipped (SOLUS_SOAK_SECONDS=0)" and returns 0
+    without waiting, and none of the three liveness lines appears. Two of the
+    callers skipped the check on None and two asserted `_soak_ok is True`, so
+    the same install would have been judged differently on different paths
+    (gate 7, 12-17). None means "not judged" everywhere now, and this pins
+    both halves: the verdict for a skipped soak, and that no caller turns None
+    into a failure.
+    """
+    import ast
+    import inspect
+    from solus import rehearsal
+
+    ok, line = rehearsal._soak_verdict(
+        "  soak skipped (SOLUS_SOAK_SECONDS=0)\ninstall: done")
+    assert ok is None, (ok, line)
+    assert "soak skipped" in line, line
+
+    src = inspect.getsource(rehearsal)
+    tree = ast.parse(src)
+    guarded = 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.If) and isinstance(node.test, ast.Compare):
+            left = node.test.left
+            if (isinstance(left, ast.Name) and left.id == "_soak_ok"
+                    and any(isinstance(o, ast.IsNot) for o in node.test.ops)):
+                guarded += 1
+    assert guarded == 5, guarded        # every consumer, no exceptions
+    assert "_soak_ok is True" not in src
