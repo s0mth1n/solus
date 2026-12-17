@@ -24,7 +24,6 @@ Anything not listed here has not been run and says nothing about its state.
 | 91-100 | 9 failed, 69 passed: `test_backupcheck.py::test_a_pre_migration_copy_is_written_for_the_app_to_own`; `test_bg_process_list.py` five (`test_the_list_names_what_is_running_with_its_own_state`, `test_stopping_one_leaves_the_other_running`, `test_a_job_killed_by_a_signal_says_why`, `test_the_list_survives_a_restart_and_does_not_claim_a_dead_job`, `test_the_tool_answers_what_is_running`); `test_bg_stopped.py` three (`test_a_stopped_job_reports_stopped` KeyError, `test_a_job_that_really_finished_still_says_finished`, `test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code`) |
 | 121-140 | 125 passed |
 | 141-160 | 6 failed, 239 passed: `test_code_verified.py` three (`test_the_check_runs_on_a_copy_and_never_his_files`, `test_a_failure_is_named_not_guessed` TypeError, `test_dependencies_are_named_and_stdlib_is_not`); `test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction`; `test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction` and `::test_a_condition_stays_beside_the_instruction_it_qualifies` |
-| 161-170 | every file passed when run alone
 | 161-170 | every file passed when run alone (9, 6, 5, 3, 2, 18, 21, 4, 4, 11 tests) |
 | 181-200 | 2 failed, 200 passed: `test_cron_manage.py::test_recurring_missed_beyond_grace_runs_once_late_with_one_note` (row 40's standing red, a fix is in the queue), `test_day_fact_guard.py::test_a_reminder_with_a_weekday_still_works` |
 
