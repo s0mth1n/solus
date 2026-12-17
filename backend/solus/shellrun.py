@@ -34,6 +34,45 @@ _NET_VERBS = {"curl", "wget", "git", "pip", "pip3", "npm", "npx", "yarn",
               "pnpm", "ssh", "scp", "rsync", "apt", "apt-get", "ping",
               "nslookup", "dig", "uv", "cargo", "go", "gh"}
 _NET_GIT = {"push", "pull", "fetch", "clone", "ls-remote", "submodule"}
+_ENV_ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+# A COMMAND THAT CANNOT REACH THE NETWORK IS NOT A NETWORK COMMAND (12-17).
+# The list above refuses a VERB, and `pip --version` needs nothing at all:
+# gate 7 found it refused as a network command, which is the kind of false
+# positive that makes the whole floor look unreliable. These flags print
+# something and exit, and a bare invocation prints usage, so neither can open
+# a socket. Everything else about the verb is unchanged - the refusal is still
+# by name for a real invocation, and the wall is what catches the rest.
+_PRINT_ONLY = {"--version", "-V", "--help", "-h", "-v", "help", "version"}
+
+
+# GIT'S GLOBAL OPTIONS SIT BETWEEN THE VERB AND THE SUBCOMMAND (12-17), and
+# the rule read positions instead of the subcommand: `git -C /repo pull` was
+# not a network command, so a push with a path would have been allowed as one.
+# These are the ones that take an argument; the rest are flags.
+_GIT_ARG_OPTS = {"-C", "-c", "--git-dir", "--work-tree", "--namespace",
+                 "--exec-path", "--config-env"}
+
+
+def _git_subcommand(args) -> str:
+    """The subcommand of a git invocation, past its global options."""
+    i = 0
+    while i < len(args):
+        tok = args[i]
+        if tok in _GIT_ARG_OPTS:
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        return tok
+    return ""
+
+
+def _prints_and_exits(args) -> bool:
+    """True when this invocation only prints something and exits."""
+    if not args:
+        return True
+    return all(a in _PRINT_ONLY for a in args)
 
 
 def scrub_env(extra=()) -> dict:
@@ -49,15 +88,24 @@ def wants_network(cmd: str) -> bool:
             toks = shlex.split(seg)
         except ValueError:
             toks = seg.split()
-        toks = [t for t in toks if "=" not in t.split("/")[-1]
-                or t.startswith("-")]
+        # ONLY A LEADING ENV ASSIGNMENT IS DROPPED (12-17): the old filter
+        # dropped any token with an "=" in it, so `git -c user.name=x fetch`
+        # lost the value, -c ate the subcommand, and a fetch read as a local
+        # command.
+        toks = [t for t in toks if not _ENV_ASSIGN.match(t)]
         if not toks:
             continue
         verb = os.path.basename(toks[0])
+        rest = toks[1:]
         if verb == "git":
-            if any(t in _NET_GIT for t in toks[1:3]):
+            sub = _git_subcommand(rest)
+            if not sub or sub in _PRINT_ONLY:
+                continue
+            if sub in _NET_GIT:
                 return True
         elif verb in _NET_VERBS:
+            if _prints_and_exits(rest):
+                continue
             return True
     return False
 
