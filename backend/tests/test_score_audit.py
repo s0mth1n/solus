@@ -981,3 +981,39 @@ def test_edit_row_refuses_a_cell_count_that_is_not_the_table():
         assert "cells" in str(e)
     else:
         raise AssertionError("a short row was accepted")
+
+
+def _row_with_a_test():
+    return ("| 99 | Feature | the thing works | peer | Unknown | Tie | "
+            "2 useful. | gap | D <!--claim: row_99 | "
+            "test=tests/test_core.py --> |")
+
+
+def test_a_red_on_main_too_does_not_downgrade_the_row(monkeypatch):
+    """Measured 12-17: tests/test_core.py carried five failures on clean main
+    and the audit moved rows 23 and 43 - two points - on a tree that caused
+    none of them. A row whose proof file is red in both trees is unproven, not
+    missing, and moving it charges this tree for somebody else's red."""
+    import score_audit as A
+    monkeypatch.setattr(A, "main_worktree", lambda: "/tmp/score-audit-main-x")
+    monkeypatch.setattr(A, "run_test_file",
+                        lambda rel, cache, root=None, disk=True, counts=None:
+                        (False, f"{rel} fails here: 5 failed, 157 passed"))
+    got = A.audit_row("the thing works", {}, True, _row_with_a_test())
+    assert got["state"] != "missing", got
+    assert got["missing"] == [], got
+    assert got["inherited"], got
+
+
+def test_a_red_this_tree_caused_still_moves_the_row(monkeypatch):
+    """The other half: when the same file is green on main, the red is this
+    tree's and the row must move. Without this the fix would excuse every
+    red."""
+    import score_audit as A
+    monkeypatch.setattr(A, "main_worktree", lambda: "/tmp/score-audit-main-x")
+    monkeypatch.setattr(A, "run_test_file",
+                        lambda rel, cache, root=None, disk=True, counts=None:
+                        (root is not None, f"{rel} fails here: 1 failed"))
+    got = A.audit_row("the thing works", {}, True, _row_with_a_test())
+    assert got["state"] == "missing", got
+    assert not got["inherited"], got
