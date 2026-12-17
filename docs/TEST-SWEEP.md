@@ -44,15 +44,21 @@ in between, so list positions before and after do not line up.
 | Files | What happened |
 | --- | --- |
 | 101-120 | Stalled inside `test_browser_screenshot_refusal.py`, four tests in. No `FAILED` line had been printed before the stall, but a killed run cannot say the rest passed. |
-| 171-180 | 8 of 10 files pass (`test_cooling_keeps_its_reason` 7, `test_correction_after_finish` 1, `test_correction_clock` 6, `test_correction_without_target` 4, `test_corrections_list` 5, `test_cost17` 6, `test_count_tools` 7, `test_cron_from_the_named_clock` 4). `test_core.py` and `test_core_regress.py` did not finish in 25s. |
+| 171-180 | 8 of 10 files pass (`test_cooling_keeps_its_reason` 7, `test_correction_after_finish` 1, `test_correction_clock` 6, `test_correction_without_target` 4, `test_corrections_list` 5, `test_cost17` 6, `test_count_tools` 7, `test_cron_from_the_named_clock` 4). `test_core.py` and `test_core_regress.py` did not finish inside the 25s per-file cap. |
 
-## `test_core.py`
+## `test_core.py` is slow, not hung
 
-A full-file run stalls twice at the same place, around 74% of the way through.
-The last test that finishes is `test_heartbeat_dedups_identical_nudge`; the one
-that never finishes is the next in file order, `test_heartbeat_silent_means_silent`,
-which passes on its own in 0.84s. So it is order- or state-dependent, not the
-test by itself. Two failures come before it in the same file:
+An earlier reading of this file called it an order-dependent stall at 74%. That
+was wrong, and the correction matters for anyone reading the counts above: the
+file takes about 160 seconds, and the sweep's command cap was 100.
+
+Measured: the 121 tests from the top of the file through and including
+`test_heartbeat_silent_means_silent` finish in 100.4s, with that test passing;
+the remaining 41 finish in 59.2s. Two killed runs stopped at the same place
+because the cap was the same, which read like determinism and was not. There is
+no predecessor leaving state behind.
+
+The two failures in the file are real and stand:
 `test_identical_refusals_do_not_kill_a_run_that_has_its_answer` and
 `test_memory_update_injected`.
 
