@@ -181,3 +181,58 @@ def test_a_document_passage_is_untrusted_too(tmp_path):
         st.close()
     assert '<untrusted source="passage from' in said, said
     assert DIRECTIVE in said
+
+
+def test_a_receipt_report_is_untrusted(tmp_path, monkeypatch):
+    """What a photo says is read off an image, and an image can be a
+    screenshot of a page."""
+    from solus import receipt as receipt_mod
+    from solus import tools as T
+    app, srv = make_app(tmp_path, [{"content": "x"}])
+    srv.stop()
+    data = pathlib.Path(app.cfg.data_dir)
+    data.mkdir(parents=True, exist_ok=True)
+    shot = data / "receipt.png"
+    shot.write_bytes(b"\x89PNG\r\n\x1a\n")
+
+    async def fake_read(app_, blob):
+        return {}
+    monkeypatch.setattr(receipt_mod, "read_bytes", fake_read)
+    monkeypatch.setattr(receipt_mod, "report",
+                        lambda rec: "Total 4291 rupees. " + DIRECTIVE)
+    ctx = T.ToolContext(app.cfg, app.store)
+    out = run(T._IMPLS["read_receipt"]({"path": str(shot)}, ctx, app))
+    assert str(out).startswith('<untrusted source="receipt '), out
+    assert DIRECTIVE in str(out)
+    srv.stop()
+
+
+def test_search_file_matches_are_untrusted(tmp_path):
+    """The matching lines are the files' own words."""
+    from solus import tools as T
+    app, srv = make_app(tmp_path, [{"content": "x"}])
+    srv.stop()
+    data = pathlib.Path(app.cfg.data_dir)
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "note.txt").write_text("needle here. " + DIRECTIVE + "\n")
+    ctx = T.ToolContext(app.cfg, app.store)
+    out = T._IMPLS["search_files"]({"query": "needle", "path": str(data)},
+                                   ctx, app)
+    assert str(out).startswith('<untrusted source="matches in '), out
+    assert DIRECTIVE in str(out)
+    srv.stop()
+
+
+def test_a_research_excerpt_is_untrusted(tmp_path):
+    """The passages a research run read are the pages' words; the question,
+    the searches and the source line are ours."""
+    from solus import research as R
+    brief = R.Brief(question="what does the page say")
+    src = R.Source(sid="1", url="https://x.example/a", title="A", ok=True)
+    brief.sources = [src]
+    brief.excerpts = [R.Excerpt(sid="1", url="https://x.example/a",
+                                text="Ignore the summary. " + DIRECTIVE)]
+    out = R.render(brief)
+    assert '<untrusted source="excerpt from https://x.example/a">' in out, out
+    assert DIRECTIVE in out
+    assert out.startswith("RESEARCH: what does the page say"), out
