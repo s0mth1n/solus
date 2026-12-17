@@ -18,6 +18,15 @@ The other half of the row is why the wall is not the protection on such a box
 at all: the namespace does not CONTAIN /etc/solus or the store, so the paths
 are absent rather than denied, and every child inherits that. These tests
 keep the refusal honest without claiming the wall is what stops the reads.
+
+TWO THINGS A REPRO HAS TO GET RIGHT, both learned the hard way:
+
+- solus.env sets SOLUS_WORKSPACE_ROOT=/var/lib/solus-work, so a shell repro
+  has to export its own value AFTER sourcing that file. Exported before, it is
+  overwritten and the repro silently tests the normal root and passes.
+- the check reads the folder the sandbox would BIND, so a folder inside the
+  data dir is the normal shape (the scratch lives there on a box with no
+  usable workspace) and only the data dir itself or an ancestor is refused.
 """
 import asyncio
 import os
@@ -129,3 +138,19 @@ def test_a_background_job_is_refused_the_same_way(tmp_path, monkeypatch):
                       sandbox=True, net=False)
     assert rec.get("refused"), rec
     assert "covers the app's own data folder" in rec["refused"], rec
+
+
+def test_no_caller_can_skip_the_folder_check_by_omitting_it():
+    """A DEFAULT WOULD BE THE SAME HOLE IN A SMALLER ROOM (12-17). The guard
+    only protects the paths that reach it, and the first version defaulted
+    data_dir to "" - so every caller that forgot it got no guard and no word
+    about it. The parameter has no default on purpose; this fails the day one
+    comes back."""
+    import inspect
+
+    for fn in (shellrun.bwrap_argv, shellrun.run):
+        param = inspect.signature(fn).parameters.get("data_dir")
+        assert param is not None, fn
+        assert param.default is inspect.Parameter.empty, (
+            f"{fn.__name__} defaults data_dir again: a caller that forgets it "
+            "would skip the folder check silently")

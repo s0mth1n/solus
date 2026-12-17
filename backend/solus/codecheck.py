@@ -104,7 +104,7 @@ def _copy_tree(src: str, dst: str) -> int:
 
 def run_check(path: str, *, timeout: int = CHECK_TIMEOUT, sandbox: bool = True,
               require: bool = False, mem_mb: int = 256,
-              nproc: int = 64) -> dict:
+              nproc: int = 64, data_dir: str) -> dict:
     """Run the script in a temp copy of its folder, in the sandbox.
 
     Returns {'ok', 'exit_code', 'stdout', 'stderr', 'wall_ms', 'command',
@@ -137,7 +137,7 @@ def run_check(path: str, *, timeout: int = CHECK_TIMEOUT, sandbox: bool = True,
             shutil.copy2(path, target)
         res = codeexec.run(language_of(path), code, work, timeout=timeout,
                            net=False, sandbox=sandbox, require=require,
-                           mem_mb=mem_mb, nproc=nproc)
+                           mem_mb=mem_mb, nproc=nproc, data_dir=data_dir)
         out.update(exit_code=res["exit_code"], stdout=res["stdout"],
                    stderr=res["stderr"], wall_ms=res["wall_ms"])
         out["ok"] = res["exit_code"] == 0

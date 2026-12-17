@@ -3681,7 +3681,8 @@ async def _verify_code(args, ctx, app):
         sandbox=sandbox,
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
-        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64))
+        nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64),
+        data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
     line = codecheck.verdict(res, attempts=n)
     try:
         ctx.store.kv_set(_script_note_key(path), line)
@@ -8795,7 +8796,9 @@ def _wasm_tool(args, ctx, app):
         return deny
     path = ctx.data_path(raw) if not os.path.isabs(raw) else raw
     got = wasm.run_module(path, str(args.get("export") or ""),
-                          list(args.get("args") or []))
+                          list(args.get("args") or []),
+                          data_dir=str(getattr(ctx.cfg, "data_dir", "")
+                                       or ""))
     if got.get("error"):
         return "error: " + str(got["error"])
     return ("the module returned " + json.dumps(got.get("value")))

@@ -198,7 +198,7 @@ def run(language: str, code: str, cwd: str, *,
         mem_mb: int = 256, fsize_mb: int = 64, nproc: int = 64,
         env_extra=(), out_cap: int = MAX_OUTPUT_CHARS,
         landlock_allow=None, landlock_deny_network: bool = False,
-        data_dir: str = "") -> dict:
+        data_dir: str) -> dict:
     """Run one snippet; returns exit code, stdout, stderr and the wall time.
 
     Raises CodeError (with the sentence to show) for anything refused before
