@@ -21,14 +21,20 @@ def _alive(pid: int) -> bool:
 
 
 def test_a_stop_kills_the_command_that_is_running(tmp_path):
-    pid_file = tmp_path / "pid"
-    out = open(tmp_path / "out", "w+")
+    data = tmp_path / "data"
+    work = tmp_path / "work"
+    data.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    pid_file = work / "pid"
+    out = open(work / "out", "w+")
     cmd = f"echo $$ > {pid_file}; sleep 30"
 
     async def go():
         task = asyncio.create_task(asyncio.to_thread(
-            shellrun.run, cmd, str(tmp_path), 60, out, net=False,
-            sandbox=False))
+            # data_dir is required now, and it is NOT the cwd: a command
+            # whose folder covers the store is refused by the guard (12-17)
+            shellrun.run, cmd, str(work), 60, out, net=False,
+            sandbox=False, data_dir=str(data)))
         for _ in range(100):
             if pid_file.exists() and pid_file.read_text().strip():
                 break
