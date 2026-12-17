@@ -1100,7 +1100,8 @@ WORKER_TOOLS = [
     _fn("skill_hub", "Search a skills catalogue, or install one guide from it. "
         "An install lands a DRAFT the owner approves; it is never usable "
         "before that. index is the catalogue's https URL.",
-        {"action": {"type": "string", "enum": ["search", "install"]},
+        {"action": {"type": "string",
+                    "enum": ["search", "install", "updates"]},
          "index": {"type": "string"}, "query": {"type": "string"},
          "name": {"type": "string"}}, ["action", "index"]),
     _fn("skill_save", "Save a learned procedure after a task that took several "
@@ -10881,6 +10882,24 @@ async def _skills_admin(args, ctx, app):
             curator.set_enabled(d, name, act == "enable")
             return f"skill {name} {act}d"
         if act == "approve":
+            # THE SECOND FACTOR (main 12-17): activating a draft is a gated
+            # action, the same as deleting one. Before this the model could
+            # install a guide from a catalogue and approve it in one turn
+            # with no card, which is the one step the draft exists to keep
+            # the owner in. No card available means no approval, not a
+            # quieter one.
+            if app is None:
+                return ("error: approving a skill needs the owner's card, "
+                        "and there is no card on this turn")
+            curator.draft_gate(d, name)      # refuse before asking
+            from .agent import ApprovalTooLong
+            try:
+                ok = await app._ask_request(
+                    f"approve the skill {name} - it becomes model context")
+            except ApprovalTooLong:
+                return "denied: the approval card was too long"
+            if not ok:
+                return "denied: the owner did not approve the skill"
             curator.approve(d, name)
             return f"skill {name} approved"
         if act == "update":
@@ -12089,6 +12108,20 @@ async def _skill_hub(args, ctx, app):
         hits = skillhub.search(entries, str(args.get("query") or ""))
         body = "\n".join(skillhub.describe(e) for e in hits) or "(nothing matched)"
         return f"{len(hits)} of {len(entries)} guides{note}\n{body}"
+    if action == "updates":
+        from . import skillprovenance
+        try:
+            newer = skillprovenance.updates(ctx.data_path("."), index, entries)
+        except Exception as e:                   # noqa: BLE001
+            return f"error: could not read the record ({type(e).__name__})"
+        loose = skillprovenance.unmanaged(ctx.data_path("."))
+        tail = (f"\n{len(loose)} imported guide(s) have no record, so I cannot "
+                "say whether they are stale: " + ", ".join(loose)) if loose else ""
+        if not newer:
+            return f"nothing to update from {len(entries)} guides{note}" + tail
+        return (f"{len(newer)} installed guide(s) have a newer version:\n"
+                + "\n".join(f"- {u['name']} (installed {u['at']})"
+                            for u in newer) + tail)
     if action == "install":
         name = str(args.get("name") or "").strip().lower()
         match = [e for e in entries if e["name"] == name]
@@ -12117,8 +12150,16 @@ def _skill_save(args, ctx, app):
     body = args["body"][:6000]
     if not name:
         return "error: bad name"
-    if looks_secret(body):
-        return "refused: skill text looks like it holds a secret"
+    from . import curator as _curator
+    desc = " ".join(args["description"].split())[:300] or name
+    # THE ONE DOOR (main 12-17): this wrote straight into the learned tree
+    # with only the secret table, so a body the injection scan or the linter
+    # refuses could still become model context. Same gate as an install and
+    # the same gate as approval, so the three cannot drift.
+    try:
+        _curator.gate(name, desc, body)
+    except _curator.CuratorError as e:
+        return f"refused: {_curator.reason(e)}"
     d = _skills_dir(ctx, True)
     existing = [f for f in os.listdir(d) if f.endswith(".md")]
     if name + ".md" not in existing and len(existing) >= 40:
@@ -12126,7 +12167,6 @@ def _skill_save(args, ctx, app):
                         key=os.path.getmtime)[0]
         os.remove(oldest)
     with open(os.path.join(d, name + ".md"), "w", encoding="utf-8") as f:
-        desc = " ".join(args["description"].split())[:300] or name
         f.write(f"---\nname: {name.lower().replace('_', '-')}\n"
                 f"description: {desc}\ntags: [learned]\n---\n{body}")
     return f"skill {name} saved"

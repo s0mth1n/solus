@@ -404,6 +404,31 @@ def _check(name: str, desc: str, body: str) -> None:
         raise CuratorError(400, f"refused: skill text {why}")
 
 
+def gate(name: str, desc: str, body: str) -> None:
+    """THE ONE DOOR into model context: install, approve, save, create and
+    edit all pass through here.
+
+    It exists because the approval door was narrower than the install door
+    (main 12-17): a draft was checked for secrets and injection at approval,
+    but not for the size limits or the linter, so a draft could be activated
+    that an install would have refused, and a draft whose bytes changed on
+    disk after the import was only ever seen by the smaller check. One
+    function means the two doors cannot drift apart again.
+
+    Raises CuratorError(400) with the reason, which is what makes a refusal
+    checkable by a test.
+    """
+    _check(name, desc, body)
+    from . import skilllint
+    why = skilllint.why_broken(name or "", desc or "", body or "")
+    if why:
+        raise CuratorError(400, f"refused: {why}")
+    # the name is part of the text the model reads, so it is scanned too
+    why = injection_reason(f"{name or ''}\n{desc or ''}\n{body or ''}")
+    if why:
+        raise CuratorError(400, f"refused: skill text {why}")
+
+
 def _locate(data_dir: str, name: str):
     """(dir, state) of an editable skill (draft or approved), else None."""
     for state, d in (("approved", approved_dir(data_dir)),
@@ -418,7 +443,7 @@ def create(data_dir: str, name: str, description: str, body: str,
            source: str = "owner") -> dict:
     name = (name or "").strip().lower().replace("_", "-")
     desc = _clean_desc(description)
-    _check(name, desc, body or "")
+    gate(name, desc, body or "")
     ad = approved_dir(data_dir)
     with writing(data_dir, f"the skill {name}"):
         if _locate(data_dir, name) or name in _bundled_names():
@@ -443,7 +468,7 @@ def edit(data_dir: str, name: str, description=None, body=None) -> dict:
     desc = _clean_desc(description) if description is not None \
         else meta.get("description", "")
     new_body = body if body is not None else old_body
-    _check(name, desc, new_body)
+    gate(name, desc, new_body)
     _write(os.path.join(d, name + ".md"), name, desc,
            meta.get("tags", "[learned]"), _source(meta), new_body)
     return {"name": name, "state": state}
@@ -467,7 +492,7 @@ def edit_safe(data_dir: str, name: str, description=None, body=None) -> dict:
     desc = _clean_desc(description) if description is not None \
         else meta.get("description", "")
     new_body = body if body is not None else old_body
-    _check(name, desc, new_body)
+    gate(name, desc, new_body)
     dd = drafts_dir(data_dir)
     os.makedirs(dd, exist_ok=True)
     if not os.path.isfile(os.path.join(dd, name + ".md")) \
@@ -574,17 +599,42 @@ def approve(data_dir: str, name: str) -> dict:
         return _approve(data_dir, name)
 
 
-def _approve(data_dir: str, name: str) -> dict:
+def reason(e: "CuratorError") -> str:
+    """A gate refusal without its leading "refused: ", so a caller that adds
+    its own prefix does not say it twice."""
+    m = str(e)
+    return m[len("refused: "):] if m.startswith("refused: ") else m
+
+
+def draft_gate(data_dir: str, name: str) -> None:
+    """The approval checks, run on a draft without moving it.
+
+    THE INSTALL DOOR, NOT A SMALLER ONE (main 12-17): the bytes approved are
+    the bytes on disk now, and they pass everything an install passes - size
+    limits, the linter, the secret table and the injection scan over the name
+    as well. Before this, approve skipped the size limits and the linter, so
+    a draft an install refused could be activated by approval.
+
+    Separate from approve() so the tool can refuse before the owner is asked:
+    a card for a draft that cannot be approved is a question with no honest
+    answer. Raises CuratorError(400) with the reason.
+    """
     s = _read(drafts_dir(data_dir), name)
     if not s:
         raise CuratorError(404, "no such draft")
     if s["broken"]:
         raise CuratorError(400, "draft is broken: " + s["broken"])
-    if looks_secret(s["body"]) or looks_secret(s["description"]):
-        raise CuratorError(400, "draft looks like it holds a secret")
-    why = injection_reason(s["description"] + "\n" + s["body"])
-    if why:
-        raise CuratorError(400, f"draft {why}")
+    try:
+        gate(name, s["description"], s["body"])
+    except CuratorError as e:
+        raise CuratorError(e.status, f"draft refused: {reason(e)}")
+
+
+def _approve(data_dir: str, name: str) -> dict:
+    draft_gate(data_dir, name)
+    s = _read(drafts_dir(data_dir), name)
+    if not s:
+        raise CuratorError(404, "no such draft")
     dst = os.path.join(approved_dir(data_dir), name + ".md")
     src = os.path.join(drafts_dir(data_dir), name + ".md")
     with open(src, encoding="utf-8") as f:
@@ -630,6 +680,14 @@ def _delete(data_dir: str, name: str) -> bool:
             os.remove(p)
             _forget(data_dir, name)
             gone = True
+    if gone:
+        # a deleted guide's hub record goes with it, or a new guide under the
+        # same name inherits an install it never had (skillprovenance.py)
+        try:
+            from . import skillprovenance
+            skillprovenance.forget_locked(data_dir, name)
+        except Exception:                        # noqa: BLE001 - never block a delete
+            pass
     return gone
 
 
