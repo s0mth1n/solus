@@ -17,6 +17,7 @@ What is allowed, and why:
     cannot rot into decoration.
 """
 import ast
+import importlib.util
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -37,85 +38,92 @@ ALLOWED = {
         "five sites assign it with no restore; to be fixed",
     ("test_fixes.py", "_T._fetched_urls"):
         "five sites assign it with no restore; to be fixed",
-    ("test_fixes.py", "p.cooldown_429"):
-        "assigns a module-level field with no restore; to be fixed",
-    ("test_fixes.py", "c.task_id"):
-        "assigns a module-level field with no restore; to be fixed",
     ("test_docs_create.py", "gauth._token"):
         "assigns the module's token cache with no restore; to be fixed",
     ("test_drive_upload.py", "gauth._token"):
         "assigns the module's token cache with no restore; to be fixed",
     ("test_sheet_create.py", "gauth._token"):
         "assigns the module's token cache with no restore; to be fixed",
-    ("test_fixes.py", "shellrun.run"):
-        "assigns the shell runner with no restore; to be fixed",
-    ("test_fixes.py", "p.context"):
-        "assigns a module-level field with no restore; to be fixed",
-    ("test_second_factor.py", "shellrun.run"):
-        "assigns the shell runner with no restore; to be fixed",
     ("test_side_chats.py", "tools._battery"):
         "assigns the battery reader with no restore; to be fixed",
 }
 
 
 def _module_names(tree) -> set:
-    """The names bound to modules at import time: `import solus.doctor as _d`,
-    `from solus import doctor as _doctor`, `import os`."""
+    """The names in this file that are bound to MODULES, not to objects.
+
+    `import solus.doctor as _d` binds a module. `from solus import doctor as
+    _doctor` binds a module when solus.doctor is one. `from solus.config
+    import Provider` binds a class, and `p = app.llm.cfg.providers[0]` binds a
+    Provider object - assigning `p.cooldown_429` is not a module stub and
+    flagging it made this guard lie about three non-bugs on its first run
+    (main 12-17). So a `from pkg import name` is resolved against the package
+    and only counts when pkg.name really is a module."""
     out = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for a in node.names:
-                out.add((a.asname or a.name.split(".")[0]))
+            for a in node.names:            # always modules
+                out.add(a.asname or a.name.split(".")[0])
         elif isinstance(node, ast.ImportFrom):
+            if node.level or not node.module:
+                continue                     # a relative import: not resolved here
             for a in node.names:
-                out.add(a.asname or a.name)
+                if a.name == "*":
+                    continue
+                alias = a.asname or a.name
+                try:
+                    spec = importlib.util.find_spec(f"{node.module}.{a.name}")
+                except (ImportError, ValueError, ModuleNotFoundError):
+                    spec = None
+                if spec is not None:          # pkg.name is a module
+                    out.add(alias)
     return out
 
 
-def _scope_pairs(fn) -> set:
-    """The module attributes a function saves and puts back.
+def _restored_in_file(tree) -> set:
+    """The module attributes this FILE saves and puts back.
 
-    `_real = _doctor.doctor` ... `_doctor.doctor = _real` is the fix, not the
-    bug, and it reads as two assignments to the same attribute. So: a target
-    written twice in one function, once from a name the function bound itself,
-    is a save-and-restore pair and both halves are allowed."""
-    # a name is a SAVED name only when it was assigned from the module
-    # attribute itself: `_real = _doctor.doctor`. A local `def _get` assigned
-    # onto the module is a stub, not a restore.
+    `_real = shellrun.run` in one place and `shellrun.run = _real` in a finally
+    somewhere else is a correct pattern, and a guard that only looks inside one
+    function calls the second half a stub (it did, for test_fixes.py:5438 on its
+    first run). So the save is looked for in the whole file."""
+    # a name can be reused for different saves in one file (`real` five times
+    # over), so this is a set per name, not one value per name
     saved_from = {}
-    for node in ast.walk(fn):
+    for node in ast.walk(tree):
         if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
             continue
         tgt, val = node.targets[0], node.value
         if isinstance(tgt, ast.Name) and isinstance(val, ast.Attribute) \
                 and isinstance(val.value, ast.Name):
-            saved_from[tgt.id] = (val.value.id, val.attr)
-    targets = {}
-    for node in ast.walk(fn):
+            saved_from.setdefault(tgt.id, set()).add(
+                (val.value.id, val.attr))
+        # `cards, real_run = [], shellrun.run` saves it too, and a guard that
+        # only reads simple targets called that restore a stub
+        elif isinstance(tgt, (ast.Tuple, ast.List)) \
+                and isinstance(val, (ast.Tuple, ast.List)) \
+                and len(tgt.elts) == len(val.elts):
+            for t_el, v_el in zip(tgt.elts, val.elts):
+                if isinstance(t_el, ast.Name) and isinstance(v_el, ast.Attribute) \
+                        and isinstance(v_el.value, ast.Name):
+                    saved_from.setdefault(t_el.id, set()).add(
+                        (v_el.value.id, v_el.attr))
+    out = set()
+    for node in ast.walk(tree):
         if not (isinstance(node, ast.Assign) and len(node.targets) == 1):
             continue
-        tgt = node.targets[0]
-        if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name):
-            key = (tgt.value.id, tgt.attr)
-            targets.setdefault(key, []).append(node.value)
-    out = set()
-    for key, rhs_list in targets.items():
-        restored = any(isinstance(r, ast.Name) and saved_from.get(r.id) == key
-                       for r in rhs_list)
-        if restored and len(rhs_list) > 1:
-            out.add(key)
+        tgt, val = node.targets[0], node.value
+        if isinstance(tgt, ast.Attribute) and isinstance(tgt.value, ast.Name) \
+                and isinstance(val, ast.Name) \
+                and (tgt.value.id, tgt.attr) in saved_from.get(val.id, ()):
+            out.add((tgt.value.id, tgt.attr))
     return out
 
 
 def _offenders(path: str) -> list:
     tree = ast.parse(open(path, encoding="utf-8").read(), filename=path)
     mods = _module_names(tree)
-    allowed_here = set()
-    scopes = [tree] + [n for n in ast.walk(tree)
-                       if isinstance(n, (ast.FunctionDef,
-                                          ast.AsyncFunctionDef))]
-    for sc in scopes:
-        allowed_here |= _scope_pairs(sc)
+    allowed_here = _restored_in_file(tree)
     bad = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Assign) or len(node.targets) != 1:
