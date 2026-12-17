@@ -99,7 +99,14 @@ def test_bounded_preview_keeps_head_and_tail(tmp_path):
     text = "HEAD" + "m" * 20000 + "TAIL-ERROR"
     out = tools._bounded_preview(text, 8000, _App, "shell")
     assert out.startswith("HEAD") and out.endswith("TAIL-ERROR")
-    assert "[TRUNCATED - full text saved to" in out
+    # CHANGED 12-17: the marker is now the non-imitable one (solus/elide.py,
+    # ported from Hermes agent/compression_marker.py). A bare "[TRUNCATED]"
+    # was imitated into new tool calls in their tree; this one carries
+    # delimiters, the "not original" sentence and this call's counts, and it
+    # still names the file holding the full text.
+    from solus import elide as _elide
+    assert _elide.contains_marker(out), out[:200]
+    assert "full text saved to" in out
     assert len(out) < 8200
     # the full text survives on disk
     import os

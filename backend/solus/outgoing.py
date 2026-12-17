@@ -299,6 +299,78 @@ def _untrusted_tags(text: str, ctx) -> str:
     return re.sub(r"\n{3,}", "\n\n", out).strip("\n")
 
 
+# HE IS THE ONE BEING TALKED TO (row 9, 12-17; our own, no peer has it).
+# The A4 parity failure was a reply that narrated him: "the user asked for the
+# 6am one", "the owner's flight is at nine". FRONT rule 3 already says replies
+# speak to him as "you" and never about him as "he", and the measured failure
+# happened anyway, which is what a prompt rule is worth on a free model. So
+# the unambiguous shapes are fixed in code.
+#
+# WHAT IS NOT REWRITTEN, and why: a pronoun. "He said the parcel arrives
+# Tuesday" is a sentence about somebody else, and a guard cannot tell his "he"
+# from a colleague's without guessing. A rewrite that mangles a real reply is
+# worse than the narration it was fixing, so the pronoun opening is COUNTED
+# instead (third_person_opening, below) and the prompt carries the rule.
+_SELF_REF = re.compile(r"\bthe (?:user|owner)\b('s)?", re.I)
+_OPENS_THIRD = re.compile(
+    r"^\s*(he|she|they)(?:'s|\s+is|\s+was|'d|\s+has|\s+had)?\s+"
+    r"(asked|said|says|wants|wanted|needs|needed|told|mentions?|"
+    r"requested|would like|is asking|has asked)\b", re.I)
+
+
+def _second_person(text: str, ctx) -> str:
+    """The owner is "you" in a reply to him, never "the user" or "the owner"."""
+    src = text or ""
+    if not _SELF_REF.search(src):
+        return text
+
+    def swap(m):
+        word = "your" if m.group(1) else "you"
+        before = src[:m.start()].rstrip()
+        if not before or before[-1] in ".!?:":
+            word = word.capitalize()
+        return word
+
+    return _SELF_REF.sub(swap, src)
+
+
+def third_person_opening(text: str, turn_text: str = "") -> str:
+    """The reply's opening words when it narrates him, or "" when it does not.
+
+    A count, not a rewrite: the shape is real and worth seeing in the trace,
+    and it is also the shape a third party arrives in. `turn_text` is his own
+    message this turn; when it holds a first-person pronoun the opening is
+    almost certainly about him, which is the case worth counting."""
+    src = str(text or "")
+    m = _OPENS_THIRD.match(src)
+    if not m:
+        return ""
+    # lowercase on purpose: he types "i want the 6am one" far more often than
+    # he capitalises it, and a detector that only reads "I" misses him
+    if not re.search(r"\b(i|i'm|i've|i'd|i'll|my|me)\b", str(turn_text or ""),
+                     re.I):
+        return ""
+    return m.group(0).strip()
+
+
+def _note_third_person(text: str, ctx) -> str:
+    """Trace the opening when it narrates him; the text is not changed."""
+    try:
+        from . import agent as _agent
+        turn_text = str(_agent._TURN_TEXT.get() or "")
+    except Exception:                    # noqa: BLE001 - a trace is best-effort
+        turn_text = ""
+    said = third_person_opening(text, turn_text)
+    if said and ctx is not None and getattr(ctx, "app", None) is not None:
+        try:
+            ctx.app.trace("reply_narrates_him", opening=said[:40])
+        except Exception:                # noqa: BLE001
+            pass
+    return text
+
+
+register("second_person", _second_person, kinds=("text", "caption"),
+         before="untrusted_tags")
 register("untrusted_tags", _untrusted_tags, kinds=("text", "caption"),
          before="ids")
 register("ids", _ids, kinds=("text", "caption"))
@@ -420,3 +492,4 @@ def _tool_failure(text: str, ctx) -> str:
 
 
 register("tool_failure", _tool_failure)
+register("third_person_opening", _note_third_person, kinds=("text", "caption"))

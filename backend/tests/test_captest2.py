@@ -171,5 +171,7 @@ def test_progress_nudge_never_repeats_a_line(tmp_path):
     # shape and the fact that the second call added nothing - not its exact
     # text, which changes with the clock.
     assert len(sent) == 1, sent
-    assert sent[0].startswith("Still on it: research the two APIs."), sent
-    assert "so far." in sent[0], sent
+    # EVERY WORD, with the clock as the only wildcard (12-17): a prefix plus a
+    # separate "so far." let the middle of the sentence change unnoticed.
+    assert re.fullmatch(r"Still on it: research the two APIs\. "
+                        r"\d+ minutes? so far\.", sent[0]), sent

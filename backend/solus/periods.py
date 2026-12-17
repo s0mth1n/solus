@@ -186,6 +186,80 @@ async def _ask(app, prompt: str, text: str, label: str) -> tuple[str, int]:
     return content, int(got)
 
 
+
+WEEK_PROMPT = (
+    "Summarise ONE week of a chat between an owner and his agent, from that "
+    "week's day summaries, for a rollup that will be read later instead of "
+    "the days. Write only what happened. Keep every name, number, date, code "
+    "and ID exactly as written. Keep his uncertainty: might, maybe, I think, "
+    "not sure stay in the claim. Keep a negation with what it forbids and a "
+    "condition with what it qualifies. No next steps, to-dos or plans. Under "
+    "250 words, plain text."
+)
+
+
+def week_days(day: str) -> list:
+    """The seven days of the ISO week `day` falls in, Monday first."""
+    from datetime import datetime, timedelta
+    d = datetime.strptime(day, "%Y-%m-%d").date()
+    mon = d - timedelta(days=d.weekday())
+    return [(mon + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]
+
+
+async def fold_week(app, day: str | None = None) -> tuple[str, str]:
+    """Fold one week from its day folds. -> (status, note).
+
+    Row 111's gap: the day layer exists and a long history needs the layer
+    above it, or every question about last month is answered by re-reading
+    thirty transcripts. Built on the day folds rather than on raw messages,
+    so the week inherits their citations and cannot drift from them: if no
+    day in the week was folded, the week is skipped rather than invented.
+
+    The same three rules as the day fold, for the same reasons: the source is
+    hashed before and after the call (a week that changed while it was being
+    folded is refused, not written), a fold is derived and never destructive
+    (the day rows stay exactly where they were), and the ceiling is checked
+    before the spend by _ask.
+    """
+    if day is None:
+        from datetime import datetime, timedelta
+        now = app._local_now() if hasattr(app, "_local_now") else None
+        d = (now or datetime.now()).date() - timedelta(days=1)
+        day = d.strftime("%Y-%m-%d")
+    days = week_days(day)
+    folded = []
+    for k in days:
+        row = app.store.memory_period_get("day", k)
+        if row is not None and (row["body"] or "").strip():
+            folded.append((k, row))
+    if not folded:
+        return "skipped", f"no day in the week of {day} was folded"
+    parts = [f"{k}: {row['body']}" for k, row in folded]
+    text = "\n\n".join(parts)
+    digest = hashlib.sha256(
+        "\n".join(f"{k}\x1f{row['body']}" for k, row in folded)
+        .encode()).hexdigest()[:32]
+    key = days[0]
+    existing = app.store.memory_period_get("week", key)
+    if existing is not None and existing["input_hash"] == digest:
+        return "skipped", f"the week of {key} is already folded and unchanged"
+    body, spent = await _ask(app, WEEK_PROMPT, text, key)
+    if not body:
+        return "failed", f"the model answered nothing for the week of {key}"
+    body = _guarded(body, text)
+    now_digest = hashlib.sha256(
+        "\n".join(f"{k}\x1f{(app.store.memory_period_get('day', k) or {'body': ''})['body']}"
+                  for k, _row in folded).encode()).hexdigest()[:32]
+    if now_digest != digest:
+        return ("refused",
+                f"the week of {key} changed while it was being folded, so "
+                "nothing was written; the days are intact")
+    app.store.memory_period_put("week", key, body,
+                                [row["id"] for _k, row in folded],
+                                digest, tokens=spent,
+                                model=getattr(app.cfg, "model", "") or "")
+    return "folded", f"week of {key}: {len(folded)} days, {spent} tokens"
+
 async def night_fold(app) -> None:
     """The night's one fold, called from the nightly pass. It never raises:
     a fold that fails says one line and housekeeping carries on."""
@@ -194,6 +268,9 @@ async def night_fold(app) -> None:
         app.trace("day_fold", status=status, note=note[:160])
         if status in ("refused", "failed"):
             await app._say(f"Memory fold: {note}.")
+        # the layer above the day, from the days that are now folded
+        wstatus, wnote = await fold_week(app)
+        app.trace("week_fold", status=wstatus, note=wnote[:160])
     except (NightCeiling, UnknownUsage) as e:
         app.trace("day_fold_limited", reason=str(e)[:160])
         await app._say(f"Memory fold stopped: {e}.")

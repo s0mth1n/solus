@@ -55,8 +55,16 @@ RESERVE_FRAC = 0.30
 RESERVE_MIN_TOKENS = 1000
 
 
-def budget_chars(window_tokens: int | None) -> int | None:
-    """How many characters of system message a window can afford.
+def budget_chars(window_tokens: int | None, tool_chars: int = 0) -> int | None:
+    """How many characters of SYSTEM MESSAGE a window can afford.
+
+    THE TOOL BLOCK IS INSIDE THE SUM (12-17). The request a turn sends is the
+    system message, the tool schemas and the conversation, and the first
+    version of this bounded only the first of the three - so a perfectly
+    fitted system message on an 8k route still left 22,400 characters of room
+    for a message while 13,035 characters of schema rode alongside it,
+    uncounted. A budget that measures one of the things that has to fit is the
+    same mistake as a budget measuring a string the turn does not send.
 
     None when the window is unknown, which means no fitting: a window the
     config does not state is not a licence to drop his profile on a guess."""
@@ -66,9 +74,39 @@ def budget_chars(window_tokens: int | None) -> int | None:
         return None
     if w <= 0:
         return None
-    reserve = max(int(w * RESERVE_FRAC), RESERVE_MIN_TOKENS)
-    room = max(w - reserve, w // 2)
-    return room * CHARS_PER_TOKEN
+    convo = max(int(w * RESERVE_FRAC), RESERVE_MIN_TOKENS)
+    usable = max(w - convo, w // 2)
+    try:
+        tools = int(tool_chars or 0)
+    except (TypeError, ValueError):
+        tools = 0
+    return max(usable * CHARS_PER_TOKEN - tools, 0)
+
+
+def min_window(floor_chars: int, tool_chars: int = 0) -> int | None:
+    """The smallest window that can hold this message and these tools.
+
+    THE FLOOR IS NOT NEGOTIABLE AND AN 8K ROUTE CANNOT HOLD IT (12-17). The
+    typed rules are behaviour, every clause argued for after something went
+    wrong, so the answer to a window too small for them is a bigger window,
+    never a shorter rule. This answers "how big" instead of leaving the next
+    reader to work it out: the smallest window whose budget_chars covers the
+    floor, searched rather than solved, because budget_chars has a floor of
+    its own (w // 2) and algebra over it would be a second implementation of
+    the thing being measured."""
+    try:
+        floor = int(floor_chars or 0)
+    except (TypeError, ValueError):
+        return None
+    if floor <= 0:
+        return None
+    w = 1000
+    while w <= 2_000_000:
+        room = budget_chars(w, tool_chars)
+        if room is not None and room >= floor:
+            return w
+        w += 250 if w < 32_000 else 2_000
+    return None
 
 
 def fit(base_chars: int, blocks: list, window_tokens: int | None) -> tuple:
@@ -79,7 +117,7 @@ def fit(base_chars: int, blocks: list, window_tokens: int | None) -> tuple:
     name is not in DROP_ORDER and not in NEVER_DROPPED is treated as never
     dropped, so a new block is safe until someone decides where it belongs."""
     blocks = [(str(n), str(t or "")) for n, t in (blocks or [])]
-    room = budget_chars(window_tokens)
+    room = budget_chars(window_tokens, tool_chars)
     total = int(base_chars) + sum(len(t) for _n, t in blocks)
     if room is None or total <= room:
         return blocks, []
@@ -156,14 +194,15 @@ class Recorder:
         return sum(len(p) for p in self.parts)
 
 
-def assemble(segments, window_tokens: int | None) -> tuple:
+def assemble(segments, window_tokens: int | None,
+             tool_chars: int = 0) -> tuple:
     """(the message, the block names dropped, whether anything was dropped).
 
     The fixed text is never dropped and is charged against the budget first:
     what is left over is what the optional blocks have to fit inside."""
     segs = [str(s) for s in (segments or [])]
     names = [classify(s) for s in segs]
-    room = budget_chars(window_tokens)
+    room = budget_chars(window_tokens, tool_chars)
     total = sum(len(s) for s in segs)
     if room is None or total <= room:
         return "".join(segs), [], False

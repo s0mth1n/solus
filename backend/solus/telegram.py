@@ -125,21 +125,75 @@ def outgoing_text(text: str) -> str:
 _TG_COMMAND = _re.compile(r"[a-z0-9_]{1,32}")
 
 
-def bot_commands(catalog) -> list[dict]:
+#: their default cap, kept for reliability rather than the API ceiling: the
+#: Bot API takes 100 BotCommands but a large payload can fail, so the menu
+#: stops at 60 and a configured value is clamped to 1..100 (find 35, 12-17,
+#: hermes-agent f19ebcf user-guide/messaging/telegram.md "Command menu
+#: priority and cap")
+MENU_MAX = 60
+MENU_HARD = 100
+
+#: the inline picker's page, and the most results one answer may carry
+INLINE_PAGE = 50
+INLINE_MAX = 50
+
+
+def bot_commands(catalog, max_commands=None, priority=()) -> list[dict]:
     """The menu Telegram shows when he types /: the catalog, cut to what the
     Bot API accepts.
 
     A command is 1-32 characters of lowercase letters, digits and
     underscores, and one bad entry fails the whole setMyCommands call, so a
     hyphenated name (/memory-log, /memory-restore, /prune-report) stays out
-    of the menu and is still reachable by typing it. The API takes up to 100
-    commands in one call, and the catalog is well inside that."""
+    of the menu and is still reachable by typing it.
+
+    Capped at MENU_MAX, with the commands named in `priority` taking the
+    first slots (their rule, and the reason it exists: without an order the
+    trim is arbitrary, so a command can vanish from the menu for no reason
+    he can see). Today the catalog is 45, so nothing is trimmed - the cap
+    and the order are here for the day it is not."""
     out = []
     for name, _usage, summary, _mobile in catalog:
         command = name.lstrip("/")
         if _TG_COMMAND.fullmatch(command) and 1 <= len(summary) <= 256:
             out.append({"command": command, "description": summary})
-    return out
+    cap = MENU_MAX if max_commands is None \
+        else max(1, min(int(max_commands), MENU_HARD))
+    first = {str(n).lstrip("/") for n in priority}
+    if first:
+        out.sort(key=lambda c: 0 if c["command"] in first else 1)
+    return out[:cap]
+
+
+def inline_results(catalog, query, offset=0, priority=()):
+    """The picker Telegram's inline mode gives, over the whole catalog.
+
+    Their shape: the first word filters by command name or summary, and
+    everything after it is carried into the sent command as its argument, so
+    `@bot plan migrate auth` sends `/plan migrate auth`. Nothing is capped
+    here that the menu caps - this is where a command the menu trimmed stays
+    reachable - and the answer is paged at INLINE_PAGE."""
+    q = (query or "").strip()
+    head, _sp, rest = q.partition(" ")
+    head = head.lstrip("/").lower()
+    out = []
+    for name, _usage, summary, _mobile in catalog:
+        command = name.lstrip("/")
+        if not _TG_COMMAND.fullmatch(command) or not (1 <= len(summary) <= 256):
+            continue
+        if head and head not in command and head not in summary.lower():
+            continue
+        text = "/" + command + ((" " + rest) if rest else "")
+        out.append({"type": "article", "id": command,
+                    "title": "/" + command, "description": summary,
+                    "input_message_content": {"message_text": text}})
+    first = {str(n).lstrip("/") for n in priority}
+    if first:
+        out.sort(key=lambda r: 0 if r["id"] in first else 1)
+    start = max(0, int(offset or 0))
+    page = out[start:start + INLINE_PAGE]
+    nxt = str(start + INLINE_PAGE) if len(out) > start + INLINE_PAGE else ""
+    return page, nxt
 
 
 
@@ -344,6 +398,66 @@ class Telegram:
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
         return data["result"]
 
+    # ---- the bot's own status line (find 37, 12-17) ---------------------
+    # PORTED SHAPE, read at hermes-agent f19ebcf:
+    # apps/docs/content/en/user-guide/messaging/telegram.md, "Online/Offline
+    # status indicator". The Bot API exposes no presence dot for bots, so the
+    # closest surface is the bot's short description: set to Online when the
+    # gateway connects and Offline on a clean shutdown, off by default because
+    # it mutates the bot's global profile, and the owner's own text is read and
+    # saved BEFORE the first Online so it can be put back. If the text cannot
+    # be read, no status is written that run - the same rule as theirs.
+    STATUS_KEY = "tg_short_description"
+
+    def _status_on(self) -> bool:
+        return bool(getattr(self, "status_indicator", False))
+
+    async def status_connect(self) -> None:
+        """Online at connect, or the owner's text back when the flag is off."""
+        saved = None
+        try:
+            saved = self._store.kv_get(self.STATUS_KEY) if self._store else None
+        except Exception:
+            saved = None
+        if not self._status_on():
+            if saved:
+                # the flag was turned off since: put his own words back once
+                try:
+                    await self._post("setMyShortDescription",
+                                     json={"short_description": saved})
+                    self._store.kv_set(self.STATUS_KEY, "")
+                except Exception as e:      # noqa: BLE001 - never blocks boot
+                    print(f"[status] restore failed: {e}", flush=True)
+            return
+        if saved is None:
+            try:
+                cur = await self._post("getMyShortDescription")
+                text = ""
+                if isinstance(cur, dict):
+                    text = str(cur.get("short_description") or "")
+                if self._store:
+                    self._store.kv_set(self.STATUS_KEY, text)
+            except Exception as e:          # noqa: BLE001
+                print(f"[status] could not save his text, so no status: {e}",
+                      flush=True)
+                return
+        try:
+            await self._post("setMyShortDescription",
+                             json={"short_description": "Online"})
+        except Exception as e:              # noqa: BLE001
+            print(f"[status] online failed: {e}", flush=True)
+
+    async def status_offline(self) -> None:
+        """Offline on a clean stop. A hard crash leaves the last known text,
+        which is the inherent limit of a profile line (their note, kept)."""
+        if not self._status_on():
+            return
+        try:
+            await self._post("setMyShortDescription",
+                             json={"short_description": "Offline"})
+        except Exception as e:              # noqa: BLE001
+            print(f"[status] offline failed: {e}", flush=True)
+
     async def setup(self) -> None:
         """Bot identity + slash-command menu. Called once at startup."""
         # anything a failed send kept before the last restart goes out now
@@ -370,6 +484,10 @@ class Telegram:
                              json={"commands": bot_commands(Solus.COMMANDS)})
         except (httpx.HTTPError, RuntimeError) as e:
             print(f"[setup] {e}", flush=True)
+        try:
+            await self.status_connect()
+        except Exception as e:              # noqa: BLE001 - boot never fails
+            print(f"[setup] status: {e}", flush=True)
 
     @property
     def owner_id(self) -> int | None:
@@ -528,7 +646,8 @@ class Telegram:
                     "getUpdates",
                     json={"offset": self._offset, "timeout": 30,
                           "allowed_updates": ["message", "edited_message",
-                                              "callback_query"]},
+                                              "callback_query",
+                                              "inline_query"]},
                     timeout=httpx.Timeout(self.POLL_TOTAL_S * 2,
                                           connect=15.0),
                 ),
@@ -545,6 +664,30 @@ class Telegram:
         out = []
         for u in updates:
             self._offset = max(self._offset, u["update_id"] + 1)
+            iq = u.get("inline_query")
+            if iq:
+                # the picker is served to the allowlist only: an inline query
+                # can arrive from any chat, even one the bot is not in, so a
+                # stranger gets an empty list rather than his catalog (their
+                # rule). No message is produced, so nothing reaches the agent.
+                _frm = iq.get("from") or {}
+                if _frm.get("id") in self.allowed:
+                    try:
+                        await self.answer_inline(iq.get("id") or "",
+                                                 iq.get("query") or "",
+                                                 int(iq.get("offset") or 0))
+                    except (httpx.HTTPError, RuntimeError) as e:
+                        print(f"[inline] {e}", flush=True)
+                else:
+                    self._note_stranger(_frm.get("id"))
+                    try:
+                        await self._post("answerInlineQuery",
+                                         json={"inline_query_id":
+                                               iq.get("id") or "",
+                                               "results": [], "cache_time": 5})
+                    except (httpx.HTTPError, RuntimeError):
+                        pass
+                continue
             cb = u.get("callback_query")
             if cb:
                 frm = cb.get("from") or {}
@@ -2252,6 +2395,23 @@ class Telegram:
                   f"{type(e).__name__}: {e}", flush=True)
             return False
 
+    async def answer_inline(self, inline_id: str, query: str,
+                            offset: int = 0, catalog=None) -> None:
+        """Answer an inline query with the command picker (find 35).
+
+        He types @botname and a word in any chat and gets every command, not
+        the capped menu. The tap sends the command as an ordinary message
+        from him, so it dispatches down the same path as typing it."""
+        if catalog is None:
+            from .agent import Solus    # lazy: agent imports this module
+            catalog = Solus.COMMANDS
+        results, nxt = inline_results(catalog, query, offset)
+        payload = {"inline_query_id": inline_id, "results": results,
+                   "cache_time": 5}
+        if nxt:
+            payload["next_offset"] = nxt
+        await self._post("answerInlineQuery", json=payload)
+
     async def answer_callback(self, callback_id: str, text: str = "") -> None:
         try:
             await self._post("answerCallbackQuery",
@@ -2694,8 +2854,27 @@ def _md_to_html(text: str) -> str:
     text = _LINK_RE.sub(lambda m: stash(_link_html(m)), text)
     text = _BOLD_RE.sub(
         lambda m: "<b>%s</b>" % (m.group(1) or m.group(2)), text)
-    text = _ITALIC_RE.sub(
-        lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), text)
+    # AN UNCLOSED BOLD SUPPRESSES ITALIC (main 12-17). `**a *b** c` used to
+    # render as `**a <i>b*</i> c`: the inner pair converted even though the
+    # bold never closed, so he typed asterisks and got one word in italics.
+    # After the bold pass any `**` still in the text is a marker no bold match
+    # consumed, and the rule is that the REST OF ITS LINE stays literal -
+    # line-scoped because italic is line-scoped. Nothing here can unbalance a
+    # tag: it only ever converts less.
+    _stray = text.find("**")
+    if _stray < 0:
+        text = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), text)
+    else:
+        _nl = text.find("\n", _stray)
+        _line_end = len(text) if _nl < 0 else _nl
+        _before, _literal, _after = (text[:_stray], text[_stray:_line_end],
+                                     text[_line_end:])
+        _before = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), _before)
+        _after = _ITALIC_RE.sub(
+            lambda m: "<i>%s</i>" % (m.group(1) or m.group(2)), _after)
+        text = _before + _literal + _after
     for i, html in enumerate(stashed):
         text = text.replace(_STASH % i, html)
     return text

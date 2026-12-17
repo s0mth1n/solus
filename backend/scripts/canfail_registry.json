@@ -7,13 +7,6 @@
   "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
  },
  {
-  "name": "a URL where a file belongs is read as an upload source",
-  "file": "backend/solus/egress.py",
-  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
-  "replace": "        if False:\n            return False",
-  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
- },
- {
   "name": "a bare tree is read as though it were a checkpoint",
   "file": "backend/solus/agent.py",
   "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
@@ -75,6 +68,13 @@
   "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
   "replace": "",
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
+ },
+ {
+  "name": "a failed step the run never recovered is called done",
+  "file": "backend/solus/agent.py",
+  "find": "    if status == \"done\" and failed:",
+  "replace": "    if False:  # mutation: the runner ignores its own failed step",
+  "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_not_done"
  },
  {
   "name": "a family name the turn did not offer still runs",
@@ -168,6 +168,13 @@
   "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
  },
  {
+  "name": "a URL where a file belongs is read as an upload source",
+  "file": "backend/solus/egress.py",
+  "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+  "replace": "        if False:\n            return False",
+  "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
+ },
+ {
   "name": "a weekday named with its modifier composes nothing",
   "file": "backend/solus/agent.py",
   "find": "_DAY_PHRASE = (r\"(\" + _REL_DAY + r\"|(?:(?:next|this|coming)\\s+)?(?:",
@@ -187,6 +194,13 @@
   "find": "    out = _UNTRUSTED_TAGS.sub(\"\", text or \"\")",
   "replace": "    out = text or \"\"",
   "test": "tests/test_outgoing_untrusted_tags.py::test_a_worker_report_carrying_a_wrapper_reaches_him_without_it"
+ },
+ {
+  "name": "an unwritable record breaks the fetch",
+  "file": "backend/solus/egress.py",
+  "find": "    except OSError as e:",
+  "replace": "    except ZeroDivisionError as e:",
+  "test": "tests/test_egress_durable_record.py::test_a_write_failure_does_not_break_the_fetch"
  },
  {
   "name": "boot announces a resume it will refuse",
@@ -238,6 +252,13 @@
   "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
  },
  {
+  "name": "the app boots and never points the egress record at the data dir",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            _egress.configure_log(cfg.data_dir)\n        except Exception:                 # noqa: BLE001 - never block boot\n            pass",
+  "replace": "        pass  # mutation: the wiring removed",
+  "test": "tests/test_egress_durable_record.py::test_the_app_s_boot_is_what_points_the_record_at_the_data_dir"
+ },
+ {
   "name": "the clock in a day statement is dropped again",
   "file": "backend/solus/agent.py",
   "find": "    m = _CLOCK_IN.search(text or \"\")",
@@ -250,6 +271,27 @@
   "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
   "replace": "",
   "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+ },
+ {
+  "name": "the context breakdown is answered by the model",
+  "file": "backend/solus/agent.py",
+  "find": "        if cmd in (\"/context\", \"/ctx\"):",
+  "replace": "        if False:  # mutation: the command falls through to the model",
+  "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
+ },
+ {
+  "name": "the egress record is never written to disk",
+  "file": "backend/solus/egress.py",
+  "find": "    _append_line(entry)",
+  "replace": "    pass  # mutation: memory only",
+  "test": "tests/test_egress_durable_record.py::test_the_record_survives_a_restart"
+ },
+ {
+  "name": "the egress record is world-readable",
+  "file": "backend/solus/egress.py",
+  "find": "            os.chmod(_LOG_PATH, 0o600)",
+  "replace": "            os.chmod(_LOG_PATH, 0o644)",
+  "test": "tests/test_egress_durable_record.py::test_the_file_is_created_0600"
  },
  {
   "name": "the failure streak is lost, so the ladder restarts at its first rung",
@@ -271,6 +313,13 @@
   "find": "    if declared != actual:",
   "replace": "    if False:  # mutation: inflight may say anything",
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_an_inflight_field_the_tree_does_not_support_is_refused"
+ },
+ {
+  "name": "the inline picker is served to everyone",
+  "file": "backend/solus/telegram.py",
+  "find": "                if _frm.get(\"id\") in self.allowed:\n                    try:\n                        await self.answer_inline",
+  "replace": "                if True:  # CANFAIL\n                    try:\n                        await self.answer_inline",
+  "test": "tests/test_menu_cap_and_inline.py::test_a_stranger_gets_an_empty_list_not_the_catalog"
  },
  {
   "name": "the log redactor stops redacting",
@@ -322,11 +371,25 @@
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_the_sweep_refuses_it_instead_of_picking_it_up"
  },
  {
+  "name": "the spawn-shape check is off, so a shell server is accepted",
+  "file": "backend/solus/mcp.py",
+  "find": "            bad = _shape.validate_entry(\n",
+  "replace": "            bad = None      # MUTATION: the spawn-shape check is off\n",
+  "test": "tests/test_mcp_shape.py::test_the_config_loader_refuses_the_entry_before_anything_spawns"
+ },
+ {
   "name": "the start line is not dropped when the answer came first",
   "file": "backend/solus/agent.py",
   "find": "the line never will.\"\"\"\n        if task_id is None:",
   "replace": "the line never will.\"\"\"\n        return\n        if task_id is None:",
   "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
+ },
+ {
+  "name": "the stop path never asks the bot for offline",
+  "file": "backend/solus/agent.py",
+  "find": "        _off = getattr(self.tg, \"status_offline\", None)",
+  "replace": "        _off = None",
+  "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
  },
  {
   "name": "the tree after a step's tool results is never checkpointed",

@@ -77,11 +77,11 @@ def test_weekly_digest_two_week_seed(tmp_path):
     _seed(st, 3, "groq", 20, 9000, 2000, 0.0, unpriced=20)
     _seed(st, 9, "openrouter", 5, 1000, 500, 0.15)  # last week
     d = usage.weekly_digest(st)
-    assert "30 calls" in d and "13,000 tokens in" in d
-    assert "3,000 out" in d
-    assert "$0.40 this week vs $0.15 last week" in d
-    assert "Top driver: openrouter ($0.40)" in d
-    assert "unpriced" in d
+    # THE LINE, WHOLE (12-17): four fragments of one sentence let the sentence
+    # be reworded around them without a test noticing.
+    assert d == ("Weekly spend: 30 calls, 13,000 tokens in, 3,000 out, "
+                 "$0.40 this week vs $0.15 last week. Top driver: openrouter "
+                 "($0.40). USD leaves out unpriced providers."), d
 
 
 def test_weekly_digest_free_only_names_most_used(tmp_path):

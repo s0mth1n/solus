@@ -7,6 +7,7 @@ import types
 import os
 import re
 
+from solus import browser
 from solus import tools as T
 from tests.test_core import make_app, run, ordered_workers  # noqa: F401
 
@@ -22,6 +23,22 @@ async def _until(pred, n=400):
 def _record(app):
     app.replies = []
     orig = app.tg.send
+
+
+def _with_browser(app):
+    """Register the browser the way Solus.__init__ does when
+    services.browser is on, so this turn's schema carries browser_open.
+
+    THE DOOR JUDGES A FAMILY NAME BY THE SCHEMA (12-17, f04d3e97): a browser_
+    name the turn was not offered is refused as "not one of the tools this
+    turn was given", and the offer carries those names only on a page turn,
+    which needs app.browser_tools. Stubbing app.browser_run alone left the
+    name out of the schema, so the fixtures below were reading the hole
+    rather than the gate they are about. Call this BEFORE stubbing
+    app.browser_run - register sets that attribute itself.
+    """
+    browser.register(app)
+    app._extra_tools += app.browser_tools
 
     async def send(text, reply_to=None, buttons=None):
         app.replies.append((text, reply_to))
@@ -157,6 +174,7 @@ def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.cfg.quiet_start = app.cfg.quiet_end = 0
     _record(app)
+    _with_browser(app)
     calls = []
 
     async def fake(name, args, out_dir="."):
@@ -167,7 +185,7 @@ def test_a_turn_whose_only_page_load_failed_does_not_report_a_title(tmp_path):
     async def go():
         d = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "open example.com and tell me the title",
+            await app.handle({"text": "click the login button on example.com and tell me the title",
                               "message_id": 7})
             assert await _until(lambda: bool(app.replies))
             await asyncio.sleep(0.3)
@@ -195,6 +213,7 @@ def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.cfg.quiet_start = app.cfg.quiet_end = 0
     _record(app)
+    _with_browser(app)
     calls = []
 
     async def fake(name, args, out_dir="."):
@@ -207,7 +226,7 @@ def test_one_failed_load_then_a_good_one_still_answers(tmp_path):
     async def go():
         d = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "open example.com and tell me the title",
+            await app.handle({"text": "click the login button on example.com and tell me the title",
                               "message_id": 7})
             assert await _until(lambda: bool(app.replies))
             await asyncio.sleep(0.3)
@@ -231,6 +250,7 @@ def test_the_forced_final_exit_does_not_report_a_title_either(tmp_path):
     app, srv = make_app(tmp_path, script)
     app.cfg.quiet_start = app.cfg.quiet_end = 0
     _record(app)
+    _with_browser(app)
 
     async def fake(name, args, out_dir="."):
         return "error: page load failed: timeout"
@@ -239,7 +259,7 @@ def test_the_forced_final_exit_does_not_report_a_title_either(tmp_path):
     async def go():
         d = asyncio.create_task(app._delivery_loop())
         try:
-            await app.handle({"text": "open example.com and tell me the title",
+            await app.handle({"text": "click the login button on example.com and tell me the title",
                               "message_id": 7})
             assert await _until(lambda: bool(app.replies))
             await asyncio.sleep(0.3)

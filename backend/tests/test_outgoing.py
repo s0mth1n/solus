@@ -22,8 +22,13 @@ from test_core import make_app, run
 #: the model wrote. It is also the only guard that consumes state (the turn's
 #: recorded tool failures), which is why it belongs at the end where a later
 #: guard cannot rewrite the line it just added.
-EXPECTED = ["untrusted_tags", "ids", "date_conflict", "claim", "score",
-            "display", "tool_failure"]
+# second_person runs FIRST: "the user asked for the 6am one" has to become
+# "You asked..." before anything downstream reads the sentence, and the
+# wrapper strip has no opinion about a pronoun. third_person_opening runs LAST
+# because it only counts and never edits, so it sees the text that will leave.
+EXPECTED = ["second_person", "untrusted_tags", "ids", "date_conflict",
+            "claim", "score", "display", "tool_failure",
+            "third_person_opening"]
 
 
 def _score() -> str:

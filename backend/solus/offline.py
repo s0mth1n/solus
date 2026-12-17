@@ -195,8 +195,19 @@ def take_deferred(store) -> list:
 
 
 def refusal(app, text: str) -> str:
-    """One line: what is unavailable, what it means, and the offer."""
+    """One line: what is unavailable, what it means, and the offer.
+
+    The ask is written to pending_work as well as to the KV list: the KV list
+    is what the next turn reads to say it was held, and pending_work is what
+    the heartbeat claims and actually runs (COMPARISON copy candidates:
+    Palui's run queue with wake_at and a recover-on-start). Held and never
+    re-run is the failure both exist to prevent.
+    """
     rows = defer(app.store, text)
+    try:
+        app.store.pending_work_add(text, why="no model reachable")
+    except Exception:                      # noqa: BLE001 - never blocks a line
+        pass
     names = []
     for p in app.cfg.providers:
         if p.enabled:
