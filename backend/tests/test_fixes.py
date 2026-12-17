@@ -92,10 +92,18 @@ def test_delegation_ack_scrubbed_in_front_path(tmp_path):
     app, srv = make_app(tmp_path, script)
     run(asyncio.wait_for(app.handle({"text": "goa pdf", "message_id": 1}), 30))
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert texts and "3-Day Goa Trip PDF" in texts[-1]
+    # the ack is found by what it says, not by being last: the worker's
+    # delivery is its own task and can land before this line runs, so
+    # texts[-1] was the ack only on the runs where the worker was slow. That
+    # is a race in the test, not in the product - the ack goes out inside the
+    # turn every time, and ack-before-result is pinned by
+    # test_a_result_never_overtakes_the_ack_of_the_turn_that_started_it.
+    acks = [t for t in texts if "3-Day Goa Trip PDF" in t]
+    assert acks, texts
+    ack = acks[0]
     # the model's "(#34)" is not a row this box owns, so the scrub leaves it
     # (fail open for cosmetic ids); what still scrubs is the word form
-    assert "Task #" not in texts[-1] and "task #" not in texts[-1]
+    assert "Task #" not in ack and "task #" not in ack, ack
     srv.stop()
 
 
