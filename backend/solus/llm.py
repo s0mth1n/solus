@@ -1655,13 +1655,24 @@ class LLM:
                     # two empties in a row (idea: hermes agent/
                     # empty_response_guard.py, MIT): the next model will
                     # most likely do the same, so stop walking the chain
-                    # and hand back an honest empty result
                     self._empties_seen = getattr(self, "_empties_seen", 0) + 1
                     if self._empties_seen >= 2:
+                        # AN EMPTY ANSWER IS A FAILED ANSWER, NOT A RESULT
+                        # (main 12-17). This used to return
+                        # {"content": "", "empty": True} - a success shape
+                        # carrying a key no caller in the tree reads - so a
+                        # turn whose model spent its whole budget in
+                        # reasoning_content was handed an empty reply and
+                        # said nothing at all. Measured with a real body
+                        # (nvidia nemotron vl, finish_reason "length",
+                        # content null, 700/700 completion tokens in
+                        # reasoning): the streamed path returned that empty
+                        # success while the same body non-streamed raised.
+                        # Ending the ladder here reports it the way every
+                        # other failure is reported, with the reason already
+                        # recorded above.
                         self._empties_seen = 0
-                        return {"content": "", "tool_calls": [],
-                                "truncated": False, "usage": {},
-                                "empty": True}
+                        break
                     break
                 except _RequestError as e:
                     # permanent: the provider is fine, the request is not.
@@ -1730,11 +1741,22 @@ class LLM:
             # is nothing to wait for, and any number here becomes a
             # sentence about a rate limit that never happened
             _perm = isinstance(last_err, _RequestError)
+            # WHAT ACTUALLY HAPPENED, WHEN THE ANSWER WAS EMPTY (main 12-17):
+            # a model that spent its whole budget in reasoning and answered
+            # nothing is neither a rate limit nor a dead provider, and the
+            # generic line said neither. The reason is recorded per provider
+            # above; it is carried here so the sentence can say it.
+            _why = ""
+            if isinstance(last_err, _EmptyCompletion):
+                _said = " ".join(str(v) for v in self._down_reason.values())
+                _why = ("The model spent its whole budget thinking and never "
+                        "answered." if "reasoning only" in _said else
+                        "The model answered nothing.")
             raise AllProvidersDown(
                 0.0 if _perm else wait,
                 provider=soonest.name if soonest else "",
                 model=soonest.model if soonest else "",
-                reason=(self.pool_line() or self.refused_line()
+                reason=(_why or self.pool_line() or self.refused_line()
                         or (str(last_err)[:200]
                             if isinstance(last_err, _RequestError) else "")),
                 permanent=_perm) from last_err
@@ -2826,8 +2848,11 @@ class LLM:
             # a reasoning model can spend a small cap on thinking and
             # answer 200 with nothing; the caller must not treat that as
             # a provider failure
-            raise _EmptyCompletion(f"{p.name} returned an empty "
-                                   "completion")
+            _e = _EmptyCompletion(f"{p.name} returned an empty completion")
+            # WHAT IT SPENT THE BUDGET ON, so the sentence he reads can say
+            # it rather than "answered nothing" (main 12-17)
+            _e.reasoning = _reasoning_of(msg)
+            raise _e
         cut = (data["choices"][0].get("finish_reason") == "length"
                and not calls)
         res = {"content": content, "tool_calls": calls,
@@ -2886,7 +2911,12 @@ class LLM:
         if not out_calls and _LEAK_MARK.search(content):
             content, out_calls = recover_leaked_calls(content)
         if is_void_text(content) and not out_calls:
-            raise _EmptyCompletion(f"{p.name} returned an empty completion")
+            _e = _EmptyCompletion(f"{p.name} returned an empty completion")
+            # this parser keeps the reasoning in its own list; what the
+            # budget went to is what the sentence he reads needs
+            _e.reasoning = "".join(
+                str(x) for x in (locals().get("thoughts") or []))
+            raise _e
         cb = getattr(self, "trace_cb", None)
         if cb:
             try:
@@ -2996,8 +3026,12 @@ class LLM:
                 if not calls and _LEAK_MARK.search(piece):
                     piece, calls = recover_leaked_calls(piece)
                 if not piece.strip() and not calls:
-                    raise _EmptyCompletion(
+                    _e = _EmptyCompletion(
                         f"{p.name} returned an empty completion")
+                    # what the budget went to, so the sentence he reads can
+                    # say it (main 12-17)
+                    _e.reasoning = "".join(thoughts)
+                    raise _e
                 cut = (choice.get("finish_reason") == "length"
                        and not calls)
                 res = {"content": piece, "tool_calls": calls,
