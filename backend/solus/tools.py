@@ -193,8 +193,12 @@ FRONT_TOOLS = [
         "he named them; an ambiguous name asks instead of guessing.",
         {"op": {"type": "string",
                 "description": "ask | remember | correct | threads | merge | "
-                               "split | followup | done | due"},
+                               "split | followup | done | due | phone"},
          "name": {"type": "string"},
+         "phone": {"type": "string",
+                   "description": "for op=phone: their WhatsApp number, with "
+                                  "or without a country code; stored as "
+                                  "digits so send_person can reach them there"},
          "text": {"type": "string"},
          "kind": {"type": "string",
                   "description": "about | owes_me | i_owe | discussed"},
@@ -9879,6 +9883,25 @@ async def _person(args, ctx, app):
             return "error: " + got["error"]
         return (f"Split: {got['kept']} and " + ", ".join(got["split"])
                 + " are separate records again.")
+    if op in ("phone", "reach"):
+        # THE NUMBER IS HIS RECORD OF THAT PERSON (row 74, main 12-17). It is
+        # stored as digits and never guessed at: without one, the WhatsApp
+        # entry in the outbound registry has nothing to address, and
+        # send_person says so rather than failing at the transport.
+        number = "".join(ch for ch in str(args.get("phone") or "")
+                         if ch.isdigit())
+        if not number:
+            return ("error: give the number, digits only, and I will keep it "
+                    f"on {name}'s record")
+        if not 7 <= len(number) <= 15:
+            return (f"error: {number} is not a number I can use: it has "
+                    f"{len(number)} digits and a phone number has 7 to 15. "
+                    "Nothing was recorded.")
+        pid = _ppl.ensure(store, name)
+        if not store.people_set_phone(pid, number):
+            return f"error: {name}'s record could not be updated"
+        return (f"Noted: {name} can be reached on WhatsApp at +{number}. "
+                "Nothing was sent.")
     if op in ("remember", "correct"):
         said = (_ag._TURN_TEXT.get() or "")
         if name.lower() not in said.lower():
