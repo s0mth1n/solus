@@ -16069,6 +16069,33 @@ class Solus:
                                         path="corrections")
             self.trace("corrections_plain", text=text[:40])
             return True
+        if isinstance(text, str) and _CONTINUATION.match(text):
+            # A CONTINUATION IS NEVER A RULE (main 12-17). With nothing
+            # running, "keep working" fell past the pin cue and past
+            # _maybe_steer and was stored as a STANDING RULE - a phrase meaning
+            # "carry on" in force on every later turn, which is worse than the
+            # useless sentence it replaced because it wrote something. Nothing
+            # running means there is nothing to continue, and that is what he
+            # is told. With work running it falls through to the steer path,
+            # which acknowledges it.
+            try:
+                _running = bool(self.store.running_tasks())
+            except Exception:          # noqa: BLE001 - never lose the message
+                _running = False
+            # AND A PENDING OFFER STILL WINS (main 12-17): if the product
+            # asked him something, "okay keep working" is the answer to that
+            # question, not a request to continue nothing. The yes path is
+            # further down and it must get the message.
+            if not _running and not self._pending_offer():
+                mid = item.get("message_id")
+                out = ("Nothing is running to carry on with. Tell me what to "
+                       "start and I will.")
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid,
+                                            path="continuation")
+                self.trace("continuation_nothing_running", text=text[:40])
+                return True
         if isinstance(text, str) and _PIN_CUE.search(text):
             # "don't ever forget the gate code" is a keep, and it was being
             # read as a standing rule and stored as a preference - a second

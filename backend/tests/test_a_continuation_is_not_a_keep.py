@@ -89,3 +89,45 @@ def test_a_pending_offer_wins_over_a_running_task(tmp_path):
         srv.stop()
     assert _monsoon(app) == 2, [t["title"] for t in app.store.tasks()]
     assert _notes(app) == [], _notes(app)
+
+
+def test_with_nothing_running_a_continuation_is_not_a_rule(tmp_path):
+    """It was stored as a STANDING RULE - "keep working" in force on every
+    later turn - which is worse than the useless sentence it replaced, because
+    it wrote something (gate 6, 12-17)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "MODEL ANSWER"}] * 3,
+                                   "worker": [{"content": "done"}] * 3})
+    try:
+        run(app.handle({"text": "keep working", "message_id": 902}))
+    finally:
+        srv.stop()
+    rules = [r["text"] for r in app.store.constraints()]
+    assert rules == [], rules
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert any("nothing is running" in t.lower() for t in texts), texts
+
+
+def test_with_nothing_running_a_pending_offer_still_wins(tmp_path):
+    """The offer is the question; "okay keep working" is the answer to it. The
+    nothing-running branch must not answer "nothing is running" over the top
+    of a question he was asked (gate 6, 12-17)."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "MODEL ANSWER"}] * 3,
+                                   "worker": [{"content": "done"}] * 4})
+    tid = app.store.task_create(
+        "One-page monsoon history PDF",
+        "Write a one-page history of the monsoon in India as a PDF", 1)
+    app.store.task_finish(tid, "interrupted", "restart", [])
+    app.store.kv_set("rerun_offer", json.dumps([tid]))
+    app.store.kv_set("rerun_offer_ts", str(time.time()))
+    app.store.add_message(CHAT_SESSION, "assistant",
+                          'I restarted before I started: "write a one-page '
+                          "history of the monsoon\". Say the word and I will "
+                          "start it.")
+    try:
+        run(app.handle({"text": "okay keep working", "message_id": 903}))
+        run(asyncio.sleep(0.4))
+    finally:
+        srv.stop()
+    assert _monsoon(app) == 2, [t["title"] for t in app.store.tasks()]
+    texts = [str(b) for k, b in app.tg.sent if k == "text"]
+    assert not any("nothing is running" in t.lower() for t in texts), texts
