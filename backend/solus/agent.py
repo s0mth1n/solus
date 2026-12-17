@@ -20634,67 +20634,102 @@ class Solus:
                 verbatim=bool(what))
 
     async def stop_all(self) -> int:
+        """Stop everything running for him, and say how much stopped.
+
+        PORTED from NousResearch/hermes-agent gateway/stop_processes.py
+        (MIT), three functions and the reason each exists:
+        - chat_process_ids: the set of running work is fixed NOW, before the
+          stop yields, so work that starts after the stop keeps its own and
+          is not killed by a sweep that was decided earlier.
+        - stop_chat_processes: the kill runs off the event loop, because each
+          one waits out a stop grace period and a stop that blocks the loop
+          is a stop that cannot report anything while it works.
+        - stopped_reply: the number is what actually stopped, not what was
+          looked at - a count of things that did not stop is the one lie an
+          emergency stop cannot afford.
+        """
+        me = asyncio.current_task()
+        # FIXED NOW (chat_process_ids). Every set below is taken before the
+        # first await, so a turn that arrives while the stop is running is
+        # not swept up by it.
+        front = [t for t in list(self._front_tasks)
+                 if t is not me and not t.done()]
+        queued = [t for t in list(self._queued)
+                  if t is not me and not t.done()]
+        awaiting = [t for t in list(self._awaiters())
+                    if t is not me and not t.done()]
+        workers = [(tid, t) for tid, t in list(self.workers.items())
+                   if not t.done()]
+        jobs = []
+        try:
+            from . import bgjob as _bg
+            jobs = [str(r["id"]) for r in _bg.listing(str(self.cfg.data_dir))
+                    if r.get("status") in ("running", "starting")]
+        except Exception:               # noqa: BLE001 - never block a stop
+            self.trace("stop_jobs_failed", err="listing")
         n = 0
         self._pending("clear")  # stopped on purpose: nothing to resume
         # THE COMMAND ITSELF STOPS TOO (12-17). A worker's shell call runs in
         # a thread: cancelling the task below ends the worker but leaves the
         # subprocess running until its own timeout, which is not what "stop"
-        # means to the person who said it.
+        # means to the person who said it. OFF THE LOOP (stop_chat_processes):
+        # each kill waits out its own grace period, and doing that on the
+        # loop would freeze the app he is watching while he waits for it.
         try:
             from . import shellrun as _sr_stop
-            _killed = _sr_stop.kill_running()
+            _killed = await asyncio.to_thread(_sr_stop.kill_running)
             if _killed:
+                n += int(_killed)
                 self.trace("stop_killed_commands", n=_killed)
         except Exception as e:          # noqa: BLE001 - never block a stop
             self.trace("stop_kill_failed", err=str(e)[:120])
-        me = asyncio.current_task()
-        for t in list(self._front_tasks):
-            if t is not me and not t.done():
-                self._stopped_tasks.add(t)   # the stream may surface the
-                t.cancel()      # cancel as another error (py3.12 + httpx)
-                n += 1
-        for t in list(self._queued):
+        for t in front:
+            self._stopped_tasks.add(t)   # the stream may surface the
+            t.cancel()      # cancel as another error (py3.12 + httpx)
+            n += 1
+        for t in queued:
             # parked rate-limited turns die with the rest, and they are
             # stopped turns: the count said N while a parked turn was
             # cancelled too (Crux review of 2ea3f5a)
-            if t is not me and not t.done():
-                self._stopped_tasks.add(t)
-                t.cancel()
-                n += 1
-        for t in list(self._awaiters()):
+            self._stopped_tasks.add(t)
+            t.cancel()
+            n += 1
+        for t in awaiting:
             # parked approval-waiting turns die too: their cancel path
             # closes the card (no tappable gate left) and frees the slot
-            if t is not me and not t.done():
-                self._stopped_tasks.add(t)
-                t.cancel()
-                n += 1
-        for tid, t in list(self.workers.items()):
-            if not t.done():
-                t.cancel()
-                self.store.task_finish(tid, "cancelled", "stopped by owner", [])
-                # every task is stopped here, children included, so this is
-                # the one place the policy is TERMINATE and it is stated
-                # rather than inherited (row 37)
-                self._close_children(tid, "terminate")
-                self._react_stopped(self._origin(tid))
-                n += 1
+            self._stopped_tasks.add(t)
+            t.cancel()
+            n += 1
+        for tid, t in workers:
+            t.cancel()
+            self.store.task_finish(tid, "cancelled", "stopped by owner", [])
+            # every task is stopped here, children included, so this is
+            # the one place the policy is TERMINATE and it is stated
+            # rather than inherited (row 37)
+            self._close_children(tid, "terminate")
+            self._react_stopped(self._origin(tid))
+            n += 1
         # DETACHED COMMANDS ARE RUNNING WORK TOO (main 12-17). start_command
         # runs a job in its own process, so cancelling asyncio tasks left it
         # writing to his disk after he hit stop - the one kind of work an
         # emergency stop exists for that kept going. Counted in the same
         # number, so the answer says how much was actually halted.
-        try:
+        if jobs:
             from . import bgjob
-            for row in bgjob.listing(str(self.cfg.data_dir)):
-                if row.get("status") not in ("running", "starting"):
-                    continue
-                try:
-                    bgjob.stop(str(row["id"]), data_dir=str(self.cfg.data_dir))
-                    n += 1
-                except Exception:      # noqa: BLE001 - one job, not the rest
-                    self.trace("stop_job_failed", id=str(row.get("id"))[:40])
-        except Exception:              # noqa: BLE001 - never block the stop
-            self.trace("stop_jobs_failed", err="listing")
+
+            def _stop_jobs() -> int:
+                done = 0
+                for jid in jobs:
+                    try:
+                        bgjob.stop(jid, data_dir=str(self.cfg.data_dir))
+                        done += 1
+                    except Exception:  # noqa: BLE001 - one job, not the rest
+                        self.trace("stop_job_failed", id=jid[:40])
+                return done
+            try:
+                n += await asyncio.to_thread(_stop_jobs)
+            except Exception:          # noqa: BLE001 - never block the stop
+                self.trace("stop_jobs_failed", err="stop")
         return n
 
     # ---------- front agent ----------
