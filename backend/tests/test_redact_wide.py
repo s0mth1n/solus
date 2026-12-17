@@ -154,3 +154,20 @@ def test_a_value_straddling_a_trace_cut_does_not_leak_a_fragment(tmp_path):
         assert val not in out, (n, out)
         for frag in ("zq7xk", "2mnpq", "zq7xk2mnpq"):
             assert frag not in out, (n, frag, out)
+
+
+def test_a_redacted_query_value_does_not_eat_the_rest_of_the_url():
+    """Masking a pagination key is fine; eating the parameters after it makes
+    the log useless to whoever is debugging with it (12-18)."""
+    url = "https://x.com/p?key=A1b2C3d4E5f6G7h8I9j0&n=1"
+    out = redact(url)
+    assert "A1b2C3d4E5f6G7h8I9j0" not in out, out
+    assert out.endswith("&n=1"), out
+
+
+def test_query_flow_flags_are_not_credentials():
+    """?auth=1 and ?sid=42 are flags in an oauth flow, not secrets: a labelled
+    key is not enough to mask a value that does not look like one."""
+    for url in ("https://x.com/t?sid=42&auth=1&sig=ok&session=7",
+                "https://app.com/cb?code=4%2F0AX&state=1"):
+        assert redact(url) == url, redact(url)

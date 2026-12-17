@@ -39,9 +39,15 @@ _PATH_OR_VAR_VALUE = re.compile(
     r"^(?:\$[A-Za-z_]\w*(?:/[\w./@+-]*)?|~?/[\w./@+-]*)$")
 _CALL_VALUE = re.compile(r"^[\w.]+\(|^[\w.]+\(.*\)?$")
 _NAME_VALUE = re.compile(r"^[A-Z][A-Z0-9]*_[A-Z0-9_]+$")
+# A QUERY STRING IS NOT ONE VALUE (12-18): the unquoted alternative stopped at
+# whitespace, a comma, a semicolon or a paren, so ?key=<value>&n=1 matched the
+# whole tail as the value and the substitution - which rebuilds "key=[redacted]"
+# from the match - dropped "&n=1" with it. Redacting a pagination key is fine;
+# eating the rest of the URL makes the log useless to whoever debugs with it.
+# A URL-encoded & is %26, so a real value never contains a bare one.
 _ASSIGN_EQ = re.compile(
     r"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})\s*=\s*"
-    r"(?P<val>\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s,;)]{1,200})")
+    r"(?P<val>\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s,;)&#]{1,200})")
 _ASSIGN_COLON = re.compile(
     r"(?P<kq>[\"'])(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})(?P=kq)\s*:\s*"
     r"(?P<vq>[\"'])(?P<val>[^\"\n']{1,200})(?P=vq)")
@@ -127,7 +133,15 @@ def _redact_assignments(text: str) -> str:
         if not (_KEY_KEYWORD.search(key) or _PW_KEYWORD.search(key)
                 or _STRONG_KEYWORD.search(key) or _GLUED_ENV.match(key)):
             return m.group(0)
-        if not _should_redact_assignment(key, val.strip("\"'")):
+        # IN A QUERY STRING THE VALUE HAS TO LOOK LIKE A CREDENTIAL (12-18):
+        # ?auth=1 and ?sid=42 are flow flags, and a labelled key was enough to
+        # mask them once the tail stopped being part of the value. The shape
+        # test decides there; a password-class key still decides for itself.
+        if m.string[m.start() - 1:m.start()] in ("?", "&") \
+                and not _PW_KEYWORD.search(key):
+            if not _looks_like_opaque_credential(val.strip("\"'")):
+                return m.group(0)
+        elif not _should_redact_assignment(key, val.strip("\"'")):
             return m.group(0)
         q = val[0] if val[:1] in "\"'" else ""
         return f"{key}={q}[redacted]{q}"
