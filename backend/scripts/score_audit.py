@@ -141,11 +141,78 @@ _CFG_RE = re.compile(r"\b([a-z_][a-z0-9_]{3,})\s*=\s*(True|False|\d+)")
 _TEST_RE = re.compile(r"\b(tests/[\w/]+\.py)(?:::(\w+))?")
 
 
+_PEERS = ("hermes", "nanobot", "openclaw", "zeroclaw", "nullclaw", "nanoclaw",
+          "goose", "picoclaw", "ironclaw", "astrbot", "agent zero", "moltis",
+          "moltbot", "iva", "bryti", "humux", "rook", "khoj", "lettabot", "mika")
+
+
+def _peer_path(f: str) -> bool:
+    """A path that belongs to a peer's tree, not ours (12-18).
+
+    A file token with a directory prefix whose first segment is not a
+    directory of this repo is the peer's file: hermes_cli/mcp_security.py and
+    gateway/platforms/base.py are both real files in Hermes and neither is in
+    this tree. Reading them as our claims moved two rows to "not in integ" on
+    a misreading - the same defect as a peer's filename written into a Solus
+    cell, from the other side."""
+    if "/" not in f:
+        return False
+    head = f.split("/", 1)[0]
+    return (not os.path.isdir(os.path.join(REPO, head))
+            and not os.path.isdir(os.path.join(REPO, "backend", head)))
+
+
+_BASENAMES = None
+
+
+def _ours(f: str) -> bool:
+    """Whether a file token names a file of this tree, by path or by basename.
+
+    A bare name does not resolve through _repo_path, and most cells name files
+    that way: phone.py and threatscan.py are backend/solus files written without
+    their folder. A token whose basename is in this tree is ours, so a sentence
+    that mentions a peer beside it cannot make it theirs.
+    """
+    if _repo_path(f) is not None:
+        return True
+    global _BASENAMES
+    if _BASENAMES is None:
+        names = set()
+        skip = {".git", "node_modules", "__pycache__", ".venv", "venv",
+                ".mypy_cache", ".pytest_cache", "dist", "build"}
+        for base, dirs, files in os.walk(REPO):
+            dirs[:] = [d for d in dirs if d not in skip]
+            names.update(files)
+        _BASENAMES = names
+    return os.path.basename(f) in _BASENAMES
+
+
+def _peer_sentence(cell: str, f: str) -> bool:
+    """The sentence naming this token also names a peer, so it is their file.
+
+    base.py is bare: no prefix separates it from a file of ours, and the
+    sentence it sits in says "Hermes gateway/platforms/base.py". A bare name
+    whose sentence names a peer is not a claim about this tree - unless the
+    file is ours: threatscan.py exists under backend/solus, so a sentence that
+    mentions Hermes beside it does not make it theirs."""
+    if _ours(f):
+        return False
+    for part in (cell or "").split(". "):
+        if f in part and any(p in part.lower() for p in _PEERS):
+            return True
+    return False
+
+
 def named_in(solus_cell: str) -> dict:
-    """Every artefact a Solus cell points at, by kind."""
+    """Every artefact a Solus cell points at, by kind.
+
+    A token inside a peer's sentence is not a claim about this tree: see
+    _peer_path and _peer_sentence. This is the reading fix for 12-18.
+    """
     cell = solus_cell or ""
     files = sorted({f for f in _FILE_RE.findall(cell)
-                    if f not in _STOP_FILES})
+                    if f not in _STOP_FILES
+                    and not _peer_path(f) and not _peer_sentence(cell, f)})
     # "summ.py" is a file, not module "summ" attribute "py": an extension is
     # never a symbol name
     ext = {"py", "md", "json", "yaml", "yml", "txt", "db", "log", "sh"}
