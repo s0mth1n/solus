@@ -582,6 +582,14 @@ def _front_shell(tmp_path, command, grant=None, runner=(0, "")):
     from solus import secondfactor as _sf
     _sf.configure(str(app.cfg.data_dir))
     _sf.enrol()
+    # AND A PAGE TO ENTER THE CODE ON (12-17). A gated card with no gate
+    # cannot be cleared, so a box with no public_base_url refuses the delete
+    # before any card - which is the right product behaviour and the wrong
+    # thing for this test to measure, since the gate it is about is the tier
+    # card. The refusal for a box with no page has its own test in
+    # tests/test_second_factor.py.
+    from solus import consent as _cns
+    _cns.configure(str(app.cfg.data_dir), "https://solus.test", 900)
     seen, asks = [], []
     real_run = shellrun.run
 
