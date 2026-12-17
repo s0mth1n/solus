@@ -5697,8 +5697,9 @@ class Solus:
             if self.store.kv_get("downgraded_notice"):
                 return
             rows = downgraded_jobs(self.store)
-            self.store.kv_set("downgraded_notice", "1")
             if not rows:
+                # nothing is owed, so nothing can be lost: mark it checked
+                self.store.kv_set("downgraded_notice", "1")
                 return
             named = "; ".join(f'"{r["text"]}"' for r in rows[:5])
             more = (f" and {len(rows) - 5} more"
@@ -5711,6 +5712,14 @@ class Solus:
                     f"anything: {named}{more}. They run as jobs from now on.")
             if await self._say(line):
                 self.store.add_message(CHAT_SESSION, "assistant", line)
+                # THE FLAG LANDS WITH THE NOTICE, NOT BEFORE IT (gate 12-17).
+                # It was set first, so a send that failed left him marked as
+                # told when he was not - the same shape as a row that says a
+                # message went when it did not, and a notice that cannot be
+                # lost is the whole point of this one. The flag only lands
+                # with a delivered notice, so a failed send leaves the notice
+                # owed and the next boot says it.
+                self.store.kv_set("downgraded_notice", "1")
             self.trace("downgraded_notice", jobs=len(rows))
         except Exception as e:      # noqa: BLE001 - a notice never blocks boot
             self.trace("downgraded_notice_failed", err=type(e).__name__)
