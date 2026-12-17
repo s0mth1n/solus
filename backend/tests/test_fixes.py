@@ -5564,7 +5564,21 @@ def test_app_api_mirrors_replies_reactions_and_app_messages(tmp_path):
     evs = app.appapi.events_since(0)
     kinds = [e["type"] for e in evs]
     assert "reply" in kinds
-    assert any(e.get("text") == "hello back" for e in evs)
+    # THE SAME WORDS THE CHANNEL SENDS (main 12-17): the app is a second
+    # transport for one string, and that string is made fit to read on the way
+    # out - outgoing_text capitalises a lowercase opener - so the app sees
+    # "Hello back" for the model's "hello back". Asserting the model's raw
+    # text pinned the mirror to a different sentence than the one he reads in
+    # Telegram, which is the one thing the mirror exists to prevent.
+    from solus.telegram import outgoing_text
+    _want = outgoing_text("hello back")
+    assert any(e.get("text") == _want for e in evs), [e.get("text") for e in evs]
+    # THE DOOR HE CAME THROUGH IS NAMED (main 12-17): the inbound record said
+    # telegram for an app message because the channel whitelist did not know
+    # the app, so anything reading that record by source was looking at the
+    # wrong conversation.
+    assert app._channel_now() == "app", app._channel_now()
+    assert app.store.kv_get("last_channel") == "app"
     # no telegram reaction was attempted on a negative (app) message id
     assert all(mid >= 0 for mid, _e in app.tg._real.reacts) \
         if hasattr(app.tg, "_real") else True
