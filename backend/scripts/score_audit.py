@@ -2235,6 +2235,16 @@ def document_numbers(doc: str) -> dict:
     rows = rows_of(doc)
     out = compute(rows, {r[0]: {"state": "backed"} for r in rows},
                   downgrade=False)
+    if out.get("errors"):
+        # a verdict this cannot read used to drop the row out of the
+        # denominator here without a word: row 51 read "Behind" on 12-17 and the
+        # weight fell 224 to 221, which made the score look BETTER by hiding a
+        # gap. main() refuses to score for this reason; this function has to
+        # refuse too, or the sentence tests read a figure nobody can trust.
+        bad = "; ".join(f"row {e['row']} reads {e['verdict']!r}"
+                        for e in out["errors"][:5])
+        raise ValueError(f"refusing to compute figures from an unreadable "
+                         f"verdict: {bad}")
     points = round(sum(r["w"] * r["points"] for r in out["rows"]), 1)
     tally = {"ahead": 0, "tie": 0, "other": 0, "nc": 0}
     for r in rows:
