@@ -130,7 +130,15 @@ def test_fetch_extract_budget(tmp_path, monkeypatch):
     ctx = SimpleNamespace(cfg=c, store=None, searches=0, fetches=0)
     app = SimpleNamespace(cfg=c)
     out = asyncio.run(tools._web_fetch({"url": "http://x/y"}, ctx, app))
-    assert "[TRUNCATED - full text saved to" in out
+    # THE MARKER IS THE ELISION MARKER NOW (12-18): the bare "[TRUNCATED ...]"
+    # this asserted was replaced by elide.marker(), ported from Hermes's
+    # compression_marker.py so a model cannot imitate it into new output. The
+    # behaviour is unchanged - 15,000 chars kept, the rest elided, the full
+    # text on disk - so the assertion follows the marker rather than the
+    # budget.
+    from solus import elide
+    assert elide.MARKER_PREFIX in out
+    assert "full text saved to" in out
     assert "Page title: Doc" in out
     saved = list((tmp_path / "previews").glob("page-*.txt"))
     assert len(saved) == 1

@@ -9094,11 +9094,28 @@ class Solus:
             return res
         self.trace("worker_claim_unbacked", id=tid, kinds=",".join(dropped),
                    emptied=emptied, files=len(files), acts=len(acts))
+        # A REPORT THAT NAMES A FILE IT DID NOT WRITE IS NOT DONE (row 123,
+        # 12-18): the sentence above is corrected, and the row must follow.
+        # Measured before this: a run whose whole report was "I wrote
+        # out/report.md", with nothing on disk, sealed done and delivery sent
+        # it with files_done 0. The verdict is partial when there is other
+        # work to hand over and the claim was not the whole report, and the
+        # reason says which file is missing so the notice can name it.
+        _missing = []
+        if "file" in dropped and not emptied:
+            try:
+                _roots = [str(getattr(self.cfg, "data_dir", "") or ""),
+                          os.getcwd()]
+                from . import shellrun as _sr1
+                _roots.append(os.path.join(_sr1.scratch_root(), str(tid)))
+            except Exception:      # noqa: BLE001 - a check, not a crash
+                _roots = [str(getattr(self.cfg, "data_dir", "") or "")]
+            _missing = _missing_claimed(text, files, _roots)
         _failed = bool(emptied and res.get("ok"))
         try:
             # the row is the record: a redelivery repeats the honest line,
             # never the claim the run could not back
-            if _failed:
+            if _failed or _missing:
                 # THE ROW ENDS THROUGH THE FUNNEL, NOT BY A BARE UPDATE
                 # (main 12-16): task_finish is what records a finish - it
                 # clears the checkpoint and it is what the silence audit and
@@ -9112,8 +9129,18 @@ class Solus:
                 # and task_reopen resumes from the checkpoint. The bare UPDATE
                 # this replaced left the checkpoint in place by accident; now
                 # it is kept on purpose (main 12-16).
-                self.store.task_finish(tid, "failed", out, files,
-                                       keep_checkpoint=True)
+                self.store.task_finish(
+                    tid, "failed" if _failed else "partial", out, files,
+                    keep_checkpoint=True)
+                if _missing:
+                    try:
+                        self.store.kv_set(f"task_outcome:{tid}", json.dumps({
+                            "state": "partial",
+                            "stop_reason": _CLAIMED_FILE_MISSING,
+                            "partial": True, "failed_tools": [],
+                            "missing": _missing}))
+                    except Exception:      # noqa: BLE001
+                        pass
             else:
                 self.store.db.execute(
                     "UPDATE tasks SET result=? WHERE id=?", (out, tid))
@@ -10252,7 +10279,16 @@ class Solus:
                             or "{}") if tid else {}
                     except Exception:      # noqa: BLE001 - a line, not a crash
                         _oc = {}
-                    if _oc.get("stop_reason") == _EMPTY_FINAL:
+                    if _oc.get("stop_reason") == _CLAIMED_FILE_MISSING:
+                        _miss = [str(x) for x in (_oc.get("missing") or [])
+                                 if x]
+                        _what = (", ".join(_miss[:3]) if _miss
+                                 else "a file")
+                        _plural = "them" if len(_miss) > 1 else "it"
+                        reason = (f"Couldn't finish: it says it wrote "
+                                  f"{_what}, and {_plural} not there. Say the "
+                                  "word and I'll try another way.")
+                    elif _oc.get("stop_reason") == _EMPTY_FINAL:
                         # the empty-delivery sentence, whole: this path uses
                         # the reason verbatim, so a bare clause would reach
                         # him without the retry offer
@@ -38304,6 +38340,8 @@ def _split_status(text: str) -> tuple[str | None, str]:
 # that ended with NOTHING - no text, no file, no row - which used to fall
 # through to whatever the report path made of an empty string.
 _EMPTY_FINAL = "empty_final_response"
+# a done report naming a file that is not there (row 123, 12-18)
+_CLAIMED_FILE_MISSING = "claimed_file_missing"
 _HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
 _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
@@ -38327,6 +38365,70 @@ def _unrecovered_tool_failures(last: dict) -> list:
     this row's extension of that shape, not a copy of their mechanism.
     """
     return sorted(n for n, ok in (last or {}).items() if not ok)
+
+
+# A SENTENCE THAT CLAIMS A WRITE (row 123, 12-18): the verb is what makes a
+# filename in a report a claim rather than a mention. "I read report.md" is
+# not a claim; "I wrote report.md" is.
+_WROTE_VERB = re.compile(
+    r"(?i)\b(?:wrote|written|writing|saved|saving|created|creating|made|"
+    r"generated|produced|exported|put|dropped|delivered|here(?:'s| is)|"
+    r"is (?:now )?(?:saved|written|ready))\b")
+
+# a path-like filename, with or without directories
+_CLAIMED_PATH = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w.-]+\.(?:txt|md|pdf|csv|json|docx|"
+    r"xlsx|py|html|zip|png|jpg|jpeg|mp3|ogg|wav))\b", re.I)
+
+
+def _claimed_files(text: str) -> list:
+    """The files a report says it wrote, in the order it says so.
+
+    Only sentences carrying a write verb count: a filename a report merely
+    mentions (one it read, one it suggests) is not a claim about this run."""
+    out: list = []
+    for sent in re.split(r"(?<=[.!?])\s+|\n+", str(text or "")):
+        if not _WROTE_VERB.search(sent):
+            continue
+        for m in _CLAIMED_PATH.finditer(sent):
+            path = m.group(1)
+            if path not in out:
+                out.append(path)
+    return out
+
+
+def _missing_claimed(text: str, produced_files, roots) -> list:
+    """Claimed files that exist nowhere we can see.
+
+    `produced_files` is what the run registered or left behind; `roots` are
+    the directories a run writes into. A name is missing only when it is in
+    none of them and on no path it could mean - the check is deliberately
+    generous to the run, because a false "you did not write that" is the
+    worse error.
+    """
+    claimed = _claimed_files(text)
+    if not claimed:
+        return []
+    have = {os.path.basename(str(f)) for f in (produced_files or [])}
+    missing = []
+    for path in claimed:
+        name = os.path.basename(path)
+        if name in have:
+            continue
+        found = False
+        for root in [r for r in (roots or []) if r]:
+            try:
+                if os.path.exists(os.path.join(str(root), path)) or \
+                        os.path.exists(os.path.join(str(root), name)):
+                    found = True
+                    break
+            except (OSError, ValueError):
+                continue
+        if not found and os.path.exists(path):
+            found = True
+        if not found:
+            missing.append(path)
+    return missing
 
 
 def _sealed_outcome(status: str, text: str, stop_reason: str | None = None,

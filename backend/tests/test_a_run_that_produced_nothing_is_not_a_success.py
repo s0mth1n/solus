@@ -77,8 +77,16 @@ def test_a_child_cannot_raise_its_own_verdict():
 # ---------- through the worker path ----------
 
 def test_a_worker_that_returns_nothing_is_not_reported_done(tmp_path):
-    """The loop turns three empty replies into a forced final, so the state is
-    the cap's - partial, with the canned sentence - and never done.
+    """The loop turns empty replies into a forced final, and the state is
+    never done.
+
+    FAILED, NOT PARTIAL (12-17, re-baselined 12-18): the sentence that reaches
+    the owner for a step cap is written by the runner, not the model, and
+    _sealed_outcome's `text_is_stop_line` rule says the runner's own
+    explanation is not something to hand over - so a cap stop with nothing
+    produced seals failed. This test asserted partial before that rule landed
+    and was red at main; the name's claim (never reported done) is unchanged
+    and the reason is still the cap's own.
 
     That is worth pinning as the reachable path: our worker loop does not end
     normally with empty content (the provider's empty reply is an error and the
@@ -94,8 +102,9 @@ def test_a_worker_that_returns_nothing_is_not_reported_done(tmp_path):
     assert row["status"] != "done", row["status"]
     outcome = json.loads(app.store.kv_get(f"task_outcome:{tid}") or "{}")
     assert outcome.get("stop_reason") == "steps", outcome
-    assert outcome.get("partial") is True
-    assert row["status"] == "partial", row["status"]
+    # the runner's stop line is not output, so there is nothing to hand over
+    assert outcome.get("partial") is False, outcome
+    assert row["status"] == "failed", row["status"]
 
 
 def test_a_worker_with_an_answer_ends_done_and_records_no_stop(tmp_path):
