@@ -248,6 +248,15 @@ def _counts_of(stdout: str) -> dict:
     return out
 
 
+# A PYTEST THAT REFUSES ITS OWN INVOCATION IS NOT A RED (12-17): the
+# venv on this box had no pytest-timeout, so the prover's --timeout=180
+# made pytest exit 4 with an empty stdout, and prove_row reported
+# "red-baseline ... fails here: " with an empty reason for every row it
+# looked at. A prover that reads a broken invocation as a red is the
+# same defect as a guard that calls a fine file broken.
+CANNOT_RUN = "could not run:"
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None,
                   disk: bool = True, counts: dict | None = None):
     """(ok, why). One file, serially: this box is shared.
@@ -325,6 +334,12 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
         if broken_collect:
             why = (f"{rel} did not collect (exit {got.returncode}), so no "
                    f"test ran: ") + " / ".join(t.strip() for t in tail)
+        elif got.returncode == 4:
+            # exit 4 is pytest refusing the command line: no test ran, so
+            # this is not evidence about the code either way
+            why = (f"{rel} {CANNOT_RUN} pytest rejected its own invocation "
+                   f"(exit 4), so no test ran: ") + " / ".join(
+                       t.strip() for t in tail)
     cache[key] = (ok, why[:300])
     if disk:
         _save_test_cache(key, cache[key])
@@ -865,6 +880,10 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
         ok, why = run_test_file(rel, test_cache, root, counts=_c)
         base_counts[rel] = _c
         if not ok:
+            if CANNOT_RUN in (why or ""):
+                # nothing was measured, so there is no verdict to give
+                rec.update(result="could-not-run", detail=why)
+                return rec
             rec.update(result="red-baseline", detail=why)
             return rec
     reds = []
@@ -936,6 +955,9 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
             with open(full, "w", encoding="utf-8") as f:
                 f.write(orig)
         for rel, ok, why, _c in got:
+            if not ok and CANNOT_RUN in (why or ""):
+                uncollectable.append(f"{rel} {CANNOT_RUN} {why}")
+                continue
             if not ok and "did not collect" in (why or ""):
                 # the mutation broke the file rather than the behaviour
                 uncollectable.append(f"{literal!r} made {rel} uncollectable")

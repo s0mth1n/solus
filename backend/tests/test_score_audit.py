@@ -1030,3 +1030,28 @@ def test_edit_row_carries_every_marker_on_a_row(monkeypatch):
     got = A.edit_row(line, "7", A.cells(line)[:8] + ["2 useful."])
     assert len(A.markers_of(got)) == 2, A.markers_of(got)
     assert len(A.cells(got)) == 9, A.cells(got)
+
+
+def test_a_pytest_that_rejects_its_own_invocation_is_not_a_red(monkeypatch):
+    """Exit 4 is a usage error: pytest ran no test at all.
+
+    Measured on this box 12-17: the venv had no pytest-timeout, so the
+    prover's --timeout=180 made pytest exit 4 with an empty stdout, and
+    prove_row answered "red-baseline ... fails here: " with an empty reason
+    for every row it looked at. A prover that reads a broken invocation as a
+    red is the same defect as a guard that calls a fine file broken, so exit 4
+    gets its own result and no verdict.
+    """
+    class _Done:
+        returncode = 4
+        stdout = "error: unrecognized arguments: --timeout=180\n"
+        stderr = ""
+
+    monkeypatch.setattr(A.subprocess, "run", lambda *a, **k: _Done())
+    ok, why = A.run_test_file("tests/test_toolsets.py", {}, disk=False)
+    assert ok is False, why
+    assert A.CANNOT_RUN in why and "exit 4" in why, why
+    rec = A.prove_row([{"code": ["solus/tools.py::def filter_tools"],
+                        "test": ["tests/test_toolsets.py"]}], {})
+    assert rec["result"] == "could-not-run", rec
+    assert "could not run" in rec["detail"], rec
