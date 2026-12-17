@@ -75,5 +75,12 @@
   "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
   "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
   "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "a new instruction is read as an answer to the pending question",
+  "file": "backend/solus/agent.py",
+  "find": "        if not idx:\n            return None\n        n = int(ask.get(\"n\") or 0)",
+  "replace": "        if not idx:\n            await self._ask_again(ask, mid)\n            return True\n        n = int(ask.get(\"n\") or 0)",
+  "test": "tests/test_ask_answers.py::test_a_new_instruction_is_not_swallowed_by_the_question"
  }
 ]
