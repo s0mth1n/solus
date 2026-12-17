@@ -340,8 +340,17 @@ def register(app) -> Goals:
                 # here or it is never said (gate, row 37 - this path was
                 # measured silent).
                 line = "; ".join(kids) + "."
+                # A CONSEQUENCE OF HIS OWN COMMAND SPEAKS NOW (main 12-17).
+                # This is not a goal's proactive wrap-up: it is the visible
+                # effect of the stop he just gave, and the same reasoning that
+                # keeps replies out of the quiet window applies - if he gave
+                # the command at 03:00 he is awake for it, and a stop that
+                # hears nothing until morning is the one thing this line
+                # exists to prevent. proactive=True is the funnel's door for a
+                # line nobody asked for, and it still records the send.
                 try:
-                    asyncio.get_running_loop().create_task(send(line))
+                    asyncio.get_running_loop().create_task(
+                        app._say(line, proactive=True))
                 except RuntimeError:    # no loop: record, never drop
                     app.store.add_message("chat", "assistant", line)
             return True

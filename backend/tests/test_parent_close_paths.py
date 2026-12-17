@@ -152,14 +152,13 @@ def test_a_stopped_goal_speaks_for_its_child(tmp_path):
     from tests.test_core import make_app, run
     app, srv = make_app(tmp_path, {"worker": [{"content": "x"}] * 4,
                                    "front": []})
-    # A STOPPED GOAL'S LINE GOES THROUGH THE HOLD NOW (12-17), so this test
-    # must say which hour it means: run at 06:00 it saw nothing because the
-    # line was waiting for morning, and that is the product working, not the
-    # goal staying silent. Pinned to a waking hour so the line goes now, which
-    # is what this test is about.
+    # HIS OWN COMMAND SPEAKS NOW (main 12-17 ruling): the child line is the
+    # visible effect of the stop he just gave, so it does not go through the
+    # hold. Driven at 03:00 - his night - because that is the case the ruling
+    # is about: a stop that hears nothing until morning is the failure.
     app.cfg.quiet_start, app.cfg.quiet_end = 23, 7
     real_hour = quiet_mod.local_hour
-    quiet_mod.local_hour = lambda _a: 12
+    quiet_mod.local_hour = lambda _a: 3
     try:
         goals_mod.register(app)
         parent, child = _pair(app)
