@@ -46,6 +46,10 @@ _TURN_KEY = contextvars.ContextVar("harness_turn_key", default=None)
 # every mock a test built, so the suite can fail a test whose turn outgrew
 # its script even though the call happened on the mock's own thread
 SERVERS: list = []
+# every app make_app built, so conftest can close it after the test that made
+# it. A test that builds its own Solus closes its own; this is the shared
+# factory, which is what a neighbouring file imports.
+APPS: list = []
 
 
 def turns_called(srv, lane="front"):
@@ -434,6 +438,7 @@ def make_app(tmp_path, script, two_providers=False):
     cfg = make_cfg(tmp_path, provs)
     cfg.require_search = False      # search guard has its own tests
     app = Solus(cfg, Store(cfg.data_dir), LLM(cfg), FakeTG())
+    APPS.append(app)
     key_every_call_to_its_turn(app)
     if not isinstance(script, dict):
         # an in-order list script is only deterministic if the worker

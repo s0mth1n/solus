@@ -8,6 +8,11 @@ import pytest as _pytest
 _CTXVARS = None
 _CTX_CLEAN = {}
 
+# the umask the process started with, captured before any test can harden it
+# (solus/agent.py's app turn calls privatefs.harden, which sets 077)
+_UMASK_CLEAN = os.umask(0o022)
+os.umask(_UMASK_CLEAN)
+
 
 def _ctxvars():
     """Every module-level ContextVar the app reads."""
@@ -98,6 +103,74 @@ def _no_inherited_environment():
     for key, value in before.items():
         if os.environ.get(key) != value:
             os.environ[key] = value
+
+
+@_pytest.fixture(autouse=True)
+def _close_what_a_test_built():
+    """A test's app and its scripted server do not outlive the test.
+
+    make_app builds a real Solus and a real MockLLMServer, and nothing closed
+    either one: MockLLMServer appended itself to test_core.SERVERS and no
+    fixture ever drained that list, and no test closed the app it built. So a
+    whole file's worth of live HTTP servers and open stores stayed in the
+    process for every test after it.
+
+    WHAT THIS DOES NOT FIX, measured (12-18) at 627f191 and again here:
+    test_bg_process_list.py followed by test_backupcheck.py is still red, and
+    test_core.py still stalls at 74% of its own file. The red turned out to be
+    an inherited umask (see _no_inherited_umask) and the stall is still
+    unexplained. This is a leak closed, not a symptom fixed, and it is landed
+    separately for that reason.
+
+    The socket is released as well as the serve_forever loop, so a later test
+    cannot find a port still held. Both closers are best-effort: a teardown
+    that raises would hide the test's own result.
+    """
+    yield
+    try:
+        import test_core as _tc
+    except Exception:            # a file that never imported the harness
+        return
+    for srv in list(getattr(_tc, "SERVERS", [])):
+        for closer in (getattr(srv, "stop", None),
+                       getattr(getattr(srv, "httpd", None), "server_close", None)):
+            if closer is None:
+                continue
+            try:
+                closer()
+            except Exception:    # noqa: BLE001 - already stopped
+                pass
+    getattr(_tc, "SERVERS", []).clear()
+    for app in list(getattr(_tc, "APPS", [])):
+        store = getattr(app, "store", None)
+        if store is not None:
+            try:
+                store.close()
+            except Exception:    # noqa: BLE001 - already closed
+                pass
+    getattr(_tc, "APPS", []).clear()
+
+
+@_pytest.fixture(autouse=True)
+def _no_inherited_umask():
+    """No test inherits another test's process umask.
+
+    THE APP HARDENS THE PROCESS UMASK ON PURPOSE: solus/agent.py's app turn
+    calls privatefs.harden(), which sets umask 077 so every file the daemon
+    writes is private. In a shared pytest process that lands on every test
+    after the first one that runs a turn - measured (12-18): after
+    tests/test_bg_process_list.py the process umask is 0o77, and alone it is
+    0o22. That is what made
+    test_backupcheck::test_a_pre_migration_copy_is_written_for_the_app_to_own
+    red in file order and green on its own: the copy came out 0600 already, so
+    the writer had nothing to hand over and the assertion on the chown call
+    failed.
+
+    A test that needs a umask sets it itself; nothing carries over.
+    """
+    os.umask(_UMASK_CLEAN)
+    yield
+    os.umask(_UMASK_CLEAN)
 
 
 @_pytest.fixture(autouse=True)
