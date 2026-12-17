@@ -257,6 +257,121 @@ def versions(data_dir: str, rel: str) -> list:
     return list((_read_index(data_dir).get(rel) or []))
 
 
+# THE WRITE LEDGER (row 76, 12-17). A kept version is taken BEFORE a write,
+# so the newest row for a path is always the content that was replaced: the
+# index cannot answer "is what is on disk now the thing I wrote?". Without
+# that answer "put it back" is a blind overwrite - it replaces a file he
+# edited since, and it keeps nothing of the bytes it replaces. So every call
+# that writes bytes records the hash of the file AFTER its write, per path,
+# and undo refuses unless the file still holds what we last wrote.
+#
+# The number of paths remembered is said here rather than only enforced: a
+# ledger that silently forgets an old path turns a legitimate restore into a
+# refusal, so the limit is generous and the oldest go first.
+LEDGER_KEPT = 500
+_LEDGER = "writes.json"
+
+
+def _ledger_path(data_dir: str) -> str:
+    return os.path.join(str(data_dir), "checkpoints", _LEDGER)
+
+
+def _read_ledger(data_dir: str) -> dict:
+    try:
+        with open(_ledger_path(data_dir), "r", encoding="utf-8") as f:
+            got = json.load(f)
+        return got if isinstance(got, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write_ledger(data_dir: str, ledger: dict) -> None:
+    path = _ledger_path(data_dir)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ledger, f)
+    os.replace(tmp, path)
+
+
+def file_ref(path: str) -> str:
+    """The hash of a file as it is now, or "" when there is no file.
+
+    Streamed, because the file a worker just wrote can be a large one and a
+    hash must not be the thing that takes the box down.
+    """
+    digest = hashlib.sha256()
+    try:
+        with open(str(path), "rb") as f:
+            while True:
+                chunk = f.read(1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+    except OSError:
+        return ""
+    return digest.hexdigest()
+
+
+def record_writes(data_dir: str, writes) -> int:
+    """Remember what these files hold now, after a write of ours.
+
+    `writes` is [(path, root), ...]; the key is the path relative to its
+    root, which is the same key the versions index uses, so "put it back"
+    asks about the same file the copy was kept for. A file that is not there
+    is recorded as absent: a deletion is a write too, and putting a deleted
+    file back is the case this is most needed for. One ledger write for the
+    whole batch, because a command can write a folder of files.
+
+    Returns how many entries were recorded.
+    """
+    entries = []
+    for item in writes or ():
+        try:
+            path, root = item
+        except (TypeError, ValueError):
+            continue
+        base = os.path.realpath(str(root or data_dir))
+        real = os.path.realpath(str(path))
+        entries.append((os.path.relpath(real, base), real, base))
+    if not entries:
+        return 0
+    ledger = _read_ledger(data_dir)
+    now = int(time.time())
+    for rel, real, base in entries:
+        ledger[rel] = {"ref": file_ref(real), "at": now, "root": base}
+    if len(ledger) > LEDGER_KEPT:
+        newest = sorted(ledger.items(),
+                        key=lambda kv: int((kv[1] or {}).get("at") or 0))
+        for rel, _row in newest[:len(ledger) - LEDGER_KEPT]:
+            ledger.pop(rel, None)
+    _write_ledger(data_dir, ledger)
+    return len(entries)
+
+
+def record_write(data_dir: str, path: str, root: str = "") -> str:
+    """Remember what ONE file holds after our write. Returns its hash, or ""
+    when the file is not there (we wrote its absence)."""
+    record_writes(data_dir, [(path, root)])
+    got = last_write(data_dir, os.path.relpath(
+        os.path.realpath(str(path)),
+        os.path.realpath(str(root or data_dir))))
+    return str((got or {}).get("ref") or "")
+
+
+def last_write(data_dir: str, rel: str, root: str = "") -> dict | None:
+    """What our last write left at this path, or None when there is no
+    record of ever writing it. `root` is checked when the caller gives one,
+    because the same relative name can exist under two roots."""
+    got = _read_ledger(data_dir).get(str(rel))
+    if not isinstance(got, dict):
+        return None
+    if root and got.get("root") and str(got["root"]) != \
+            os.path.realpath(str(root)):
+        return None
+    return got
+
+
 def undo(data_dir: str, ref: str, rel: str, root: str = "") -> dict:
     """Put a kept version back. Both the reference and the path are validated
     first, in that order, exactly as the peer does: a flag is not a reference

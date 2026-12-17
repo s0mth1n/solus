@@ -13,6 +13,7 @@ import base64
 import html
 import os
 import secrets
+import stat
 
 from .carddisplay import escape_unsafe as _display_path
 import re
@@ -996,9 +997,17 @@ WORKER_TOOLS = [
         "it. A copy of every file in out/ is kept before the first command "
         "of a turn runs, so this restores ONE named file from the newest "
         "copy and says which time that copy is from. If there is no copy it "
-        "says so plainly - never restore a different file and never guess.",
+        "says so plainly - never restore a different file and never guess. "
+        "It refuses when the file changed since this run last wrote it, "
+        "because putting the copy back would then overwrite what he did; "
+        "force puts it back anyway, and keeps what it replaces.",
         {"path": {"type": "string",
-                  "description": "The file inside out/, e.g. shopping.md."}},
+                  "description": "The file inside out/, e.g. shopping.md."},
+         "force": {"type": "boolean",
+                   "description": "Put it back even though the file changed "
+                                  "since this run last wrote it. What is "
+                                  "there now is kept first, so this can be "
+                                  "undone too."}},
         ["path"]),
 ]
 
@@ -1825,6 +1834,17 @@ GROUP_PRIVATE_READERS = {
 _MUTATING = {"shell", "write_file", "edit_file", "append_file",
              "execute_code", "apply_patch"}
 
+# WHERE THE WRITE LEDGER LOOKS (row 76). Every file under the data dir and the
+# worker's scratch, minus the app's own state: the store and its WAL, the
+# checkpoint store itself, and the folders that feed the model's prompt (a
+# worker writing those is refused a door earlier, and walking them on every
+# tool call would make this the reason a turn is slow).
+_WATCH_SKIP_DIRS = {"checkpoints", "memory", "skills", "inbox", "logs",
+                    "__pycache__", ".git"}
+_WATCH_SKIP_SUFFIX = (".db", ".db-wal", ".db-shm", ".sqlite",
+                      ".sqlite-wal", ".sqlite-shm", ".log", ".tmp",
+                      ".lock")
+
 
 #: A tool whose failure must not stay between the model and him (main 12-16).
 #: send_person is the one picked, and the reason is the consequence: the model
@@ -1951,6 +1971,13 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
     # at the one point every tool call passes through, so a new file tool
     # inherits it.
     _cp_note = ""
+    _watch = None
+    if ctx is not None:
+        # EVERY TOOL CALL, NOT ONLY THE ONES WE THINK WRITE (row 76). The
+        # ledger is what makes a put-back safe, so the record is taken where
+        # every call passes through: a tool that writes without being on a
+        # list still lands in it, and the list cannot fall behind the tools.
+        _watch = _watch_state(ctx)
     if ctx is not None and name in _MUTATING:
         _cp_note = _checkpoint_before_mutation(ctx)
     try:
@@ -1958,6 +1985,9 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         if asyncio.iscoroutine(out):
             out = await out
         out = redact_secrets(str(out))
+        _watch_note = _record_writes(ctx, _watch)
+        if _watch_note:
+            out += _watch_note
         if ctx is not None and not name.startswith("recipe_"):
             # THE TURN'S OWN STEPS, kept for "save that as <name>". Captured
             # here because this is the one point every tool call passes
@@ -7883,11 +7913,42 @@ def _restore_file(args, ctx, app):
                 "to put back. Copies are only kept for files that existed "
                 "when a command started.")
     last = rows[-1]
+    path = os.path.join(out, rel[4:])
+    name = rel[4:]
+    # THE GUARD (row 76, 12-17). The copy is the OLD content by construction
+    # (it is taken before a write), so putting it back is right only while
+    # what is on disk is still what this run wrote. The ledger is the only
+    # thing that can answer that: the versions index cannot, because its
+    # newest row is always the content the write replaced.
+    force = bool(args.get("force"))
+    now_ref = _cp.file_ref(path)
+    written = _cp.last_write(data, rel, root=data)
+    if not force:
+        if written is None:
+            return (f"I have no record of writing {name}, so I cannot tell "
+                    "whether what is there is yours. Say force if you want "
+                    "it put back anyway.")
+        if str(written.get("ref") or "") != now_ref:
+            return (f"{name} changed since I last wrote it, so I left it "
+                    "alone. Say force if you want it put back anyway.")
+    if force and now_ref:
+        # THE ESCAPE HATCH CANNOT DESTROY A FILE: what it is about to replace
+        # is kept first, so "force" is itself undoable. Only on the forced
+        # path: keeping the bytes on every put-back would make the next
+        # put-back restore the file it just replaced.
+        try:
+            _cp.snapshot(data, path, root=data)
+        except Exception:                 # noqa: BLE001 - never block a put-back
+            pass
     got = _cp.undo(data, str(last.get("ref") or ""), rel, root=data)
     if not got.get("ok"):
         return (f"error: could not put {rel} back "
                 f"({got.get('error') or 'no reason given'}).")
-    path = os.path.join(out, rel[4:])
+    # what is on disk now is what WE wrote, so the next put-back is allowed
+    try:
+        _cp.record_write(data, path, root=data)
+    except Exception:                     # noqa: BLE001 - a put-back that worked
+        pass
     if ctx is not None and os.path.isfile(path) and path not in ctx.files:
         ctx.files.append(path)
     return f"put {rel} back from the copy taken at {_when(last.get('at'))}."
@@ -7920,6 +7981,105 @@ def _wall_for(ctx, cwd: str):
         return _landlock.allow_list(ctx.cfg, cwd), ""
     except _landlock.UnsafeWorkspace as e:
         return None, str(e)
+
+
+def _watch_roots(ctx) -> list:
+    """The folders a tool can write into: the data dir and the worker's own
+    scratch. Two roots, because a worker's writes are rerouted into its
+    scratch and a bare name would otherwise land in the data root."""
+    roots = []
+    try:
+        roots.append(ctx.data_path("."))
+    except Exception:                     # noqa: BLE001 - a ctx without one
+        pass
+    try:
+        scr = _scratch(ctx)
+    except Exception:                     # noqa: BLE001
+        scr = None
+    if scr:
+        roots.append(scr)
+    out = []
+    for p in roots:
+        try:
+            if p and os.path.isdir(p):
+                out.append(os.path.abspath(p))
+        except OSError:
+            pass
+    return out
+
+
+def _watch_state(ctx) -> dict:
+    """(size, mtime) for every file a tool can write, at this instant.
+
+    Size and mtime, not a hash: the question this answers is only "did these
+    bytes change while our call ran", and the hash of the ones that did is
+    taken once, by the ledger itself. The app's own store, its checkpoints
+    and the folders that feed the model are left out - they are not files a
+    put-back restores, and walking the store on every tool call is the cost
+    that would make this feature the reason a turn is slow.
+    """
+    got = {}
+    for root in _watch_roots(ctx):
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d not in _WATCH_SKIP_DIRS]
+            for fn in fns:
+                if fn.endswith(_WATCH_SKIP_SUFFIX):
+                    continue
+                p = os.path.join(dp, fn)
+                try:
+                    st = os.lstat(p)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                got[p] = (st.st_size, st.st_mtime_ns)
+    return got
+
+
+def _watch_root_of(ctx, path: str) -> str:
+    """The root this file belongs to, so its ledger key is the same key the
+    versions index keeps it under."""
+    real = os.path.realpath(str(path))
+    for root in _watch_roots(ctx):
+        base = os.path.realpath(root)
+        if real == base or real.startswith(base + os.sep):
+            return base
+    return str(ctx.data_path("."))
+
+
+def _record_writes(ctx, before) -> str:
+    """Record what this call wrote, from the difference in the two states.
+
+    Only the files that changed are recorded, and that is the point: a file
+    he edited between two of our calls did not change during either one, so
+    it is never recorded as ours - recording it would be the ledger telling
+    the guard his edit was a write of ours, which is the refusal this guard
+    exists to make.
+
+    Returns a note for the result when the ledger could not be written: a
+    record that silently did not happen turns a legitimate put-back into a
+    refusal, and he would have no way to know why.
+    """
+    if ctx is None or before is None:
+        return ""
+    try:
+        after = _watch_state(ctx)
+        changed = [p for p, sig in after.items() if before.get(p) != sig]
+        gone = [p for p in before if p not in after]
+        if not changed and not gone:
+            return ""
+        from . import checkpoints as _cp
+        data = ctx.data_path(".")
+        _cp.record_writes(data, [(p, _watch_root_of(ctx, p))
+                                 for p in changed + gone])
+    except Exception as e:                # noqa: BLE001 - never break a call
+        try:
+            ctx.trace("write_ledger_failed", err=type(e).__name__)
+        except Exception:                 # noqa: BLE001
+            pass
+        return (" note: I could not record this write, so a put-back of it "
+                "may refuse.")
+    return ""
 
 
 def _checkpoint_before_mutation(ctx) -> str:
