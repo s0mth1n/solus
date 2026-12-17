@@ -290,6 +290,11 @@ CREATE TABLE IF NOT EXISTS delivery (
   error_kind TEXT NOT NULL DEFAULT '',
   wait_s REAL,
   last_try REAL,
+  -- A REDELIVERY THAT MAY BE A DUPLICATE (main 12-17): set when this row was
+  -- sent again after an attempt that may have landed. The state stays what it
+  -- is - a marked row is not a new state and not a retry of its own - so a
+  -- reader can tell a repeat from a clean send without the record lying.
+  dup_risk INTEGER NOT NULL DEFAULT 0,
   done_ts REAL
 );
 CREATE INDEX IF NOT EXISTS idx_delivery_state ON delivery(state, id);
@@ -8027,6 +8032,17 @@ class Store:
         self.db.execute(
             "UPDATE delivery SET state='unconfirmed', error=?, next_at=NULL"
             " WHERE id=?", (str(error or "")[:300], did))
+        self.db.commit()
+
+    def delivery_dup_risk(self, did: int, error: str = "") -> None:
+        """This row was sent again after an attempt that may have landed.
+
+        The state does not move: a marked row is not unconfirmed (that one is
+        never sent again) and not sent (nothing proved it arrived). It is the
+        same row, saying on its face that a second copy may exist (12-17)."""
+        self.db.execute(
+            "UPDATE delivery SET dup_risk=1, error=? WHERE id=?",
+            (str(error or "")[:300], did))
         self.db.commit()
 
     def delivery_ack(self, did: int) -> None:
