@@ -46,7 +46,7 @@ def _api(tmp_path, answer=True):
     return api, state
 
 
-def _run(tmp_path, answer=True, timeout=10, earlier=None):
+def _run(tmp_path, answer=True, timeout=10, earlier=None, token_on_disk=None):
     """The app on its own loop in its own thread, the check on the main one.
 
     IN PRODUCTION THEY ARE TWO PROCESSES (12-17): the check is a separate
@@ -62,6 +62,10 @@ def _run(tmp_path, answer=True, timeout=10, earlier=None):
     api, state = _api(tmp_path, answer=answer)
     if earlier:
         api.emit("reply", text=earlier)
+    if token_on_disk is not None:
+        # the app has already captured its token; this is what the check will
+        # read, and a mismatch is the box's real "stale app_token" case
+        open(os.path.join(str(tmp_path), "app_token"), "w").write(token_on_disk)
     ready = threading.Event()
     box = {}
 
@@ -109,6 +113,104 @@ def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
     assert code == 1, said
     assert "did not finish" in said, said
     assert len(state["sent"]) == 1, state
+def _fake_cfg(tmp_path):
+    """A config and an app_token for a fake app that is not appapi."""
+    p = tmp_path / "fake"
+    p.mkdir(exist_ok=True)
+    os.environ["K1"] = "test"
+    cfgp = tmp_path / "fake.yaml"
+    cfgp.write_text("paths:\n  data: %s\n"
+                    "providers:\n  - name: p1\n    base_url: http://127.0.0.1:9\n"
+                    "    api_key_env: K1\n    model: m1\n"
+                    "telegram:\n  allowed_users: [1]\n" % p, encoding="utf-8")
+    (p / "app_token").write_text("tok", encoding="utf-8")
+    return str(cfgp)
+
+
+def _fake_app(refuse):
+    """An app API with the two shapes the check reads, and one refusal.
+
+    `refuse` says which call answers 401 with appapi's own body: "post" for
+    /v1/message, "poll" for every history read after the first.
+    """
+    import json as _json
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    state = {"gets": 0}
+
+    class H(BaseHTTPRequestHandler):
+        def _send(self, code, obj):
+            b = _json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+
+        def do_GET(self):                       # noqa: N802
+            state["gets"] += 1
+            if refuse == "poll" and state["gets"] > 1:
+                return self._send(401, {"ok": False, "error": "bad token"})
+            return self._send(200, {"messages": []})
+
+        def do_POST(self):                      # noqa: N802
+            n = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(n)
+            if refuse == "post":
+                return self._send(401, {"ok": False, "error": "bad token"})
+            return self._send(200, {"ok": True, "msg_id": 6})
+
+        def log_message(self, *a):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, "http://127.0.0.1:%d" % httpd.server_address[1]
+
+
+def test_a_post_the_app_refuses_names_the_token_too(tmp_path):
+    """A 401 on the post is the same fault as a 401 on the read."""
+    cfgp = _fake_cfg(tmp_path)
+    httpd, base = _fake_app("post")
+    try:
+        code, said = installcheck.evidence(cfgp, timeout=2, base=base,
+                                           sleep=lambda s: None)
+    finally:
+        httpd.shutdown()
+    assert code == 1, said
+    assert "401" in said and "bad token" in said and "app_token" in said, said
+
+
+def test_a_token_revoked_while_polling_is_not_a_slow_answer(tmp_path):
+    """Polling a refusal for the whole timeout would call it "did not finish"."""
+    cfgp = _fake_cfg(tmp_path)
+    httpd, base = _fake_app("poll")
+    try:
+        code, said = installcheck.evidence(cfgp, timeout=2, base=base,
+                                           sleep=lambda s: None)
+    finally:
+        httpd.shutdown()
+    assert code == 1, said
+    assert "401" in said and "bad token" in said, said
+    assert "did not finish" not in said, said
+
+
+def test_a_token_the_app_refuses_is_named_as_the_problem(tmp_path):
+    """The app is up and refusing us. Say that, and carry its own words.
+
+    A stale app_token on a box whose app is running fine is the case this
+    exists for. HTTPError subclasses URLError, so a 401 on the first read used
+    to fall into the not-listening clause and come back as "the app API is not
+    listening on ...": the reader goes to look at a process that never
+    stopped. The app here is listening; it answers 401 and "bad token".
+    """
+    (code, said), state = _run(tmp_path, timeout=2,
+                               token_on_disk="not-the-token")
+    assert code == 1, said
+    assert "not listening" not in said, said
+    assert "401" in said, said
+    assert "bad token" in said, said          # appapi's own words
+    assert "app_token" in said, said          # and what to go and fix
 
 
 def test_no_token_is_blocked_and_blocked_is_not_a_failure(tmp_path):

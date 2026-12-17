@@ -77,6 +77,28 @@ def _call(path: str, token: str, body: dict | None = None,
         return json.loads(r.read().decode("utf-8", "replace") or "{}")
 
 
+def _why(e: urllib.error.HTTPError) -> str:
+    """The app's own words for a refusal, not only the status line.
+
+    appapi answers a bad token with {"ok": false, "error": "bad token"}; the
+    sentence that reaches the installer should carry that, because it names
+    the thing to go and fix.
+    """
+    try:
+        body = json.loads(e.read().decode("utf-8", "replace") or "{}")
+    except (ValueError, OSError):
+        return str(getattr(e, "reason", "") or "")
+    return str(body.get("error") or body.get("detail")
+               or getattr(e, "reason", "") or "")
+
+
+def _refused(e: urllib.error.HTTPError) -> str:
+    """The sentence for a refusal, wherever it lands: the token is the fault."""
+    return ("the app answered %s to the token in app_token (%s): the token on "
+            "this box is not the one the app is serving with, so the check "
+            "cannot prove an answer until it is" % (e.code, _why(e)))
+
+
 def _last_id(token: str, base: str) -> int:
     page = _call("/v1/history?limit=1", token, base=base)
     msgs = page.get("messages") or []
@@ -104,6 +126,12 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
                    "(services.app_api is expected to be on)")
     try:
         before = _last_id(token, base)
+    except urllib.error.HTTPError as e:
+        # A REFUSAL IS NOT A SILENCE (12-18). HTTPError subclasses URLError,
+        # so a 401 used to land in the clause below and come back as "the app
+        # API is not listening on ...": a reader on a box whose app was
+        # running perfectly went to look at a process that never stopped.
+        return 1, _refused(e)
     except (urllib.error.URLError, OSError) as e:
         return 3, ("the app API is not listening on %s (%s): with "
                    "services.app_api on it should be, so this is BLOCKED, "
@@ -113,6 +141,9 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
         posted = _call("/v1/message", token,
                        {"text": text, "client_id": "installcheck-" + text[-6:]},
                        base=base)
+    except urllib.error.HTTPError as e:
+        # the same trap one line down: a refused post is not a generic error
+        return 1, _refused(e)
     except (urllib.error.URLError, OSError, ValueError) as e:
         return 1, ("the app refused the message (%s: %s)"
                    % (type(e).__name__, str(e)[:160]))
@@ -121,6 +152,10 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
     while time.time() - started < timeout:
         try:
             page = _call("/v1/history?limit=10", token, base=base)
+        except urllib.error.HTTPError as e:
+            # a token revoked mid-run is a refusal, not a slow answer: polling
+            # it for the whole timeout would report it as "did not finish"
+            return 1, _refused(e)
         except (urllib.error.URLError, OSError, ValueError):
             sleep(POLL)
             continue
