@@ -22751,3 +22751,43 @@ def test_a_semantic_row_scores_on_its_cosine_share():
     # the strong lexical row leads, then the best semantic row, then the
     # weaker semantic row above the weak lexical one
     assert order == [1, 4, 3, 2], order
+
+def test_embed_stop_waits_for_the_run_that_is_booting(tmp_path, monkeypatch):
+    """The stop must be the booting run's, even when that run is slow.
+
+    THE WINDOW MADE DELIBERATE (main 12-17, gate 3): the earlier test started
+    a real agent and stopped it at once, and it passed for the wrong reason -
+    the second run usually published its own stop event before stop() read
+    one, so the race it describes was never hit, and removing the clear in
+    start() left it green. Here the run is faked: it sleeps before publishing
+    its event, and the field still holds the previous run's fired event, which
+    is exactly the state after any completed cycle. A stop that reads the
+    field instead of waiting signals the fired event, and the second agent
+    lives on with nothing holding a handle to it.
+    """
+    import asyncio as _a
+    import time as _t
+    from solus import embed
+
+    async def slow_run(cfg_path, ready):
+        await _a.sleep(0.4)          # still booting: no event published yet
+        ev = _a.Event()
+        embed._state["stop"] = ev
+        ready.set()
+        await ev.wait()              # the run lives until this run's stop
+
+    monkeypatch.setattr(embed, "_run", slow_run)
+    try:
+        old = _a.Event()
+        old.set()                    # the previous run's event, already fired
+        embed._state["stop"] = old
+        embed._state["thread"] = None
+        embed._state["loop"] = None
+        embed.start("unused", wait=0.0)
+        embed.stop()                 # lands while the run is still booting
+        _t.sleep(0.8)                # past the point where it publishes
+        assert not embed.status()["running"], (
+            "the stop signalled the previous run's event and left the "
+            "booting agent alive")
+    finally:
+        embed.stop()
