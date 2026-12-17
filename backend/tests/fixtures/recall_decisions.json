@@ -12,7 +12,7 @@
   "tests/test_memory_across_chats.py",
   "tests/test_recall_relation_lane.py"
  ],
- "selection": "240 calls harvested; 27 returned nothing, 90 were asked against a store of fewer than 2 or more than 12 facts (no choice, or a store too big to sit in this file), 11 answered from something other than a memory row. 112 remained, 72 distinct; 6 of those did not reproduce from their own store and are not here (3 depend on the people table or on chat provenance, 2 come back as a merged line that rewords the fact, 1 ranks differently).",
+ "selection": "240+23 calls harvested (263). 38 returned nothing, 64 were asked against a store of fewer than 2 or more than 30 facts (no choice to make, or a store too big for this file), 20 were answered from something other than a memory row, or from a row a merge or a link rewrote. 141 remained, 90 distinct, 84 replay to the same top row. The 6 that do not replay are adjudicated in the test docstring: every one of them is a gap in the instrument, not a defect in recall - the chat a fact was said in, the merge argument, a runtime knob, and the people table were not recorded.",
  "cases": [
   {
    "query": "boiler service date",

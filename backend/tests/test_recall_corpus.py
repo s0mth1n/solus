@@ -18,12 +18,23 @@ WHAT IS NOT HERE. 263 calls were harvested. 38 returned nothing, 64 were asked
 against a store of fewer than 2 or more than 30 facts (no choice to make, or a
 store too big for this file), and 20 were answered from something other than a
 memory row, or were answered from a row that a merge or a link rewrote. Of the
-rest, 90 were distinct and 84 replay to the same top row; the 6 that do not are
-named in the fixture's `selection` field - three need the people table or chat
-provenance, two come back as a merged line that rewords the fact, one ranks
-differently. They are dropped rather than kept with a looser assertion, because
-a case that only passes when the check is weakened is not evidence about the
-ranker.
+rest, 90 were distinct and 84 replay to the same top row. The 6 that do not
+were adjudicated one by one (main 12-17) and every one is a gap in the
+instrument, not a defect in recall:
+  two were asked with a chat named ("what did I tell you on telegram about the
+    flat") and the instrument did not record the chat a fact was said in, so
+    the chat filter - a real part of recall - had nothing to filter on;
+  two were recall(merge=False) calls made by recall_answer(full=True), and the
+    instrument did not record the argument, so the replay merged the facts the
+    harvest had served separately;
+  one was made with RECALL_PIN_FULL_RECENCY turned off at runtime, which no
+    row in the database shows, so the replay used the default;
+  one needed the people table (the relation lane: "who is the shopkeeper"),
+    which the instrument did not record.
+They are dropped rather than kept with a looser assertion, because a case that
+only passes when the check is weakened is not evidence about the ranker, and
+they are not rewritten to pass either: the fix, if it is wanted, is to record
+more of what really happened.
 
 WHAT IT BITES, measured rather than assumed (main 12-17): breaking one rule at a
 time and re-running the 84 - the instrument is a plugin, the counts are what
