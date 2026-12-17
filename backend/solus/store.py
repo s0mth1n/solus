@@ -4779,6 +4779,8 @@ class Store:
         self._date_conflict = None
         return out
 
+    SUPERSEDE_REL_FLOOR = 0.5
+
     def supersede_candidates(self, text: str, exclude_id: int | None = None,
                              limit: int = 5) -> list:
         """Top FTS matches among live rows for a write-time supersede
@@ -4802,13 +4804,27 @@ class Store:
             return []
         fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
         try:
+            # A RELATIVE FLOOR, NOT JUST THE TOP FIVE (COMPARISON row 16's
+            # open item). The window was the five best rows whatever their
+            # score, so a write that shares one common word with a long
+            # unrelated row still handed that row to the light model and
+            # asked whether one replaces the other. The window is now four
+            # times the limit and a row survives only if it is at least half
+            # the best match in this query - bm25 is negative, so "half" is
+            # best * floor and the comparison is <=.
             rows = self.db.execute(
-                "SELECT m.id, m.kind, m.text, m.trust, m.status, m.ts FROM "
+                "SELECT m.id, m.kind, m.text, m.trust, m.status, m.ts, "
+                "bm25(memory_fts) AS score FROM "
                 "memory_fts f JOIN memory m ON m.id=f.rowid WHERE "
                 "memory_fts MATCH ? AND m.superseded_by IS NULL "
                 "AND m.pinned=0 AND m.id != ? "
                 "ORDER BY bm25(memory_fts), m.id DESC LIMIT ?",
-                (fts_q, int(exclude_id or 0), int(limit))).fetchall()
+                (fts_q, int(exclude_id or 0), int(limit) * 4)).fetchall()
+            if rows:
+                best = min(float(r["score"]) for r in rows)
+                floor = best * self.SUPERSEDE_REL_FLOOR
+                rows = [r for r in rows
+                        if float(r["score"]) <= floor][:int(limit)]
         except sqlite3.OperationalError:
             clause = " OR ".join("text LIKE ?" for _ in words)
             rows = self.db.execute(
