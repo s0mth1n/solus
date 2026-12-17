@@ -30627,7 +30627,12 @@ def _clock_to_hm(text: str):
     word = _word_clock_to_hm(text)
     if word:
         return word
-    m = re.search(r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?", text)
+    # THE MERIDIEM IS READ WITHOUT ITS CASE (main 12-17): this searched the
+    # text as it was handed in, so "9 PM" - the shape a page title and a
+    # stored fact both use - lost its pm and came back 09:00. _parse_when
+    # lowercases before it gets here, which is why the setter was right and
+    # every other caller of this reader was nine hours out.
+    m = re.search(r"(\d{1,2})(?:[:.h](\d{2}))?\s*(am|pm)?", _t)
     if not m:
         return None
     hh = int(m.group(1)) % 24
@@ -31334,6 +31339,48 @@ _CLOCK_MARK = re.compile(
     r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
 
 
+_CLOCK_SPAN = re.compile(
+    r"(?i)((?<![\d.:])\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|"
+    r"\b\d{1,2}:\d{2}\b|"
+    r"\bat\s+" + _WORD_CLOCK + r"|\b" + _NAMED_CLOCK + r"\b)")
+
+
+def _clock_spans(text: str):
+    """Where the clocks in a stored string sit, and what each one says.
+
+    THE RESOLVER ANSWERS WHAT A PHRASE MEANS, NOT WHERE IT SITS (main 12-17).
+    Two callers have to REPLACE the clock rather than read it - the correction
+    lane swaps the time inside a stored fact, and the flight-row title strips
+    the hour no row can answer - and both were doing it with a second copy of
+    the digits-with-am/pm pattern, which is the defect this whole row exists
+    to remove. The span comes from this one alternation and the value from
+    _clock_to_hm, the reader _parse_when itself uses, so a form the setter
+    learns is a form this finds.
+
+    DELIBERATELY NARROWER THAN _clock_candidates, and the difference is named
+    here rather than left to be discovered:
+
+    - a BARE HOUR ("at 9") is a clock only in context - the resolver reads it
+      as the next pm - and a bare number in a stored sentence or a page title
+      is as often a count, so this does not claim one;
+    - a DOTTED clock ("7.30pm") is not claimed either, because a dot in a
+      stored sentence is as often a decimal;
+    - a RANGE ("9-10pm") is one clock to this reader (its am/pm end) and none
+      to the resolver, which cannot read a range at all.
+
+    All three sit on the safe side: a clock this misses leaves the text as it
+    was, and a number this claimed as a clock would rewrite text that never
+    carried one.
+
+    Returns [(start, end, (hh, mm))] in the order they appear."""
+    out = []
+    for m in _CLOCK_SPAN.finditer(text or ""):
+        hm = _clock_to_hm(m.group(0))
+        if hm:
+            out.append((m.start(), m.end(), hm))
+    return out
+
+
 def _clock_candidates(turn: str, tz: str, now: float):
     """The clock times his sentence names, read by the RESOLVER.
 
@@ -31366,6 +31413,13 @@ def _clock_candidates(turn: str, tz: str, now: float):
             # that he never said.
             if not _CLOCK_MARK.search(phrase):
                 continue
+            # PUNCTUATION STICKS TO THE WINDOW (main 12-17): words are split
+            # on spaces, so "departs 07:25, fare 4,899" gave the window
+            # "07:25," - a clock the resolver could not parse, so a sentence
+            # carrying a 24-hour clock came back as no clock at all. The
+            # marker above has already said a clock is here; what the parse
+            # needs is the phrase without the punctuation that rode along.
+            phrase = phrase.strip(" \t,.;:!?()[]{}'\"")
             try:
                 parsed = _parse_when(phrase, tz, now=now)
             except _WhenError:

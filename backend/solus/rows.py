@@ -1559,8 +1559,24 @@ def cover(rows, title="", scope=""):
         return f"{head}{span}, from {_lowest()}{_un}."
     return f"{head}{span}."
 
-_CLOCK_IN_TEXT = re.compile(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b",
-                           re.IGNORECASE)
+def _title_clocks(title):
+    """The clock claims a title makes, as (start, end, minutes), read by the
+    resolver.
+
+    THE TITLE IS READ BY THE SAME READER THE SETTER USES (main 12-17). This
+    module kept its own digits-with-am/pm pattern, so a title claiming
+    "18:00" over rows between 00:10 and 05:10 was left exactly as written -
+    the AM1/AM2 defect, a heading claiming an hour no row can answer,
+    surviving in a notation the pattern did not know. Whether a row can
+    answer the hour was never a question about am/pm.
+
+    The import is lazy because the resolver lives in agent.py, which is built
+    on top of this module: asking for it at import time would point the
+    dependency the wrong way round.
+    """
+    from .agent import _clock_spans
+    return [(start, end, hh * 60 + mm)
+            for start, end, (hh, mm) in _clock_spans(str(title or ""))]
 
 
 def title_with_window(title, rows, window=90):
@@ -1578,16 +1594,18 @@ def title_with_window(title, rows, window=90):
     times = [r.dep for r in rows]
     first, last = min(times), max(times)
     span = f"{_hhm(first)} to {_hhm(last)}"
-    asked = []
-    for h, mi, ap in _CLOCK_IN_TEXT.findall(str(title)):
-        hour = int(h) % 12 + (12 if ap.lower() == "pm" else 0)
-        asked.append(hour * 60 + int(mi or 0))
+    claims = _title_clocks(title)
+    asked = [t for _s, _e, t in claims]
     hit = [t for t in asked
            if any(abs(((r.dep - t + 720) % 1440) - 720) <= window
                   for r in rows)]
     if not asked or hit:
         return str(title)
-    stripped = _CLOCK_IN_TEXT.sub("", str(title))
+    # the span the reader found is the span taken out, so the hour removed
+    # from the title is the hour the check above judged
+    stripped = str(title)
+    for _s, _e, _t in sorted(claims, reverse=True):
+        stripped = stripped[:_s] + stripped[_e:]
     stripped = re.sub(r"\s{2,}", " ", stripped)
     # a word left dangling by the time it described ("... - IST Departure")
     # is the remains of the claim, not part of the title
