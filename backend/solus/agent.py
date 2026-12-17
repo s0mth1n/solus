@@ -15197,7 +15197,7 @@ class Solus:
             "or two lines. You cannot run tools in this reply. If it needs "
             "a tool, fresh data, or is a request to do something, reply "
             "exactly DEFER.\n"
-            "\nMemory you hold right now:\n"
+            "\nMemory you hold right now. These are recollections, not current state: check before you claim one as fact, and if two recollections disagree the newer one wins:\n"
             + ("\n".join(mem[:20]) or "(empty)") + "\n")
         # FIT IT TO THE MODEL IT IS GOING TO: an unknown window drops
         # nothing, and a reduced one is recorded rather than silent.
