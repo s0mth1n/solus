@@ -317,6 +317,24 @@ def check(docs=None) -> list:
             for m in MARKER.finditer(line):
                 body = m.group("body")
                 name = body.replace("\\|", "\x00").split("|")[0].strip()
+                # A MARKER ID MUST BE WELL FORMED (12-18): an unterminated
+                # fragment in front of a real marker made the body read
+                # "row_92 \ <!--claim: row_92 | stub=...", and the claim was
+                # reported checked under an id nothing else recognises. The id
+                # is read up to the first pipe, so a stray fragment folds into
+                # it. Refuse anything that is not a plain id. A row marker may
+                # carry a descriptive suffix (row_34_no_replay), which is a
+                # name, not a fragment: what is refused is a space, a
+                # backslash or a second "<!--claim:" inside the id.
+                head = name.split("\x00")[0].strip()
+                if not re.match(r"^[A-Za-z0-9_]+$", head):
+                    yield {"doc": d, "claim": head[:60], "line": i,
+                           "status": "failed",
+                           "detail": "the claim id is malformed: an id is "
+                                     "letters, digits and underscores, and "
+                                     "this one carries a fragment in front of "
+                                     "the real marker"}
+                    continue
                 try:
                     got = check_claim(d, name, body, texts)
                 except Stale as e:
