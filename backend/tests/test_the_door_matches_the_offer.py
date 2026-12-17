@@ -13,6 +13,7 @@ was offered still runs, so the gate cannot be satisfied by refusing
 everything.
 """
 import ast
+import asyncio
 import os
 from types import SimpleNamespace
 
@@ -152,14 +153,14 @@ def test_an_internal_call_is_allowed_where_a_model_call_is_refused(tmp_path):
 
 def test_the_front_door_judges_the_model_and_not_our_own_code(tmp_path):
     """The front's own dispatcher answers before run_tool, and the same
-    predicate runs there on the origin: a model's call for a name the turn
-    never offered is refused, and our own call is not."""
+    decision runs there on the origin: a model's call for a name the turn
+    was not given is refused, and our own call is not."""
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
     app._front_ctx = c
-    app._schema_names = {"use_toolsets"}      # stop_task was not given
-    call = {"function": {"name": "stop_task", "arguments": "{}"}}
+    app._schema_names = {"use_toolsets"}      # commitment was not given
+    call = {"function": {"name": "commitment", "arguments": "{}"}}
 
     model = run(app._front_tool_inner(call, "model"))
     assert "not one of the tools this turn was given" in str(model), model
@@ -171,25 +172,119 @@ def test_the_front_door_judges_the_model_and_not_our_own_code(tmp_path):
 def test_a_name_the_dispatcher_answers_is_not_refused(tmp_path):
     """THE DOOR REFUSED A CALL THE PRODUCT ANSWERS (row 61, 12-17).
 
-    delegate_task and delegate_group are answered by the front's dispatcher
-    two lines below the door, and no front schema carries them: the admin
-    gate keeps delegate_group out, and a page turn or a front-only turn takes
-    delegate_task off the list. A door reading the schema alone refused them,
-    the worker never started, and the turn never finished
+    delegate_task and delegate_group are answered by the front's dispatcher,
+    and no front schema carries them: the admin gate keeps delegate_group out,
+    and a page turn or a front-only turn takes delegate_task off the list. A
+    door reading the schema alone refused them, the worker never started, and
+    the turn never finished
     (test_phone_regress.py::test_worker_silent_after_last_tool_is_forced_to_finish).
-    The catalogue is the schema plus the names the dispatcher answers."""
+    """
+    app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
+                                        "worker": [{"content": "x"}]})
+    c = front_ctx(app)
+    for name in ("delegate_task", "delegate_group"):
+        assert tools.front_call_allowed(name, {"use_toolsets"}, c) is True, name
+    srv.stop()
+
+
+def test_a_family_name_the_turn_did_not_offer_is_refused(tmp_path):
+    """THE HOLE IN THE OTHER DIRECTION (row 61, 12-17).
+
+    The door used to sit below the phone_, mcp__ and browser_ dispatches, and
+    those branches return before it is reached. So a model's call for a name
+    the turn never offered ran anyway on the three paths that act on the
+    world. The door is above them now and each family is refused, with the
+    family's own machinery never reached.
+    """
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
     app._front_ctx = c
-    app._schema_names = {"use_toolsets"}      # neither name was given
-    assert tools.front_door_names(app._schema_names) >= {
-        "use_toolsets", "delegate_task", "delegate_group"}
-    call = {"function": {"name": "delegate_group", "arguments": "{}"}}
-    for origin in ("model", "internal"):
-        out = run(app._front_tool_inner(call, origin))
-        assert "not one of the tools this turn was given" not in str(out), (
-            origin, out)
+    app._schema_names = {"use_toolsets"}      # a turn that offered no family
+    reached = []
+
+    async def recorder(name, args=None, *a, **k):
+        reached.append(name)
+        return "ok"
+
+    app.phone = SimpleNamespace(call=recorder)
+    app.mcp = SimpleNamespace(call=recorder)
+    app.browser_run = recorder
+    app._browser_call = recorder
+    for name in ("phone_tree", "phone_tap", "browser_open",
+                 "mcp__files__echo"):
+        call = {"function": {"name": name, "arguments": "{}"}}
+        out = str(run(app._front_tool_inner(call, "model")))
+        assert "not one of the tools this turn was given" in out, (name, out)
+    assert reached == [], reached
+    srv.stop()
+
+
+def test_a_no_screen_turn_cannot_reach_the_phone(tmp_path):
+    """SCREEN_OFF is enforced by the rules, and the front's phone_ branch
+    calls the phone directly, so a screen tool hidden from a no-screen task
+    could still be called through this path. It is refused now: the family is
+    judged by what the turn was given, and a no-screen phone turn was not
+    given these."""
+    app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
+                                        "worker": [{"content": "x"}]})
+    c = front_ctx(app)
+    c.no_screen = True
+    app._front_ctx = c
+    # a phone turn with no screen: the other phone tools, not these four
+    app._schema_names = {"phone_ping", "phone_tap", "phone_screenshot"}
+    reached = []
+
+    async def recorder(name, args=None, *a, **k):
+        reached.append(name)
+        return "ok"
+
+    app.phone = SimpleNamespace(call=recorder)
+    for name in sorted(tools.SCREEN_OFF):
+        call = {"function": {"name": name, "arguments": "{}"}}
+        out = str(run(app._front_tool_inner(call, "model")))
+        assert "not one of the tools this turn was given" in out, (name, out)
+    assert reached == [], reached
+    srv.stop()
+
+
+def test_a_front_fetch_still_runs(tmp_path, monkeypatch):
+    """THE PROBE GATE 3 RUNS FIRST (row 61, 12-17).
+
+    web_fetch is not in FRONT_TOOLS - it is a worker tool in the catalogue -
+    and prompts.py tells the front model to fetch the page behind any price or
+    model name. A door keyed on the schema alone answered a front web_fetch
+    with "not one of the tools this turn was given" where main reads the page.
+    Driven end to end on a scripted front turn, with the fetch stubbed so the
+    check needs no network:
+
+        cd backend && python -m pytest \
+            tests/test_the_door_matches_the_offer.py::test_a_front_fetch_still_runs -q
+    """
+    seen = []
+
+    def fake_fetch(args, ctx, app):
+        seen.append(args.get("url"))
+        return "PAGE TEXT"
+
+    monkeypatch.setitem(tools._IMPLS, "web_fetch", fake_fetch)
+    script = {"front": [{"tool_calls": [("web_fetch",
+                                         {"url": "https://example.com"})]},
+                        {"content": "read it"}], "worker": []}
+    app, srv = make_app(str(tmp_path), script)
+    rows = []
+    real = app.trace
+    app.trace = lambda e, **f: (rows.append((e, f)), real(e, **f))[1]
+
+    async def go():
+        await app.handle({"text": "what does example.com say",
+                          "message_id": 1})
+    run(asyncio.wait_for(go(), 60))
+    calls = [f for e, f in rows if e == "tool_call"]
+    assert seen == ["https://example.com"], calls
+    assert calls, "the turn made no tool call at all"
+    assert "not one of the tools this turn was given" not in str(
+        calls[0].get("result", "")), calls
     srv.stop()
 
 

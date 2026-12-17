@@ -26889,6 +26889,19 @@ class Solus:
     async def _front_tool_inner(self, call: dict,
                                origin: str = "model") -> str:
         name = call["function"]["name"]
+        # THE DOOR COMES FIRST (row 61, 12-17). It used to sit below the
+        # phone_, mcp__ and browser_ dispatches, and those branches return
+        # before it is reached: so a model's call for a name the turn never
+        # offered ran anyway on the three paths most able to act on the
+        # world, and nothing judged it at all. One call decides, here, for
+        # every name this path can answer (tools.front_call_allowed says
+        # which record decides each kind). Only a MODEL's call is judged:
+        # our own code says so with origin.
+        if origin == "model" and not tools.front_call_allowed(
+                name, getattr(self, "_schema_names", None),
+                getattr(self, "_front_ctx", None)):
+            self.trace("tool_not_offered", tool=name)
+            return tools._not_offered(name, getattr(self, "_front_ctx", None))
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
         if name in ("write_file", "pdf"):
@@ -26976,21 +26989,6 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
-        # THE DOOR ON THIS SIDE TOO (row 61, 12-17). delegate_task and
-        # delegate_group are answered here, before run_tool is reached, so
-        # the offer/door predicate has to run here or a name the turn was
-        # never given still runs through this path. It judges the turn's
-        # schema PLUS the names the dispatcher answers itself
-        # (tools.FRONT_DISPATCH_NAMES): a schema never carries those two, so
-        # a door reading the schema alone refused delegate_task on a turn
-        # that had taken it off the list, the worker never started, and the
-        # turn never finished. Only a MODEL's call is judged: our own code
-        # says so with origin.
-        _names = getattr(self, "_schema_names", None)
-        if origin == "model" and _names is not None \
-                and name not in tools.front_door_names(_names):
-            self.trace("tool_not_offered", tool=name)
-            return tools._not_offered(name, getattr(self, "_front_ctx", None))
         if name in ("mail_send", "calendar_manage"):
             denied = await self._google_gate(name, args,
                                              self._new_request_id())

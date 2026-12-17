@@ -63,6 +63,13 @@
   "test": "tests/test_ack_after_failed_delivery.py::test_a_fast_ask_whose_answer_fails_still_says_something"
  },
  {
+  "name": "a family name the turn did not offer still runs",
+  "file": "backend/solus/tools.py",
+  "find": "    if name.startswith(FRONT_FAMILIES):\n        return schema_names is None or name in schema_names",
+  "replace": "    if name.startswith(FRONT_FAMILIES):\n        return True      # MUTATION: a family name runs whatever the turn offered",
+  "test": "tests/test_the_door_matches_the_offer.py::test_a_family_name_the_turn_did_not_offer_is_refused"
+ },
+ {
   "name": "a form upload is invisible to the upload rule",
   "file": "backend/solus/egress.py",
   "find": "            if \"=@\" not in raw and \"=<\" not in raw:\n                continue          # -F name=value: data the command carries",

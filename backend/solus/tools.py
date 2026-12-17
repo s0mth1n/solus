@@ -1568,11 +1568,37 @@ SCREEN_OFF = {"phone_launch", "phone_tree", "phone_read_list", "phone_mcp"}
 # fails if a name it answers is missing here.
 FRONT_DISPATCH_NAMES = frozenset({"delegate_task", "delegate_group"})
 
+# the dynamic families: names built per turn, matched by prefix
+FRONT_FAMILIES = ("phone_", "browser_", "mcp__")
 
-def front_door_names(schema_names) -> set:
-    """The catalogue the front's door judges a model's call against: what
-    this turn was given, plus the names the dispatcher answers itself."""
-    return set(schema_names or ()) | FRONT_DISPATCH_NAMES
+
+def front_call_allowed(name: str, schema_names, ctx) -> bool:
+    """Whether a model's call for `name` may run on this front turn: the ONE
+    place the front's door decides (row 61, 12-17).
+
+    Three kinds of name reach it, and each is decided by the record that
+    actually holds it:
+
+    * a name the dispatcher answers itself (FRONT_DISPATCH_NAMES) always
+      runs, because the product is built to answer it and no front schema
+      carries it;
+    * a family name (phone_, browser_, mcp__) is judged by the schema,
+      because the turn's own selection is what puts those names there - a
+      phone turn, a page turn, an mcp turn - and a name that selection left
+      out (a screen tool on a task with no screen) must not run. These
+      branches return before run_tool is ever reached, so without this the
+      door never saw them at all;
+    * everything else is judged by tool_offered, the same predicate run_tool
+      reads, so the front's door and run_tool's door cannot disagree about a
+      call. The schema is a byte budget, not the rule: web_fetch and shell
+      are not in FRONT_TOOLS, and refusing them here would refuse a call
+      main runs today.
+    """
+    if name in FRONT_DISPATCH_NAMES:
+        return True
+    if name.startswith(FRONT_FAMILIES):
+        return schema_names is None or name in schema_names
+    return tool_offered(name, ctx)
 
 
 def tool_offered(name: str, ctx) -> bool:
