@@ -5924,9 +5924,16 @@ class Solus:
         field, so a wrapper could ride out here.
         """
         try:
+            # THE ROW GOES FIRST, SO THE FUNNEL CAN TAKE IT BACK (main 12-17).
+            # Written after the send, the drop had already run and found
+            # nothing, so a refused notice left a row claiming he was told
+            # something he never saw - the one site in the set where the order
+            # defeated the drop. Row first makes this the same shape as the
+            # sixty-nine that are legitimate, and leaves one mechanism for the
+            # property instead of two.
             if getattr(self, "tg", None) is not None:
+                self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self._say(line)
-            self.store.add_message(CHAT_SESSION, "assistant", line)
         except Exception as e:  # noqa: BLE001 - a notice never breaks a loop
             self.trace("poll_notice_failed", err=type(e).__name__)
 
