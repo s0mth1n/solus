@@ -689,6 +689,14 @@ def prove_row(marks: list, test_cache: dict) -> dict | None:
 
     The literal is restored from the text held in memory, in a finally, so a
     failing or interrupted run still leaves the tree as it found it.
+
+    MUTATE, COMPILE, THEN RUN - in that order. A mutation that leaves the
+    module unable to parse or import has not broken the behaviour, it has
+    broken the file, and a test that fails on it proves nothing. Two bugs of
+    exactly that shape shipped in this prover on 12-17 (a backwards walk that
+    swallowed a whole file when the line above ended in a comma, and a rewrite
+    that dropped everything before the statement), and both were caught by
+    compiling the mutated source rather than by reading the diff.
     """
     tests = [t for m in marks for t in m.get("test", [])]
     if not tests:
