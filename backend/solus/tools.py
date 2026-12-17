@@ -2806,6 +2806,28 @@ def _scratch_guard(ctx, path: str) -> str | None:
     return None
 
 
+_TOLD_NO_DROP = False
+
+
+def _note_no_drop(app) -> None:
+    """Say ONCE, in the trace, that this box runs commands as the app user.
+
+    A SECURITY CONTROL THAT SWITCHED ITSELF OFF HAS TO SAY SO (12-17). The
+    probe latches when this box can only confine without dropping to the shell
+    user, and from then on every command runs with the app's own identity -
+    which used to be invisible: the result note even claimed the drop had
+    happened. The fact is about the box, not about one command, so it is said
+    once per process, in the trace, at the point the first command runs.
+    """
+    global _TOLD_NO_DROP
+    from . import shellrun as _sr
+    if _TOLD_NO_DROP or not _sr.drop_off():
+        return
+    _TOLD_NO_DROP = True
+    if hasattr(app, "trace"):
+        app.trace("sandbox_no_drop", why=(_sr.drop_why() or "")[:160])
+
+
 async def _shell(args, ctx, app):
     import tempfile
     from . import shellrun
@@ -2843,6 +2865,7 @@ async def _shell(args, ctx, app):
     # path is left to the approval card. An absent bwrap with the sandbox on is
     # a misconfigured box and stays strict.
     _confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
     _bad = _sr.confine_cmd(cmd, cwd, confined=_confined)
     if _bad:
         _written, _real, _why = _bad[0]
@@ -3048,6 +3071,7 @@ async def _start_command(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
     data_dir = _bg_data_dir(ctx)
     from .agent import RISKY_SHELL
     tier = risk.classify_shell(cmd, RISKY_SHELL, data_dir)
@@ -3738,6 +3762,7 @@ async def _execute_code(args, ctx, app):
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     sandbox = bool(getattr(ctx.cfg, "shell_sandbox", True))
+    _note_no_drop(app)
     # THE SAME FLOOR, FOR A SNIPPET (row 131, 12-17). A snippet is a command
     # line in another form and reaches the same files, so it is refused on
     # the same box for the same reasons. parse=False because the parse table
