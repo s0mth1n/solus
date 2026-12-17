@@ -1,12 +1,24 @@
-# Test sweep at 627f191: what ran, what did not
+# Test sweep: what ran, what did not
 
-A serial walk over every test file in the tree at head `627f191`, ten or twenty
-files at a time, in `ls` order, under `nice -n 19 ionice -c3`. No parallel
-workers, no `-x`, no per-test timeout plugin (not installed in this box).
+A serial walk over the test files, one or a few at a time, in `ls` order, under
+`nice -n 19 ionice -c3`. No parallel workers, no `-x`, no per-test timeout plugin
+(not installed in this box).
 
 This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 200 of 872 files were attempted, and of those, three did not finish.
+tree: 490 of the 883 files in the list at `c2acee39` have been attempted.
 Anything not listed here has not been run and says nothing about its state.
+
+## Two heads, and why it matters
+
+The first block, files 1-320, was measured at `627f191`. Main has moved a long
+way since - the row 40 cron fix, the worker-returns-nothing assertion, the 401
+classification, the exit-file bind and the board are all in now - so a red in
+that block may already be fixed and a green there proves less than it looks.
+Treat 1-320 as history: a true reading of a tree that no longer exists, and any
+red in it needs re-checking against main before it is believed.
+
+Files 321 onward were measured at `c2acee39`. The file list grew from 872 to 883
+in between, so list positions before and after do not line up.
 
 ## Chunks that ran
 
@@ -44,6 +56,88 @@ test by itself. Two failures come before it in the same file:
 `test_identical_refusals_do_not_kill_a_run_that_has_its_answer` and
 `test_memory_update_injected`.
 
+<<<<<<< Updated upstream
 ## Not run
 
 Files 201-872 of the 872-file list have not been run. Nothing here covers them.
+=======
+## Slow files
+
+Several files here are slow enough that a 20-file chunk cannot finish in a
+100-second cap, and that is the practical limit on how much of this tree a
+sweep of this shape can cover: `test_delegate_dedupe.py` has 164 tests and did
+not finish in 30s; `test_dead_target_mark.py` has 17 and was 10 tests in at 70s.
+
+## Files 201-220, measured one file at a time
+
+| Files | Result |
+| --- | --- |
+| 201-205 | pass: 5, 4, 5, 6, 9 tests |
+| 206 `test_dead_target_mark.py` | did not finish in 70s, 17 tests |
+| 207 `test_deferred_fire_spends_the_day.py` | 4 passed |
+| 208 `test_delegate_dedupe.py` | did not finish in 30s, 164 tests |
+| 209 `test_deliver_inner_pass.py` | 14 passed |
+| 210 `test_delivery_ledger.py` | 14 passed |
+| 211-220 | did not finish in 90s as a chunk; not measured per file |
+
+## Files 211-310, measured one file at a time
+
+Each file run on its own with a 20-second cap, so one slow file cannot hide the
+rest. 100 files, 94 green, 6 did not finish in the cap, and 5 are red:
+
+| File | Result |
+| --- | --- |
+| `test_deploy_rehearsal.py` | 3 failed, 1 skipped |
+| `test_docs_truth.py` | 1 failed (`test_the_real_docs_pass_today`), 16 passed |
+| `test_doctor.py` | 1 failed (`test_redact_shapes`), 9 passed |
+| `test_durable_turn.py` | 1 failed (`test_a_row_caught_mid_send_is_closed_quietly`), 6 passed |
+| `test_gate_env.py` | 1 failed (`test_gate_plugin_flags_are_declared_and_importable`), 1 passed |
+
+Did not finish in 20s: `test_dg2_fixes.py`, `test_dg3_fixes.py`,
+`test_eval_harness.py`, `test_fact_dedupe.py`, `test_fixes.py`,
+`test_fragment_chain.py`. Not called hangs: the one file checked at length,
+`test_dead_target_mark.py`, was slow rather than stuck, and these are the same
+shape of app-building test.
+
+### Triage of the five reds above
+
+- `test_deploy_rehearsal.py` - box. The rehearsal clones the checkout and runs
+  `<prefix>/root/opt/solus/venv/bin/python`; the clone fails here, so that
+  python does not exist. Needs a real clone and a venv build.
+- `test_docs_truth.py::test_the_real_docs_pass_today` - head, and explained. The
+  claim's marker held the literal `async def compact_midturn(self, msgs: list,
+  win: int) -> list:`, and `agent.py` has keyword-only parameters after `win`, so
+  the checker reported a moved anchor as a vanished thing. Its backing test
+  passes (9 passed). At `f8a9b18` the marker no longer holds the literal, and the
+  doc's row 135 records this exact failure mode.
+- `test_doctor.py::test_redact_shapes` - product. `redact("passwd: 'x1'")` returns
+  the string unchanged, so that secret shape leaks.
+- `test_durable_turn.py` - product. A turn closed as `sending` is reported by boot
+  recovery with the `running` sentence instead of being closed quietly.
+- `test_gate_env.py` - box. It needs `pytest_timeout` importable and this box does
+  not have it.
+
+## Files 321-490 at c2acee39, one file at a time
+
+170 files measured with a 20-second cap each: 163 green, 4 red, 7 that did not
+finish.
+
+| File | First reading |
+| --- | --- |
+| `test_hermes_core.py` (2 red) | `test_command_catalog_covers_every_handled_command` - the handled command `/ctx` is not in the catalog. `test_redact_keeps_pagination_oauth_and_ssh_user` - a `key` that should survive redaction does not |
+| `test_lane_blocks.py` | `test_his_blocks_are_defined_once` - `assert 4 == 3`, a block defined one more time than the test expects |
+| `test_mcp.py` | `test_child_does_not_inherit_agent_environment` - the output reads `TOKEN=[redacted] LEAK=none`, so the token the test looks for is scrubbed before it can be seen |
+| `test_offered_tools_trace.py` | `test_the_trace_names_the_tools_the_model_was_given` - the trace begins `inbound, handle_start, config_generation, turn_start, memory_step_skipped, effort_tier` and the expected event is not among them |
+
+These four are a first reading from the assertion lines, not a triage like the
+five above.
+
+Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
+`test_install_soak.py`, `test_install_vps_no_channel.py`, `test_never_silent.py`,
+`test_no_lost_messages.py`, `test_orphan_sentence.py`.
+
+## Not run
+
+Files 491-883 of the 883-file list at `c2acee39` have not been run. Nothing here
+covers them.
+>>>>>>> Stashed changes
