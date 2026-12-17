@@ -2,24 +2,19 @@
 
 A test whose result depends on when it runs is not a test.
 
-THE COUNT, and how to get it: run `python scripts/clock_audit.py` from
-backend/. It printed this on 12-17, and its definitions live in the script,
-not in this sentence, because a number in a docstring that nobody can
-re-derive is a claim:
+THE COUNT LIVES IN THE SCRIPT, NOT HERE: run `python scripts/clock_audit.py`
+from backend/. Its definitions are in it - now= is a pin, app._local_now is a
+pin, fromtimestamp() is not a read - so the number it prints is the number
+that is true on the tree you are standing on. A block of numbers in prose is
+the part that rots: the first version of this docstring quoted a set that was
+wrong in two directions, and any dated block goes stale the day the next test
+lands.
 
-    test functions scanned: 7062
-    pin the clock in some form (any test): 294
-    touch a date/clock token: 554
-      of those, pinned: 76
-      of those, no pin of any kind: 478
-        with a calendar literal: 261
-        and a real clock read: 5
-
-An earlier pass of this same audit reported 949 touching a clock, 24 pinned,
-423 reading the real one and 502 never reading it. Those are withdrawn. It
-counted fromtimestamp() as a clock read, when it formats a value the test
-already holds, and it missed now= and app._local_now, which are how this
-suite actually pins. Two wrong definitions, in opposite directions.
+The withdrawn set, kept only so nobody re-derives it and believes it: 949
+tests touching a date or a clock, 24 pinned, 423 reading the real one, 502
+never reading it. Wrong because it counted fromtimestamp() as a clock read
+(it formats a value the test already holds) and missed now= and
+app._local_now, which are how this suite actually pins.
 
 THE POLICY, so nobody has to rediscover it:
 - New tests that touch a date, a clock or a relative day word pin the clock
@@ -28,7 +23,7 @@ THE POLICY, so nobody has to rediscover it:
   green for reasons that have nothing to do with time, and they stand as they
   are until one of them fails. Do not convert them to use this file: a test
   that does not read the clock has nothing to pin.
-- The five that both assert a calendar literal and read the real clock were
+- The tests that both assert a calendar literal and read the real clock were
   triaged, not converted: each passed with the process clock pinned to 06:00,
   to 22:00 and to a different date. A population that cannot go red is not
   work, and converting it would raise a number without changing an outcome.
