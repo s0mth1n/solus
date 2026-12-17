@@ -2,13 +2,15 @@
 
 Generated. Do not hand-edit: every figure below is printed by `backend/scripts/score_audit.py`, which refuses to write this file if the numbers in it do not close.
 
-Computed at `8e415583f7a646b9ed7be48f43148b69dd862045`. Recompute at that commit and these figures must match; if they do not, this file describes a different tree.
+**This file states no current score.** It was last computed at `8e415583f7a646b9ed7be48f43148b69dd862045`, where it read 117.5 points over weight 225, 52.2 out of 100. The tree has moved a long way since - `main` is past that commit, rows have been added and re-weighted - and the machinery at the current head gives a different figure. That figure is being recomputed with the proof pass and is deliberately not written here until it exists: a stale number reads as a fact and a reader would report it in good faith. Until then every number and every table below is the `8e415583` snapshot, not a description of today's tree.
+
+Two things to keep straight when the new figure lands. A resolve-only run (`--no-tests --no-prove`) is not an audit: it resolves markers and states and proves nothing, so its score is a published figure wearing an audit's clothes. And a test-only change provably moves nothing: gate 6 ran the machinery on `main` and on a test branch and got an identical line.
 
 ## What the number is
 
-**117.5** points over **106** scored rows carrying weight 225, which is **52.2** out of 100 (100 x 117.5 / 225). Solus ahead 11, tie 86, another agent ahead 9.
+At `8e415583`: **117.5** points over **106** scored rows carrying weight 225, which is **52.2** out of 100 (100 x 117.5 / 225). Solus ahead 11, tie 86, another agent ahead 9. These are the last computed figures and they describe that commit, not the tree today.
 
-**Audited: 116.5 points, 51.8 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 1 row(s) differ (72), and each is named with its reason in the table below.
+At `8e415583`, audited: **116.5 points, 51.8 out of 100.** The figure above counts every row's own verdict; this one counts only what the tree backs. 1 row(s) differ (72), and each is named with its reason in the table below.
 
 The points are the count that matters: a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none. The percentage is derived from them, and it moves when the rows being counted move even if no point does.
 
@@ -20,7 +22,7 @@ That run resolves every row's claim against the tree, checks every "this is miss
 
 When the audited number and the published number disagree, that is a finding and not a rounding: a row claims something this tree does not have, or a test it names fails here. Each such row is listed under "Verdicts that moved" with the reason the resolver gave, and it is fixed by changing the row or the tree, never by editing the figure.
 
-## The arithmetic
+## The arithmetic of the last computation (`8e415583`)
 
 - 106 scored rows, total weight 225, points 117.5 (a tie is half its weight, a row Solus leads is all of it, a row another agent leads is none).
 - 52.2 = 100 x 117.5 / 225.
