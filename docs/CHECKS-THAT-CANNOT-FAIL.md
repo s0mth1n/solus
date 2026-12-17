@@ -280,6 +280,23 @@ broken tree. So: mutate the product, run the test at the constant the suite
 actually uses, and only then call it a pin. If the pin needs a different value
 to bite, that value is part of the claim and has to be the one that runs.
 
+**5. No `git stash` in a shared clone, ever.** A stash is repository-global
+state, not worktree state: it lives in the repository, so a stash made by one
+lane can be popped, listed or dropped by another, and the failure is silent and
+looks like a conflict. Two cases in one night. A lane ran `git stash` on a
+clean tree in a shared clone, stashed nothing, and its later `git stash pop`
+restored an unrelated entry that had been sitting there since 02:28 - a desktop
+pane row, three files and its test - which then conflicted in files it had
+never touched; it reset hard and only the entry's survival kept the row alive.
+In the same night a second clone was found holding a stash entry that had never
+landed at all: the evidence chain's ordering fix, with its pin, sitting where
+any pop would have eaten it.
+
+Use `git checkout HEAD~1 -- <path>` to see an earlier version of a file, or a
+throwaway worktree for anything larger. If you find an entry you did not make,
+do not pop it and do not drop it: read it with `git stash show -p stash@{0}`
+and `git show stash@{0}^3 --stat`, and tell whoever owns it.
+
 **4. A sha is not a description of its contents, and a handoff says which one it is.** Three lanes lost a round of messages to this in one night, and the person handing the sha was one of them. The shape: a feature branch was handed over with the note that it carried a fix which had actually landed on main after that branch was cut. The lane grepped, did not find the fix, and correctly reported a missing landing. Nothing was missing; the branch was exactly what it should have been, and the only false statement was the description of what it contained.
 
 So when you hand someone a tree, say what it IS - "a feature branch cut from X", "main's head at this moment" - and never what you believe it contains. The first can be checked in one command by the person receiving it; the second cannot be checked at all without doing the work the handoff existed to save. If the fix matters to the receiver, it belongs on main or in the branch they are being given, not in a sentence about the branch.
@@ -290,3 +307,12 @@ missing from a branch, the first question is which tree you are on. A lane that
 greps a feature branch, finds a later fix absent, and reports a missing landing
 has read its branch correctly - the rule is not only for the person handing
 over.
+
+Patch equivalence cuts both ways, and a branch cut before a correction will
+silently undo it. A lane's 09df4062 was patch-equivalent to work already on
+main except for one commit that reworded a map in a test docstring - and that
+commit put a row back to "written before the send and unconditionally" after a
+landing had made that false. A merge tool resolves it without a conflict and a
+reviewer reads a docstring as prose, so the correction would have been lost
+quietly. Before landing a branch that only touches text, diff it against main's
+current version of that text, not against the base it was cut from.
