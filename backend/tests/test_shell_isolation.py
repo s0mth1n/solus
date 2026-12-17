@@ -274,7 +274,14 @@ def test_the_config_the_app_was_given_is_the_config_the_gate_reads(tmp_path,
     directory elsewhere, and nothing set SOLUS_CONFIG. So the gate looked for
     ./config.yaml, found nothing, and read that as "no config": a file saying
     shell_sandbox_required: true never reached it. Pinned at the seam the app
-    uses, with the file in another directory and SOLUS_CONFIG unset."""
+    uses, with the file in another directory and SOLUS_CONFIG unset.
+
+    THIS TEST CALLS THE REAL PINNER, so it writes the process environment, and
+    monkeypatch cannot undo a write made after its snapshot. The autouse
+    `_no_inherited_environment` fixture in conftest.py puts os.environ back
+    after every test for exactly this reason; without it, the config pinned
+    here makes every later command in the process refuse before it runs
+    (12-17)."""
     import os as _os
 
     from solus import __main__ as entry
