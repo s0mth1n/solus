@@ -1210,11 +1210,51 @@ class Telegram:
         if not str(text or "").strip():
             raise RuntimeError("nothing to send")
         last = None
-        for chunk in _cap_chunks(_split(str(text)))[0]:
-            res = await self._post("sendMessage",
-                                   json={"chat_id": int(chat_id),
-                                         "text": chunk})
-            last = res.get("message_id") if res else None
+        chunks = _cap_chunks(_split(str(text)))[0]
+        # THE ROW EXISTS BEFORE THE FIRST PIECE, HERE TOO (main 12-17). This
+        # path sent words to another person with no delivery row at all: the
+        # outbound ledger is written by the caller after the fact, so a crash
+        # between his tap and that write left nothing, and the person on the
+        # other end has no way to know either. One row for the whole message,
+        # not one per chunk.
+        self._last_obligation = None      # a new message, not a retry
+        _mrow = self._obligation_open("sendMessage",
+                                      {"json": {"text": str(text)}})
+        try:
+            for chunk in chunks:
+                res = await self._post("sendMessage",
+                                       json={"chat_id": int(chat_id),
+                                             "text": chunk})
+                last = res.get("message_id") if res else None
+        except Exception as e:
+            # WHAT THE TRANSPORT SAID IS THE ROW'S FACT, and the raise still
+            # goes to the caller, which is what tells him why. The row is not
+            # left pending: nothing retries this send, and a pending row under
+            # a "failed" outbound line is the two records disagreeing about
+            # the same message.
+            err = f"{type(e).__name__}: {str(e)[:200]}"
+            if _mrow and self._store:
+                try:
+                    kind, wait = classify_send_error(err)
+                    why = ("send_to: " + err
+                           + (" (part of it had already gone)"
+                              if last else ""))[:300]
+                    self._store.delivery_attempt(_mrow, err, None,
+                                                 kind=kind, wait=wait)
+                    self._store.delivery_dead(_mrow, why)
+                    if may_have_landed(err):
+                        # it may be at the other end already: a resend that
+                        # cannot see that is the duplicate this area exists
+                        # to prevent. The same sentence, so the mark does not
+                        # overwrite what the row already said.
+                        self._store.delivery_dup_risk(_mrow, why)
+                except Exception as le:  # noqa: BLE001 - the raise wins
+                    print(f"[send] send_to row not settled: {le}",
+                          flush=True)
+            self._last_obligation = None
+            self._open_obligation = None
+            raise
+        self._obligation_settled(_mrow)
         return last
     def undelivered(self) -> int:
         """How many messages are waiting to be sent again."""
