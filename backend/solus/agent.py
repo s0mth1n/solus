@@ -2152,6 +2152,14 @@ class Solus:
             self.trace("shutdown")
         except Exception:
             pass
+        # the bot's profile says Offline on a clean stop, never on a crash
+        # (find 37): the last thing a person can see before the box goes away
+        _off = getattr(self.tg, "status_offline", None)
+        if _off is not None:
+            try:
+                await _off()
+            except Exception:   # noqa: BLE001 - a stop never fails on this
+                pass
         for t in list(self._queued):
             t.cancel()
         if self._burst_task and not self._burst_task.done():

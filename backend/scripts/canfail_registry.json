@@ -285,5 +285,12 @@
   "find": "                            msgs, did = await _compact.compact(\n                                msgs, win, self._summarize_light)",
   "replace": "                            msgs, did = await _compact.compact(\n                                msgs, win, lambda _p: _empty_summary())",
   "test": "tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises"
+ },
+ {
+  "name": "the stop path never asks the bot for offline",
+  "file": "backend/solus/agent.py",
+  "find": "        _off = getattr(self.tg, \"status_offline\", None)",
+  "replace": "        _off = None",
+  "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
  }
 ]
