@@ -366,3 +366,40 @@ def test_forum_thread_id_on_documents_and_albums(tmp_path):
     run(tg.send_photo(str(f)))
     assert all(d.get("message_thread_id") == 7 for _, d in sent)
     run(tg.close())
+
+
+def test_a_stranger_cannot_reach_the_pair_command(tmp_path):
+    """The approval door is the owner's: a /pair CODE from someone who is not
+    on the allowlist is dropped BEFORE command dispatch, so it never becomes
+    an approval and the pending code it names survives.
+
+    The cell's claim is that /pair approves a one-time code. That is only
+    owner-only if the stranger gate sits above the command dispatcher; this
+    drives the real poll loop with the real Pairing and asserts both halves -
+    the stranger's /pair does nothing, and the code is still waiting.
+    """
+    p = Pairing(str(tmp_path / "p.json"))
+    # the real clock: the poll loop below reads time.time() itself, and a
+    # code minted at a fake now would be expired by the greeting's own sweep
+    code = p.request(99, "Eve")                    # Eve is waiting
+    assert code and [r["user"] for r in p.pending()] == ["99"]
+
+    tg = Telegram("tok", [42], None, pairing=p)     # 42 is the owner
+    sent = []
+
+    async def post(method, **kw):
+        if method == "getUpdates":
+            return [{"update_id": 1, "message": {
+                "message_id": 1, "text": f"/pair {code}",
+                "from": {"id": 99, "first_name": "Eve"},
+                "chat": {"id": 99, "type": "private"}}}]
+        if method == "sendMessage":
+            sent.append(kw["json"]["text"])
+            return {"message_id": 2}
+        raise AssertionError(method)
+    tg._post = post
+    assert run(tg.poll()) == []                     # not handed to the agent
+    assert p.approved() == set()                    # so nothing was approved
+    assert [r["user"] for r in p.pending()] == ["99"]   # still waiting
+    assert not any("Approved" in t for t in sent), sent
+    run(tg.close())
