@@ -126,7 +126,22 @@ def test_empty_completion_mid_turn_retries_before_fallback(tmp_path):
     run(asyncio.wait_for(go(), timeout=30))
     texts = [b for k, b in app.tg.sent if k == "text"
              and "Okay to run" not in b]
-    assert any("set for friday 8am" in t for t in texts), texts
+    # ONE BOOKING, ONE SENTENCE (12-17). This used to look for the model's
+    # own paraphrase, "set for friday 8am", which the product no longer sends:
+    # the ack is composed from the row it wrote, so it names the resolved day
+    # and clock. Asserted as equality, not a fragment - a second sentence
+    # appended to the ack would be the same defect one level down, and a
+    # substring would never see it. The day and clock come from the row so the
+    # test does not pin the calendar; what is pinned is that the ack is the
+    # whole message.
+    import datetime as _dt
+    _due = app.store.db.execute(
+        "SELECT next_due FROM schedules").fetchone()["next_due"]
+    _when = _dt.datetime.fromtimestamp(
+        _due, _dt.timezone(_dt.timedelta(hours=5, minutes=30)))
+    _want = (f"Reminder set for {_when.strftime('%a %d %b')}, "
+             f"{_when.strftime('%-I:%M %p')}: check the challan")
+    assert texts == [_want], texts
     assert not any("Couldn't start that" in t for t in texts), texts
     srv.stop()
 

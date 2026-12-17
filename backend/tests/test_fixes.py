@@ -4365,7 +4365,9 @@ def test_resume_with_nothing_parked_is_honest(tmp_path):
     sent = _capture(app)
     run(app.handle({"text": "resume the deserts table", "message_id": 4}))
     srv.stop()
-    assert any(t == "Nothing is parked right now." for t, _ in sent)
+    # the honest line is the whole reply: an "any" let a second sentence ride
+    # along inside the same message and a second message ride along with it
+    assert [t for t, _ in sent] == ["Nothing is parked right now."], sent
 
 
 def test_bare_resume_resumes_the_only_parked_task(tmp_path):
