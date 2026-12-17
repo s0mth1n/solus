@@ -31136,6 +31136,64 @@ def _clock_candidates(turn: str, tz: str, now: float):
     return {hm for _n, hm in best.values()}
 
 
+_REL_UNIT_MIN = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
+                 "day": 1440, "week": 10080}
+_REL_NUM_WORD = {
+    "a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "ninety": 90,
+}
+_REL_TENS = {"twenty", "thirty", "forty", "fifty", "sixty", "ninety"}
+_REL_ONES = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+             "six": 6, "seven": 7, "eight": 8, "nine": 9}
+
+
+def _rel_unit(word: str):
+    """The multiplier for a unit word, singular or plural."""
+    w = word[:-1] if word.endswith("s") and word[:-1] in _REL_UNIT_MIN \
+        else word
+    return _REL_UNIT_MIN.get(w)
+
+
+def _rel_qty(tokens, i):
+    """(quantity, next_index) for a spoken number, or (None, i).
+
+    "a", "an", "2", "1.5", "2 and a half", "a couple of", "a few",
+    "half an", "forty five" - the ways people say how much."""
+    if i >= len(tokens):
+        return None, i
+    w = tokens[i]
+    if w in ("a", "an") and i + 1 < len(tokens):
+        nxt = tokens[i + 1]
+        if nxt == "couple" and i + 2 < len(tokens) and tokens[i + 2] == "of":
+            return 2.0, i + 3
+        if nxt == "few":
+            return 3.0, i + 2
+        if nxt == "half":
+            return 0.5, i + 2
+    if w == "half" and i + 1 < len(tokens) and tokens[i + 1] in ("a", "an"):
+        return 0.5, i + 2
+    if re.match(r"^\d+(?:\.\d+)?$", w):
+        val, j = float(w), i + 1
+        if j + 2 < len(tokens) and tokens[j] == "and" \
+                and tokens[j + 1] == "a" and tokens[j + 2] == "half":
+            return val + 0.5, j + 3
+        return val, j
+    if w in _REL_NUM_WORD:
+        val, j = float(_REL_NUM_WORD[w]), i + 1
+        if w in _REL_TENS and j < len(tokens) and tokens[j] in _REL_ONES:
+            val += _REL_ONES[tokens[j]]
+            j += 1
+        if j + 2 < len(tokens) and tokens[j] == "and" \
+                and tokens[j + 1] == "a" and tokens[j + 2] == "half":
+            return val + 0.5, j + 3
+        return val, j
+    return None, i
+
+
 def _relative_minutes(turn: str):
     """Minutes from "in an hour and a half", "in 20 minutes", "in two days".
 
@@ -31145,25 +31203,42 @@ def _relative_minutes(turn: str):
     silently, with a confirmation naming the time. Whatever the model offers,
     a relative offset in his own words is arithmetic, and the row is built from
     it. None when his message carries no relative offset.
+
+    READ AS A SUM, NOT A SINGLE QUANTITY (12-17). The first version matched one
+    "<qty> <unit>" and stopped, so "in 1 hour 30 minutes" returned 60: thirty
+    minutes he said, dropped without a word. Parts joined by "and", a comma or
+    just a space add up, and the number words people actually say ("forty
+    five", "twenty five", "a couple of", "2 and a half") are read here rather
+    than only in the digits.
     """
-    m = re.search(r"(?i)\bin\s+(?:(\d+)|([a-z]+(?:\s+(?:a|of|an)\b)?|"
-                  r"half\s+an?|a\s+couple\s+of|a\s+few))\s*"
-                  r"(minute|min|hour|hr|day|week)s?\b"
-                  r"(\s+and\s+a\s+half)?", turn or "")
-    if not m:
-        return None
-    if m.group(1):
-        n = float(m.group(1))
-    else:
-        n = _REL_WORDS.get(" ".join(m.group(2).lower().split()), None)
-        if n is None:
-            return None
-    unit = m.group(3).lower()
-    mult = {"minute": 1, "min": 1, "hour": 60, "hr": 60,
-            "day": 1440, "week": 10080}[unit]
-    if m.group(4):
-        n += 0.5
-    return int(round(n * mult))
+    tokens = re.findall(r"[a-z]+|\d+(?:\.\d+)?|,", (turn or "").lower())
+    for i, w in enumerate(tokens):
+        if w != "in":
+            continue
+        j, total, last_mult, got = i + 1, 0.0, None, False
+        while j < len(tokens):
+            if tokens[j] in (",", "and"):
+                j += 1
+                continue
+            q, nj = _rel_qty(tokens, j)
+            if q is None:
+                break
+            mult = _rel_unit(tokens[nj]) if nj < len(tokens) else None
+            if mult is not None:
+                total += q * mult
+                last_mult, got = mult, True
+                j = nj + 1
+                continue
+            # "and a half" with no unit after it: half of the unit before it
+            if last_mult is not None and q == 0.5:
+                total += 0.5 * last_mult
+                got = True
+                j = nj
+                continue
+            break
+        if got:
+            return int(round(total))
+    return None
 
 
 _TIME_IN_TEXT = re.compile(

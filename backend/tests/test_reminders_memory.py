@@ -880,3 +880,46 @@ def test_the_resolver_reads_a_clock_said_in_words(tmp_path):
     srv.stop()
     assert not out.startswith("error"), out
     assert app.store.reminders_upcoming(5), out
+
+
+def test_the_offset_is_the_sum_he_said(tmp_path):
+    """HIS WORDS ARE THE ARITHMETIC (12-17). _relative_minutes matched one
+    "<qty> <unit>" and stopped, so "in 1 hour 30 minutes" read 60: the thirty
+    minutes he said, dropped without a word, and the row built from it. It read
+    digits and a nine-word list, so "in forty five minutes" read nothing at all
+    and the model's number stood.
+
+    The offset is now a sum of the parts he said, and the number words people
+    actually use are read. The tool case pins the thing that matters: the model
+    offers sixty, he said ninety, and the row is ninety.
+    """
+    from solus import agent as ag
+    cases = {
+        "remind me in an hour and a half to stretch": 90,
+        "remind me in half an hour to stretch": 30,
+        "remind me in 1 hour 30 minutes to stretch": 90,
+        "remind me in 2 and a half hours to stretch": 150,
+        "remind me in a day and a half to stretch": 2160,
+        "remind me in 1.5 hours to stretch": 90,
+        "remind me in forty five minutes to stretch": 45,
+        "remind me in twenty five minutes to stretch": 25,
+        "remind me in a couple of hours to stretch": 120,
+        "remind me in two days to stretch": 2880,
+        "remind me in 10 min to stretch": 10,
+        "call mom tomorrow": None,
+        "remind me in the morning to stretch": None,
+    }
+    for turn, want in cases.items():
+        assert ag._relative_minutes(turn) == want, (turn, want,
+                                                    ag._relative_minutes(turn))
+    app, srv = make_app(tmp_path / "sum", [])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    tok = ag._TURN_TEXT.set("remind me in 1 hour 30 minutes to stretch")
+    try:
+        out = run(tools.run_tool(
+            "set_reminder", {"text": "stretch", "minutes": 60}, ctx, app=app))
+    finally:
+        ag._TURN_TEXT.reset(tok)
+    srv.stop()
+    assert "90 min" in out, out
+    assert app.store.reminders_upcoming(5), out
