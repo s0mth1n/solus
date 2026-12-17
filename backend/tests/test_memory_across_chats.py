@@ -144,7 +144,10 @@ def test_an_existing_store_gains_the_chat_columns(tmp_path, monkeypatch):
     monkeypatch.setattr(_M, "add_missing_columns", lambda *a, **k: [])
     st = Store(_store_from_before(tmp_path))
     try:
-        assert _M.version(st.db) == 4, _M.version(st.db)
+        # THE SCHEMA HAS MOVED PAST 4 (12-18): what this pins is that the chat
+        # migration ran, not that nothing ran after it - pinning the exact
+        # number redded this file on main the moment the next migration landed.
+        assert _M.version(st.db) >= 4, _M.version(st.db)
         cols = {r[1] for r in st.db.execute("PRAGMA table_info(memory)")}
         assert "chat_id" in cols and "words" in cols, cols
         # the two tools that read every column work on the old rows
@@ -169,7 +172,10 @@ def test_adoption_has_nothing_left_to_do_once_the_migration_has_run(tmp_path):
     data = _store_from_before(tmp_path)
     st = Store(data)
     try:
-        assert _M.version(st.db) == 4, _M.version(st.db)
+        # THE SCHEMA HAS MOVED PAST 4 (12-18): what this pins is that the chat
+        # migration ran, not that nothing ran after it - pinning the exact
+        # number redded this file on main the moment the next migration landed.
+        assert _M.version(st.db) >= 4, _M.version(st.db)
         cols = {r[1] for r in st.db.execute("PRAGMA table_info(memory)")}
         assert {"chat_id", "words"} <= cols, cols
         added = _M.add_missing_columns(st.db, SCHEMA)
