@@ -1,0 +1,130 @@
+"""A store whose -wal is unlinked under it must not go silent.
+
+Live 12-17 on his box: /proc/<pid>/fd showed solus.db-wal (deleted), 362 KB
+and still being committed to every 20 s, while the file on disk was a new,
+empty one created 3.5 minutes earlier. Every write the agent made from then
+on SUCCEEDED, was invisible to health, the doctor and the box report, and was
+lost when the process exited. Nothing raised, so nothing was said: no
+task_died, no loop_died, no write failure. health read the empty file and
+reported "the alive loop and the poll loop have stopped", and the box was
+restarted four times for a fault that was in the reading, not in the loops.
+
+The state is what these tests build, not the culprit: a second read-write
+opener that closes can cause it, and the tests do not depend on which one did.
+"""
+
+import os
+import sqlite3
+import time
+
+from solus import health
+from solus.store import Store
+
+
+def _unlink_sides(data_dir):
+    """The event: the live -wal and -shm are replaced under the connection."""
+    gone = []
+    for suf in ("-wal", "-shm"):
+        p = os.path.join(str(data_dir), "solus.db" + suf)
+        if os.path.exists(p):
+            os.unlink(p)
+            gone.append(p)
+    return gone
+
+
+def _fresh_pulse(data_dir):
+    """What any other process sees: a read-only connection, as health uses."""
+    con = sqlite3.connect(
+        "file:%s?mode=ro" % os.path.join(str(data_dir), "solus.db"),
+        uri=True, timeout=2)
+    try:
+        row = con.execute("SELECT v FROM kv WHERE k='alive_ts'").fetchone()
+    finally:
+        con.close()
+    return "" if row is None else str(row[0])
+
+
+def test_a_store_whose_files_were_unlinked_says_so(tmp_path):
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", "1")
+    assert st.orphaned() == {}, "a healthy store was reported as orphaned"
+    assert _unlink_sides(tmp_path), "the fixture did not remove anything"
+    got = st.orphaned()
+    assert got, ("the store did not notice that its -wal/-shm were replaced: "
+                 "every write it makes from here is invisible and will be "
+                 "lost at the next restart")
+    assert any(t.endswith("-wal") for t in got["targets"]), got
+    assert any(t.endswith("-shm") for t in got["targets"]), got
+
+
+def test_the_pulse_is_visible_again_after_the_reconnect(tmp_path):
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", "1")
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+    res = st.reopen("its files were replaced under it")
+    assert res["ok"], res
+    st.kv_set("alive_ts", "2")
+    assert _fresh_pulse(tmp_path) == "2", (
+        "the pulse written after the reconnect is still invisible to another "
+        "process: the connection is writing into a deleted inode")
+
+
+def test_while_orphaned_the_new_pulse_is_unreadable_to_others(tmp_path):
+    """The trap, stated as a test: the write SUCCEEDS and nobody else sees it.
+
+    On the box this is what the record holds. Another process reading the
+    store got stale values (that is how health reported the pulse frozen at
+    23:50:09 for four minutes), and the process's own checkpoint, which opens
+    a second connection, got "OperationalError: disk I/O error" with 2.8 GB
+    free. Neither of those is a read that works.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", "1")
+    _unlink_sides(tmp_path)
+    assert st.orphaned()
+    st.kv_set("alive_ts", "2")      # succeeds, which is the whole trap
+    try:
+        seen = _fresh_pulse(tmp_path)
+    except sqlite3.Error as e:
+        seen = "raised %s: %s" % (type(e).__name__, e)
+    assert seen != "2", (
+        "a pulse written while the store was orphaned was readable by "
+        "another process, so the fault this file exists for did not happen "
+        "in this fixture")
+
+
+def test_the_reconnect_is_never_silent(tmp_path):
+    st = Store(str(tmp_path))
+    _unlink_sides(tmp_path)
+    assert st.orphaned()
+    st.reopen("its files were replaced under it")
+    path = os.path.join(str(tmp_path), "log.jsonl")
+    body = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            body = fh.read()
+    assert "store_reopened" in body, (
+        "the reconnect left no line: a silent reconnect costs a night the "
+        "next time it happens")
+
+
+def test_health_does_not_write_to_the_live_store(tmp_path):
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", str(time.time()))
+    health._store(str(tmp_path))
+    assert not st.orphaned(), (
+        "the health check opened the live store read-write on its own "
+        "connection and left the running agent's -wal unlinked")
+
+
+def test_health_names_an_orphaned_store_not_a_stopped_loop(tmp_path):
+    st = Store(str(tmp_path))
+    st.kv_set("alive_ts", str(time.time() - 300))   # a pulse nobody wrote
+    wal = os.path.join(str(tmp_path), "solus.db-wal")
+    open(wal, "a").close()
+    os.utime(wal, None)                             # but the file just moved
+    got = health._pulse(str(tmp_path))
+    assert got["orphaned"] is True, got
+    assert got["alive_age_s"] > 90, got
+    assert got["wal_age_s"] < 60, got

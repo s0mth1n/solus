@@ -84,6 +84,41 @@ def _last_poll(data_dir: str) -> float | None:
         return None
 
 
+def _kv_float(data_dir: str, key: str) -> float | None:
+    raw = _kv_str(data_dir, key)
+    try:
+        return float(raw) if raw else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _pulse(data_dir: str) -> dict:
+    """The agent's own last write, and whether the files on disk agree with it.
+
+    Two facts that cannot both be true: the WAL on disk was modified a moment
+    ago, and the pulse the agent writes every 20 s is minutes old. When both
+    hold, the agent is writing to a file this process cannot see - its -wal
+    was unlinked under it - and every other process is reading an empty one.
+    That is the sentence this check could not say on 12-17, when it reported
+    the alive loop and the poller as stopped on a box that was pulsing into a
+    deleted inode the whole time.
+    """
+    out = {"alive_age_s": None, "wal_age_s": None, "orphaned": False}
+    alive = _kv_float(data_dir, "alive_ts")
+    if alive:
+        out["alive_age_s"] = round(max(0.0, time.time() - alive), 1)
+    try:
+        p = os.path.join(data_dir, "solus.db-wal")
+        if os.path.exists(p):
+            out["wal_age_s"] = round(
+                max(0.0, time.time() - os.stat(p).st_mtime), 1)
+    except OSError:
+        pass
+    if out["alive_age_s"] is not None and out["wal_age_s"] is not None:
+        out["orphaned"] = out["alive_age_s"] > 90 and out["wal_age_s"] < 60
+    return out
+
+
 def _providers(cfg) -> list[dict]:
     out = []
     for p in cfg.providers:
@@ -163,33 +198,18 @@ def _store(data_dir: str) -> dict:
         from .words import words
         return {"ok": False, "writable": False,
                 "error": "the database would not open: " + words(e)}
-    # A STORE THAT READS BUT CANNOT BE WRITTEN IS A DEAF BOT (live 12-17): this
-    # check only ever read, so a box whose store stopped accepting writes
-    # reported healthy for half an hour while nothing was polled, answered or
-    # remembered. The probe writes one row and removes it again.
-    #
-    # A PROBE THAT CANNOT WRITE IS A REAL FAILED WRITE, and it is the one write
-    # we know happens on a schedule - so it reports here, on that schedule, rather
-    # than depending on which call graph a bad disk happened to touch first. It
-    # runs on its own connection (the point is to test the file, not the
-    # process's handle on it), so it reports through `writable` and not through
-    # the connection's failure counter; both facts are named so the next reader
-    # does not assume one covers the other.
-    try:
-        con = sqlite3.connect(path, timeout=2.0)
-        try:
-            con.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
-                        ("health_write_probe", str(time.time())))
-            con.commit()
-            con.execute("DELETE FROM kv WHERE k=?", ("health_write_probe",))
-            con.commit()
-        finally:
-            con.close()
-    except sqlite3.Error as e:
-        from .words import words
-        return {"ok": True, "writable": False, "path": path,
-                "error": "the database will not accept a write: " + words(e)}
-    return {"ok": True, "writable": True, "error": "", "path": path}
+    # A SECOND READ-WRITE CONNECTION IS THE THING THAT BREAKS IT (main 12-17):
+    # this check used to insert and delete a probe row on its own read-write
+    # connection against the LIVE store. A read-write connection that closes
+    # can make SQLite run its last-close checkpoint and unlink the -wal and
+    # -shm the running agent is holding; the agent then writes into a deleted
+    # inode, invisible to this process and lost at the next restart, while
+    # this check reports either a box that is fine or loops that have stopped.
+    # A probe must not be able to do that, so the write probe is now the
+    # agent's own pulse (alive_ts, every 20 s), made by the only process that
+    # should be writing. The read above still says the file opens; `_pulse`
+    # below says whether the agent's writes are reaching it.
+    return {"ok": True, "writable": None, "path": path, "error": ""}
 
 
 def _channel(cfg, tg) -> dict:
@@ -382,6 +402,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     up = lock == "held" or _alive(pid_now)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
+    pulse = _pulse(cfg.data_dir)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
     loops = _loops(cfg, cfg.data_dir)
@@ -391,11 +412,23 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                         + (f", pid {pid_now} is gone" if pid_now else "") + ")")
     if not store["ok"]:
         problems.append(f"store will not open: {store['error']}")
-    elif not store.get("writable", True):
+    elif store.get("writable") is False:
         # the failure that hides every other failure: the bot looks fine and is
         # not writing anything (live 12-17)
         problems.append(store.get("error") or "the store will not accept a "
                         "write, so nothing is being saved")
+    if up and pulse["orphaned"]:
+        # THE TWO FACTS THAT CANNOT BOTH BE TRUE (main 12-17): the store file
+        # is being written and the agent's pulse is not in it. Say that,
+        # instead of "the loops have stopped", which is what this box said for
+        # four minutes while the agent was committing into an unlinked -wal.
+        problems.append(
+            "the agent is writing to a database file this process cannot "
+            f"see: its pulse is {pulse['alive_age_s']:.0f}s old while the WAL "
+            f"on disk was written {pulse['wal_age_s']:.0f}s ago, so anything "
+            "it saves now is invisible here and will be lost when it "
+            "restarts. Restart it, and look for a second process opening the "
+            "store read-write (solus --health, a backup, a copy)")
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:
@@ -442,7 +475,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
                           "items": providers},
             "telegram": tg,
             "whatsapp": wa,
-            "loops": loops}
+            "loops": loops,
+            "pulse": pulse}
 
 
 def _loop_lines(loops: dict) -> list:

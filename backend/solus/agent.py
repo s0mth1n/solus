@@ -2491,6 +2491,34 @@ class Solus:
         stop and say how long the gap was."""
         while not self._stopping:
             self._beat("alive")
+            # THE PULSE THAT NOBODY COULD READ (main 12-17): on his box this
+            # loop was writing every 20 s into a solus.db-wal that had been
+            # unlinked under the process, so every other reader - health, the
+            # doctor, the box report - saw alive_ts frozen and said the alive
+            # loop and the poller had stopped. They had not. The loop cannot
+            # see that from the value it writes; it can see it from its own
+            # file descriptors, and this is the cheapest place to look.
+            try:
+                _orph = self.store.orphaned()
+            except Exception as e:      # noqa: BLE001 - the check never stops the pulse
+                self.trace("store_orphan_check_failed", err=type(e).__name__)
+                _orph = {}
+            if _orph:
+                self.trace("store_orphaned", targets=_orph.get("targets"))
+                _res = self.store.reopen("its files were replaced under it")
+                self.trace("store_reopened", ok=bool(_res.get("ok")),
+                           err=str(_res.get("err") or "")[:120])
+                if time.time() - float(
+                        self.__dict__.get("_orphan_said_ts", 0) or 0) > 3600:
+                    self.__dict__["_orphan_said_ts"] = time.time()
+                    await self._poll_say(
+                        "My database connection lost the files it was writing "
+                        "to, so anything from the last few minutes was saved "
+                        "nowhere else. I have reconnected, and this is the "
+                        "only copy now." if _res.get("ok") else
+                        "My database connection lost the files it was writing "
+                        "to and could not reconnect. Nothing I save is "
+                        "reaching the disk until this is fixed.")
             try:
                 self.store.kv_set("alive_ts", str(time.time()))
             except Exception as e:      # noqa: BLE001 - the loop must keep going
@@ -4515,8 +4543,14 @@ class Solus:
             os.makedirs(d, exist_ok=True)
             stamp = time.strftime("%Y%m%d-%H%M%S")
             dst = os.path.join(d, f"solus-{stamp}.db")
+            # READ-ONLY SOURCE (main 12-17): a read-write connection from a
+            # second process that closes can unlink the live -wal/-shm under
+            # the running agent, which leaves it writing into a deleted inode.
+            # The backup API reads a read-only source just as well, and a
+            # read-only connection cannot unlink anything.
             src = sqlite3.connect(
-                os.path.join(self.cfg.data_dir, "solus.db"))
+                "file:%s?mode=ro" % os.path.join(self.cfg.data_dir,
+                                                 "solus.db"), uri=True)
             try:
                 out = sqlite3.connect(dst)
                 try:
