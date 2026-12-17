@@ -1547,24 +1547,95 @@ READ_ONLY_OFF = {"plan_update", "pdf", "spreadsheet", "slides",
 WORKER_ONLY = {"need_access"}
 SCREEN_OFF = {"phone_launch", "phone_tree", "phone_read_list", "phone_mcp"}
 
+# THE NAMES THE FRONT ANSWERS WITHOUT OFFERING (row 61, 12-17). The front's
+# own dispatcher (agent._front_tool_inner) answers these two before run_tool
+# is reached, and a front schema does not carry either by design:
+# delegate_group is an admin tool the gate keeps out, and delegate_task is
+# taken off the list on a page turn and on a front-only turn. A model still
+# names them - the prompt tells it to delegate - so a door that judged them
+# by the schema alone refused a call the product answers: the worker never
+# started and the turn never finished
+# (test_phone_regress.py::test_worker_silent_after_last_tool_is_forced_to_finish).
+#
+# The phone_, browser_ and mcp__ families are answered above that door too,
+# but their names are built per turn (phone_mod.tools(), self.browser_tools,
+# self.mcp.tools()) and sit in the schema on every turn that offers them, so
+# the schema already decides those; a prefix here would let a name the turn
+# deliberately hid (SCREEN_OFF) back through.
+#
+# The list is checked against the code, not kept by hand:
+# test_the_door_matches_the_offer.py reads the dispatcher's own branches and
+# fails if a name it answers is missing here.
+FRONT_DISPATCH_NAMES = frozenset({"delegate_task", "delegate_group"})
 
-def filter_tools(tools_list: list, ctx) -> list:
-    """The schema list a task's model actually sees this turn."""
+
+def front_door_names(schema_names) -> set:
+    """The catalogue the front's door judges a model's call against: what
+    this turn was given, plus the names the dispatcher answers itself."""
+    return set(schema_names or ()) | FRONT_DISPATCH_NAMES
+
+
+def tool_offered(name: str, ctx) -> bool:
+    """Whether this turn's schema carries this tool: the ONE predicate the
+    offer and the door both read (row 61, 12-17).
+
+    The schema was cut by a second set of rules that the door never saw -
+    the admin gate, a read-only ask, a task with no screen, the shell
+    switch, the worker-only list - so fifteen tools were hidden from the
+    front's list and still ran if the model named one (commitment,
+    constraint, delegate_group, device_status, history_search, list_schedules,
+    memory_age, memory_export, memory_file, memory_refresh, memory_timeline,
+    memory_update, need_access, recall_why, skills_admin). "Admin tools are
+    hidden by default" was then true of a byte budget and false of the
+    product. One predicate, so a rule added to either side is a rule on both.
+    """
+    if not tool_allowed(name, ctx):
+        return False
     shell_off = not getattr(getattr(ctx, "cfg", None), "shell_enabled", True)
-    ro = getattr(ctx, "read_only_task", False)
-    ns = getattr(ctx, "no_screen", False)
     en = getattr(ctx, "enabled_toolsets", None)
     gate = getattr(ctx, "front_admin_gate", False) \
         and (en is None or "admin" not in en)
+    if gate and name in FRONT_ADMIN:
+        return False
+    if getattr(ctx, "no_screen", False) and name in SCREEN_OFF:
+        return False
+    if getattr(ctx, "read_only_task", False) and name in READ_ONLY_OFF:
+        return False
+    if shell_off and name in ("shell", "execute_code"):
+        return False
+    if name in WORKER_ONLY and not getattr(ctx, "is_worker", False):
+        return False
+    return True
+
+
+def _not_offered(name: str, ctx) -> str:
+    """The refusal for a tool this turn was never given. It names the reason,
+    and the way forward only where there is one."""
+    en = getattr(ctx, "enabled_toolsets", None)
+    if getattr(ctx, "front_admin_gate", False) and name in FRONT_ADMIN \
+            and (en is None or "admin" not in en):
+        return (f"error: {name} is not one of the tools this turn was given, "
+                "so nothing ran. It is an admin tool: turn it on with "
+                "use_toolsets (enable admin) and call it in the same turn.")
+    if getattr(ctx, "read_only_task", False) and name in READ_ONLY_OFF:
+        why = ("this was a read-only ask, so the file and plan tools are not "
+               "offered")
+    elif getattr(ctx, "no_screen", False) and name in SCREEN_OFF:
+        why = "this task has no screen, so the phone screen tools are not offered"
+    elif not getattr(getattr(ctx, "cfg", None), "shell_enabled", True) \
+            and name in ("shell", "execute_code"):
+        why = "the shell is switched off on this box"
+    elif name in WORKER_ONLY:
+        why = "that tool belongs to a worker's turn, not to the chat"
+    else:
+        why = "it is not in the tool list this turn was given"
+    return f"error: {name} is not one of the tools this turn was given, so nothing ran: {why}."
+
+
+def filter_tools(tools_list: list, ctx) -> list:
+    """The schema list a task's model actually sees this turn."""
     return [t for t in tools_list
-            if tool_allowed(t["function"]["name"], ctx)
-            and not (gate and t["function"]["name"] in FRONT_ADMIN)
-            and not (ns and t["function"]["name"] in SCREEN_OFF)
-            and not (ro and t["function"]["name"] in READ_ONLY_OFF)
-            and not (shell_off and t["function"]["name"]
-                     in ("shell", "execute_code"))
-            and not (t["function"]["name"] in WORKER_ONLY
-                     and not getattr(ctx, "is_worker", False))]
+            if tool_offered(t["function"]["name"], ctx)]
 
 
 # ---------- implementations ----------
@@ -1943,7 +2014,20 @@ def _note_failure(app, name: str, args, out) -> str:
     return out
 
 
-async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
+async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
+                     origin: str = "model") -> str:
+    """Run one tool call. `origin` says WHO is asking: "model" for a
+    call the model made, "internal" for one our own code makes.
+
+    The offer/door predicate is about what the model was given, so it
+    applies to a model's call and not to the app's own - the reminder
+    path calls set_reminder from code, a replay re-runs a call that was
+    already made, and a recipe step is his own saved list. It is an
+    explicit argument rather than a stack inspection or a list of tool
+    names, because an inferred origin is a guess that is wrong the
+    first time someone adds a path, and the failure is either a broken
+    reminder or an open door.
+    """
     try:
         from . import groups as _grp
         _g = _grp.current()
@@ -1999,6 +2083,11 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None) -> str:
         return (f"error: {name} is disabled for this task (toolset "
                 f"'{group}' is off). Use use_toolsets to switch groups "
                 "or work without it.")
+    # HIDDEN MEANS HIDDEN (row 61, 12-17): a tool this turn was never offered
+    # is refused here, at the one point every call passes through, so the
+    # schema is a gate rather than a budget the model can step around.
+    if origin == "model" and not tool_offered(name, ctx):
+        return _not_offered(name, ctx)
     if not isinstance(args, dict):
         return f"error: {name} needs a JSON object of arguments"
     missing = [k for k in _REQUIRED.get(name, ()) if args.get(k) in (None, "")]

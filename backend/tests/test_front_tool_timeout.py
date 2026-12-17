@@ -34,7 +34,11 @@ def test_a_timed_out_tool_is_said_once_and_claims_nothing_it_cannot_prove(
     app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
     app.cfg.front_timeout = 12          # cap_t 6.0, by the formula above
 
-    async def never_returns(call):
+    async def never_returns(call, origin="model"):
+        # two arguments because the product calls it with two: the origin
+        # arrived with the door (row 61), and a one-argument stub raised
+        # TypeError before anything could time out - a red that was the
+        # test's, not the product's
         await asyncio.sleep(30)
         return "late"
 
@@ -74,7 +78,7 @@ def test_a_timed_out_tool_does_not_say_it_twice(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": [], "quick": []})
     app.cfg.front_timeout = 12
 
-    async def never_returns(call):
+    async def never_returns(call, origin="model"):
         await asyncio.sleep(30)
 
     app._front_tool_inner = never_returns

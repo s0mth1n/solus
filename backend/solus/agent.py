@@ -9495,7 +9495,8 @@ class Solus:
                 self.trace("handback_refused_loop", id=tid, tool=name)
                 continue
             piece = asyncio.ensure_future(
-                _tools.run_tool(name, dict(it.get("args") or {}), ctx, self))
+                _tools.run_tool(name, dict(it.get("args") or {}), ctx,
+                                self, origin="internal"))
             # THE DELIVERY LOOP IS SERIAL, SO IT DOES NOT WAIT FOR A TAP
             # (12-17). send_person shows a card and waits up to ten minutes
             # for his answer; awaiting that here would stall every other
@@ -11752,6 +11753,7 @@ class Solus:
         the pending recovery note and any per-turn context scratch."""
         self._recovery_pending = False
         self._front_ctx = types.SimpleNamespace()
+        self._schema_names = None       # the door's catalogue, per turn
 
     async def _queued_retry(self, text, photo_id, reply_to,
                             attempt: int = 1) -> None:
@@ -24560,6 +24562,13 @@ class Solus:
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
+        # THE DOOR'S CATALOGUE BELONGS TO ONE TURN (row 61, 12-17). It is
+        # assigned where a turn builds its schema, and cleared here, so a
+        # model-origin call that arrives before that assignment judges
+        # nothing rather than the previous turn's names. A stale set is worse
+        # than none: it would let last turn's names through and refuse this
+        # turn's.
+        self._schema_names = None
         user_content = await self._prefetch_url(user_content)
         # a rate-limit retry the turn sits out says so (main 12-16): only
         # the front turn speaks, so the hook is set for its duration
@@ -26235,7 +26244,7 @@ class Solus:
                 _obj = re.sub(r"(?i)^(?:to|again|that)\s+", "", _obj).strip()
                 if not _obj:
                     _obj = user_content
-                _det_out = await self._front_tool({
+                _det_out = await self._front_tool(origin="internal", call={
                     "id": "det_reminder", "type": "function",
                     "function": {"name": "set_reminder",
                                  "arguments": json.dumps(
@@ -26286,6 +26295,13 @@ class Solus:
                 # replaced by the re-run below, and streaming it first would
                 # put two answers on his screen for one ask
                 _offered = tools.filter_tools(base_front_tools, fc)
+                # WHAT THE MODEL WAS GIVEN, kept for the door: a call
+                # the model makes for a name that is not in here is
+                # refused (row 61). None means no schema was built
+                # this turn, and then the door does not judge.
+                self._schema_names = {t["function"]["name"]
+                                       for t in _offered}
+                self._front_ctx = fc
                 msg = await self._chat(msgs, tools=_offered,
                                           needs_vision=needs_vision,
                                           light=light,
@@ -26660,7 +26676,10 @@ class Solus:
             pass
         return cid
 
-    async def _front_tool(self, call: dict) -> str:
+    async def _front_tool(self, call: dict, origin: str = "model") -> str:
+        """Run one front tool call. `origin` says who is asking: the
+        model, or our own code (the deterministic reminder path). See
+        tools.run_tool for why it is an explicit argument."""
         fn = call.get("function", {})
         t_tool = time.monotonic()
         cid = self._tool_started(fn)
@@ -26686,7 +26705,7 @@ class Solus:
                 cap_t = None
             try:
                 out = await asyncio.wait_for(
-                    self._front_tool_inner(call), timeout=cap_t)
+                    self._front_tool_inner(call, origin), timeout=cap_t)
             except asyncio.TimeoutError:
                 self.trace("front_tool_timeout", tool=fn.get("name", "?"),
                            after=round(cap_t))
@@ -26822,7 +26841,8 @@ class Solus:
             self._front_net_ok = True
         return ""
 
-    async def _front_tool_inner(self, call: dict) -> str:
+    async def _front_tool_inner(self, call: dict,
+                               origin: str = "model") -> str:
         name = call["function"]["name"]
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
@@ -26911,6 +26931,21 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
+        # THE DOOR ON THIS SIDE TOO (row 61, 12-17). delegate_task and
+        # delegate_group are answered here, before run_tool is reached, so
+        # the offer/door predicate has to run here or a name the turn was
+        # never given still runs through this path. It judges the turn's
+        # schema PLUS the names the dispatcher answers itself
+        # (tools.FRONT_DISPATCH_NAMES): a schema never carries those two, so
+        # a door reading the schema alone refused delegate_task on a turn
+        # that had taken it off the list, the worker never started, and the
+        # turn never finished. Only a MODEL's call is judged: our own code
+        # says so with origin.
+        _names = getattr(self, "_schema_names", None)
+        if origin == "model" and _names is not None \
+                and name not in tools.front_door_names(_names):
+            self.trace("tool_not_offered", tool=name)
+            return tools._not_offered(name, getattr(self, "_front_ctx", None))
         if name in ("mail_send", "calendar_manage"):
             denied = await self._google_gate(name, args,
                                              self._new_request_id())
