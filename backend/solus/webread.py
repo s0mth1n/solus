@@ -139,7 +139,10 @@ async def read_page(url: str, *, timeout: float = 20.0,
     """Fetch one URL and return the record: text when it was read, the
     reason when it was not. Never raises for a page-level failure."""
     page = Page(url=url)
-    why = egress.check(url)
+    # OFF THE LOOP: the check resolves the name, and getaddrinfo blocks the
+    # whole event loop while it waits (12-17, the same freeze browser.py's
+    # acheck_url exists for)
+    why = await egress.acheck(url)
     if why:
         page.reason = f"blocked by the domain policy: {why}"
         return page

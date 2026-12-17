@@ -59,6 +59,7 @@ recognised on every path it can leave by.
 """
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import shlex
@@ -585,6 +586,20 @@ def check(url: str, allowed=None) -> str:
     return check_addresses(url, allowed)[0]
 
 
+async def acheck(url: str, allowed=None) -> str:
+    """`check` off the event loop (12-17).
+
+    THE RESOLUTION IS A BLOCKING CALL. The loop thread sits inside
+    `socket.getaddrinfo` until the resolver answers, so every other coroutine
+    on the box - a turn, a reminder, the heartbeat, the Telegram poll - waits
+    with it for the length of the resolver's own timeout. browser.py already
+    had this exact fix for its own copy of the check (`acheck_url`, the 12-08
+    loop-freeze hunt); this is the same fix for the one predicate every other
+    path now asks.
+    """
+    return (await asyncio.to_thread(check_addresses, url, allowed))[0]
+
+
 def record(method: str, url: str, verdict: str, why: str = "",
            hop: int = 0) -> dict:
     """One line of the egress record: what was asked for, what happened."""
@@ -637,8 +652,10 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
     while True:
         # THE ADDRESS THE CHECK JUDGED IS THE ADDRESS THE SOCKET GOES TO
         # (12-17): one resolution, its answers judged, and the same answers
-        # pinned into the transport below.
-        why, host, declared, answers = check_addresses(target, allowed)
+        # pinned into the transport below. In a thread, because a blocking
+        # getaddrinfo on the loop freezes every other turn on the box.
+        why, host, declared, answers = await asyncio.to_thread(
+            check_addresses, target, allowed)
         if why:
             raise _refuse(target, why, hop=hop)
         record("GET", target, "allowed", hop=hop)
@@ -667,7 +684,8 @@ async def guarded_get(url: str, *, allowed=None, timeout: float = 15,
             # THE BELT (12-17): the pin is the version-sensitive part, so the
             # name is resolved once more after the response and a different
             # answer is a refusal, not a page.
-            again, _ = resolve_addresses(host, declared)
+            again, _ = await asyncio.to_thread(
+                resolve_addresses, host, declared)
             if set(again) != set(answers):
                 raise _refuse(
                     target,

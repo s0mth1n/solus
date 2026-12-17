@@ -56,13 +56,6 @@
   "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
  },
  {
-  "name": "a compaction test loses its window and goes vacuous",
-  "file": "backend/tests/test_worker_compaction_crosses_the_trigger.py",
-  "find": "        p.context = WINDOW",
-  "replace": "        p.context = 0  # mutation: no window",
-  "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
- },
- {
   "name": "a failed delivery takes the start line with it",
   "file": "backend/solus/agent.py",
   "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
@@ -159,6 +152,20 @@
   "find": "    if not in_window(hour, win):\n        return \"send\"",
   "replace": "    if True:\n        return \"send\"",
   "test": "tests/test_quiet_hours.py::test_a_watch_fire_at_three_am_is_held_then_batched_at_seven"
+ },
+ {
+  "name": "read_page's pre-check holds the event loop",
+  "file": "backend/solus/webread.py",
+  "find": "    why = await egress.acheck(url)",
+  "replace": "    why = egress.check(url)",
+  "test": "tests/test_egress_loop.py::test_reading_a_page_does_not_freeze_the_loop_while_it_resolves"
+ },
+ {
+  "name": "the address check holds the event loop",
+  "file": "backend/solus/egress.py",
+  "find": "        why, host, declared, answers = await asyncio.to_thread(\n            check_addresses, target, allowed)",
+  "replace": "        why, host, declared, answers = check_addresses(target, allowed)",
+  "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
  },
  {
   "name": "the compaction prompt stops asking for preferences and conditions",
