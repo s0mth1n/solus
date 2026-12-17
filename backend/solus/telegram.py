@@ -212,6 +212,9 @@ class Telegram:
         #: that reaches him can say so once (12-17). A ledger row is not a
         #: message: he reads the chat, not /deliveries.
         self._unconfirmed: list[dict] = []
+        # and the ones the last process died holding: they are the same doubt,
+        # found at the only moment that can still find them (main 12-17)
+        self._sweep_in_flight()
         self._flushing = False
         self.chat_id: int | None = None
         if store:
@@ -1163,6 +1166,43 @@ class Telegram:
     def undelivered(self) -> int:
         """How many messages are waiting to be sent again."""
         return len(self._outbox)
+
+    def _sweep_in_flight(self) -> None:
+        """A row still 'pending' at boot, and not in the outbox, is a send
+        that was in flight when the box stopped.
+
+        THE OBLIGATION ROW'S ONE CASE HAD NO READER (main 12-17). The row is
+        opened before the send exactly so that a crash between "the answer is
+        ready" and the platform's ACK leaves a record - and nothing at boot
+        ever looked at a pending row. It stayed pending for ever: the ledger
+        said a line was owed, nothing ever said so, and nothing would ever
+        close it. That is the same doubt as a send that may have landed, so it
+        is recorded as that: unconfirmed, never resent, and said once on the
+        next send that works.
+
+        A pending row whose id is in the outbox is NOT this: the queue still
+        owes it and the flush will settle it, so it is left alone."""
+        if not self._store:
+            return
+        queued = {it.get("id") for it in self._outbox if it.get("id")}
+        try:
+            rows = self._store.delivery_rows("pending", limit=500)
+        except Exception:          # noqa: BLE001 - never block a boot
+            return
+        for r in rows:
+            if r.get("id") in queued:
+                continue
+            try:
+                self._store.delivery_unconfirmed(
+                    r["id"], "in flight when the box stopped")
+            except Exception:      # noqa: BLE001
+                continue
+            self._unconfirmed.append({
+                "text": str(r.get("summary") or "")[:60],
+                "why": "in flight when the box stopped",
+                "id": r["id"], "ts": time.time(), "told": False})
+            print(f"[send] a send was in flight when the box stopped: "
+                  f"{r.get('summary')!r}", flush=True)
 
     def _sweep_stale(self) -> None:
         """Abandon the stale rows that are never coming back.
