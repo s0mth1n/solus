@@ -11117,6 +11117,7 @@ class Solus:
                         "is not on your side yet. Ask me again and I'll send "
                         "the missing part.", reply_to=reply_to)
                 if _all_sent:
+                    self._record_file_sent(name, path, reply_to)
                     # THE PARTS ARE SCRATCH, NOT A SECOND COPY (12-16). They
                     # exist to get the file through the channel and the
                     # channel has it now; leaving them means a 51MB file
@@ -11164,6 +11165,7 @@ class Solus:
                     except Exception:        # noqa: BLE001 - never blocks a send
                         pass
                     sent.append(path)
+                    self._record_file_sent(name, path, reply_to)
                     self.trace("deliver_step", step="attached",
                                name=name[:40])
             except FileNotFoundError:
@@ -11319,6 +11321,22 @@ class Solus:
         if not real or not root:
             return True
         return not (real == root or real.startswith(root + os.sep))
+
+    def _record_file_sent(self, name: str, path, mid, kind="document") -> None:
+        """ONE ROW PER FILE THAT WENT, NAMING WHAT HE READ (main 12-17).
+
+        A delivered document left nothing a reader could name: the message
+        table held the prose answer, the task row held the worker's path, and
+        a file sent from a lane left nothing durable at all. The name here is
+        the one that went out (the caption), never the worker's scratch path -
+        a .md rendered to the-report.pdf reached the transport under that
+        name, and a row naming the .md would disagree with his own chat.
+        Written only after the transport took it, and never in a way that
+        blocks the send."""
+        try:
+            self.store.file_sent(name, str(path), mid=mid, kind=kind)
+        except Exception as e:              # noqa: BLE001 - never lose a send
+            self.trace("file_row_failed", err=type(e).__name__)
 
     async def _send_document(self, path, name: str,
                             guard_key=None) -> None:
