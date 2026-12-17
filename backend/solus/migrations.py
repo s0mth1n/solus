@@ -211,6 +211,37 @@ def backup(db_path: str, data_dir: str, tag: str) -> str:
             probe.close()
         if not ok:
             return ""
+        # A COPY THE APP CANNOT READ IS NOT A WAY BACK (12-17). This runs as
+        # root at install time, so the copy was root:root 0600 while the app -
+        # which is what puts a copy back, in store._restore_backup - runs as
+        # solus and could not open it. The backup check then reported the
+        # rollback net as broken, and it was right about the product and wrong
+        # about the file. Hand the copy to whoever owns the data dir, and keep
+        # it private to that account.
+        try:
+            owner = os.stat(data_dir)
+            # THE NEW COPY AND THE COPIES ALREADY THERE, ONE RULE (12-17).
+            # This path runs as root at install time, so the copy was
+            # root:root 0600 while the app - which is what puts a copy back,
+            # in store._restore_backup - runs as solus and could not open it.
+            # The same mistake left the existing pre-migration copies
+            # unreadable, and the one he needs may be one of them, so the
+            # folder is repaired with the copy: anything it cannot hand over is
+            # left alone and the check will name it.
+            for name in sorted(os.listdir(bdir)):
+                if not name.endswith(".db"):
+                    continue
+                path = os.path.join(bdir, name)
+                try:
+                    st = os.stat(path)
+                    if st.st_uid != owner.st_uid \
+                            or (st.st_mode & 0o777) != 0o600:
+                        os.chown(path, owner.st_uid, owner.st_gid)
+                        os.chmod(path, 0o600)
+                except OSError:
+                    continue
+        except OSError:          # not root, or a filesystem that says no:
+            pass                 # the copy is still a copy, and still checked
         return dst
     except (sqlite3.Error, OSError):
         return ""
