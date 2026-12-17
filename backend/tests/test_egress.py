@@ -275,9 +275,30 @@ def test_a_turn_with_no_network_work_pays_nothing(tmp_path):
     srv.stop()
 
 
-# ---- and the watch, whose page must stay its own page -------------------
+# ---- and the watch, which may follow a public redirect but not a private one
 
-def test_a_watch_whose_page_redirects_off_host_does_not_fire(tmp_path):
+@pytest.fixture
+def _local_page_reachable():
+    """A watch refuses a private address now, and the only server a test can
+    run is on 127.0.0.1. The address rule is this file's subject; what is left
+    for the watch test is the hop after the page, so the verdict is lifted for
+    the length of that test and the socket still goes to the answer it
+    resolved to. The metadata address stays refused either way."""
+    real = egress.resolve_addresses
+
+    def permissive(host, declared=False):
+        answers, _why = real(host, declared)
+        return answers, ""
+
+    egress.resolve_addresses = permissive
+    try:
+        yield real
+    finally:
+        egress.resolve_addresses = real
+
+
+def test_a_watch_whose_page_redirects_off_host_does_not_fire(
+        tmp_path, _local_page_reachable):
     from test_watches import PageServer
     page = PageServer("price 100")
     app, srv = make_app(tmp_path, [
