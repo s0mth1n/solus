@@ -15712,6 +15712,53 @@ class Solus:
                 return
         await self._safe_handle(item)
 
+    def _generation_open(self, item):
+        """A turn is admitted on the config generation that is live now.
+
+        A config change noticed at this boundary becomes the NEXT generation
+        and is held until no turn is running (solus/generations.py, ported
+        from Hermes gateway/session_policy_refresh.py at f19ebcf4), so a turn
+        already running cannot have its model or its approval mode changed
+        under it. A pick the turn carries beats the generation.
+        """
+        try:
+            gens = self.__dict__.get("_generations")
+            if gens is None:
+                from .generations import Generations
+                gens = Generations()
+                gens.seed(self.cfg)
+                self.__dict__["_generations"] = gens
+            path = getattr(self.cfg, "_loaded_from", "") or ""
+            if path:
+                from .config import load as _load_config
+                try:
+                    gens.observe(path, _load_config)
+                except Exception as e:      # noqa: BLE001 - a broken file
+                    self.trace("config_generation_unreadable",
+                               err=type(e).__name__)
+            gen = gens.open(item.get("model") if isinstance(item, dict)
+                            else None)
+            self.trace("config_generation", rev=gen.rev,
+                       approval=gen.approval_mode)
+            return gen
+        except Exception as e:              # noqa: BLE001 - never stop a turn
+            self.trace("config_generation_failed", err=type(e).__name__)
+            return None
+
+    def _generation_close(self):
+        """The turn is over; if it was the last one and a generation was
+        waiting, that generation becomes live and reaches the config."""
+        gens = self.__dict__.get("_generations")
+        if gens is None:
+            return
+        try:
+            from .generations import apply_generation
+            gen = gens.close(apply=lambda g: apply_generation(self.cfg, g))
+            if gen is not None:
+                self.trace("config_generation_committed", rev=gen.rev)
+        except Exception as e:              # noqa: BLE001 - a turn still ends
+            self.trace("config_generation_failed", err=type(e).__name__)
+
     async def _turn(self, item: dict) -> None:
         owner_turn = not item.get("callback_id") and not item.get("edited")
         t0 = time.time()
@@ -15719,6 +15766,7 @@ class Solus:
             if owner_turn else None
         if owner_turn:
             self._emit_app("turn_start", ts_ms=int(t0 * 1000))
+        self._generation_open(item)
         self._front_tasks.add(asyncio.current_task())
         try:
             self._turn_open = True
@@ -15744,6 +15792,7 @@ class Solus:
                 self.trace("ack_flush_failed", err=type(e).__name__)
             self._front_tasks.discard(asyncio.current_task())
             self._stopped_tasks.discard(asyncio.current_task())
+            self._generation_close()
             if owner_turn:
                 self._end_turn(item.get("message_id"), t0)
             # getattr: _turn is also driven on a partial stand-in in tests,
