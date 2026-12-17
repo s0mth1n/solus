@@ -4334,10 +4334,14 @@ class Solus:
         """
         if not (pend or {}).get("needs_factor"):
             return ""
-        # the page is the surface the code was typed on, and a waiter that
-        # later reads the row it wrote is granting the same answer, not a
-        # second one
-        if via == "page" or (pend or {}).get("page_ok"):
+        # THE PAGE'S ANSWER IS A FACT IN THE GATE, NOT AN ARGUMENT (12-17).
+        # This used to trust `via == "page"` and an in-memory `page_ok`, so a
+        # caller could claim the page, and a page answered in another process
+        # (the app serves the page, a worker child holds the card) was
+        # refused by the waiter that never saw the flag. consent records who
+        # cleared the gate; only a link principal can, and only after the
+        # code was checked there.
+        if self._page_cleared(pend):
             return ""
         link = ""
         try:
@@ -4350,6 +4354,22 @@ class Solus:
                 "Open the card's link and enter the 6-digit code from your "
                 "authenticator")
         return line + (":\n" + link if link else ".")
+
+    def _page_cleared(self, pend) -> bool:
+        """Whether the durable record says this card's page cleared it.
+
+        The one question `_may_grant` asks about the factor. It reads the
+        gate, not the caller: a `via` string is a claim, and an in-memory
+        flag does not survive a process boundary (12-17).
+        """
+        gate = str((pend or {}).get("gate") or "")
+        if not gate:
+            return False
+        try:
+            from . import consent as _cns_pg
+            return bool(_cns_pg.cleared_by_link(gate))
+        except Exception:              # noqa: BLE001 - cannot tell: refuse
+            return False
 
     def _app_approval(self, aid: str, yes: bool, choice: str | None = None,
                       reason: str | None = None, via: str = "app"):
@@ -4440,10 +4460,6 @@ class Solus:
             yes, choice = False, "deny"
         elif choice is None:
             choice = "once"
-        if via == "page":
-            # the code was typed on the page; the waiter that reads the row
-            # is granting that same answer, not a second one
-            pend["page_ok"] = True
         key = pend.get("action_key") or ""
         _asked_rule = yes and choice in ("session", "always")
         if yes and choice in ("session", "always") and not key:
@@ -20570,6 +20586,14 @@ class Solus:
         # a parked front turn must not ride someone else's card: it has to
         # say it is waiting and free the lock, and only the path below does
         twin = None if park_front else self._open_card_for(command, kind)
+        if twin is not None and bool(twin.get("needs_factor")) \
+                != bool(needs_factor):
+            # THE SAME COMMAND IS NOT THE SAME QUESTION (12-17). A gated ask
+            # riding a card that never asked for the code would inherit a
+            # grant nobody proved, and a plain ask riding a gated card would
+            # get an answer to a question it did not ask. Each gets its own
+            # card.
+            twin = None
         if twin is not None:
             self.trace("approval_reused",
                        card=(twin.get("card") or {}).get("id", ""),
@@ -20580,6 +20604,20 @@ class Solus:
             except asyncio.TimeoutError:
                 status = "timeout"
             granted = bool(twin.get("granted"))
+            if granted:
+                # THE SEVENTH DOOR ASKS THE SAME PREDICATE. It decides
+                # nothing itself: it reads the card it rode, and the grant it
+                # reads has to pass the rule again or it is not a grant.
+                _twin_id = str((twin.get("card") or {}).get("id") or "ap-0")
+                try:
+                    _twin_tid = int(_twin_id[3:] or 0)
+                except ValueError:
+                    _twin_tid = 0
+                _why = self._may_grant(_twin_tid, twin, "twin")
+                if _why:
+                    self.trace("grant_refused_needs_factor", card=_twin_tid,
+                               via="twin")
+                    granted = False
             if not granted:
                 if twin.get("expired"):
                     status = "expired"

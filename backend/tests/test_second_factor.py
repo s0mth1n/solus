@@ -165,18 +165,21 @@ def test_the_page_clears_it_only_with_a_good_code(tmp_path, monkeypatch):
     one without spending the gate."""
     store, seed = _enrolled(tmp_path, monkeypatch)
     consent.configure(str(tmp_path / "data"))
+    consent.set_factor_verifier(lambda code: sf.verify(store, code))
     gate = consent.open_gate("approve", "rm -rf notes", card="c3",
                              needs_factor=True)
     assert gate["needs_factor"] == 1
-    # a wrong code: the gate is still open
-    assert sf.verify(store, "000000")[0] is False
+    # a wrong code: refused where the gate is cleared, and still open
+    r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                        code="000000")
+    assert r["outcome"] == "code_refused", r
     assert consent.get(gate["id"])["state"] == "open"
-    # the right one, then the answer the page records
+    # the right one clears it
     now = time.time()
     code = sf.code_at(seed, int(now // sf.STEP))
-    assert sf.verify(store, code, now=now)[0] is True
-    r = consent.resolve(gate["token"], True, consent.Principal.link())
-    assert r["outcome"] == "approved"
+    r = consent.resolve(gate["token"], True, consent.Principal.link(),
+                        code=code)
+    assert r["outcome"] == "approved", r
 
 
 # ---------- nothing enrolled ----------
