@@ -856,6 +856,19 @@ WORKER_TOOLS = [
         "command_status to check it, list_commands to see everything that is "
         "running, and stop_command to stop one.",
         {"command": {"type": "string"}}, ["command"]),
+    _fn("worktree",
+        "A copy of a git checkout for this job, so your edits cannot touch "
+        "the tree someone else is reading. op=create makes "
+        "<repo>/.worktrees/<lane> on branch solus-worker/<lane> and tells you "
+        "to work there; op=finish inspects it and removes it only when it "
+        "provably has nothing in it. Call finish before you report.",
+        {"op": {"type": "string", "enum": ["create", "finish"]},
+         "lane": {"type": "string",
+                  "description": "short name for this job, e.g. row71"},
+         "repo": {"type": "string",
+                  "description": "a path inside the checkout; default the "
+                                 "data directory"}},
+        ["op", "lane"]),
     _fn("command_status",
         "How is a background command going: running or finished, exit status, "
         "last lines of output.", {"id": {"type": "string"}}, ["id"]),
@@ -1429,7 +1442,7 @@ TOOLSETS = {
               "image_generate", "restore_file",
               "file_done",
               "send_download", "verify_code"},
-    "shell": {"shell", "execute_code", "start_command",
+    "shell": {"shell", "execute_code", "start_command", "worktree",
               "command_status", "stop_command", "list_commands", "verify",
               "wasm_tool"},
     "memory": {"remember", "recall", "fact_history", "people_audit",
@@ -3404,6 +3417,41 @@ async def _shell(args, ctx, app):
 
 def _bg_data_dir(ctx) -> str:
     return str(getattr(ctx.cfg, "data_dir", ".") or ".")
+
+
+def _worktree(args, ctx, app):
+    """A worker's own copy of a git checkout (row 71, 12-17).
+
+    Ported from NousResearch/hermes-agent, agent/subagents/worktree.py: see
+    solus/worktree.py for what was taken and why. The two sentences that
+    matter here are the ones he ends up reading - "no worktree" when the path
+    is not a checkout (a job that cannot have one is not a failed job), and
+    the payload's own note when the tree was kept.
+    """
+    from . import worktree as _wt
+    op = str(args.get("op") or "create").strip().lower()
+    lane = str(args.get("lane") or "").strip()
+    if not lane:
+        return "error: worktree needs a lane name"
+    key = f"worktree:{lane}"
+    if op == "create":
+        where = str(args.get("repo") or ctx.data_path("."))
+        info = _wt.create(where, lane)
+        if not info:
+            return (f"no worktree: {where} is not a git checkout with a "
+                    "commit in it, or one could not be made. Work in the "
+                    "directory you have; nothing was changed.")
+        ctx.store.kv_set(key, json.dumps(info))
+        return json.dumps(info) + _wt.note(info)
+    if op == "finish":
+        raw = ctx.store.kv_get(key)
+        if not raw:
+            return f"error: no worktree was recorded for lane {lane}"
+        got = _wt.finish(json.loads(raw))
+        if got.get("pruned"):
+            ctx.store.kv_set(key, "")
+        return json.dumps(got)
+    return "error: worktree op is create or finish"
 
 
 async def _start_command(args, ctx, app):
@@ -12408,6 +12456,7 @@ _IMPLS = {
     "shell": _shell,
     "execute_code": _execute_code,
     "start_command": _start_command,
+    "worktree": _worktree,
     "command_status": _command_status,
     "list_commands": _list_commands,
     "stop_command": _stop_command,
