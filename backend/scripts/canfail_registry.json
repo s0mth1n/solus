@@ -131,5 +131,26 @@
   "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
   "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
   "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
+ },
+ {
+  "name": "the tree after a step's tool results is never checkpointed",
+  "file": "backend/solus/agent.py",
+  "find": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n                    self._ckpt_save(task_id, msgs, step_n)\n",
+  "replace": "                    # benchmark 1: the tree after real tool results is the\n                    # resume point a kill can fall back to\n",
+  "test": "tests/test_fixes.py::test_worker_tree_checkpointed_after_tool_results"
+ },
+ {
+  "name": "a cleanup signals a pid it never started",
+  "file": "backend/solus/rehearsal.py",
+  "find": "        if not pid or want is None or _proc_start(int(pid)) != want:",
+  "replace": "        if False:  # mutation: signal whatever the pid file names",
+  "test": "tests/test_fixes.py::test_rehearsal_never_signals_a_pid_it_did_not_start"
+ },
+ {
+  "name": "the rehearsal cleanup stops nothing",
+  "file": "backend/solus/rehearsal.py",
+  "find": "    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
+  "replace": "    return []  # mutation: the cleanup stops nothing\n    for datadir in datadirs:\n        if not (datadir and os.path.isdir(datadir)):\n            continue\n        pid = _pid(datadir) or 0",
+  "test": "tests/test_fixes.py::test_rehearsal_cleanup_stops_an_instance_it_did_not_start"
  }
 ]

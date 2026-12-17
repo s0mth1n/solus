@@ -23088,3 +23088,171 @@ def test_migrate_reaches_the_probe_with_a_live_store(tmp_path):
             "the probe replaced the live store's -wal")
     finally:
         live.db.close()
+def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
+    """The rehearsal must not delete its root while an instance is running.
+
+    A REHEARSAL THAT REMOVED ITS OWN ROOT UNDER A LIVE INSTANCE (main 12-17):
+    the cleanup was a bare rmtree after stopping the processes it held handles
+    for. The installer starts the agent itself and keeps no handle, so an
+    instance could survive that stop, and removing its data dir left it
+    running on deleted fds - measured on the box: five deleted fds, the
+    process still going, every write after that lost. Same shape as the orphan
+    that made his box deaf, produced by our own cleanup. So the root goes only
+    once the pid the data dir names is gone, and a survivor keeps the root.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    (datadir / "solus.db").write_bytes(b"")
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))
+    rehearsal._note_started(str(datadir))
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),),
+                                         wait_s=10.0)
+        assert removed is True, "the root was kept with a stoppable instance"
+        assert proc.poll() is not None, "the instance was left running"
+        assert not root.exists(), "the root survived a clean stop"
+    finally:
+        if proc.poll() is None:
+            _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+            proc.wait(timeout=10)
+
+
+def test_rehearsal_keeps_the_root_when_the_stop_does_not_take(tmp_path,
+                                                             monkeypatch):
+    """If stopping does not remove the process, the root is KEPT.
+
+    _stop_pid escalates to SIGKILL, so a process it can reach always dies -
+    the guard is for the case it cannot: a pid that will not go, or one the
+    installer started that nothing here has a handle for. Deleting the data
+    dir under a live instance is the bug, so the check is on the pid, not on
+    the attempt.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))
+    for _ in range(100):               # the fake has to be really running
+        if rehearsal._is_solus(proc.pid):
+            break
+        import time as _t
+        _t.sleep(0.02)
+    assert rehearsal._is_solus(proc.pid), (
+        "the stand-in process never started, so this test proves nothing")
+    rehearsal._note_started(str(datadir))
+    monkeypatch.setattr(rehearsal, "_stop_pid", lambda *a, **k: None)
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
+        assert removed is False, "a live instance still lost its root"
+        assert root.exists(), "the root was removed under a live instance"
+    finally:
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+        proc.wait(timeout=10)
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_rehearsal_cleanup_stops_an_instance_it_did_not_start(monkeypatch, keep):
+    """The real cleanup must stop the instance the installer started.
+
+    THE KEEP ARM LEAKED IT (main 12-17): the stop lived inside _remove_root,
+    which the keep branch never reaches, so a --keep run exited leaving the
+    installer's instance running on a temp data dir. Gate 3 showed why the
+    first version of this test could not catch that: it drove keep=False, the
+    arm that never leaked, and passed on the code with the bug. So it runs
+    BOTH arms now, and the assertion that matters - no instance survives the
+    rehearsal - is the same on each; only the root's fate differs.
+    """
+    import os as _os
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    spawned = {}
+    real_run = rehearsal._run
+
+    def fake_run(cmd, env=None, **kw):
+        if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
+            root = (env or {}).get("SOLUS_ROOT")
+            if root:
+                dd = _os.path.join(root, "var/lib/solus/data")
+                _os.makedirs(dd, exist_ok=True)
+                p = _sp.Popen([_sys.executable, "-c",
+                               "import time; time.sleep(120)  # solus"],
+                              start_new_session=True)
+                with open(_os.path.join(dd, "solus.pid"), "w") as f:
+                    f.write(str(p.pid))
+                rehearsal._note_started(dd)     # what _run does in production
+                spawned["pid"] = p.pid
+                spawned["root"] = root
+                return (1, "install failed on purpose")
+        return real_run(cmd, env, **kw)
+
+    monkeypatch.setattr(rehearsal, "_run", fake_run)
+    try:
+        rehearsal.run_rehearsal(fast_venv=True, keep=keep, soak=0)
+    except Exception:          # noqa: BLE001 - the install failed on purpose
+        pass                   # the cleanup is the subject, not the steps
+    pid = spawned.get("pid")
+    assert pid, "the install step never ran"
+    try:
+        assert not rehearsal._is_solus(pid), (
+            "the rehearsal left the installer's instance running (keep=%s)"
+            % keep)
+        if keep:
+            assert _os.path.exists(spawned["root"]), (
+                "a --keep run removed the root it was told to keep")
+        else:
+            assert not _os.path.exists(spawned["root"]), (
+                "the root was kept after a clean stop")
+    finally:
+        if rehearsal._is_solus(pid):
+            import signal as _sig
+            _os.killpg(_os.getpgid(pid), _sig.SIGKILL)
+        import shutil as _sh
+        _sh.rmtree(spawned.get("root") or "", ignore_errors=True)
+
+
+def test_rehearsal_never_signals_a_pid_it_did_not_start(tmp_path):
+    """A cleanup may only kill what this run started.
+
+    THE OWNERSHIP CHECK (main 12-17): _stop_datadirs used to signal whatever
+    the pid file named as long as /proc/<pid>/cmdline contained "solus". A
+    recycled pid that happened to match would have been killed by a cleanup
+    that never started it. Now a pid is signalled only when its start time is
+    the one recorded when this run launched the installer; with no record it
+    is reported, and the root is kept.
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    import sys as _sys
+    from solus import rehearsal
+    root = tmp_path / "root"
+    datadir = root / "var/lib/solus/data"
+    datadir.mkdir(parents=True)
+    proc = _sp.Popen([_sys.executable, "-c",
+                      "import time; time.sleep(60)  # solus"],
+                     start_new_session=True)
+    (datadir / "solus.pid").write_text(str(proc.pid))     # no record taken
+    try:
+        removed = rehearsal._remove_root(str(root), (str(datadir),), wait_s=0.5)
+        assert removed is False, "the root went while a stranger held it"
+        assert root.exists(), "the root was removed under an unowned pid"
+        assert proc.poll() is None, "a pid this run did not start was killed"
+    finally:
+        _os.killpg(_os.getpgid(proc.pid), _sig.SIGKILL)
+        proc.wait(timeout=10)

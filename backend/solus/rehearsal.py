@@ -83,7 +83,16 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
         p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
                            stderr=subprocess.STDOUT, timeout=timeout)
         f.seek(0)
-        return p.returncode, f.read()
+        out = f.read()
+    # AN INSTALL LAUNCHES AN AGENT THIS RUN OWNS (main 12-17): note the pid it
+    # started, with its start time, so the cleanup can tell that instance from
+    # a recycled pid. Every install step goes through here, so the record
+    # cannot be forgotten at a call site.
+    if cmd and cmd[0] == "bash" and str(cmd[1]).endswith("install.sh"):
+        root = (env or {}).get("SOLUS_ROOT")
+        if root:
+            _note_started(os.path.join(root, "var/lib/solus/data"))
+    return p.returncode, out
 
 
 
@@ -226,9 +235,12 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
         return pid
     deadline = time.time() + timeout
     while time.time() < deadline:
-        try:
-            os.kill(pid, 0)
-        except OSError:
+        # A ZOMBIE IS NOT ALIVE (main 12-17): os.kill(pid, 0) succeeds for a
+        # process that has died and not been reaped - which is exactly the pid
+        # this function just killed when it is our own child - so the wait ran
+        # the full timeout and then SIGKILLed a corpse. The question is
+        # whether the agent is still there, and _is_solus asks that.
+        if not _is_solus(pid):
             return pid
         time.sleep(0.2)
     try:
@@ -236,6 +248,99 @@ def _stop_pid(datadir: str, timeout: float = 25.0):
     except OSError:
         pass
     return pid
+
+
+def _survivors(datadirs):
+    """The data dirs whose solus.pid still names a running agent."""
+    out = []
+    for datadir in datadirs:
+        if not datadir or not os.path.isdir(datadir):
+            continue
+        pid = _pid(datadir) or 0
+        if pid and _is_solus(int(pid)):
+            out.append(datadir)
+    return out
+
+
+#: pid -> the start time we saw when THIS run started it. A cleanup may only
+#: signal a pid it owns (main 12-17): a recycled pid whose cmdline happens to
+#: contain "solus" is unlikely, and a cleanup that can kill something it did
+#: not start is the wrong property to ship.
+_STARTED: dict = {}
+
+
+def _proc_start(pid: int):
+    """The process's start time, /proc/<pid>/stat field 22, or None."""
+    try:
+        with open(f"/proc/{int(pid)}/stat") as f:
+            fields = f.read().rsplit(")", 1)[1].split()
+        return fields[19]           # field 22 overall, 20th after the comm
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def _note_started(datadir: str) -> None:
+    """Record the pid an install just started, with its start time."""
+    pid = _pid(datadir) or 0
+    if not pid:
+        return
+    if not _is_solus(int(pid)):
+        return
+    st = _proc_start(int(pid))
+    if st is not None:
+        _STARTED[int(pid)] = st
+
+
+def _stop_datadirs(datadirs, wait_s: float = 15.0):
+    """Stop what each data dir's pid names and wait for those pids to be gone.
+
+    Used on BOTH arms of a rehearsal's cleanup (main 12-17): the keep arm used
+    to skip the stop entirely, so a --keep run exited leaving the installer's
+    instance alive on a temp data dir - the same orphan this cleanup exists to
+    prevent, reintroduced on the other branch. Returns the survivors."""
+    for datadir in datadirs:
+        if not (datadir and os.path.isdir(datadir)):
+            continue
+        pid = _pid(datadir) or 0
+        want = _STARTED.get(int(pid)) if pid else None
+        if not pid or want is None or _proc_start(int(pid)) != want:
+            # NOT OURS TO KILL: no record of starting it, or the pid now names
+            # a different process than the one this run started
+            continue
+        _stop_pid(datadir)
+    deadline = time.time() + max(0.0, wait_s)
+    while time.time() < deadline:
+        if not _survivors(datadirs):
+            return []
+        time.sleep(0.1)
+    return _survivors(datadirs)
+
+
+def _remove_root(root: str, datadirs=(), wait_s: float = 15.0) -> bool:
+    """Remove a rehearsal root only once nothing is still running in it.
+
+    A REHEARSAL THAT REMOVES ITS OWN ROOT UNDER A LIVE INSTANCE (main 12-17):
+    the cleanup used to be a bare rmtree after stopping the processes it had
+    handles for. The installer starts the agent itself and keeps no handle, so
+    an instance could survive that stop, and removing its data dir left it
+    running on deleted fds - measured on the box: five deleted fds, the
+    process still going, every write after that lost. Same shape as the
+    orphan that made his box deaf, produced by nothing but our own cleanup.
+    So: stop what the data dirs say is running, wait for those pids to be
+    gone, and if one survives KEEP the root and say why rather than deleting
+    the ground under it.
+    """
+    survivors = _stop_datadirs(datadirs, wait_s)
+    if survivors:
+        print("rehearsal: keeping the root - a process is still running in "
+              + ", ".join(survivors) + "; removing it would leave that "
+              "process writing to files nobody can see")
+        return False
+    shutil.rmtree(root, ignore_errors=True)
+    # REMOVED, NOT TRIED (main 12-17): ignore_errors swallows a failed rmtree,
+    # so returning True regardless told the caller nothing. The answer is the
+    # filesystem's, not the attempt's.
+    return not os.path.exists(root)
 
 
 def _messages(datadir: str) -> list:
@@ -561,10 +666,13 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             _stop(proc)
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            shutil.rmtree(tmp, ignore_errors=True)
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -970,13 +1078,15 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     finally:
         for proc in procs:
             _stop(proc)
-        _stop_pid(datadir) if os.path.isdir(datadir) else None
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            shutil.rmtree(tmp, ignore_errors=True)
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
@@ -1139,14 +1249,15 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     finally:
         for proc in procs:
             _stop(proc)
-        if os.path.isdir(datadir):
-            _stop_pid(datadir)
         tg.stop()
         model.stop()
-        if keep:
-            rep.say(f"kept: {tmp}")
-        else:
-            shutil.rmtree(tmp, ignore_errors=True)
+        survivors = _stop_datadirs((datadir,))
+        if keep or survivors:
+            rep.say(f"kept: {tmp}"
+                    + (" - a process was still running in it" if survivors
+                       else ""))
+        elif not _remove_root(tmp, ()):
+            rep.say(f"kept: {tmp} - its files could not be removed")
     ok = all(rep.checks.values())
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
