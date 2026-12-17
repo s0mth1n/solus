@@ -24686,6 +24686,23 @@ class Solus:
 
         The message is fitted to the serving model's window here, once, so no
         lane can be the one that was forgotten.
+
+        ADDING A LANE, and the one question to answer: is this block about HIM
+        or about a CONVERSATION?
+
+        - His: the typed rules and capability block, his standing rules, the
+          facts he pinned, his profile, the voice. Every lane, no flag. A lane
+          that omits them is a lane where the agent behaves like a different
+          agent, which is exactly what happened here.
+        - A conversation's: the weekdays list and the ruled-out list (they are
+          about what this chat can answer), the notes, the recalled memory, the
+          running summary and the tasks in flight. Only the lane that owns that
+          conversation, because handing a side chat the main chat's summary
+          tells it about a conversation it is not having.
+
+        A new lane therefore passes its own `note` and its own `summ` and gets
+        everything else right by default: his blocks come with it, and the
+        conversation blocks it should not have are behind the lane flag.
         """
         from . import sysprompt as _sysp
         st = self.store
