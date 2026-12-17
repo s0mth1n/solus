@@ -106,5 +106,9 @@ def test_a_refused_reply_is_not_an_answer(tmp_path):
         # only on a send that went, a conversation claiming he was told.
         assert app.__dict__.get("_last_answered_mid", 0) != 7, (
             "the message was marked answered although nothing reached him")
+        rows = app.store.db.execute(
+            "SELECT content FROM messages WHERE role='assistant'").fetchall()
+        assert not any("move the table first" in (r["content"] or "")
+                       for r in rows), [dict(r) for r in rows]
     finally:
         srv.stop()

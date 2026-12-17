@@ -22116,12 +22116,10 @@ class Solus:
                 reply = ("Still working on that one." if _in_flight else
                          "I didn't get a usable answer out of that one. "
                          "Say it once more and I'll run it.")
-            if reply:
-                self.store.add_message(CHAT_SESSION, "assistant", reply)
-                if not delegated:
-                    self._mark_inline(text, reply)
+            _said = ""
             self._decor(self._roll_summary())
             if reply:
+                _said = reply          # what the log holds if the line goes
                 if reply_to:
                     self._acted.add(reply_to)
                 reply = self._late_reply_marked(reply, reply_to)
@@ -22145,6 +22143,13 @@ class Solus:
                 else:
                     await self._ensure_the_turn_spoke(reply, reply_to)
                     self._note_answered(reply_to)
+                    # A LOG THAT LIES IS THE SAME LIE AS SILENCE (12-17).
+                    # The row was written before the send, so a refused line
+                    # left his conversation claiming he had been told
+                    # something he never saw. It is written where it went.
+                    self.store.add_message(CHAT_SESSION, "assistant", _said)
+                    if not delegated:
+                        self._mark_inline(text, _said)
             elif reply_to and reply_to not in self._acted \
                     and not self._origin_task.get(reply_to) \
                     and reply_to not in self._cancelled_msgs \
