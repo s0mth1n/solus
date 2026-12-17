@@ -256,6 +256,24 @@ def drops(ident: dict) -> bool:
     return bool(ident.get("can_drop")) and not _sandbox.drop_failed()
 
 
+def _identity_note(ident: dict) -> str:
+    """What the result says about the identity the command really ran with.
+
+    ONE SENTENCE, BOTH WAYS (12-17). The note already speaks about identity
+    when the drop works - "runs as solus" - so the case where it does not
+    belongs in the same sentence in the same place, not in a channel of its
+    own. On a box that can only confine without dropping, this rides EVERY
+    result: that is correct, because it is true on every command, and it
+    replaces a sentence that was there and was false.
+    """
+    if drops(ident):
+        return f" (runs as {ident['user']})"
+    if ident.get("can_drop"):
+        return (" (runs as the app user: this box cannot switch to the shell "
+                "user, so a command keeps the app's own identity)")
+    return ""
+
+
 def drop_off() -> bool:
     """True when this box can only confine WITHOUT dropping to the shell user."""
     return _sandbox.drop_failed()
@@ -1526,8 +1544,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             note += (" (no /proc inside: this host will not mount one in a "
                      "private PID namespace, so a command that reads /proc "
                      "will not find it)")
-        if drops(ident):
-            note += f" (runs as {ident['user']})"
+        note += _identity_note(ident)
         kw = {}
     elif sandbox and must:
         # the box promised confinement and cannot prove it: refuse, do not
@@ -1577,8 +1594,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             # the caps were for the uid change only: a command that kept
             # CAP_SETUID could become root, which is not a shell user
             argv = _exec_prefix(ident) + argv
-            if drops(ident):
-                note += f" (runs as {ident['user']})"
+            note += _identity_note(ident)
         elif ident["set"]:
             note += " (NOT " + str(ident["why"]) + ")"
     if moved:

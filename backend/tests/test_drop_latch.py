@@ -100,3 +100,18 @@ def test_a_passing_probe_still_reports_that_the_drop_is_off(monkeypatch):
     monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
     st = sandbox.state("/tmp/ws-drop-state", use_cache=False)
     assert st.get("drop") is False, st
+
+
+def test_the_result_says_the_app_user_when_the_drop_is_off(monkeypatch):
+    """The note already speaks about identity, so the case where the drop does
+    not happen says it in the same sentence. On his box that is every result,
+    which is the point: it is true on every command."""
+    ident = {"can_drop": True, "uid": 997, "gid": 997, "user": "solus"}
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
+    assert shellrun._identity_note(ident) == " (runs as solus)"
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", True, raising=False)
+    said = shellrun._identity_note(ident)
+    assert "runs as the app user" in said, said
+    assert "solus" not in said, said
+    # a box with no shell user at all says nothing rather than something wrong
+    assert shellrun._identity_note({"can_drop": False}) == ""
