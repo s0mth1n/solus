@@ -147,11 +147,24 @@ def test_the_unit_carries_the_two_capabilities():
     assert "User=" in text and "User=root" not in text
 
 
-def test_a_sandboxed_command_drops_first_then_clears_caps():
+def test_a_sandboxed_command_drops_first_then_clears_caps(monkeypatch):
     """bwrap 0.9 refuses to start when the process that execs it holds
     ambient capabilities ("Unexpected capabilities but not setuid"), so the
     caps have to be used for the uid change and cleared before bwrap execs.
-    Caps on the unit with bwrap refusing was a dead sandbox on every box."""
+    Caps on the unit with bwrap refusing was a dead sandbox on every box.
+
+    THE DROP IS LATCHED IN THE PROCESS, NOT IN THIS BOX (12-17).
+    sandbox._DROP_FAILED is set by the first real probe whose dropped attempt
+    fails, and from then on shellrun.drops() is False for the rest of the
+    process - so this test read the no-drop prefix whenever an earlier test
+    had run such a probe, and passed only when it had not. Measured: green
+    alone, red behind one real probe that attempted the drop. It asserts what
+    the prefix is on a box that can drop and has not been seen to fail at it,
+    so it says that here instead of inheriting whichever one ran before it.
+    """
+    from solus import sandbox
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
+    monkeypatch.setattr(sandbox, "_DROP_WHY", "", raising=False)
     prefix = shellrun._exec_prefix({"can_drop": True, "uid": 997, "gid": 997})
     assert prefix[0] == "setpriv"
     assert "--reuid=997" in prefix and "--regid=997" in prefix
