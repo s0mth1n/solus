@@ -17,11 +17,17 @@ import re
 # BOTH password rules in this file call it - the one in _PATTERNS and the one
 # in _CRED_CLASSES - because the rule used to exist twice and gating one left
 # the other mangling prose.)
+# THE SEPARATOR IS PART OF THE KEY (12-18): "passwd: 'x1'" reached the
+# judgement as the label "passwd: '" and the trailing ':' was not a boundary,
+# so a quoted password in a config dump was not masked while "password=abc"
+# was. The boundary now accepts the separators and the opening quote, which is
+# what a key looks like when it is followed by its value.
 _PW_KEYWORD = re.compile(
-    r"(?i)(?:^|[_.\- ])(?:password|passwd|passphrase|pass|pwd)(?:$|[_.\- ])")
+    r"(?i)(?:^|[_.\- ])(?:password|passwd|passphrase|pass|pwd)"
+    r"(?:$|[_.\- :=])")
 _KEY_KEYWORD = re.compile(
     r"(?i)(?:^|[_.\- ])(?:key|token|secret|credential|auth|bearer|session)"
-    r"(?:$|[_.\- ])")
+    r"(?:$|[_.\- :=])")
 _STRONG_KEYWORD = re.compile(
     r"(?i)(?:signing[_-]?key|private[_-]?key|secret|credential|auth|bearer)")
 _GLUED_ENV = re.compile(r"(?i)^(?:PGPASSWORD|MYSQL_PWD|SSHPASS)$")
@@ -88,16 +94,27 @@ def _password_assign_sub(m: re.Match) -> str:
     # an UNQUOTED value has to look like one: a digit and 4+, or 10+, the
     # same discipline the prose pattern uses. Without this, "the password:
     # it changed yesterday" masks "it" (measured on main 12-17).
-    if label.rstrip()[-1:] not in "\"'" and len(val) < 10 \
+    quoted = label.rstrip()[-1:] in "\"'"
+    if not quoted and len(val) < 10 \
             and not (len(val) >= 4 and any(c.isdigit() for c in val)):
         return m.group(0)
+    # A QUOTED VALUE UNDER A CREDENTIAL KEY IS A VALUE (12-18): quoting is the
+    # signal that this is a value and not the word in a sentence, so a short
+    # one is masked too - "token: 'abc'" leaked while "token: abcdef" did not,
+    # and the length of a password is not a reason to print it.
+    if quoted and (_PW_KEYWORD.search(label) or _KEY_KEYWORD.search(label)):
+        return label + "[redacted]"
     if not _should_redact_assignment(label, val.strip("\"'")):
         return m.group(0)
     return label + "[redacted]"
 
 
+# The same family, not the same word (12-18): a quoted value after any of
+# these keys is a value, and it is masked whatever its length - a short quoted
+# password is still a password. Unquoted values keep the shape gate below.
 _PASSWORD_ASSIGN_RE = re.compile(
-    r"(?i)(\b(?:password|passwd|passphrase|pwd)\b[\"']?\s*[:=]\s*[\"']?)"
+    r"(?i)(\b(?:password|passwd|passphrase|pwd|secret|token|api[_-]?key"
+    r"|access[_-]?token|auth[_-]?token|credential)\b[\"']?\s*[:=]\s*[\"']?)"
     r"(?P<val>[^\s\"',;]{1,})")
 
 

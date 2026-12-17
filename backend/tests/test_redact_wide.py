@@ -15,6 +15,18 @@ from solus.redact import redact
     ("ghp_ab12cd34ef56****", "ab12cd34ef56"),
     ("token hf_abcdefghijklmnop1234", "abcdefghijklmnop"),
     ("redis://:mypassword@host:6379", "mypassword"),
+    # THE SEPARATOR IS PART OF THE KEY (12-18): a config dump in this shape
+    # leaked - redact("passwd: 'x1'") came back unchanged while
+    # "password=abc123" was masked, because the trailing colon was not a
+    # keyword boundary and the value was too short to pass the shape gate.
+    ("passwd: 'x1'", "x1"),
+    ("pwd: 'x1'", "x1"),
+    ("passwd: \"x1\"", "x1"),
+    ("passwd='x1'", "x1"),
+    ("secret: 's3cr3t'", "s3cr3t"),
+    ("token: 'abc'", "abc"),
+    ("api_key: 'k1'", "k1"),
+    ("token: abcdef123456", "abcdef123456"),
 ])
 def test_secret_shapes_hidden(text, secret):
     assert secret not in redact(text)
@@ -23,6 +35,12 @@ def test_secret_shapes_hidden(text, secret):
 @pytest.mark.parametrize("text", [
     "git@github.com:x/y.git", "see https://example.com/page?id=5",
     "user@host.com wrote hi", "the pin is important", "I need a password manager",
+    # DELIBERATELY NOT REDACTED (12-18): a bare key/session word with a quoted
+    # value is prose far more often than a secret, and an UNQUOTED short value
+    # after a password key is not distinguishable from a sentence - quoting is
+    # what makes it a value. The keys above are the family that was masked.
+    "key: 'k'", "session: 'abc'", "pwd: x1",
+    "the password: it changed yesterday",
 ])
 def test_plain_text_untouched(text):
     assert redact(text) == text
