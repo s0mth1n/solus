@@ -24245,9 +24245,8 @@ class Solus:
                 _upto = 0
             if _upto > 0:
                 system += (f"The messages it replaced are #1-#{_upto} and are "
-                           "still stored word for word: history_detail "
-                           "(op=search query=..., then op=expand ids=[...]) "
-                           "returns them.\n")
+                           "still stored word for word: "
+                           f"history_search(ids=[...]) returns them.\n")
             # keyed on the literal marker, so any path that writes a summary
             # must normalise its spelling first (summ.normalise_unverified,
             # applied by _roll_summary): a summary stored with "Unverified:"
