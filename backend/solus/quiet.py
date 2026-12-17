@@ -132,9 +132,28 @@ def hour_in(tz: str, ts: float | None = None) -> int:
         time.time() if ts is None else float(ts), zone).hour)
 
 
+class NoClock(RuntimeError):
+    """A quiet path asked for the hour by something that has no clock."""
+
+
 def local_hour(app, now: float | None = None) -> int:
-    """His local hour, through the app's own clock (tests move it)."""
-    try:
-        return int(app._local_now(now).hour)
-    except Exception:
-        return int(time.localtime(now or time.time()).tm_hour)
+    """His local hour, through the app's own clock (tests move it).
+
+    A CALLER WITH NO CLOCK IS AN ERROR, NOT THE WALL CLOCK (main 12-17). This
+    fell back to `time.localtime(now or time.time())`, which is the BOX's
+    hour: a double with no _local_now read the real clock silently, so a test
+    on that shape passed or failed by the time of day it ran at - the same
+    defect the goals window had one level up, and the fallback is what hid it.
+    The production path always has a clock (the app), so a missing one is a
+    caller's mistake and says so. An explicit instant is a clock on its own:
+    now=<epoch> needs no app, only a zone.
+    """
+    clock = getattr(app, "_local_now", None)
+    if clock is None:
+        if now is None:
+            raise NoClock(
+                "quiet.local_hour needs a clock: pass now=<epoch>, or an app "
+                "with _local_now() - the wall clock is not a default")
+        cfg = getattr(app, "cfg", None)
+        return hour_in(getattr(cfg, "timezone", "") or "", now)
+    return int(clock(now).hour)
