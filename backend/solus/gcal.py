@@ -331,7 +331,9 @@ async def calendar_list(args, ctx, app=None) -> str:
     detailed = bool(args.get("detailed"))
     if event_id:
         ev = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(event_id)}")
-        return _one_event(ev, True)
+        from . import tools as _t
+        return _t.wrap_untrusted(_one_event(ev, True),
+                                 f"event {event_id}"[:120])
     try:
         limit = int(args.get("limit") or 10)
     except (TypeError, ValueError):
@@ -361,7 +363,15 @@ async def calendar_list(args, ctx, app=None) -> str:
         return f"no events on {cal} between {window}{tail}"
     head = (f"{len(items)} event{'' if len(items) == 1 else 's'} on {cal} "
             f"between {window}:")
-    out = [head] + [_one_event(i, detailed) for i in items]
+    # AN EVENT'S TITLE, GUESTS AND PLACE ARE SET BY WHOEVER INVITED HIM
+    # (12-17), so each record is wrapped. The calendar name and the window in
+    # the header are ours and stay outside, and so does the page token; the
+    # times ride inside with their record because they are on the same line
+    # as a title someone else chose.
+    from . import tools as _t
+    body = _t.wrap_untrusted("\n".join(_one_event(i, detailed) for i in items),
+                             f"events on {cal}"[:120])
+    out = [head, body]
     if got.get("nextPageToken"):
         out.append(f"more: page_token={got['nextPageToken']} "
                    f"(keep time_min={tmin})")
@@ -552,8 +562,13 @@ async def _respond(args, ctx, zone: str) -> str:
     got = await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(eid)}",
                            params={"sendUpdates": _notify(args)},
                            json={"attendees": updated})
-    return (f'answered "{got.get("summary", eid)}": {response}. The organizer '
-            f'sees the reply (event {eid}).')
+    # THE TITLE IS THE ORGANISER'S (12-17): the same door as calendar_list,
+    # on the reply path, where the sentence used to quote it bare.
+    from . import tools as _t
+    _title = str(got.get("summary") or "")
+    _shown = (_t.wrap_untrusted(_title, "invitation title") if _title else "")
+    return (f"answered the invitation: {response}. The organizer sees the "
+            f"reply (event {eid})." + (f"\n{_shown}" if _shown else ""))
 
 
 def _notify(args) -> str:

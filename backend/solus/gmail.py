@@ -272,13 +272,24 @@ async def mail_search(args, ctx, app=None) -> str:
     head = (f'{len(ids)} message{"" if len(ids) == 1 else "s"} for "{q}"'
             + (f" (about {est} match)" if isinstance(est, int) and est > len(ids)
                else "") + ":")
+    from . import tools as _t
     lines = [head]
+    recs = []
     for meta in metas:
         mid = str(meta.get("id") or "")
         frm = _header(meta, "From") or "(from unknown)"
         subj = _header(meta, "Subject") or "(no subject)"
-        lines.append(f"- {_when(meta, ctx)} | {frm} | {subj} | id={mid} "
-                     f"thread={meta.get('threadId', '')}")
+        # THE SENDER AND THE SUBJECT ARE THE WORLD'S (12-17). mail_read
+        # wrapped the body and this did not wrap the two fields an injected
+        # email is made of. The record is one line, so the whole record is
+        # wrapped rather than half a sentence: the time and the ids ride
+        # inside with it, and the count, the query and the page token stay
+        # outside because they are ours.
+        recs.append(f"- {_when(meta, ctx)} | {frm} | {subj} | id={mid} "
+                    f"thread={meta.get('threadId', '')}")
+    if recs:
+        lines.append(_t.wrap_untrusted("\n".join(recs),
+                                       f"mail search for {q}"[:120]))
     if got.get("nextPageToken"):
         lines.append(f"more: page_token={got['nextPageToken']}")
     return "\n".join(lines)
