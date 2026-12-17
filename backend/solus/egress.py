@@ -59,7 +59,9 @@ recognised on every path it can leave by.
 """
 from __future__ import annotations
 
+import os
 import re
+import shlex
 
 from . import netpolicy
 from .redact import hold_placeholders, redact_credentials
@@ -227,6 +229,57 @@ def detect_direction(command: str) -> str:
     return "unknown"
 
 
+# The flags that make a command READ a local file and send it. Their operand is
+# the upload source: `-d @file`, `--data-binary @file`, `-F name=@file`,
+# `--upload-file file`, `-T file`, wget's `--post-file` / `--body-file`.
+_UPLOAD_SOURCES = (
+    re.compile(r"(?i)\bcurl\b[^\n]*?(?:-d|--data|--data-raw|--data-binary"
+               r"|-F|--form|--upload-file|-T)[ \t]*@?([^\s'\";|&]+)"),
+    re.compile(r"(?i)\bwget\b[^\n]*?(?:--post-file|--body-file)[ \t]*@?"
+               r"([^\s'\";|&]+)"),
+)
+
+
+def upload_sources(command: str) -> list:
+    """The local files a command uploads, as written in it.
+
+    Only the flags that read a file: a `-d 'text=hi'` form is data the command
+    carries, not a file it opens, and treating it as one would refuse ordinary
+    work.
+    """
+    out = []
+    for pattern in _UPLOAD_SOURCES:
+        for m in pattern.finditer(str(command or "")):
+            source = m.group(1).strip()
+            if not source or source.startswith("-") or "=" in source:
+                continue
+            out.append(source)
+    return out
+
+
+def _protected_upload(command: str, cfg) -> str:
+    """The reason an upload source is one the shell already refuses to read.
+
+    THE PATH IS RESOLVED BY THE RULE ITSELF, NOT BY STRING MATCHING (12-17):
+    each source is realpath'd and then handed to deny.refuse_command as a
+    `cat`, which is the same check the shell runs on a read. A source inside the
+    data dir, the secrets store or ~/.ssh is therefore refused here for the
+    reason it is refused there, and `../` or a symlink cannot walk past it.
+    A runtime-built source (`@$(echo ...)`) is not visible to a static read, and
+    that limit is named in the test rather than hidden.
+    """
+    from . import deny
+    for source in upload_sources(command):
+        try:
+            path = os.path.realpath(os.path.expanduser(source))
+        except (OSError, ValueError):
+            continue
+        why = deny.refuse_command(f"cat {shlex.quote(path)}", cfg)
+        if why:
+            return why
+    return ""
+
+
 _SHELL_TOOLS = frozenset({"shell", "execute_code"})
 _SHELL_ARG_KEYS = ("command", "cmd", "script", "input", "code")
 
@@ -280,6 +333,13 @@ def inspect_shell(name: str, args, cfg=None) -> str | None:
             return (f"refused: this {name} command would send to a "
                     f"destination the network policy refuses ({why}), and "
                     f"the command names it. Nothing was run.")
+    # AN UPLOAD OF A FILE THE SHELL MAY NOT READ IS REFUSED (12-17): the path
+    # is resolved and judged by the deny rule itself, so this agrees with a
+    # decision already made rather than inventing a second protected set.
+    why = _protected_upload(command, cfg)
+    if why:
+        return (f"refused: this {name} command uploads a file the shell "
+                f"already refuses to read ({why}). Nothing was run.")
     held = hold_placeholders(command)[0]
     if redact_credentials(held) != held:
         return (f"refused: this {name} command sends what looks like a "
