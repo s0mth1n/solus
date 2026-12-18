@@ -528,7 +528,12 @@ def test_a_front_delegate_runs_the_job_as_its_own_process(tmp_path):
         {"content": "on it"}],
         "worker": [
             {"tool_calls": [("shell", {"command": "echo hello"})]},
-            {"content": "the echo said hello"}]}
+            # the status line is the worker's own declaration: without it the
+            # product reads the answer as PARTIAL and adds "(The worker did
+            # not report whether it finished.)", which is correct and is not
+            # what this test is about - so the answer declares DONE and the
+            # caveat's absence is asserted below
+            {"content": "STATUS: DONE\nthe echo said hello"}]}
     app, srv = _proc_app(tmp_path, script, mode="on")
     app.cfg.burst_debounce = 0
     app.cfg.chain_hold = 0
@@ -551,3 +556,4 @@ def test_a_front_delegate_runs_the_job_as_its_own_process(tmp_path):
     texts = run(asyncio.wait_for(go(), 60))
     srv.stop()
     assert any("echo said hello" in t.lower() for t in texts), texts
+    assert not any("did not report whether" in t for t in texts), texts
