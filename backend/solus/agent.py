@@ -19619,6 +19619,14 @@ class Solus:
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False
+            # A CARD IS READ, NOT HEARD (12-18): when an approval card went
+            # out for this message the card is the answer. A spoken paraphrase
+            # of it would be a second answer to one message, in a form he
+            # cannot press, so the reply stays text even though the note came
+            # in as speech.
+            if int(reply_to or 0) in (self.__dict__.get(
+                    "_approval_acked_mids") or set()):
+                return False
             if reply_to in getattr(self, "_voice_done", set()):
                 return False        # already spoken for this message, once
             if getattr(self, "_voice_turn", None) == reply_to:

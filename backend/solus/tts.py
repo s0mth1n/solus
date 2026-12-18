@@ -408,8 +408,42 @@ def needs_text(text: str, has_file: bool = False) -> bool:
     return bool(has_file or _URL_RX.search(t) or has_words_that_matter(t))
 
 
+# A one-line acknowledgement: short, opens with the word that carries no
+# answer, and holds nothing he would have to write down. Saying "done" out
+# loud costs more attention than it saves, so it stays written even when the
+# note came in as speech (12-18).
+_ACK_OPEN = re.compile(
+    r"(?i)^(?:ok(?:ay)?|done|got it|sure|noted|will do|on it|booked|sent|set|"
+    r"saved|received|alright|cool|perfect|yes|no|thanks|thank you)\b")
+_ACK_MAX = 80
+
+
+def is_ack(text: str) -> bool:
+    """True for a bare acknowledgement: "Done, it is booked." not "Booked for
+    7:40 pm at the clinic on FC Road." The digit and the length are what keep
+    a real answer from being read as an ack - an ack never carries a time, a
+    price or a name, because that is the part he needs to see."""
+    t = " ".join((text or "").split())
+    if not t or len(t) > _ACK_MAX or not _ACK_OPEN.match(t) or re.search(r"\d", t):
+        return False
+    # a name inside the sentence makes it an answer, not an ack: "Done -
+    # Suresh confirmed it" is something he may need to read
+    return not re.search(r"[A-Z][a-z]{2,}", t[1:])
+
+
+# Something he has to copy: a link, or a code with both letters and digits in
+# one token (an OTP, a booking reference, a verification code). Neither can be
+# heard, and a spoken "a link" beside the text is worse than the text alone.
+_CODE = re.compile(r"\b(?=[A-Za-z0-9-]{4,}\b)(?=[^\s]*\d)[^\s]*[A-Za-z][^\s]*")
+
+
+def carries_copy(text: str) -> bool:
+    t = text or ""
+    return bool(_URL_RX.search(t) or _CODE.search(t))
+
+
 def policy(mode: str | None, voice_in: bool, text: str,
-           has_file: bool = False) -> str:
+           has_file: bool = False, is_card: bool = False) -> str:
     """What goes out for a reply. mode: None/'on' (the way he spoke),
     'off', 'always'. Returns 'text', 'voice' (spoken, nothing written) or
     'voice+text' (spoken, and the words beside it because they carry a link,
@@ -424,6 +458,12 @@ def policy(mode: str | None, voice_in: bool, text: str,
     if mode == "off" or not t or not speakable(t) or not speech_text(t):
         return "text"
     if not voice_in and mode != "always":
+        return "text"
+    # THE THREE THINGS THAT STAY WRITTEN (main, 12-18): a card is read, not
+    # heard; a link or a code cannot be heard and cannot be copied from a
+    # voice note; and a one-line ack is cheaper to read than to listen to.
+    # Everything else is spoken, in the words the text would have had.
+    if is_card or carries_copy(t) or is_ack(t):
         return "text"
     return "voice+text" if needs_text(t, has_file) else "voice"
 

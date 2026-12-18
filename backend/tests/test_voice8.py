@@ -20,22 +20,48 @@ def test_chunks_never_split_words_and_respect_size():
 
 
 def test_policy_matrix():
-    short, long_ = "Done, it is booked.", "Sentence here. " * 40
-    assert tts.policy(None, True, short) == "voice"
-    assert tts.policy("on", True, short) == "voice"
-    assert tts.policy("on", False, short) == "text"          # typed in
-    assert tts.policy("on", False, long_) == "text"          # still typed in
-    assert tts.policy("off", True, short) == "text"
-    assert tts.policy("always", False, short) == "voice"     # he asked for it
+    """What goes out for a reply, including the three things that stay
+    written even when the note came in as speech (main, 12-18): a card, a
+    link or a code, and a one-line acknowledgement."""
+    answer, ack = "Your flight lands at six tonight.", "Done, it is booked."
+    long_ = "Sentence here. " * 40
+    assert tts.policy(None, True, answer) == "voice"     # the way he spoke
+    assert tts.policy("on", True, answer) == "voice"
+    assert tts.policy("on", False, answer) == "text"     # typed in
+    assert tts.policy("on", False, long_) == "text"      # still typed in
+    assert tts.policy("off", True, answer) == "text"
+    assert tts.policy("always", False, answer) == "voice"   # he asked for it
     assert tts.policy("always", True, long_) == "voice"
     assert tts.policy("on", True, long_) == "voice"
     assert tts.policy("on", True, "") == "text"
     assert tts.policy("always", True, "```\ncode\n```") == "text"
     assert tts.policy("always", True, "a | b | c\n" * 5) == "text"
-    # the words go beside the note only when a listener would lose something
+    # a number is spoken AND written: it cannot be copied from a voice note
     assert tts.policy("on", True, "Booked for 7:40 pm.") == "voice+text"
-    assert tts.policy("on", True, "Here: https://x.example/a") == "voice+text"
-    assert tts.policy("on", True, "Done, booked.", has_file=True) == "voice+text"
+    # a link and a code are written only: a spoken "a link" is worse than
+    # the text beside it, and a code read aloud cannot be used
+    assert tts.policy("on", True, "Here: https://x.example/a") == "text"
+    assert tts.policy("on", True, "The code is AB12CD34.") == "text"
+    # a card is read, never heard
+    assert tts.policy("on", True, answer, is_card=True) == "text"
+    # and a bare ack costs more to listen to than to read
+    assert tts.policy("on", True, ack) == "text"
+    assert tts.policy(None, True, ack) == "text"
+    assert tts.policy("always", True, ack) == "text"
+    assert tts.policy("on", True, ack, has_file=True) == "text"
+
+
+def test_ack_and_copy_are_narrow():
+    """The detectors that keep a real answer from being read as an ack, or a
+    plain sentence from being read as a code."""
+    assert tts.is_ack("Done, it is booked.")
+    assert tts.is_ack("Ok.")
+    assert not tts.is_ack("Booked for 7:40 pm.")          # a time he needs
+    assert not tts.is_ack("Done - Suresh confirmed it.")   # a name
+    assert not tts.is_ack("Done. " + "Then the rest of it. " * 8)  # too long
+    assert tts.carries_copy("Here: https://x.example/a")
+    assert tts.carries_copy("Your code is AB12CD34")
+    assert not tts.carries_copy("Booked for 7:40 pm.")
 
 
 def test_one_liner_is_short_and_ends_clean():
@@ -201,11 +227,13 @@ def test_speech_text_keeps_numbers_and_drops_markup():
 def test_a_typed_reply_never_gets_a_voice_note():
     long_ = "Your flight is at six. " + "Gate details and a long list. " * 30
     short = "Done, it is booked."
+    answer = "Your flight lands at six tonight."
     assert tts.policy("on", False, short) == "text"
     assert tts.policy(None, False, short) == "text"
     assert tts.policy("on", False, long_) == "text"    # length is not an ask
     assert tts.policy("off", False, long_) == "text"
-    assert tts.policy("always", False, short) == "voice"   # this one he asked for
+    assert tts.policy("always", False, short) == "text"    # an ack stays written
+    assert tts.policy("always", False, answer) == "voice"  # this one he asked for
 
 
 def _fake_voice_dir(tmp_path):
