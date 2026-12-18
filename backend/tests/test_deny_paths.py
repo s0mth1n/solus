@@ -198,3 +198,33 @@ def test_the_sandbox_switch_is_the_environment_not_the_file(tmp_path):
         assert config_mod.load(str(p)).shell_sandbox_required is True
     finally:
         os.environ.pop("SOLUS_REQUIRE_SANDBOX", None)
+
+
+def test_the_apps_own_token_is_refused_without_a_cfg(tmp_path):
+    """The 12-11 credential file, pinned where it broke (12-19).
+
+    tools._private_guard was narrowed on 12-18 to deny.refuse's list, and that
+    list did not name app_token - the very file the guard was built for. The
+    second half matters as much: refuse() read the data root from cfg.data_dir
+    alone, so a context with no cfg skipped the whole data-folder branch and
+    answered None for every path under it. A guard that refuses everything
+    would pass the first assert and be useless, so the neighbour that is NOT
+    private is asserted readable in the same breath.
+    """
+    class Ctx:
+        is_worker = True
+        task_id = 7
+        cfg = None                      # a context with no config at all
+
+        def data_path(self, rel):
+            return os.path.join(str(tmp_path), rel)
+
+    ctx = Ctx()
+    token = os.path.join(str(tmp_path), "app_token")
+    why = tools._private_guard(ctx, token)
+    assert why, "the app's own API token was readable"
+    assert "token" in why.lower(), why
+    assert tools._private_guard(
+        ctx, os.path.join(str(tmp_path), "list.txt")) is None, (
+        "a file beside the token that is not private was refused too, so the "
+        "guard proves nothing about the token")
