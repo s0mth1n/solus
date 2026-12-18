@@ -164,9 +164,14 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
         # shim package has no buildinfo, and re-implementing it in a test would
         # be a second copy of the order it reads things in.
         import shutil as _shutil
-        _real = os.path.join(HERE, "solus", "buildinfo.py")
-        if os.path.exists(_real):
-            _shutil.copy(_real, src / "backend" / "solus" / "buildinfo.py")
+        for _name in ("buildinfo.py", "releases.py"):
+            _real = os.path.join(HERE, "solus", _name)
+            if os.path.exists(_real):
+                _shutil.copy(_real, src / "backend" / "solus" / _name)
+        # AN UPDATE-PATH CASE NEEDS releases AT THE FIRST COMMIT: install.sh
+        # records the version being replaced before it moves the checkout, and
+        # releases.info() reads VERSION from the repo root.
+        (src / "VERSION").write_text("1.0.0\n")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
