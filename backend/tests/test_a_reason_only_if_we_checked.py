@@ -130,26 +130,33 @@ def test_a_failed_save_carries_the_error(tmp_path):
     permissions fault all read as "I couldn't save the change", and the trace
     carried only the handler name. This was the one of the four with no test
     behind it (gate 6)."""
-    import builtins
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from test_core import make_app
+    from solus import atomicwrite
 
     app, _srv = make_app(tmp_path, [])
     target = tmp_path / "report.pdf"
     target.write_bytes(b"old")
     app.store.task_get = lambda tid: {"brief": "Replaces: %s" % target}
-    real = builtins.open
+    # THE FAILURE IS PUT WHERE THE WRITE NOW HAPPENS (12-18). This used to
+    # patch builtins.open to raise on a write to the target, which stopped
+    # reaching the code the moment the replace became atomic: the write goes
+    # to a temp file beside the target and is renamed, so the patched open was
+    # never called, no OSError was raised, and the sentence he got was
+    # "Nothing in report.pdf actually changed" - a reason that was not the
+    # reason. The disk-full case is what this names, so it is raised from the
+    # one call that does the writing.
+    real = atomicwrite.atomic_write_bytes
 
-    def fake(path, *a, **k):
-        mode = str(a[0]) if a else str(k.get("mode", "r"))
-        if str(path) == str(target) and "w" in mode:
+    def fake(path, data):
+        if str(path) == str(target):
             raise OSError(28, "No space left on device")
-        return real(path, *a, **k)
+        return real(path, data)
 
-    builtins.open = fake
+    atomicwrite.atomic_write_bytes = fake
     try:
         out = app._apply_replacement(1, {"ok": True, "files": [str(target)]})
     finally:
-        builtins.open = real
+        atomicwrite.atomic_write_bytes = real
     assert out["ok"] is False, out
     assert "No space left on device" in out["text"], out["text"]
