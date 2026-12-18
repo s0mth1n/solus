@@ -24695,7 +24695,7 @@ class Solus:
                     # is false and must not ride along with it
                     self.trace("false_running_claim_dropped", text=reply[:60])
                     reply = ""
-                elif not self.store.running_tasks() and _queue is not None \
+                elif not self._anything_running() and _queue is not None \
                         and not getattr(self, "_retried_claim", False):
                     # nothing is running: redo the turn with the facts
                     self.trace("false_running_claim_retry", text=reply[:60])
@@ -24718,7 +24718,7 @@ class Solus:
                         self._retried_claim = False
                     if not delegated and _claims_running(reply):
                         reply = "That one finished already. Want me to run it again?"
-                elif not self.store.running_tasks():
+                elif not self._anything_running():
                     # no turn to redo, nothing is running: a stray "Still
                     # running." after the task finished is false (B49)
                     self.trace("false_running_claim_no_task", text=reply[:60])
@@ -27968,6 +27968,23 @@ class Solus:
             return int(row["m"] if hasattr(row, "keys") else row[0])
         except Exception:
             return 0
+
+    def _anything_running(self) -> bool:
+        """Whether any work this box started is still going.
+
+        THE TASKS TABLE IS NOT THE WHOLE BOX (main 12-19). "Still running"
+        was judged against `tasks` alone, so a background command started with
+        start_command - which lives in bgjob's registry, not in tasks - made a
+        true sentence look false: the turn was re-run with "nothing is
+        running", the model answered something else, and the answer he got was
+        not the one about his job. Both records are asked now.
+        """
+        try:
+            if self.store.running_tasks():
+                return True
+        except Exception:
+            pass
+        return bool(self._job_rows())
 
     def _job_rows(self) -> dict:
         """Every background job this box actually has, by id.
@@ -37514,7 +37531,8 @@ _REMIND_CANCEL = re.compile(
 # request to remove it. The words are the same words; only the position
 # differed, so this arm finds them anywhere in the message.
 _REMIND_CANCEL_ANY = re.compile(
-    r"(?is)\b(?:cancel|delete|remove|drop|forget|clear|scrap|kill)\s+"
+    r"(?is)\b(?:cancel|delete|remove|drop|forget|clear|scrap|kill|"
+    r"get rid of|do away with|ditch)\s+"
     r"(?:the\s+|my\s+|that\s+|this\s+|all\s+)?"
     r"(?P<obj>[^.!?\n]*?)\s*"
     r"(?:reminders?|alerts?|nudges?|alarms?|timers?)\b(?P<tail>[^.!?\n]*)$")
@@ -37550,7 +37568,7 @@ _SCHED_OBJECT = re.compile(
 _SCHED_OP_VERB = re.compile(
     r"(?i)\b(?:set|create|add|make|move|reschedule|shift|change|update|"
     r"cancel|delete|remove|drop|clear|scrap|kill|stop|pause|resume|list|"
-    r"show|turn off|switch off|end)\b")
+    r"show|turn off|switch off|end|get rid of|do away with|ditch)\b")
 
 # A LINE THAT READS LIKE A REMINDER ROW. "daily reminder at 12:30 am to check
 # the box" is the product's own promise in a sentence; stored as a fact about
