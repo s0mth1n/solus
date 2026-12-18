@@ -167,3 +167,106 @@ goes, so the list is where the losses are, and no test names a list unless
 someone writes one that walks it. Where a port carries a table, the test should
 walk the table — `test_every_block_element_breaks_the_line`,
 `test_the_row_named_fires_on_its_own_case` — not sample two entries from it.
+
+## Second pass (12-18, same day)
+
+Six of the rows above are settled here: egress, consent, asr, checkpoint,
+checkpoints, compact. The eight still open are listed at the end.
+
+### egress.py — block/goose `crates/goose/src/security/egress_inspector.rs`
+
+Twelve regexes upstream, twelve in the port: URL, `git@` remote, s3, gcs,
+scp/rsync, ssh, docker push/login, the generic network command, npm publish,
+cargo publish, and the two upload detectors for curl and wget. The generic-net
+alternation is byte-identical to upstream's
+(`fetch|nc|ncat|netcat|ftp|sftp|socat|httpie|xh`), which is the one place a
+command name could have gone missing quietly.
+
+Adapted deliberately, and the module says so: goose's inspector ends in
+`Allow` — it is a logger — and ours records and refuses only where our own
+rules already refuse (a destination the network policy blocks, a literal
+credential), and only when the direction is outbound. Widened beyond upstream:
+the address pin, the redirect check and the DNS-answer check are ours.
+
+**The list no test walked:** the eleven destination kinds were sampled by
+`test_shell_egress_is_inspected` (`"url" in kinds and "git_remote" in kinds`).
+`tests/test_egress_destination_kinds.py` now walks all eleven, one command per
+kind, plus a domain on every destination and a command that names nothing.
+
+### consent.py — zeroclaw SOP approval plane
+
+Upstream is nine files under `crates/zeroclaw-runtime/src/sop/approval`
+(broker 94KB, channel_route 36KB, resolve 26KB, principal, identity, decision,
+ledger, timeout, mod). The four parts the port claims each have a counterpart:
+`resolve` (one gate-clearing entry point), `principal` + `identity` (the
+principal comes from the transport, never the body), `ledger` (append-only,
+with requested/approved/denied/timed_out/used/refused), `timeout`
+(fail-closed).
+
+Not taken: `broker.rs` and `channel_route.rs`, which exist to route a decision
+across many channels through a multi-tenant broker. Solus has one owner, three
+channels and one gate. **Deliberately narrowed, documented.**
+
+Not verified line by line: `identity.rs`'s derivation rules against our
+`SOURCES` list. That is the one comparison worth making next here.
+
+### asr.py — nanobot `providers/transcription.py`
+
+`_RETRYABLE_STATUS` is identical (408, 429, 500, 502, 503, 504); three retries
+with 1/2/4s backoff is identical; the mime table is a **superset** of upstream's
+overrides (adds oga, mp3, flac, aac, mp4); the format aliases are upstream's
+plus `weba → webm`. The provider table is ours. **Kept, widened. No drop.**
+
+### checkpoint.py — troublemaker `src/handoff-compaction.ts`
+
+Upstream's `StructuredHandoff` has twelve fields: version, goal, constraints,
+completed, inProgress, nextSteps, decisions, provenance, uncertainties,
+superseded, toolReceipts, routing. The port carries a version, a bound per
+field (MAX_MESSAGES, MAX_TOOL_CALLS, MAX_CONTENT, MAX_ID, MAX_NAME, MAX_PARTS),
+the four roles, `OUTBOUND_TOOLS` for the in-flight check, and adds `inflight`,
+which upstream does not need because it never resumes after a crash.
+
+**Not verified:** the twelve fields against the port's keys one by one. The
+port does not keep the field list as a named table, so that check is a read
+rather than a diff, and it is the one thing left here.
+
+### checkpoints.py — hermes-agent `agent/checkpoints/manager.py`
+
+The two validators the port claims are present under its own names:
+`validate_ref` (upstream `_validate_commit_hash`) and `validate_rel_path`
+(upstream `_validate_file_path`). Upstream's list and format helpers are a CLI
+surface Solus does not have. **Kept.**
+
+### compact.py — hermes-agent `agent/context_compressor.py`
+
+Upstream's tail machinery is nine functions over a 294KB module
+(`_walk_tail_budget`, `_tail_row_pricer`, `_tail_soft_ceiling`,
+`_demote_stale_tail_tools`, `_ensure_last_assistant_message_in_tail`,
+`_ensure_last_user_message_in_tail`, `_ensure_last_n_user_messages_in_tail`,
+`_find_tail_cut_by_tokens`, `_assemble_tail`). The port has one backwards walk
+with a per-message price, a four-message floor, and a rule that the tail never
+starts on a tool result.
+
+Three of upstream's invariants are met by a different mechanism: the last user
+message is in the tail because the walk starts at the newest message; the soft
+ceiling is the four-message floor; stale-tool demotion is the tool-boundary
+rule. **Adapted, no drop identified** — with the caveat that the port is much
+simpler, and I did not enumerate the edge cases where upstream's extra
+functions fire.
+
+## Still open, in order
+
+egress and consent are done. Remaining, in the order set for the next pass:
+
+1. asr — done.
+2. bgjob.py — hermes `gateway/stop_processes.py`, `ProcessSession.mark_exited`.
+3. leakguard.py — mika `crates/mika-agent/src/agent.rs`.
+4. browser_ax.py — browser-use `browser_use/ax.py`.
+5. docindex.py — AstrBot `core/knowledge_base`.
+6. summ.py, history detail — picoclaw `pkg/seahorse`.
+7. hook.py, hooks.py — hermes webhook adapter.
+8. phone.py — mika ref-stabiliser tables.
+9. llm.py — zeroclaw `gemini.rs`.
+
+And the two unverified leftovers named above: consent's `identity.rs`, and
+checkpoint's field list.
