@@ -82,3 +82,27 @@ def test_small_talk_about_the_world_is_not_a_fact_about_him():
     assert _kept("the parcel arrives in 3 days") == [
         "the parcel arrives in 3 days (resolved: in 3 days = "
         "Tuesday 2026-12-22)"]
+
+
+def test_a_relationship_is_kept():
+    """"ravi is my best friend" carries no when and no amount, so the
+    held-signal test dropped it (12-19). A relationship is exactly what a
+    memory is for."""
+    assert _kept("ravi is my best friend") == ["ravi is my best friend"]
+
+
+def test_a_place_is_kept():
+    """"the passport is in the blue folder" is a thing of his and where it
+    is - dropped for the same reason. (A sentence with the word "password" in
+    it is refused as secret-shaped before it reaches this, which is why the
+    example is a passport.)"""
+    assert _kept("the passport is in the blue folder") == [
+        "the passport is in the blue folder"]
+
+
+def test_an_opinion_is_still_not_a_fact():
+    """The widening must not let opinions back in: the relation and place
+    shapes are "is my <noun>" and "is on/in/at <thing>", and neither matches
+    "is <adjective>" about a person."""
+    assert _kept("sam is a difficult person") == []
+    assert _kept("priya is unreliable") == []

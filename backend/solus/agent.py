@@ -45631,6 +45631,19 @@ _WORLD_STATE = re.compile(
     r"temperature)\b")
 
 
+# A RELATIONSHIP AND A PLACE ARE WHAT A MEMORY IS FOR (12-19): "ravi is my
+# best friend" and "the wifi password is on the fridge" carry neither a when
+# nor an amount, so the held-signal test dropped both. These two shapes say
+# the sentence is about something he holds - his people and his things - and
+# neither matches an opinion about someone else ("sam is a difficult person"
+# is "is <adjective>", not "is my <noun>" and not "is on/in/at <thing>").
+_RELATION = re.compile(
+    r"(?i)\b(?:is|are|was|were)\s+my\s+[a-z]|"
+    r"\bmy\s+[a-z]+\s+(?:is|are|was|were)\s+")
+_PLACE = re.compile(
+    r"(?i)\b(?:is|are|was|were)\s+(?:on|in|at|inside|under|behind|near|"
+    r"next to)\s+(?:the\s+|a\s+|an\s+|my\s+)?[a-z]")
+
 def _held_fact_sentence(text: str) -> str:
     """A sentence about someone or something else that carries something he
     holds: his words, whole, when the extractor answered NOTHING.
@@ -45669,8 +45682,9 @@ def _held_fact_sentence(text: str) -> str:
             continue
         if _WORLD_STATE.match(sent):
             continue                    # the world's state, not his
-        if not _HELD_SIGNAL.search(sent):
-            continue                    # no when, no amount: an opinion
+        if not (_HELD_SIGNAL.search(sent) or _RELATION.search(sent)
+                or _PLACE.search(sent)):
+            continue                    # no when, no amount, no thing: an opinion
         if len(sent.split()) < 3:
             continue
         if tools.looks_secret(sent):

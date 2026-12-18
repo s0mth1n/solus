@@ -156,3 +156,19 @@ def test_the_front_prompt_carries_the_hinglish_date_and_clock(tmp_path):
     tomorrow = app._local_now().date() + timedelta(days=1)
     srv.stop()
     assert f'"kal" = {dates.fmt(tomorrow)} 17:00' in sys_, sys_[-800:]
+
+
+def test_a_month_with_no_day_is_resolved():
+    """12-19: "we're going to goa in march" stored his words with nothing
+    pinned, so a question about March could not find it by date. A month on
+    its own names the first of that month, and rolls to next year when it has
+    passed."""
+    import datetime
+    from solus import dates
+    today = datetime.date(2026, 12, 19)
+    got = dates.resolve("we're going to goa in march", today)
+    assert got and got[0][1] == datetime.date(2027, 3, 1), got
+    assert "2027-03-01" in dates.annotate("we're going to goa in march",
+                                          today)
+    got = dates.resolve("the shoot is in february", datetime.date(2027, 1, 5))
+    assert got and got[0][1] == datetime.date(2027, 2, 1), got
