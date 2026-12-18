@@ -2958,6 +2958,22 @@ class Solus:
     #: enough that the loop cannot outlive the fault it is stuck on.
     DELIVERY_MAX_ATTEMPTS = 5
 
+    def _receipt_still_wanted(self, tid) -> bool:
+        """Whether the progress receipt should still fire for this task.
+
+        THREE STATES, NOT TWO (12-18). "1" is a run that is still going. ""
+        is the answer path's disarm: an answer is ready, so the receipt must
+        not fire - a receipt after the answer tells him work is still going
+        when it is not. None is a flag nobody wrote, which is what a lost arm
+        write leaves behind, and there the receipt DOES fire: silence while
+        the work is still going is the thing he cannot see from his side,
+        while a receipt he did not need costs one line."""
+        try:
+            live = self.store.kv_get(f"task_live:{tid}")
+        except Exception:       # noqa: BLE001 - an unreadable flag is absent
+            live = None
+        return live != ""
+
     def _kv_set(self, key: str, value: str) -> bool:
         """Write a flag and answer whether it landed.
 
@@ -5928,7 +5944,7 @@ class Solus:
             if _got and dropped and not lost:
                 last = list(dropped.values())[-1]
                 if last and last != "[photo/voice/file]":
-                    self.store.kv_set("text_offer", json.dumps(
+                    self._kv_set("text_offer", json.dumps(
                         {"text": last, "ts": time.time()}))
                     self.store.kv_set("fresh_offer", "null")
                     self.store.kv_set("rerun_offer", "[]")
@@ -9607,11 +9623,8 @@ class Solus:
                 _tid = res.get("task_id")
                 # an answer is ready: the receipt timer must not fire now,
                 # even if the task outlived the threshold (main 12-13)
-                try:
-                    if _tid:
-                        self.store.kv_set(f"task_live:{_tid}", "")
-                except Exception:
-                    pass
+                if _tid:
+                    self._kv_set(f"task_live:{_tid}", "")
                 _txt = str(res.get("text") or "")
                 _state = ("no answer"
                           if (_no_answer_line(_txt)
@@ -10539,16 +10552,28 @@ class Solus:
                 drafts = [p for p in _unique_files(res.get("files") or [])
                           if _partial_draft_ok(p)]
                 if drafts:
-                    self.store.kv_set(f"blocked_drafts:{tid}", json.dumps(drafts))
-                    names = list(dict.fromkeys(os.path.basename(p) for p in drafts))
-                    if len(drafts) == 1:
-                        line = _append_caveat(
-                            line, f'I have a partial draft. Reply "send the partial file {names[0]}" to get it')
+                    # AN OFFER THE STORE CANNOT BACK IS NOT AN OFFER (12-18).
+                    # The caveat tells him to ask for the partial file by
+                    # name, and the name is only honoured if the list was
+                    # written. So the write answers first, and a lost one
+                    # makes no offer at all: absent means do not offer, which
+                    # is the direction that cannot promise him a file it
+                    # cannot produce.
+                    if self._kv_set(f"blocked_drafts:{tid}",
+                                    json.dumps(drafts)):
+                        names = list(dict.fromkeys(os.path.basename(p)
+                                                   for p in drafts))
+                        if len(drafts) == 1:
+                            line = _append_caveat(
+                                line, f'I have a partial draft. Reply "send the partial file {names[0]}" to get it')
+                        else:
+                            line = _append_caveat(
+                                line, "I have partial drafts. Ask for the partial file by name: "
+                                + ", ".join(names))
+                        self.trace("blocked_files_held", id=tid, n=len(drafts))
                     else:
-                        line = _append_caveat(
-                            line, "I have partial drafts. Ask for the partial file by name: "
-                            + ", ".join(names))
-                    self.trace("blocked_files_held", id=tid, n=len(drafts))
+                        self.trace("blocked_drafts_lost", id=tid,
+                                   n=len(drafts))
                 # THE REPORT MUST ARRIVE AS WORDS (12-18). This branch went
                 # silent on the live box in two ways at once: the reply route
                 # returned nothing, and the reaction that would have carried
@@ -10604,6 +10629,10 @@ class Solus:
                 return
             _stop_said = ""
             if tid:
+                # ABSENT MEANS SPEAK (12-18). This flag is what stops the
+                # same stop line being said twice; when it is missing the
+                # product says the line, which can repeat itself rather than
+                # stay silent about how a run ended.
                 try:
                     _stop_said = str(self.store.kv_get(f"task_stop:{tid}")
                                      or "")
@@ -14317,7 +14346,7 @@ class Solus:
             off = None
         if not off:
             return ""
-        self.store.kv_set("text_offer", "null")
+        self._kv_set("text_offer", "null")
         self.store.kv_set("fresh_offer", "null")
         self.store.kv_set("rerun_offer", "[]")
         if time.time() - off.get("ts", 0) > _OFFER_TTL:
@@ -15715,7 +15744,7 @@ class Solus:
                 "say": ("Building a new one now, saved as " + fresh_name
                         + ". It is not an edit of the file that is gone.")}))
             self.store.kv_set("rerun_offer", "[]")
-            self.store.kv_set("text_offer", "null")
+            self._kv_set("text_offer", "null")
         except Exception:                # noqa: BLE001
             pass
         if again:
@@ -20446,7 +20475,7 @@ class Solus:
             if _offer:
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
-                self.store.kv_set("text_offer", "null")
+                self._kv_set("text_offer", "null")
                 _redone, _already = [], []
                 for _tid in _offer:
                     _t = self.store.task_get(_tid)
@@ -23555,7 +23584,7 @@ class Solus:
                 # find nothing to answer
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
-                self.store.kv_set("text_offer", "null")
+                self._kv_set("text_offer", "null")
                 await self._say("Got it.",
                                    reply_to=self._current_msg_id)
                 self.store.add_message(CHAT_SESSION, "user", text,
@@ -23599,7 +23628,7 @@ class Solus:
                     or self._take_offer_yes()):
                 self.store.kv_set("fresh_offer", "null")   # once, then gone
                 self.store.kv_set("rerun_offer", "[]")
-                self.store.kv_set("text_offer", "null")
+                self._kv_set("text_offer", "null")
                 _fresh_say = str(fresh.get("say") or "")
                 _fresh_spoke = False
                 if _fresh_say:
@@ -23645,7 +23674,7 @@ class Solus:
                     self._is_yes(text) or self._take_offer_yes()):
                 self.store.kv_set("rerun_offer", "[]")
                 self.store.kv_set("fresh_offer", "null")
-                self.store.kv_set("text_offer", "null")
+                self._kv_set("text_offer", "null")
                 redone = []
                 already = []
                 for tid in offer:
@@ -30834,20 +30863,13 @@ class Solus:
             # here and fires only if the run is still going after
             # _PROGRESS_RECEIPT_S; _deliver clears the marker the moment an
             # answer is ready, and a fast task therefore sends nothing.
-            try:
-                if task_id:
-                    self.store.kv_set(f"task_live:{task_id}", "1")
-            except Exception:
-                pass
+            if task_id:
+                self._kv_set(f"task_live:{task_id}", "1")
             _receipt = None
             if task_id:
                 async def _receipt_later(tid=task_id, t=title):
                     await asyncio.sleep(_PROGRESS_RECEIPT_S)
-                    try:
-                        if str(self.store.kv_get(
-                                f"task_live:{tid}") or "") != "1":
-                            return
-                    except Exception:
+                    if not self._receipt_still_wanted(tid):
                         return
                     try:
                         await self._milestone("web_search", t, None,
@@ -32671,10 +32693,7 @@ class Solus:
                  "errors": "kept hitting tool errors",
                  "stall": "the model stopped answering"}.get(reason, "")
         if _stop and task_id:
-            try:
-                self.store.kv_set(f"task_stop:{task_id}", _stop)
-            except Exception:
-                pass
+            self._kv_set(f"task_stop:{task_id}", _stop)
         why = {"repeat": "You repeated the same call.",
                "errors": "Your last tool calls kept failing.",
                "steps": "You are out of steps.",

@@ -182,11 +182,25 @@
   "test": "tests/test_ask_answers.py::test_a_new_instruction_is_not_swallowed_by_the_question"
  },
  {
+  "name": "a partial file is not offered when its list could not be saved",
+  "file": "backend/solus/agent.py",
+  "find": "                    if self._kv_set(f\"blocked_drafts:{tid}\",\n                                    json.dumps(drafts)):",
+  "replace": "                    if (self._kv_set(f\"blocked_drafts:{tid}\",\n                                    json.dumps(drafts)) or True):",
+  "test": "tests/test_the_four_flags.py::test_a_partial_file_is_not_offered_when_its_list_could_not_be_saved"
+ },
+ {
   "name": "a private key block leaves the device",
   "file": "backend/solus/redact.py",
   "find": "_PEM_BEGIN = re.compile(r\"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----\")",
   "replace": "_PEM_BEGIN = re.compile(r\"(?!)\")",
   "test": "tests/test_redact_wide.py::test_a_private_key_block_never_leaves_the_device"
+ },
+ {
+  "name": "a receipt fires when the live flag is absent",
+  "file": "backend/solus/agent.py",
+  "find": "        return live != \"\"",
+  "replace": "        return live == \"1\"     # MUTATION: absent means no receipt",
+  "test": "tests/test_the_four_flags.py::test_a_receipt_fires_when_the_live_flag_is_absent"
  },
  {
   "name": "a refused brief spends the day",
