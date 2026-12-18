@@ -802,8 +802,20 @@ def render(h: dict) -> str:
     if h["ok"]:
         lines.append("status:    ok")
     elif p["state"] == "up" and h["store"]["ok"]:
-        why = (h["problems"][0] if h["problems"]
-               else "no channel can reach it")
+        # A LINE MUST NOT CONTRADICT THE LINE ABOVE IT (row 138, 12-18): with
+        # no named problem this defaulted to "no channel can reach it", so the
+        # closing block said the channel was unreachable two lines under
+        # "channel: reachable (telegram getMe answered)". It only says that
+        # when the channel read says it; with nothing named and a reachable
+        # channel it says that the verdict is the check's own and not a
+        # measurement.
+        if h["problems"]:
+            why = h["problems"][0]
+        elif not h["channel"]["ok"]:
+            why = "no channel can reach it: " + h["channel"]["detail"]
+        else:
+            why = ("no problem was named, so this is the check's own verdict "
+                   "rather than a measurement")
         lines.append("status:    degraded (the agent is up and its store "
                      "opens; " + why + ")")
     else:

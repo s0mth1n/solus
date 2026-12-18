@@ -320,3 +320,34 @@ def test_up_with_a_broken_store_is_failed_not_degraded(tmp_path):
     line = [ln for ln in H.render(h).splitlines() if ln.startswith("status:")][0]
     assert "FAILED" in line, line
     assert "degraded" not in line, line
+
+
+def test_a_degraded_line_never_contradicts_a_reachable_channel(tmp_path):
+    """Row 138: the closing block said "no channel can reach it" two lines
+    under "channel: reachable (telegram getMe answered)"."""
+    path, data = _running(tmp_path)
+    h = H.health(path, probe_telegram=False)
+    h["ok"] = False
+    h["problems"] = []
+    h["process"]["state"] = "up"
+    h["store"]["ok"] = True
+    h["channel"] = {"ok": True, "kind": "telegram",
+                    "detail": "telegram getMe answered"}
+    text = H.render(h)
+    assert "channel:   reachable (telegram getMe answered)" in text, text
+    line = [ln for ln in text.splitlines() if ln.startswith("status:")][0]
+    assert "no channel can reach it" not in line, line
+    assert "degraded" in line, line
+
+
+def test_a_degraded_line_still_names_an_unreachable_channel(tmp_path):
+    """The other half: when the channel read says unreachable, say so."""
+    path, data = _running(tmp_path)
+    h = H.health(path, probe_telegram=False)
+    h["ok"] = False
+    h["problems"] = []
+    h["process"]["state"] = "up"
+    h["store"]["ok"] = True
+    h["channel"] = {"ok": False, "kind": "telegram", "detail": "getMe refused"}
+    line = [ln for ln in H.render(h).splitlines() if ln.startswith("status:")][0]
+    assert "no channel can reach it: getMe refused" in line, line
