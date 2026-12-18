@@ -27,6 +27,11 @@ import pytest
 from solus import verify
 
 CHAT_REFERENCES = [
+    # main's recipient hypothesis (12-18) is what put these two here: neither
+    # names anyone but him, so neither is an outbound send. They were in the
+    # OUTBOUND list first, and the hypothesis found the mislabel.
+    'Second clean run is 3034 of 3043 passing (99.7%), 8 failures then 9 at the same commit, down from 11 and 12, and all four specific failures I sent back',
+    'The three approval links I sent earlier (Groq, Z.ai, OpenRouter) still need your taps for the backup lanes.',
     'The tailnet status I read was stale, so ignore the account check I sent you.',
     'Right, so the prompt stands as I sent it.',
     'Correction to what I sent you five minutes ago, and it matters.',
@@ -55,8 +60,6 @@ OUTBOUND = [
     ("I've sent the author your three Model page points (provider list from y", 'send'),
     ("I've sent all three to the app author and the same fix applies to every page with a breadcrumb.", 'send'),
     ("I've sent the bugs back to the author to fix, then I'll rerun on the A34.", 'send'),
-    ('Second clean run is 3034 of 3043 passing (99.7%), 8 failures then 9 at the same commit, down from 11 and 12, and all four specific failures I sent bac', 'send'),
-    ('The three approval links I sent earlier (Groq, Z.ai, OpenRouter) still need your taps for the backup lanes.', 'send'),
     ('And I\'ll keep notes updated as decisions land, standing.', 'store'),
     ('The calls I made so far: phone control off, Solus continues on memory, long chats and production readiness.', 'store'),
     ('I\'ll use the skills saved in your notes and rework it against the original, scene by scene.', 'store'),
@@ -66,6 +69,14 @@ OUTBOUND = [
     ("I'll keep your saved memories and history untouched.", 'store'),
 ]
 
+
+
+# THE SENTENCE THAT BREAKS THE SIMPLE FORM OF THE HYPOTHESIS (12-18): it is
+# in CHAT_REFERENCES and it names a third party - "The build agent is still
+# waiting on the code I sent." The build agent is the SUBJECT of the sentence,
+# not the recipient of the send, and the thing sent went to him in chat. So the
+# signal is the RECIPIENT SLOT of the send verb ("sent Ins the ask", "sent it
+# to the builder"), not a third party mentioned anywhere in the sentence.
 
 
 def _corrected(sentence):
