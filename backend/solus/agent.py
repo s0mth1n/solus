@@ -5827,6 +5827,10 @@ class Solus:
     #: getMe stays healthy while nothing completes, and only the stamp of the
     #: last successful round-trip sees it.
     POLL_STALL_S = 150.0
+    #: how long a poller that has given up waits before trying again: long
+    #: enough not to hammer a broken channel, short enough that a freeze or a
+    #: network that comes back is healed without a human restarting the box
+    POLL_REARM_S = 300.0
 
     async def _poll_loop(self) -> None:
         """One channel's inbound loop. A failure is not swallowed here: it
@@ -5898,6 +5902,28 @@ class Solus:
             return
         if stalled <= self.POLL_STALL_S:
             return
+        # A FROZEN PROCESS LOOKS EXACTLY LIKE A POLLER THAT STOPPED ANSWERING
+        # (12-18). Measured on the box: 141 seconds in which the app logged
+        # nothing at all - no processes_pass, no downloads_pass - while sshd
+        # failed two banner handshakes in the same window. The process was
+        # starved, not the socket, and this watch cancelled the poll and let
+        # the supervisor burn five retries inside the freeze, 199s to 440s,
+        # then give up at 05:42 over a poller that had done nothing wrong. The
+        # heartbeat is the signal that tells the two apart: if the in-loop beat
+        # is itself late, nothing in this process ran, and that is not a death.
+        _hb = float(self.__dict__.get("_loop_hb", 0) or 0)
+        _hb_lag = (now - _hb) if _hb else 0.0
+        if _hb_lag > self._loop_lag_limit:
+            self._poll_freeze_at = now
+            self.trace("poll_stall_was_a_freeze", hb_lag_s=round(_hb_lag, 1),
+                       stalled_s=round(stalled), limit=self.POLL_STALL_S)
+            try:
+                self.store.kv_set("poll_fail_streak", "0")
+            except Exception:      # noqa: BLE001 - the pulse never breaks
+                pass
+            self.__dict__["_poll_last_ok_mono"] = now
+            self._poll_stall_fired = True
+            return
         self._poll_stall_fired = True
         self.trace("poll_stall", stalled_s=round(stalled),
                    limit=self.POLL_STALL_S)
@@ -5910,6 +5936,27 @@ class Solus:
         except Exception:               # noqa: BLE001 - never break the pulse
             pass
 
+    def _clear_poll_stopped(self) -> None:
+        """A flag from a dead process must not survive the restart (12-18).
+
+        `poll_stopped` is read by `_check_poll_stall` as "the ladder gave up: do
+        not loop", and nothing in the tree set it back to empty - not the
+        restart path, not doctor, and the app API has no kv write route. So the
+        flag a dead process left behind disabled the stall watchdog on every
+        later boot and made /status report a working poller as stopped. The
+        poller starts here, so the flag is cleared here.
+
+        The store is the running process's own: an outside writer must never
+        touch it. A single UPDATE from another process was measured dropping
+        this key, because opening solus.db takes the -wal away from the process
+        that owns it and re-creates it. Reads from outside are safe; writes are
+        not.
+        """
+        try:
+            self.store.kv_set("poll_stopped", "")
+        except Exception:      # noqa: BLE001 - a boot flag never blocks boot
+            pass
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -5919,12 +5966,17 @@ class Solus:
         the fault. This never raises out, so the app keeps serving every
         other channel and the app API while one poller is down (main
         12-16)."""
+        # THE POLLER IS STARTING, SO THE FLAG FROM A DEAD PROCESS IS NOT OURS
+        # (12-18): cleared here rather than at the call site, so every path
+        # that starts a poller clears it and a test can drive the real entry.
+        self._clear_poll_stopped()
         fails = 0
         while not self._stopping:
             started = time.time()
             # a new generation: its stall age is measured from here, so a
             # fresh attempt is not judged by the last one's silence
             self._poll_gen_started = time.monotonic()
+            self._poll_attempt_mono = self._poll_gen_started
             self._poll_stall_fired = False
             try:
                 await self._poll_loop()
@@ -5956,11 +6008,18 @@ class Solus:
                     self.trace("poll_gave_up", n=fails)
                     await self._poll_say(
                         "My Telegram poller has stopped on its own " +
-                        str(fails) + " times in a row, so I have stopped "
-                        "restarting it. Nothing from Telegram is reaching "
-                        "me until it is fixed: check the log for poll, then "
-                        "restart me.")
-                    return
+                        str(fails) + " times in a row. I am still trying, but "
+                        "only every " + str(int(self.POLL_REARM_S)) + "s, so "
+                        "nothing from Telegram is reaching me until it "
+                        "recovers: check the log for poll.")
+                    self._loop_waiting("poll", "the re-arm after a give-up, "
+                                       + str(int(self.POLL_REARM_S)) + "s out")
+                    self.trace("poll_rearm_in", n=fails,
+                               seconds=int(self.POLL_REARM_S))
+                    await asyncio.sleep(self.POLL_REARM_S)
+                    fails = 0
+                    self.store.kv_set("poll_stopped", "")
+                    continue
                 wait = self.POLL_BACKOFF[min(fails,
                                              len(self.POLL_BACKOFF)) - 1]
                 self.store.kv_set("poll_backoff", str(int(wait)))
@@ -5983,7 +6042,18 @@ class Solus:
                 # twice before this)
                 healthy = (float(self.__dict__.get("_poll_last_ok", 0)
                                  or 0) - started) > 60
-                fails = 1 if healthy else fails + 1
+                # A DEATH DURING A FREEZE IS THE FREEZE'S, NOT THE POLLER'S
+                # (12-18): the watchdog stamps _poll_freeze_at when the
+                # in-loop beat is late, and an attempt that overlapped that
+                # window was starved rather than broken.
+                _frz = float(self.__dict__.get("_poll_freeze_at", 0) or 0)
+                _started_mono = float(self.__dict__.get(
+                    "_poll_attempt_mono", 0) or 0)
+                if _frz and _started_mono and _frz >= _started_mono - 1.0:
+                    self.trace("poll_death_was_a_freeze", n=fails)
+                    fails = 0
+                else:
+                    fails = 1 if healthy else fails + 1
                 err = f"{type(e).__name__}: {e}"[:160]
                 # WHAT HE READS IS NOT WHAT THE LOG READS (main 12-16):
                 # poll_last_error is not a log line, it is a field that
@@ -6006,12 +6076,25 @@ class Solus:
                     self.trace("poll_gave_up", n=fails)
                     await self._poll_say(
                         "The Telegram poller has died " + str(fails) +
-                        " times in a row (" + _cause_words(e) + "), so I have "
-                        "stopped "
-                        "restarting it. Nothing from Telegram is reaching "
-                        "me until it is fixed: check the network and the "
-                        "bot token, then restart me.")
-                    return
+                        " times in a row (" + _cause_words(e) + "). I am "
+                        "still trying, but only every "
+                        + str(int(self.POLL_REARM_S)) + "s, so nothing from "
+                        "Telegram is reaching me until it recovers: check the "
+                        "network and the bot token.")
+                    # A GIVE-UP MUST NOT LEAVE HIM DEAF FOR GOOD (12-18): this
+                    # used to return, and the loop was gone until a human
+                    # restarted the process - the poll had stopped at 05:42
+                    # and nothing was going to try again. It now re-arms on a
+                    # long cadence with a fresh generation, so a transient
+                    # freeze or a network that comes back is enough to heal.
+                    self._loop_waiting("poll", "the re-arm after a give-up, "
+                                       + str(int(self.POLL_REARM_S)) + "s out")
+                    self.trace("poll_rearm_in", n=fails,
+                               seconds=int(self.POLL_REARM_S))
+                    await asyncio.sleep(self.POLL_REARM_S)
+                    fails = 0
+                    self.store.kv_set("poll_stopped", "")
+                    continue
                 wait = self.POLL_BACKOFF[min(fails,
                                              len(self.POLL_BACKOFF)) - 1]
                 self._loop_waiting("poll", "the next retry after a death, "
@@ -6338,6 +6421,18 @@ class Solus:
         it matched only X.tg.send. The line interpolates a task row's "doing"
         field, so a wrapper could ride out here.
         """
+        # THE NOTICE MUST NOT NEED THE CHANNEL IT IS ABOUT (12-18). On the box
+        # the give-up notice failed with a ReadError - the poller had died and
+        # this line went out through the same dead channel - so he learned
+        # nothing about eleven minutes of deafness. It goes into the app's own
+        # history as well, which is a different leg, and stays in the outbox so
+        # the flush carries it when the channel comes back.
+        try:
+            if getattr(self, "appapi", None) is not None:
+                self.appapi.emit("notice", text=line)
+                self.trace("poll_notice_in_app", chars=len(line))
+        except Exception as e:  # noqa: BLE001 - the app leg is best-effort
+            self.trace("poll_notice_in_app_failed", err=type(e).__name__)
         try:
             # THE ROW GOES FIRST, SO THE FUNNEL CAN TAKE IT BACK (main 12-17).
             # Written after the send, the drop had already run and found

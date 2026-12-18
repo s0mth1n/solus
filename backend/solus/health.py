@@ -484,6 +484,12 @@ def _loop_word(name: str, loops: dict) -> str:
     return label + " running"
 
 
+#: how stale the poll's last completed round trip may be before the channel
+#: counts as deaf. The long-poll window is 50 s and the stall watch fires at
+#: 150 s, so anything past that is already a stalled poller.
+POLL_DEAF_S = 150.0
+
+
 def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     cfg = config_mod.load(cfg_path)
     providers = _providers(cfg)
@@ -536,6 +542,24 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:
         problems.append(f"no channel can reach it: {chan['detail']}")
+    # A DEAF CHANNEL WITH A LIVE PROCESS IS UNHEALTHY (12-18). The box said
+    # "active" for eleven minutes while the poller had not completed a round
+    # trip for 198 seconds, because this line reads the pulse and the pulse was
+    # fine. A poll age past the stall limit, or a poller that gave up, is a
+    # problem however healthy the loop looks - "the service is up" and "nothing
+    # can reach it" printed the same thing, which is the worst answer there is.
+    if tg["enabled"] and up:
+        _gave_up = _kv_str(cfg.data_dir, "poll_stopped")
+        _age = tg.get("last_poll_age_s")
+        if _gave_up:
+            problems.append(
+                "the telegram poller gave up and nothing is reading his "
+                f"messages: {_gave_up}")
+        elif _age is not None and _age > POLL_DEAF_S:
+            problems.append(
+                f"the telegram poller has not completed a round trip for "
+                f"{int(_age)}s, so nothing from Telegram is reaching the "
+                "agent even though the process is up")
     if tg["enabled"] and tg["api"] == "error":
         problems.append(f"telegram getMe failed: {tg.get('error', '')}")
     if tg["enabled"] and not tg["allowlist"] \
