@@ -160,9 +160,16 @@ def line(rec: dict | None, restarts_in_hour: int = 0) -> str:
         said = ("I restarted because the service manager's timeout ran out "
                 "and it killed me.")
     elif kind == "exit":
-        said = ("I restarted after the process ended on its own (exit "
-                f"status {c['status']}) without running my shutdown, so "
-                "nothing was saved on the way out.")
+        # AN EXIT STATUS IS NOT A CAUSE (live 12-19). This said "the process
+        # ended on its own", which the record does not say: systemd restarting
+        # the service produces an exit status too, and on the box it was
+        # systemd that stopped it. A recovery path that invents a cause is
+        # worse than one that says what it cannot tell.
+        said = ("I restarted after the process exited with status "
+                f"{c['status']} without running my shutdown, so nothing was "
+                "saved on the way out. The record shows the exit and not who "
+                "asked for it: a service manager's stop produces a status "
+                "too, so I cannot tell you whether it ended by itself.")
     else:
         said = ("I restarted without warning and I could not find out why: "
                 "the service manager's record of the last exit was not "

@@ -155,7 +155,7 @@ def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
 def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
           net: bool = False, require: bool = False, mem_mb: int = 2048,
           nproc: int = 512, landlock_allow=None,
-          landlock_deny_network: bool = False) -> dict:
+          landlock_deny_network: bool = False, task=None) -> dict:
     """Start the command detached. Returns its record, or {"refused": ...}.
 
     A refusal is not a record: when require is set and this box cannot prove a
@@ -300,6 +300,10 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     _wall = None if _confined else (landlock_allow or None)
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
+                 # THE OWNER, SO THE ROW CAN CLOSE (live 12-19): a job with
+                 # no owner left its task at running for minutes after the
+                 # command had finished.
+                 "task": int(task) if task else None,
                  "started": time.time(), "status": "starting",
                  "start_mark": True,
                  "token": token, "sandboxed": _confined,

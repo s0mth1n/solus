@@ -8286,6 +8286,27 @@ class Solus:
             await self._processes_pass()
             await asyncio.sleep(PROCS_EVERY_S)
 
+    def _close_job_task(self, row: dict, line: str) -> None:
+        """A FINISHED JOB CLOSES THE ROW THAT STARTED IT (live 12-19).
+
+        Task 44 sat at running with result None two and a half minutes after a
+        45-second command had finished, because nothing linked the registry row
+        to the task: the job's ending was announced and the row was left open.
+        The registry carries its owner now, so the row ends with the job and
+        the line he was sent is the result.
+        """
+        tid = row.get("task")
+        if not tid:
+            return
+        try:
+            t = self.store.task_get(int(tid))
+            if not t or str(t["status"]) != "running":
+                return
+            self.store.task_finish(int(tid), "done", line, [])
+            self.trace("job_closed_task", id=tid)
+        except Exception as e:          # noqa: BLE001 - never stop the loop
+            self.trace("job_closed_task_error", id=tid, err=str(e)[:100])
+
     async def _processes_pass(self) -> None:
         """One look at the registry: one line per ending, once.
 
@@ -8300,7 +8321,9 @@ class Solus:
         try:
             if not self.paused:
                 for res in _procs.observe(self.cfg.data_dir, baseline=first):
-                    await self._say(_procs.notice(res))
+                    _line = _procs.notice(res)
+                    await self._say(_line)
+                    self._close_job_task(res, _line)
                     said += 1
             self._procs_first = False
         except Exception as e:      # noqa: BLE001 - never stop the loop
@@ -31891,6 +31914,7 @@ class Solus:
             except Exception:
                 pass
             ctx = tools.ToolContext(self.cfg, self.store)
+            ctx.task_id = task_id
             # how deep this run sits in its tree: read from the row, which is
             # the durable record, so a resumed task keeps the depth it was
             # created with (row 37)

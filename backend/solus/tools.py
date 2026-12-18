@@ -2043,6 +2043,11 @@ class ToolContext:
         self.owner_ask = ""          # his own words, never our brief
         self.ask_only = False        # a question: nothing may be written
         self.network_ok = False      # this call was approved to reach out
+        # A JOB STARTED FROM A TASK BELONGS TO IT (live 12-19): without
+        # this the registry row carried no owner, so nothing could close
+        # the task when the job ended - task 44 sat at running with
+        # result None two and a half minutes after a 45s command finished.
+        self.task_id = None
 
     # run-level facts live in one object, not on this context: a context is
     # per worker turn, so evidence kept here was invisible to the next turn
@@ -3793,6 +3798,7 @@ async def _start_command(args, ctx, app):
         return _wall_no.replace("Nothing was run.", "Nothing was started.")
     rec = bgjob.start(
         cmd, data_dir=data_dir, cwd=cwd, sandbox=confined, net=False,
+        task=getattr(ctx, "task_id", None),
         require=bool(getattr(ctx.cfg, "shell_sandbox_required", False)),
         mem_mb=int(getattr(ctx.cfg, "shell_mem_mb", 0) or 2048),
         nproc=int(getattr(ctx.cfg, "code_exec_nproc", 0) or 64) * 4,
