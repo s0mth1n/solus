@@ -4467,6 +4467,17 @@ class Solus:
         brief = self._resume_brief(tid, r["brief"])
         origin = self.store.task_origin(tid)
         if origin:
+            # A RETRY IS A NEW REQUEST FOR THE SAME MESSAGE (12-18). The
+            # duplicate guard in _say keys on the ask, which is right for one
+            # run answering twice and wrong here: the second run's report is
+            # the answer to a request the product just accepted, and it is
+            # usually the same words as the first, so the guard ate it - he
+            # heard "Picking that back up" and then nothing, forever. The
+            # memory for this ask is dropped where the retry is accepted, so
+            # the new run's line is a line that has not been said.
+            _seen = self.__dict__.get("_said_recently") or {}
+            for _k in [k for k in _seen if str(k[2]) == str(origin)]:
+                _seen.pop(_k, None)
             self._task_msg[tid] = origin    # the retry answers the same message
             # a retry says it is running again before the worker's first
             # step. Its first start already sent the one ack, so this line
@@ -27024,6 +27035,20 @@ class Solus:
         # send, so the funnel itself had none: a sweep that ran twice, or a
         # retry ladder whose first attempt landed, put the same sentence in
         # front of him twice with nothing to stop it.
+        #
+        # DO NOT SUPPRESS ACROSS A STATE CHANGE (main 12-18, third instance).
+        # This is the rule behind the case below, and it is written here
+        # because this guard is where a suppression gets added. A suppression
+        # is keyed to a situation; when the situation has changed, the same
+        # words are a new act, not a repeat of the old one. Three callers
+        # found it the same way in one day: a refused send left a mark that
+        # swallowed the retry (providers lane), the reminder path ate a second
+        # reminder (sandbox lane), and a retry of a finished task was told it
+        # was running and never heard the result (this lane) - the task was
+        # reopened and the guard still held the first run's line for ten
+        # seconds. So: when you add a suppression, ask what state change makes
+        # the next line a different act, and clear the mark at that change.
+        # A retry is the state change here, and subagent_retry clears this ask.
         #
         # THE ASK IS PART OF THE KEY (12-18). On channel and text alone the
         # backstop went quiet on a new question - two different asks that both
