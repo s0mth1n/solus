@@ -684,5 +684,12 @@
     "find": "    return bool(_RECIPIENT_WORD.search(sentence)",
     "replace": "    return True or _RECIPIENT_WORD.search(sentence)",
     "test": "tests/test_true_sentences_from_history_are_not_corrected.py"
+  },
+  {
+    "name": "the store class needs its own verb",
+    "file": "backend/solus/verify.py",
+    "find": "    if _OBJECT[\"store\"].search(probe) and _STORE_VERB.search(text):",
+    "replace": "    if _OBJECT[\"store\"].search(probe):",
+    "test": "tests/test_true_sentences_from_history_are_not_corrected.py"
   }
 ]

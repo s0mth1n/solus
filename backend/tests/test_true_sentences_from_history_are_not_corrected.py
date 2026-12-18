@@ -60,7 +60,6 @@ OUTBOUND = [
     ("I've sent all three to the app author and the same fix applies to every page with a breadcrumb.", 'send'),
     ("I've sent the bugs back to the author to fix, then I'll rerun on the A34.", 'send'),
     ('And I\'ll keep notes updated as decisions land, standing.', 'store'),
-    ('The calls I made so far: phone control off, Solus continues on memory, long chats and production readiness.', 'store'),
     ('I\'ll use the skills saved in your notes and rework it against the original, scene by scene.', 'store'),
     ("I've also saved that reel's workflow in notes.", 'store'),
     ("They're already in your video-tool notes, so I haven't added a duplicate.", 'store'),
@@ -96,6 +95,13 @@ OUTBOUND = [
 STORE_CLASS_OVERREADS = [
     'The ranking I just sent is the skill vs skill result.',
 ]
+# the other direction for the store class: a store word with no store verb is
+# not a claim about a write, so it must not be classified as one.
+NOT_A_SAVE = [
+    'The ranking I just sent is the skill vs skill result.',
+    'The calls I made so far: phone control off, Solus continues on memory, '
+    'long chats and production readiness.',
+]
 
 
 def _corrected(sentence):
@@ -121,9 +127,11 @@ def test_a_claim_about_work_is_still_a_claim(sentence, kind):
 
 
 @pytest.mark.parametrize("sentence", STORE_CLASS_OVERREADS)
-@pytest.mark.xfail(strict=True, reason="the store class reads 'skill' as a "
-                                       "save; promote to CHAT_REFERENCES "
-                                       "when the store class needs a verb")
 def test_a_store_word_that_is_not_a_save_is_not_rewritten(sentence):
     dropped, out = _corrected(sentence)
     assert not dropped, (sentence, dropped, out)
+
+
+@pytest.mark.parametrize("sentence", NOT_A_SAVE)
+def test_a_store_word_without_a_save_is_not_a_store_claim(sentence):
+    assert "store" not in verify._claims_in(sentence), verify._claims_in(sentence)

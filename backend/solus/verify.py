@@ -166,6 +166,15 @@ def _outbound_send(sentence: str) -> bool:
                 or _RECIPIENT_TO_NAME.search(sentence))
 
 
+# THE STORE CLASS NEEDS ITS OWN VERB (12-18). It used to fire on the object
+# alone, so "The ranking I just sent is the skill vs skill result" was read as
+# an unbacked save and rewritten - a sentence that never mentioned saving. The
+# object says what the sentence is about; the verb says it claims a write.
+_STORE_VERB = re.compile(
+    r"(?i)\b(?:saved|stored|remembered|recorded|logged|noted|added|updated|"
+    r"kept|wrote|written|created)\b")
+
+
 def _claims_in(sentence: str) -> list:
     """Which classes this sentence claims it performed, in a stable order."""
     text = sentence.strip()
@@ -183,7 +192,7 @@ def _claims_in(sentence: str) -> list:
         kinds.append("send" if _outbound_send(text) else "chat_send")
     if _FILENAME.search(text) or _OBJECT["file"].search(probe):
         kinds.append("file")
-    if _OBJECT["store"].search(probe):
+    if _OBJECT["store"].search(probe) and _STORE_VERB.search(text):
         kinds.append("store")
     if _VERIFY.search(probe):
         kinds.append("verify")
