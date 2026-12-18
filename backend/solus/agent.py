@@ -28545,6 +28545,21 @@ class Solus:
                     return True
             except Exception:
                 pass
+        # A JOB CAN BE NAMED WITHOUT AN ID (live 12-19): the product's own stop
+        # line says "'child job' is still running and will report on its own."
+        # - the child is a task row with that title, running at that moment -
+        # and the guard withdrew it, because the sentence carried no number for
+        # the registry to look up. A title is the other way a person names a
+        # job, and the store is the record for it.
+        try:
+            for _row in self.store.db.execute(
+                    "SELECT title FROM tasks ORDER BY id DESC LIMIT 200"):
+                title = str(_row["title"] or "").strip().lower()
+                if len(title) >= 4 and re.search(
+                        r"\b%s\b" % re.escape(title), sentence.lower()):
+                    return True
+        except Exception:
+            pass
         # NO ID IS NOT A FREE PASS (live 12-18). This returned True whenever
         # ANY job existed, so "Working on this in the background: sleep now.
         # I'll send you the result when it's done." was backed by a row that
@@ -28631,52 +28646,40 @@ class Solus:
         # the classes it was written for; the job arm still runs.
         _no_record = wm is None and not acts and not has_files
         _since = self._turn_since(reply_to)
-        kept: list[str] = []
-        owed: list[str] = []
-        for part in re.split(r"(?<=[.!?])\s+", body):
-            if not part.strip():
-                continue
+
+        def _judge(part: str) -> str:
+            """The truth line that replaces this sentence, or "" to keep it."""
             kind = _claim_class(part)
             if not kind:
-                kept.append(part)
-                continue
+                return ""
             if kind == "job":
                 # A JOB IS JUDGED BY THE REGISTRY, NOT BY AN ACT (main
                 # 12-19). start_command is one way a job exists; the id the
                 # sentence names is the question, and a box that never
                 # started it cannot answer yes.
+                if not _job_claim_is_an_act(part):
+                    # a description of a row, not a claim by this turn
+                    return ""
                 if self._job_claim_backed(part, acts, _since):
-                    kept.append(part)
-                    continue
-                line = _claim_truth("job")
+                    return ""
                 self.trace("action_claim_unbacked", kind=kind,
                            claim=part.strip()[:60], files=has_files,
                            acts=len(acts))
-                if line not in owed:
-                    owed.append(line)
-                continue
+                return _claim_truth("job")
             if _no_record:
-                kept.append(part)
-                continue
+                return ""
             if _claim_backed(kind, acts, has_files):
-                kept.append(part)
-                continue
+                return ""
             if kind == "reminder":
                 # the reminder class has its own guard, with the store's
                 # watermarks behind it: leave the sentence for it
-                kept.append(part)
-                continue
-            line = _claim_truth(kind)
+                return ""
             self.trace("action_claim_unbacked", kind=kind,
                        claim=part.strip()[:60], files=has_files,
                        acts=len(acts))
-            if line not in owed:
-                owed.append(line)
-        if not owed:
-            return text
-        rest = " ".join(p.strip() for p in kept).strip()
-        return (rest + "\n\n" + " ".join(owed)).strip() if rest \
-            else " ".join(owed)
+            return _claim_truth(kind)
+
+        return _answer_without_claims(body, _judge)
 
     def _withdraw_unbacked_claim(self, text: str, called_any: bool) -> str:
         """A turn that called nothing cannot report an action (main 12-19).
@@ -28697,30 +28700,22 @@ class Solus:
         body = str(text or "")
         if called_any or not body.strip():
             return text
-        kept, owed = [], []
-        for part in re.split(r"(?<=[.!?])\s+", body):
-            if not part.strip():
-                continue
+
+        def _judge(part: str) -> str:
+            """The truth line that replaces this sentence, or "" to keep it."""
             kind = _claim_class(part)
             if not kind:
-                kept.append(part)
-                continue
+                return ""
             if kind == "job" and self._job_claim_backed(part):
-                kept.append(part)
-                continue
+                return ""
             line = _claim_truth(kind)
             if not line:
-                kept.append(part)
-                continue
+                return ""
             self.trace("claim_without_call_withdrawn", kind=kind,
                        claim=part.strip()[:60])
-            if line not in owed:
-                owed.append(line)
-        if not owed:
-            return text
-        rest = " ".join(p.strip() for p in kept).strip()
-        return (rest + "\n\n" + " ".join(owed)).strip() if rest \
-            else " ".join(owed)
+            return line
+
+        return _answer_without_claims(body, _judge)
 
     def _verify_row(self, task_id):
         """The task's own verify record, or None: the check that was run
@@ -29706,7 +29701,16 @@ class Solus:
                 # NOTICE (main 12-17). The product says it, once, here.
                 try:
                     _to = getattr(self, "_current_msg_id", None)
-                    if not await self._say(_said, reply_to=_to):
+                    # ONE NOTICE PER TIMEOUT, NOT ONE PER TURN (main 12-19).
+                    # The duplicate guard sees the same sentence twice inside
+                    # ten seconds and swallows the second, so two calls that
+                    # both ran out of time reached him as one line and the
+                    # second timeout went unmentioned. This notice owns its
+                    # own state - it is said once for each timeout, by the
+                    # code that knows one happened - which is exactly what
+                    # repeat_ok is for.
+                    if not await self._say(_said, reply_to=_to,
+                                           repeat_ok=True):
                         self.trace("front_tool_timeout_not_said", tool=_tool)
                 except Exception as e:   # noqa: BLE001 - the turn goes on
                     self.trace("front_tool_timeout_say_failed",
@@ -36616,14 +36620,17 @@ _JOB_NOUN = re.compile(
 _JOB_ID = re.compile(
     r"(?i)\b(?:job|task|process|command|worker)\s*(?:id\s*|#\s*)?(\d+)\b"
     r"|\b(?:job|task|process|command)\s*\(\s*(\d+)\s*\)")
-# the state words, kept wide on purpose: this arm only says "the sentence is
-# about a job's state at all"; whether that state is real is the registry's
-# question, so a wider net here costs nothing but a lookup.
+# the state words. A WIDE NET HERE IS NOT FREE (main 12-19): this arm used to
+# carry a bare copula as well (is|are|was|were|has been|will be|will), on the
+# reasoning that the registry would settle what the words only guessed at. It
+# does not: the lookup fails on a sentence that never claimed anything, and the
+# answer pays for the guess. "The command that lists what is left:" is a job
+# noun and a copula, so a plan, its bullet list and a code fence were withdrawn
+# and replaced by the job line. A state word has to be a state.
 _JOB_STATE = re.compile(
     r"(?i)\b(?:started|starting|running|active|live|in progress|underway|"
     r"launched|spawned|begun|queued|pending|waiting|finished|done|"
-    r"completed|ended|stopped|killed|failed|alive|working|still|already)\b"
-    r"|\b(?:is|are|was|were|has been|have been|will be|will)\b")
+    r"completed|ended|stopped|killed|failed|alive|working|still|already)\b")
 # A DENIAL IS NOT A CLAIM, and it is the answer this guard wants the model to
 # reach: "I have not started it", "no background job was started", "nothing
 # is running". Read from the whole sentence so a claim cannot hide behind its
@@ -36761,6 +36768,68 @@ def _light_claim(text: str) -> bool:
                 or _INTENT_CLAIM.search(t) or _INTENT_BARE.search(t))
 
 
+#: THE SHAPE IS NOT THE CLAIM (main 12-19). The class above says a sentence
+#: is about a job's state; it does not say the turn is the one claiming it.
+#: The product itself says "Task #42 is done.", "Task 4 doing: ..." and
+#: "'child job' is still running and will report on its own.", all of them
+#: descriptions of a row, and the reply guard replaced each with "No
+#: background job was started" because no registry held the id it read. In the
+#: reply path a sentence is a claim only when it speaks for the turn - first
+#: person, or the ack of having started something - and a bare description is
+#: left alone. The no-call backstop is different and keeps the wide class:
+#: there, a turn that called nothing cannot describe any job at all, so every
+#: job sentence it writes is its own claim.
+_JOB_ACT = re.compile(
+    r"(?i)\b(?:i|i've|i'd|i'll|i'm|we|we've|we'll|my|our)\b"
+    r"|\b(?:started|starting|launched|launching|spawned|queued|begun|began|"
+    r"kicked off)\b")
+
+
+def _job_claim_is_an_act(sentence: str) -> bool:
+    """Whether this sentence speaks for the turn, or only describes a row."""
+    s = sentence or ""
+    return bool(_JOB_ACT.search(s) or _BACKGROUND_ACK.search(s))
+
+
+def _answer_without_claims(body: str, judge) -> str:
+    """The answer with the sentences `judge` refuses taken out of it.
+
+    A GUARD EDITS SENTENCES; IT DOES NOT REPLACE AN ANSWER (main 12-19). Both
+    claim guards used to split the body on sentence ends and join the survivors
+    with single spaces, so one withdrawn sentence flattened every newline in
+    the reply - a plan, its bullet list and a code fence went out as one
+    paragraph - and when every sentence was judged a claim, the whole answer
+    was replaced by the truth line. The person asked a question and got a
+    sentence about a background job instead of an answer. So the walk is per
+    line and the line endings stay as they were: a line nothing in it claims is
+    kept byte for byte, a line with a claim keeps its other sentences, and the
+    truth lines are appended at the end, once each.
+    """
+    text = str(body or "")
+    if not text.strip():
+        return body
+    owed: list[str] = []
+    out: list[str] = []
+    for line in text.split("\n"):
+        if not line.strip():
+            out.append(line)
+            continue
+        parts = [p for p in re.split(r"(?<=[.!?])\s+", line) if p.strip()]
+        verdicts = [judge(p) for p in parts]
+        if not any(verdicts):
+            out.append(line)
+            continue
+        out.append(" ".join(p for p, v in zip(parts, verdicts) if not v))
+        for v in verdicts:
+            if v and v not in owed:
+                owed.append(v)
+    if not owed:
+        return body
+    rest = "\n".join(out).strip("\n").strip()
+    add = " ".join(owed)
+    return (rest + "\n\n" + add) if rest else add
+
+
 def _claim_class(sentence: str) -> str:
     """Which action a sentence claims it performed, or "" for none."""
     if not sentence:
@@ -36805,9 +36874,15 @@ def _claim_truth(kind: str) -> str:
         # made him repeat the ask to get work the product had already been
         # given; the honest line says what is true and offers the next step
         # without costing him a second message.
-        return ("No background job was started. I have not started it, and "
-                "nothing in this run did. Say the word and I will start it "
-                "now and give you its real id.")
+        # THE REFUSAL SAYS WHAT WAS CHECKED (main 12-19). "nothing in this
+        # run did" was a statement about the whole run that this method has no
+        # evidence for: it read the job registry and the task rows, and that
+        # is all it may claim. The offer stays - "Ask me again" made him
+        # repeat the ask to get work the product had already been given.
+        return ("No background job was started. I checked the job list and "
+                "the tasks and there is no job for this, and I have not "
+                "started it. Say the word and I will start it now and give "
+                "you its real id.")
     if kind == "link":
         try:
             from . import consent as _cns
