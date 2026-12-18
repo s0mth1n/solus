@@ -875,18 +875,31 @@ def make_scratch(path: str) -> str:
     the shell user cannot walk down to it.
     """
     os.makedirs(path, exist_ok=True)
+    targets = [p for p in (os.path.dirname(os.path.abspath(path)),
+                           os.path.abspath(path)) if p and p != "/"]
     name = shell_user()
     if name:
         try:
             import grp
             gid = grp.getgrnam(name).gr_gid
-            for p in (os.path.dirname(os.path.abspath(path)),
-                      os.path.abspath(path)):
-                if not p or p == "/":
-                    continue
+            for p in targets:
                 os.chown(p, os.getuid(), gid)
-                os.chmod(p, 0o2770)
         except (KeyError, OSError):
+            pass
+    # THE MODE IS NOT A SIDE EFFECT OF THE CHOWN (12-19). chmod sat inside the
+    # same try as the group lookup and the chown, so a box with no shell-user
+    # group - or a chown that failed - came back with a 0700 folder and said
+    # nothing, and a test that checks the mode could only run where the group
+    # existed. That is the box the bug was found on. The mode is what the app
+    # says the folder is; the group is whose it is, and the mode is set here
+    # whether or not there is a group to give it to.
+    # AFTER the chown, because chown clears the setgid bit: set it first and
+    # the folder ends up 0770 in the shell user's group, which is the failure
+    # this function exists to prevent, in a quieter form.
+    for p in targets:
+        try:
+            os.chmod(p, 0o2770)
+        except OSError:
             pass
     return path
 

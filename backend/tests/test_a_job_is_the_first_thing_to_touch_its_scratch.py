@@ -7,9 +7,17 @@ turn calls make_scratch, which fixes the folder as a side effect - so the bug
 only showed when nothing had run a command in that task first, and a test that
 ran a shell first would pass on the broken tree.
 
-The shell user is set here on purpose: without it the assertions below are
-skipped and the test passes on the broken tree, which is the same trap in a
-different shape.
+TWO ASSERTIONS, TWO DIFFERENT STRENGTHS (12-19). The mode is portable: the app
+sets 2770 on the folder whether or not a shell-user group exists on the host,
+so it is checked everywhere, including the box the bug was found on, where the
+group does not exist. The group owner is only checkable where that group
+exists, and it is skipped there VISIBLY rather than folded into the same skip
+as the mode - a guard that skips in the environment that produced the defect
+is not a guard.
+
+The workspace root is pointed at the test's own folder, because this box's
+real one is not writable and start_command would fall back to the data dir,
+so the test would measure a folder nobody asked it about.
 """
 import asyncio
 import grp
@@ -26,10 +34,9 @@ SHELL_USER = "solus-shell"
 
 def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
         tmp_path, monkeypatch):
-    try:
-        gid = grp.getgrnam(SHELL_USER).gr_gid
-    except KeyError:
-        pytest.skip("no " + SHELL_USER + " group on this host")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(ws))
     monkeypatch.setattr(shellrun, "shell_user", lambda: SHELL_USER)
     app, _srv = make_app(tmp_path, [])
     ctx = tools.ToolContext(app.cfg, app.store)
@@ -42,5 +49,12 @@ def test_a_job_first_to_the_scratch_gets_a_folder_the_shell_user_can_enter(
                                ctx, app=app))
     assert os.path.isdir(cwd), "the job did not make its working folder"
     st = os.stat(cwd)
-    assert st.st_gid == gid, (st.st_gid, gid)
+    # portable: 0o2770 against 0o42700 is the whole difference between the
+    # folder the shell user can enter and the one bwrap refuses
     assert st.st_mode & 0o7770 == 0o2770, oct(st.st_mode)
+    try:
+        gid = grp.getgrnam(SHELL_USER).gr_gid
+    except KeyError:
+        pytest.skip("mode checked above; the group owner needs a "
+                    + SHELL_USER + " group on this host")
+    assert st.st_gid == gid, (st.st_gid, gid)
