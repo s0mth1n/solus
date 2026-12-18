@@ -36,6 +36,7 @@ def _box(monkeypatch, tmp_path, *, can_drop=True, bwrap=None):
 
     def _bw(*a, **k):
         seen["bwrap_kw"] = k
+        seen["wrapped"] = a[0] if a else ""
         return (list(bwrap) if bwrap is not None else
                 ["/bin/bwrap", "--dev-bind", "/", "/", "--", "/bin/sh", "-c",
                  "x"])
@@ -188,3 +189,18 @@ def test_stop_does_not_invent_a_shell_user_when_there_is_none(monkeypatch):
                         lambda *a, **k: dict(IDENT, can_drop=False))
     monkeypatch.setattr(shellrun, "drops", lambda ident: False)
     assert bgjob._signal_as_shell(4242, 15, True) is False
+
+
+def test_a_dropped_job_does_not_write_an_exit_file_it_cannot_reach(monkeypatch,
+                                                                  tmp_path):
+    """The dropped child is the shell user and the data folder is 0700 for the
+    app, so that write can only fail - and it left one "cannot create ... .exit"
+    line at the top of every job's log, which reads like a fault. The status
+    travels on the last line either way."""
+    seen = _box(monkeypatch, tmp_path)
+    bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
+    assert ".exit" not in seen["wrapped"], seen["wrapped"]
+    assert "SOLUS-EXIT:" in seen["wrapped"]
+    seen2 = _box(monkeypatch, tmp_path, can_drop=False)
+    bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
+    assert ".exit" in seen2["wrapped"]
