@@ -3987,7 +3987,14 @@ class Store:
         if log and rid and rid > before:
             # N10: "undo that" must be able to take back the last thing he
             # can see, so every new fact is logged as an action
-            self.action_log("memory", rid)
+            try:
+                self.action_log("memory", rid)
+            except Exception as e:     # noqa: BLE001 - the fact is saved
+                # THE FACT IS SAVED (12-19). The undo entry is bookkeeping,
+                # and a raise here reported a stored fact as a failed write -
+                # the opposite lie. Traced; the row stands.
+                self._log_line("memory_action_log_lost", id=rid,
+                               err=type(e).__name__)
         return rid
 
     def _remember(self, kind: str, text: str, status: str = "confirmed",
@@ -4448,8 +4455,20 @@ class Store:
                                            f"correct: {text[:60]}")
             except Exception:
                 pass
-        self.vault_fts_add("memory", str(cur.lastrowid), text)
-        self._vec_add(cur.lastrowid, text)
+        # THE WRITE HAS LANDED (12-19): these two indexes are derived, and a
+        # raise from either used to report a stored fact as a failed write.
+        # Telling him a fact failed when it is in memory is how a working
+        # store stops being trusted, so they are traced, not raised.
+        try:
+            self.vault_fts_add("memory", str(cur.lastrowid), text)
+        except Exception as e:         # noqa: BLE001 - derived index
+            self._log_line("vault_fts_add_failed", kind="memory",
+                           id=cur.lastrowid, err=type(e).__name__)
+        try:
+            self._vec_add(cur.lastrowid, text)
+        except Exception as e:         # noqa: BLE001 - derived index
+            self._log_line("vec_add_failed", id=cur.lastrowid,
+                           err=type(e).__name__)
         return cur.lastrowid
 
     # ---- people (pass 14.1): one structured row per person ----
@@ -6817,8 +6836,16 @@ class Store:
                 "INSERT INTO memory_fts(memory_fts, rowid, text) "
                 "VALUES('delete', ?, ?)", (r["id"], old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (r["id"],))
-            self.vault_fts_del("memory", str(r["id"]))
-            self._vec_del(r["id"])
+            try:
+                self.vault_fts_del("memory", str(r["id"]))
+            except Exception as e:     # noqa: BLE001 - derived index
+                self._log_line("vault_fts_del_failed", kind="memory",
+                               id=r["id"], err=type(e).__name__)
+            try:
+                self._vec_del(r["id"])
+            except Exception as e:     # noqa: BLE001 - derived index
+                self._log_line("vec_del_failed", id=r["id"],
+                               err=type(e).__name__)
         self.db.commit()
         # A FORGOTTEN FACT STAYS FORGOTTEN: the rows are gone, and a
         # tombstone keeps a passive writer (the dream pass, an import, a
@@ -7629,8 +7656,16 @@ class Store:
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)",
             (mid, new_text))
         self.db.commit()
-        self.vault_fts_add("memory", str(mid), new_text)
-        self._vec_add(mid, new_text)
+        # the edit has landed: the indexes are derived (12-19)
+        try:
+            self.vault_fts_add("memory", str(mid), new_text)
+        except Exception as e:         # noqa: BLE001 - derived index
+            self._log_line("vault_fts_add_failed", kind="memory", id=mid,
+                           err=type(e).__name__)
+        try:
+            self._vec_add(mid, new_text)
+        except Exception as e:         # noqa: BLE001 - derived index
+            self._log_line("vec_add_failed", id=mid, err=type(e).__name__)
         return self.memory_get(mid)
 
     def memory_pin(self, mid: int, pinned: bool) -> dict | None:
@@ -7653,7 +7688,15 @@ class Store:
                 "INSERT INTO memory_fts(memory_fts, rowid, text) "
                 "VALUES('delete', ?, ?)", (mid, old["text"]))
             self.db.execute("DELETE FROM memory WHERE id=?", (mid,))
-            self.vault_fts_del("memory", str(mid))
+            # THE DELETE IS THE WRITE (12-19): an index delete that raises
+            # here left the transaction open, and the next commit landed the
+            # delete with the index entry still there - search returning a
+            # fact that is gone. Traced, and the delete still commits.
+            try:
+                self.vault_fts_del("memory", str(mid))
+            except Exception as e:     # noqa: BLE001 - derived index
+                self._log_line("vault_fts_del_failed", kind="memory",
+                               id=mid, err=type(e).__name__)
             n += 1
         self.db.commit()
         return n

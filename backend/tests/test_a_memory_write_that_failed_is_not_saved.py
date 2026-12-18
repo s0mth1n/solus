@@ -122,3 +122,50 @@ def test_a_candidate_that_moved_is_not_retired():
             assert any("friday" in t.lower() for t in rows), rows
 
     asyncio.run(go())
+
+
+def test_a_derived_index_that_fails_does_not_report_a_stored_fact_as_lost():
+    """THE OPPOSITE LIE (12-19). The row is committed, then the vault index
+    and the vector index are written. A raise from either used to reach the
+    reply, so he was told the fact was not in memory while it sat in the
+    store - which teaches him not to trust a store that is working. The
+    indexes are derived: traced, never raised."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            def refuse(kind, *a, **kw):
+                if kind == "memory":        # the message write is not ours
+                    raise RuntimeError("fts is gone")
+
+            d.app.store.vault_fts_add = refuse
+            d.app.store._vec_add = lambda mid, text: refuse("memory")
+            d.app.store.action_log = refuse
+            await d.say("the shoot is on friday")
+            said = (d.last() or "")
+            assert "not in memory" not in said, said
+            assert "Something broke" not in said, said
+            assert len(_live(d)) == 1, _live(d)
+
+    asyncio.run(go())
+
+
+def test_a_delete_commits_when_its_index_delete_fails():
+    """A delete whose index delete raised left the transaction open, and the
+    next commit landed the delete with the index entry still there: search
+    returned a fact that was gone. The delete is the write; the index is
+    derived."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday")
+            mid = d.rows("SELECT id FROM memory WHERE superseded_by IS NULL"
+                         )[0]["id"]
+
+            def refuse(*a, **kw):
+                raise RuntimeError("fts is gone")
+
+            d.app.store.vault_fts_del = refuse
+            assert d.app.store.memory_delete(mid) is True
+            assert _live(d) == [], _live(d)
+
+    asyncio.run(go())
