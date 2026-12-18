@@ -28,6 +28,7 @@ from __future__ import annotations
 # at runtime. It lives below the docstring, where a name is a name.
 DOWNLOADS_EVERY_S = 30      # the downloads sweep's cadence
 PROCS_EVERY_S = 10         # how often the process watch looks
+POLLER_WATCH_S = 60        # how often the pollers own watchdog asks
 
 import asyncio
 import contextlib
@@ -6088,9 +6089,6 @@ class Solus:
         return {"ok": True, "enabled": True}
 
     #: how many deaths in a row before the poller is left down
-    #: how often the poller's own watchdog asks whether the channel is deaf
-    POLLER_WATCH_S = 60
-
     POLL_MAX_FAILS = 5
     #: the wait before each restart, in seconds
     POLL_BACKOFF = (5, 15, 45, 120, 300)
