@@ -59,12 +59,26 @@ def _texts(app):
 def test_a_voice_note_gets_a_voice_note_and_no_wall_of_text(tmp_path,
                                                             monkeypatch):
     app, srv, spoken = _app(tmp_path, {"front": [
-        {"content": "Done, it is booked."}]}, monkeypatch)
+        {"content": "Your flight lands at six tonight, and the hotel is "
+                    "booked."}]}, monkeypatch)
     _go(app, {"voice_file_id": "v1", "message_id": 61, "text": ""})
     assert len(_voices(app)) == 1
-    assert spoken[0]["text"] == "Done, it is booked."
+    assert spoken[0]["text"] == ("Your flight lands at six tonight, and the "
+                                "hotel is booked.")
     # nothing written: there is no number or link in it to lose
-    assert not [t for t in _texts(app) if "booked" in t]
+    assert not [t for t in _texts(app) if "hotel" in t]
+    srv.stop()
+
+
+def test_a_one_line_ack_comes_back_written(tmp_path, monkeypatch):
+    """Mirroring is for an answer with substance. A spoken "done" costs more
+    attention than it saves, so the ack stays text even though the note came
+    in as speech (main, 12-18)."""
+    app, srv, spoken = _app(tmp_path, {"front": [
+        {"content": "Done, it is booked."}]}, monkeypatch)
+    _go(app, {"voice_file_id": "v1b", "message_id": 611, "text": ""})
+    assert _voices(app) == [] and spoken == []
+    assert any("booked" in t for t in _texts(app))
     srv.stop()
 
 
@@ -76,6 +90,20 @@ def test_the_words_come_beside_the_note_when_a_number_is_in_them(
     assert len(_voices(app)) == 1
     assert any("7:40" in t for t in _texts(app))     # the number is written
     assert "7:40" in spoken[0]["text"]               # and it is also spoken
+    srv.stop()
+
+
+def test_an_approval_card_is_not_spoken(tmp_path, monkeypatch):
+    """A card is the answer, and a card is read. When an approval card went
+    out for this message the reply stays text even though the note came in as
+    speech, because a spoken paraphrase is a second answer to one message in a
+    form he cannot press (main, 12-18)."""
+    app, srv, spoken = _app(tmp_path, {"front": [
+        {"content": "Your flight lands at six tonight, and the hotel is "
+                    "booked."}]}, monkeypatch)
+    app.__dict__["_approval_acked_mids"] = {66}
+    _go(app, {"voice_file_id": "v6", "message_id": 66, "text": ""})
+    assert _voices(app) == [] and spoken == []
     srv.stop()
 
 
@@ -92,11 +120,9 @@ def test_a_link_is_written_not_spoken(tmp_path, monkeypatch):
     app, srv, spoken = _app(tmp_path, {"front": [
         {"content": "Here it is: https://example.com/invoice/42"}]}, monkeypatch)
     _go(app, {"voice_file_id": "v4", "message_id": 64, "text": ""})
-    assert len(_voices(app)) == 1
-    # synthesize runs speech_text over what the agent hands it, so the URL
-    # becomes "a link" before any engine sees it
-    heard = tts.speech_text(spoken[0]["text"])
-    assert "http" not in heard and "a link" in heard
+    # a link is written only (main, 12-18): a spoken "a link" is worse than
+    # the text, and the URL is the thing he has to tap
+    assert _voices(app) == [] and spoken == []
     assert any("https://example.com/invoice/42" in t for t in _texts(app))
     srv.stop()
 
