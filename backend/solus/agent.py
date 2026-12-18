@@ -14175,10 +14175,17 @@ class Solus:
                 title = (src_title[:70] + " (fork)")
             made = st.side_create(title)
             if src is not None:
+                # WHAT WAS WRITTEN, NOT WHAT WAS INTENDED (12-18). This said
+                # len(rows), the rows the fork meant to copy, so a row the
+                # store could not save was still counted, and copied is a
+                # number the app shows him. A count that can overstate is a
+                # sentence waiting to be wrong.
+                wrote = 0
                 for r in rows:
-                    st.add_message(st.SIDE_PRE + made["id"], r["role"],
-                                   r["text"])
-                made["copied"] = len(rows)
+                    if st.add_message(st.SIDE_PRE + made["id"], r["role"],
+                                      r["text"]) is not None:
+                        wrote += 1
+                made["copied"] = wrote
             return {"ok": True, **made}
         sid = obj.get("id")
         if not isinstance(sid, str) or not st.side_exists(sid):

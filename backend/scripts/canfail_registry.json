@@ -434,6 +434,13 @@
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_floor_does_not_collapse_a_reply_that_came_after_a_new_turn"
  },
  {
+  "name": "the fork reports the rows it meant to copy, not the rows it wrote",
+  "file": "backend/solus/agent.py",
+  "find": "                made[\"copied\"] = wrote",
+  "replace": "                made[\"copied\"] = len(rows)",
+  "test": "tests/test_side_chats.py::test_a_fork_counts_the_rows_it_wrote_not_the_rows_it_meant"
+ },
+ {
   "name": "the front door reads the deny list before the dispatcher",
   "file": "backend/solus/tools.py",
   "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
