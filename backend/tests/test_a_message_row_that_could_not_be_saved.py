@@ -117,3 +117,22 @@ def test_a_report_still_counts_as_owed_when_his_row_was_lost(tmp_path):
             "a lost row made his own ask disappear"
     finally:
         srv.stop()
+
+
+def test_the_floor_does_not_collapse_a_reply_that_came_after_a_new_turn(
+        tmp_path):
+    """The floor is for a second WRITE of one line, not for the same words
+    said twice. Once his next message follows the line, an identical reply is
+    a second thing he was shown: the row-reading dedupe already asks whether
+    the line is still the newest row, and the floor now asks it too."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        assert app.store.add_message("chat", "assistant", "the same answer")
+        assert app.store.add_message("chat", "user", "again")
+        mid = app.store.add_message("chat", "assistant", "the same answer")
+        assert mid, "a reply that followed his message was dropped"
+        rows = [r["content"] for r in app.store.db.execute(
+            "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+        assert rows == ["the same answer", "the same answer"], rows
+    finally:
+        srv.stop()
