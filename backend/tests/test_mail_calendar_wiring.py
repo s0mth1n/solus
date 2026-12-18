@@ -246,3 +246,18 @@ def test_the_card_says_whether_the_guests_are_emailed():
                   {"action": "create", "summary": "Dentist",
                    "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"})
     assert "email" not in g.asked[0], g.asked[0]
+
+
+def test_the_card_says_which_part_of_a_series_changes():
+    """A card that says "delete the event series1" is not an approvable
+    sentence when series1 is a weekly series (12-19)."""
+    out, g = gate("calendar_manage", {"action": "delete",
+                                      "event_id": "series1",
+                                      "scope": "following"})
+    assert "this and every later one" in g.asked[0], g.asked[0]
+    out, g = gate("calendar_manage", {"action": "update",
+                                      "event_id": "series1", "scope": "one",
+                                      "summary": "x"})
+    assert "this occurrence" in g.asked[0], g.asked[0]
+    out, g = gate("calendar_manage", {"action": "delete", "event_id": "e1"})
+    assert "series" not in g.asked[0], g.asked[0]
