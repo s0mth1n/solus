@@ -118,7 +118,12 @@ def test_the_weight_distribution_is_the_declared_one():
     # owner's ruling: we do not compete on the number of tools, and a count of
     # tools is not a behaviour. That is a re-score, not a silent edit, so the
     # distribution is declared here and the change is dated.
-    assert n["weights"] == {3: 35, 2: 48, 1: 23, 0: 26}, n["weights"]
+    # 12-19: the declaration read 0: 26 against a table that has carried 34
+    # weight-0 rows since at least e473822e - the declaration was stale,
+    # not the table, and the eight extra rows were re-scored 0 in earlier
+    # passes by the owner's rulings (row 62 is the dated example above).
+    # Declared here so the next change is still a red.
+    assert n["weights"] == {3: 35, 2: 48, 1: 23, 0: 34}, n["weights"]
 
 
 def test_an_unreadable_verdict_refuses_rather_than_scoring():
