@@ -36794,9 +36794,25 @@ _JOB_ACT = re.compile(
     r"kicked off)\b")
 
 
+#: STOPPING IS NOT STARTING (live 12-19). "I stopped that task after three
+#: refusals in a row, so nothing further will run." is the refusal stop's own
+#: line, and it was withdrawn as a job claim and answered with "No background
+#: job was started" - a true sentence about the wrong act. The job class is
+#: about a job existing or being started; what happened to a job that stopped
+#: is the stop path's business, and it says so itself.
+_JOB_STOP = re.compile(
+    r"(?i)\b(?:stopped|stopping|parked|parking|cancelled|canceled|"
+    r"cancelling|canceling|killed|killing|halted|shut down|ended|"
+    r"refused|refusals)\b")
+
+
 def _job_claim_is_an_act(sentence: str) -> bool:
     """Whether this sentence speaks for the turn, or only describes a row."""
     s = sentence or ""
+    if _JOB_STOP.search(s) and not re.search(
+            r"(?i)\b(?:started|starting|launched|launching|spawned|queued)\b",
+            s):
+        return False
     return bool(_JOB_ACT.search(s) or _BACKGROUND_ACK.search(s))
 
 

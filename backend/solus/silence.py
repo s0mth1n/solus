@@ -172,6 +172,17 @@ REGISTRY = {
         "PollStalled is raised on purpose for the supervisor: _check_poll_stall "
         "is what noticed the missing round-trip, and the supervisor says the "
         "poller stopped, restarts it, and gives up out loud after its ladder"),
+    "agent.py:_deliver:raise:1": _c(
+        "the raise is the delivery loop's own retry: both callers of _deliver "
+        "catch it and speak - _delivery_loop_inner and _handoff_result each "
+        "trace the failure and call _ack_after_failed_delivery, which puts "
+        "back the start line the result's arrival dropped, so a send that "
+        "raised never leaves him with neither the answer nor the line"),
+    "agent.py:_worker_tool_inner:wait_for:1": _c(
+        "the TimeoutError branch under it names the bound it hit and tells "
+        "the worker to report what it did, so the step ends with a sentence "
+        "rather than a silent stall; the run then ends through the normal "
+        "seal and delivery, which is where he hears it"),
     "agent.py:_worker_tool_inner:raise:1": _c(
         "the CancelledError comes immediately after _stop_after_denials, which "
         "is the speaker: it says three refusals in a row ended the task and "
