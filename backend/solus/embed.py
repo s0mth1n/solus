@@ -12,7 +12,8 @@ import os
 import threading
 import time
 
-_state: dict = {"thread": None, "loop": None, "stop": None, "error": ""}
+_state: dict = {"thread": None, "loop": None, "stop": None, "error": "",
+                "config": ""}
 _lock = threading.Lock()
 
 
@@ -76,9 +77,27 @@ async def _run(cfg_path: str, ready: threading.Event) -> None:
 
 
 def start(config_path: str, wait: float = 20.0) -> dict:
-    """Start the agent in a background thread. Returns status()."""
+    """Start the agent in a background thread. Returns status().
+
+    A SECOND START WITH A DIFFERENT CONFIG SAYS SO (12-19). start() returned
+    the live run's status whenever anything was running, so a caller that
+    asked for config B was handed A's status and told "running" - a start()
+    that did not start, with no way to tell from the answer. The same config
+    is still idempotent (that is the app calling start twice on its own
+    config); a different one is an error the caller can see, because
+    stopping the live run and starting another from inside a start() is a
+    restart this function does not own.
+    """
     with _lock:
         if status()["running"]:
+            live = _state.get("config") or ""
+            asked = os.path.abspath(str(config_path))
+            if live and asked and os.path.abspath(live) != asked:
+                st = status()
+                st["error"] = (
+                    f"the agent is already running {live}; stop it before "
+                    f"starting {asked}")
+                return st
             return status()
         _state["error"] = ""
         # THE STOP BELONGS TO THIS RUN (main 12-17): _state["stop"] is only
@@ -101,6 +120,7 @@ def start(config_path: str, wait: float = 20.0) -> dict:
                 loop.close()
                 _state["loop"] = None
 
+        _state["config"] = os.path.abspath(str(config_path))
         t = threading.Thread(target=target, name="solus-agent", daemon=True)
         _state["thread"] = t
         t.start()
