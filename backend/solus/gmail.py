@@ -131,7 +131,12 @@ class _BlockText(HTMLParser):
     source whitespace collapses to one space inside a line.
     """
 
-    _BLOCK = frozenset("""address article aside blockquote dd div dl dt
+    # AUDITED 12-18 against the upstream set (_HTML_BLOCK_TAGS in
+    # gmail_helpers.py): `center` was the one element this port had lost, so a
+    # <center> line glued onto whatever followed it. The document-level tags
+    # upstream also lists (html, head, title, meta, link, body) stay out on
+    # purpose: a message body is a fragment and never carries them.
+    _BLOCK = frozenset("""address article aside blockquote center dd div dl dt
         fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li
         main nav ol p pre section table tbody tfoot thead tr ul""".split())
 
