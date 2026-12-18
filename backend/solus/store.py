@@ -865,6 +865,18 @@ _IS_WRITE = re.compile(r"(?is)^\s*(?:insert|update|delete|replace|create|drop"
                        r"|alter|vacuum|pragma\s+\w+\s*=)")
 
 
+class StoreOrphaned(RuntimeError):
+    """A write that did not reach the files other processes read.
+
+    Raised instead of returning. A store whose -wal or -shm was removed under
+    it accepts every write into the inode it still holds, reports success, and
+    leaves the data where nobody else can open it (live 12-18: the box kept
+    writing into a deleted solus.db-wal for under thirty minutes and health
+    could only say "restart it"). A write that cannot be made durable is a
+    failure the caller must see, so this is an exception and not a return
+    value."""
+
+
 class _GuardedDB:
     """Thread-safe wrapper around the sqlite3 connection (idea: Hermes's
     hermes_state_loop_guard). One lock serializes all access so async
@@ -896,6 +908,10 @@ class _GuardedDB:
                 raise
         if _IS_WRITE.match(str(sql).lstrip()):
             self._store._write_touched = True
+            # WHAT THIS TRANSACTION WROTE, so a commit that turns out to have
+            # gone into a deleted file can be replayed onto the files that are
+            # there (live 12-18)
+            self._store._note_write(sql, args)
         return cur
 
     def executemany(self, sql, *args):
@@ -912,14 +928,18 @@ class _GuardedDB:
             except Exception as e:      # noqa: BLE001 - counted, then re-raised
                 self._store._write_failed(e)
                 raise
-        if getattr(self._store, "_write_touched", False):
-            self._store._write_touched = False
-            self._store._write_ok()
+        # A COMMIT IS NOT DONE UNTIL THE DATA IS IN THE FILE OTHERS READ
+        # (live 12-18). _settle reconnects and replays when it is not, and
+        # raises when it cannot, so a write into a deleted file is never
+        # reported as saved.
+        self._store._settle()
         return out
 
     def rollback(self):
         with self._lock:
-            return self._raw.rollback()
+            out = self._raw.rollback()
+        self._store._forget_writes()
+        return out
 
     def __enter__(self):
         # one guarded transaction: the lock is held for the whole block
@@ -930,10 +950,18 @@ class _GuardedDB:
         return self
 
     def __exit__(self, exc_type, exc, tb):
+        committed = False
         try:
             self._raw.__exit__(exc_type, exc, tb)
+            committed = exc_type is None
         finally:
             self._lock.release()
+            if not committed:
+                self._store._forget_writes()
+        if committed:
+            # the same rule as commit(): a `with db:` block is a commit, and a
+            # commit that went into a deleted file is not a success
+            self._store._settle()
         return False
 
 
@@ -2011,6 +2039,15 @@ class Store:
         self.migration = None             # what migrations.apply did on open
         self.upgrade_notice = ""          # what a pending migration will do
         self.data_dir = data_dir
+        #: the statements of the transaction in flight, kept so a commit that
+        #: has to be replayed after a reconnect is not lost (live 12-18)
+        self._pending = []
+        self._pending_overflow = False
+        self._recovering = False
+        #: the (device, inode) of the database and its two sides as this
+        #: connection opened them; a path whose inode is not this one is not
+        #: the file this connection is writing to
+        self._ids = None
         path = os.path.join(data_dir, "solus.db")
         try:
             self._open(path)
@@ -2347,6 +2384,9 @@ class Store:
         if _found > _mig.CURRENT:
             raise _mig.TooNew(_found)
         self.db.executescript(SCHEMA)
+        # THE FILES THIS CONNECTION OPENED, recorded after the pragmas have
+        # created them, so a later reading has something true to compare to
+        self._ids = self._identities()
 
     def wal_checkpoint(self, mode: str = "TRUNCATE",
                        busy_ms: int = WAL_CHECKPOINT_BUSY_MS) -> dict:
@@ -8588,8 +8628,46 @@ class Store:
             return False
         return True
 
-    #: the two files whose replacement orphans this connection
-    _DB_SIDES = ("-wal", "-shm")
+    #: the files whose replacement orphans this connection: the database and
+    #: its two sides
+    _DB_FILES = ("", "-wal", "-shm")
+
+    #: how many statements of one transaction are kept for a replay. A
+    #: transaction is committed every few statements in this codebase, so this
+    #: is a ceiling on a runaway, not a working limit.
+    PENDING_MAX = 500
+
+    def _identities(self, path: str | None = None) -> dict:
+        """The (device, inode) of the database and its two sides, now."""
+        path = path or os.path.join(self.data_dir, "solus.db")
+        out = {}
+        for suf in self._DB_FILES:
+            try:
+                s = os.stat(path + suf)
+                out[suf] = [s.st_dev, s.st_ino]
+            except OSError:
+                out[suf] = None
+        return out
+
+    def sides_moved(self) -> bool:
+        """Cheap: is a file this connection opened still the file at its path?
+
+        Three stats, no descriptor scan. A file that did not exist when the
+        connection opened and appears later is not a move - SQLite creates the
+        -wal on the first write - so those are adopted instead of reported.
+        This is the first question on the write path, not the verdict: the
+        verdict is `orphaned()`, which reads this process's descriptors.
+        """
+        now = self._identities()
+        was = self._ids
+        if was is None:
+            self._ids = now
+            return False
+        for suf, ident in was.items():
+            if ident is not None and now.get(suf) != ident:
+                return True
+        self._ids = now
+        return False
 
     def orphaned(self) -> dict:
         """Is this connection still writing to the files that are on disk?
@@ -8612,50 +8690,263 @@ class Store:
         nothing said anything, and health reported the alive loop and the poll
         loop as stopped.
 
-        The test is this process's own file descriptors, not a guess about who
-        did it: an fd that resolves to "<this store>... (deleted)" is the
-        fault, and it names itself. Returns {} when the files are the ones on
-        disk, or {"path": ..., "targets": [...]} when they are not.
+        Two readings, both from this process's own descriptors, and both are
+        the same fault: a descriptor whose target ends " (deleted)" (the file
+        was unlinked under it), and a descriptor whose inode is not the inode
+        at its path (the file was replaced, or the path recreated).
+
+        Returns {} when the files are the ones on disk, or {"path", "targets",
+        "deleted", "replaced"} when they are not.
         """
         want = os.path.join(self.data_dir, "solus.db")
-        hits = []
+        hits, replaced = [], []
         try:
             fds = os.listdir("/proc/self/fd")
         except OSError:
             return {}
         for fd in fds:
+            link = os.path.join("/proc/self/fd", fd)
+            try:
+                tgt = os.readlink(link)
+            except OSError:
+                continue
+            deleted = tgt.endswith(" (deleted)")
+            base = tgt[:-len(" (deleted)")] if deleted else tgt
+            if base != want and not base.startswith(want + "-"):
+                continue
+            if deleted:
+                hits.append(base)
+                continue
+            try:
+                if os.fstat(int(fd)).st_ino != os.stat(base).st_ino:
+                    replaced.append(base)
+            except (OSError, ValueError):
+                continue
+        if not hits and not replaced:
+            return {}
+        return {"path": want, "targets": sorted(set(hits + replaced)),
+                "deleted": sorted(set(hits)),
+                "replaced": sorted(set(replaced))}
+
+    def _connection_is_orphaned(self) -> dict:
+        """The write-path question, cheap first: the stats decide whether the
+        descriptor scan is worth running."""
+        if not self.sides_moved():
+            return {}
+        return self.orphaned()
+
+    def _note_write(self, sql, args) -> None:
+        """Remember what the transaction in flight wrote, so a commit that has
+        to be replayed onto the reconnected store is not lost."""
+        pend = getattr(self, "_pending", None)
+        if pend is None:
+            return
+        if len(pend) >= self.PENDING_MAX:
+            self._pending_overflow = True
+            return
+        pend.append((str(sql), tuple(args or ())))
+
+    def _forget_writes(self) -> None:
+        self._pending = []
+        self._pending_overflow = False
+        self._write_touched = False
+
+    def _settle(self) -> None:
+        """A commit is not done until the data is in the file others read.
+
+        Called by the guarded connection after every commit, inside a `with
+        db:` block or not. When the connection turns out to be orphaned it
+        reconnects, replays the transaction that found it, and reads it back
+        through a second, read-only connection. When it cannot, it raises
+        StoreOrphaned: the caller's write did not land and must not be told
+        that it did.
+        """
+        touched = getattr(self, "_write_touched", False)
+        self._write_touched = False
+        if not touched:
+            return
+        pending = self._pending
+        overflow = self._pending_overflow
+        self._pending = []
+        self._pending_overflow = False
+        orph = self._connection_is_orphaned()
+        if not orph:
+            self._write_ok()
+            return
+        if getattr(self, "_recovering", False):
+            err = StoreOrphaned("the store's files were removed again while it "
+                                "was reconnecting, so this write did not "
+                                "land")
+            self._write_failed(err)
+            raise err
+        self._recover(orph, [] if overflow else pending)
+        self._write_ok()
+
+    def _recover(self, orph: dict, pending: list) -> dict:
+        """Reconnect, replay what the lost transaction wrote, and say what
+        happened. Raises StoreOrphaned when the write could not be made to
+        land."""
+        if getattr(self, "_recovering", False):
+            return {}
+        self._recovering = True
+        try:
+            res = self.reopen("its files were replaced under it")
+            if not res.get("ok"):
+                err = StoreOrphaned(
+                    "the store could not be reconnected to the files on disk, "
+                    "so this write did not land: "
+                    + (res.get("err") or "the reopen failed"))
+                self._write_failed(err)
+                raise err
+            if pending:
+                self._replay(pending)
+            return res
+        finally:
+            self._recovering = False
+
+    def _replay(self, pending: list) -> None:
+        """Write the lost transaction again, onto the connection that is on
+        the files now, and prove another process can read it.
+
+        The read-back is the point: this whole failure is a write that the
+        connection could make and nobody else could see, so a replay that only
+        the replaying connection can see is the same fault with more steps.
+        """
+        try:
+            for sql, args in pending:
+                self.db.execute(sql, *args)
+            self.db.execute("INSERT OR REPLACE INTO kv(k, v) VALUES (?,?)",
+                            ("store_reopen_probe", str(time.time())))
+            self.db.commit()
+        except Exception as e:      # noqa: BLE001 - said, then raised
+            err = StoreOrphaned(
+                "the store reconnected but the write could not be replayed: "
+                f"{type(e).__name__}: {e}")
+            self._write_failed(err)
+            raise err
+        path = os.path.join(self.data_dir, "solus.db")
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute("SELECT v FROM kv WHERE "
+                                  "k='store_reopen_probe'").fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            err = StoreOrphaned(
+                "the store reconnected and another process still cannot read "
+                f"what it wrote: {type(e).__name__}: {e}")
+            self._write_failed(err)
+            raise err
+        if row is None:
+            err = StoreOrphaned(
+                "the store reconnected and the write is not in the file "
+                "another process reads")
+            self._write_failed(err)
+            raise err
+
+    def _keep_orphaned_wal(self) -> dict:
+        """Copy the bytes of the WAL nobody can see into a file a person can.
+
+        The frames in it are writes this process committed and no other
+        process ever saw. They cannot be replayed automatically - the database
+        they belong to may have moved on - so they are kept under
+        data/orphans/, named in the log and named in the record. What cannot be
+        recovered is still findable, which is the difference between lost and
+        thrown away.
+        """
+        out = {"path": "", "bytes": 0}
+        want = os.path.join(self.data_dir, "solus.db") + "-wal"
+        src = ""
+        try:
+            fds = os.listdir("/proc/self/fd")
+        except OSError:
+            return out
+        for fd in fds:
             try:
                 tgt = os.readlink(os.path.join("/proc/self/fd", fd))
             except OSError:
                 continue
-            if not tgt.endswith(" (deleted)"):
-                continue
-            base = tgt[:-len(" (deleted)")]
-            if base == want or base.startswith(want + "-"):
-                hits.append(base)
-        if not hits:
-            return {}
-        return {"path": want, "targets": sorted(set(hits))}
+            if tgt.endswith(" (deleted)") \
+                    and tgt[:-len(" (deleted)")] == want:
+                src = os.path.join("/proc/self/fd", fd)
+                break
+        if not src:
+            return out
+        try:
+            with open(src, "rb") as fh:
+                blob = fh.read()
+        except OSError:
+            return out
+        if not blob:
+            return out
+        d = os.path.join(self.data_dir, "orphans")
+        try:
+            os.makedirs(d, exist_ok=True)
+            stamp = time.strftime("%Y%m%d-%H%M%S")
+            path = os.path.join(d, f"solus.db-wal.{stamp}-{os.getpid()}")
+            tmp = path + ".part"
+            with open(tmp, "wb") as fh:
+                fh.write(blob)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, path)
+        except OSError:
+            return out
+        return {"path": path, "bytes": len(blob)}
+
+    def _record_incident(self, orph: dict, kept: dict, ok: bool) -> None:
+        """One record of the incident, where health and the doctor can read
+        it: when, what was orphaned, what was kept, whether it reconnected."""
+        rec = {"ts": round(time.time(), 3),
+               "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+               "targets": list((orph or {}).get("targets") or []),
+               "kept": kept or {}, "reopened": bool(ok),
+               "pid": os.getpid()}
+        try:
+            self.kv_set("store_orphan_last", json.dumps(rec))
+        except Exception:           # noqa: BLE001 - the log line still lands
+            pass
+        try:
+            self._log_line("store_orphan_recorded",
+                           targets=rec["targets"],
+                           kept_bytes=(kept or {}).get("bytes") or 0,
+                           kept_path=(kept or {}).get("path") or "",
+                           reopened=bool(ok))
+        except Exception:           # noqa: BLE001
+            pass
 
     def reopen(self, why: str = "") -> dict:
         """Close this connection and open the files that are actually there.
 
         The old handle is on an inode nobody else can see, so its writes are
         invisible and will be lost; there is no repair except reconnecting by
-        path. Says so in the log with what was orphaned, every time, so the
-        next occurrence is named rather than inferred (main 12-17: a silent
+        path. Before it is closed, the bytes of the WAL it holds are copied to
+        data/orphans/ - they are the only copy of what was written since the
+        last checkpoint - and the whole event is recorded, so the next
+        occurrence is named rather than inferred (main 12-17: a silent
         reconnect would still cost a night).
         """
         path = os.path.join(self.data_dir, "solus.db")
-        out = {"ok": False, "why": str(why)[:120]}
+        out = {"ok": False, "why": str(why)[:120], "kept": {}}
+        orph = self.orphaned()
+        if orph:
+            # the fault itself, in its own line, before anything is repaired:
+            # what was orphaned, and which way it was orphaned
+            self._log_line("store_orphaned", why=out["why"],
+                           targets=orph.get("targets") or [],
+                           deleted=orph.get("deleted") or [],
+                           replaced=orph.get("replaced") or [])
+        try:
+            out["kept"] = self._keep_orphaned_wal()
+        except Exception:           # noqa: BLE001 - keeping is best effort
+            out["kept"] = {}
         old = getattr(self, "db", None)
         try:
             if old is not None:
-                old.commit()
-        except Exception:           # noqa: BLE001 - a dead handle still closes
-            pass
-        try:
-            if old is not None:
+                # closed, not committed: a commit here would go into the
+                # inode that is already lost, and the bytes are kept above
                 old.close()
         except Exception:           # noqa: BLE001
             pass
@@ -8670,13 +8961,16 @@ class Store:
             except sqlite3.Error:
                 pass
             self.db = _GuardedDB(raw, self)
+            self._ids = self._identities()
             out["ok"] = True
         except sqlite3.Error as e:
             # the old handle is left in place: a broken store is better than
             # no store, and the caller has the error to say out loud
             out["err"] = f"{type(e).__name__}: {e}"[:160]
         self._log_line("store_reopened", ok=out["ok"], why=out["why"],
+                       kept_bytes=(out["kept"] or {}).get("bytes") or 0,
                        **({"err": out["err"]} if out.get("err") else {}))
+        self._record_incident(orph, out["kept"], out["ok"])
         return out
 
     def search_cache_get(self, qkey: str, ttl: float) -> str:
