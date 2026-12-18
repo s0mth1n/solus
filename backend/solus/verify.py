@@ -131,6 +131,50 @@ _SEND_VERB = re.compile(
     r"replied|invited)\b")
 
 
+# A CHAT REFERENCE IS NOT AN OUTBOUND SEND (12-18). "The key line I sent at
+# 12:19" is true because he received it in this conversation, and the audit
+# table knows nothing about the conversation - checking it there rewrote 20 of
+# 27 true sentences in his real history to "Nothing was sent". The
+# discriminator is the RECIPIENT SLOT of the send verb: a third party in it
+# makes it outbound, and naming him, nobody, or a time leaves it a chat
+# reference. Two shapes in the corpus keep this honest: "The build agent is
+# still waiting on the code I sent" names a third party as the SUBJECT and is
+# still a chat reference, and "I already sent the Tailscale key vault link"
+# puts a product name in the slot - so a capitalized name counts only when it
+# stands on its own, not when it modifies a lowercase noun.
+_SENDV = r"(?:sent|emailed|e-mailed|mailed|messaged|texted|forwarded|replied|invited|send|sending)"
+_RECIPIENT_WORD = re.compile(
+    r"(?i)\b" + _SENDV + r"\s+(?:(?:it|them|all three|those|these)\s+)?"
+    r"(?:to\s+)?(?:the\s+)?"
+    r"(?:(?:app\s+)?author|builder|agents?|ana|ins|team|client|customer|"
+    r"vendor)\b")
+_RECIPIENT_TO_THE = re.compile(
+    r"(?i)\b" + _SENDV + r"\b[^.!?]{0,40}?\bto\s+the\s+"
+    r"(?:(?:app\s+)?author|builder|agents?|team|client|customer|vendor)\b")
+_RECIPIENT_NAME = re.compile(
+    r"\b" + _SENDV + r"\s+(?:(?:it|them|all three|those|these)\s+)?"
+    r"(?:to\s+)?(?:the\s+)?[A-Z][a-z]+(?=\s+(?:the|a|an)\b|[,.;:!?]|$)")
+
+
+_RECIPIENT_TO_NAME = re.compile(r"\bto\s+[A-Z][a-z]+\b")
+
+
+def _outbound_send(sentence: str) -> bool:
+    return bool(_RECIPIENT_WORD.search(sentence)
+                or _RECIPIENT_TO_THE.search(sentence)
+                or _RECIPIENT_NAME.search(sentence)
+                or _RECIPIENT_TO_NAME.search(sentence))
+
+
+# THE STORE CLASS NEEDS ITS OWN VERB (12-18). It used to fire on the object
+# alone, so "The ranking I just sent is the skill vs skill result" was read as
+# an unbacked save and rewritten - a sentence that never mentioned saving. The
+# object says what the sentence is about; the verb says it claims a write.
+_STORE_VERB = re.compile(
+    r"(?i)\b(?:saved|stored|remembered|recorded|logged|noted|added|updated|"
+    r"kept|wrote|written|created)\b")
+
+
 def _claims_in(sentence: str) -> list:
     """Which classes this sentence claims it performed, in a stable order."""
     text = sentence.strip()
@@ -145,10 +189,10 @@ def _claims_in(sentence: str) -> list:
     probe = _FILENAME.sub(" ", text)
     kinds = []
     if _SEND_VERB.search(text):
-        kinds.append("send")
+        kinds.append("send" if _outbound_send(text) else "chat_send")
     if _FILENAME.search(text) or _OBJECT["file"].search(probe):
         kinds.append("file")
-    if _OBJECT["store"].search(probe):
+    if _OBJECT["store"].search(probe) and _STORE_VERB.search(text):
         kinds.append("store")
     if _VERIFY.search(probe):
         kinds.append("verify")
@@ -174,11 +218,19 @@ def _named_files(sentence: str) -> list:
 
 
 def _file_backed(sentence: str, files, data_dir: str) -> bool:
-    """A file exists: the run delivered one, or the name it uses is on disk."""
+    """A file exists: the run delivered one, or the name it uses is on disk.
+
+    A sentence that names a file is backed by that file, not by any file: a
+    run that delivered summary.txt does not back "here is notes.md". A
+    sentence that names no file is backed by the run having delivered one.
+    """
     have = {os.path.basename(str(f)) for f in (files or [])}
-    if have:
+    named = _named_files(sentence)
+    if not named:
+        return bool(have)
+    if any(n in have for n in named):
         return True
-    for name in _named_files(sentence):
+    for name in named:
         if name in have:
             return True
         try:
@@ -212,7 +264,7 @@ def _truth(kind: str, sentence: str) -> str:
 
 
 def worker_result(text: str, *, acts, files=(), data_dir: str = "",
-                  recorded: bool = True) -> tuple:
+                  recorded: bool = True, only=None) -> tuple:
     """(text, dropped_kinds, emptied) for a worker's result line.
 
     `acts` are the tool names the run's audit rows record as having
@@ -220,6 +272,11 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
     record could be read at all. With no readable record there is nothing to
     check, so the words are left exactly as the worker wrote them - a broken
     lookup is not a verdict about the worker.
+
+    `only` limits the check to those claim kinds. The front's own sentences
+    are checked with it: a file claim needs the run's file list, which the
+    front's record does not carry, and a kind a caller cannot back is a kind
+    it must not judge.
     """
     body = str(text or "")
     if not body.strip() or not recorded:
@@ -229,7 +286,8 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
         for sentence in _sentences(body):
             kinds = _claims_in(sentence)
             bad = [k for k in kinds
-                   if not _backed(k, sentence, acts, files, data_dir)]
+                   if (only is None or k in only)
+                   and not _backed(k, sentence, acts, files, data_dir)]
             if not bad:
                 keep.append(sentence)
                 continue

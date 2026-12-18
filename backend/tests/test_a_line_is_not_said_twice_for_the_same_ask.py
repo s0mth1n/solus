@@ -95,7 +95,6 @@ def test_the_window_is_the_configured_one(tmp_path, monkeypatch):
     assert len(app.tg.sent) == 2, app.tg.sent
 
 
-<<<<<<< HEAD
 def test_a_suppressed_line_returns_nothing_and_leaves_no_row(tmp_path):
     """A SUPPRESSION IS NOT A SEND, AND MUST NOT LOOK LIKE ONE (12-18).
 
@@ -180,7 +179,6 @@ def test_a_suppressed_plain_line_still_answers_nothing(tmp_path):
         srv.stop()
     assert first
     assert second == 0, f"a suppressed plain line answered {second!r}"
-=======
 def test_a_retry_clears_its_own_ask_and_leaves_the_others_alone(tmp_path):
     """The state change that makes the next line a different act is the retry
     (main 12-18, the third caller to find this). It clears the memory for the
@@ -215,4 +213,3 @@ def test_a_retry_clears_its_own_ask_and_leaves_the_others_alone(tmp_path):
         assert _has("another line", "9"), keys
     finally:
         srv.stop()
->>>>>>> g2/solus/retry-report

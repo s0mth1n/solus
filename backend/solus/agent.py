@@ -1762,7 +1762,7 @@ class Solus:
             else "telegram"
         self._channel = ch
         try:
-            self.store.kv_set("last_channel", ch)
+            self._kv_set("last_channel", ch)
         except Exception:          # noqa: BLE001 - routing never blocks a turn
             pass
 
@@ -1939,6 +1939,14 @@ class Solus:
                              "dropped": int(state.get("dropped") or 0),
                              "overflow": len(payload)}
                     payload = json.dumps(state)
+            # THE WRITE STAYS HERE, NOT BEHIND _kv_set (12-18). This function
+            # already guards its own write and says something more specific
+            # than the shared guard can: "loops_state_unsaved" names the
+            # registry, while the shared guard can only say a key was lost.
+            # Routing it through the guard also changed what a raising store
+            # reports - the pinned line in test_health_names_the_loop - which
+            # is the tell that the conversion was over-broad rather than the
+            # test being stale.
             self.store.kv_set("loops_state", payload)
         except Exception as e:  # noqa: BLE001 - the health line never breaks a loop
             try:
@@ -2220,7 +2228,11 @@ class Solus:
             pass
         try:
             _rollup.flush(self.store)
-            self.store.kv_set("clean_exit", "1")
+            # A LOST CLEAN-EXIT MARKER MAKES THE NEXT BOOT CALL IT A CRASH
+            # (12-18): the line he reads on a bad morning would say the box
+            # went down when it was a deploy. Named, not swallowed.
+            if not self._kv_set("clean_exit", "1"):
+                self.trace("clean_exit_marker_lost")
             self.trace("shutdown")
         except Exception:
             pass
@@ -2416,7 +2428,7 @@ class Solus:
         # write - so the downtime line still gets the previous process's last
         # pulse, and nothing after this point can mistake it for this one's.
         try:
-            self.store.kv_set("alive_ts", str(time.time()))
+            self._kv_set("alive_ts", str(time.time()))
         except Exception as e:      # noqa: BLE001 - a pulse never stops a boot
             self.trace("alive_ts_reset_failed", err=type(e).__name__)
         self._loop = asyncio.get_running_loop()
@@ -2502,13 +2514,36 @@ class Solus:
                 if self.store.kv_get(f"silence_told:{tid}"):
                     self._mark_delivered(tid)
                     continue
-                self.store.kv_set(f"silence_told:{tid}", "1")
+                # A "TOLD" FLAG NOBODY CAN RECORD IS NOT A REASON TO RISK
+                # SAYING IT TWICE (12-18). This flag is the only thing that
+                # stops the next pass speaking for the same task, so a lost
+                # write here used to be a duplicate he would hear and could
+                # not explain. The pass says nothing and the row keeps its
+                # place in the queue instead.
                 if row["status"] == "running":
                     # nothing is stepping this row any more: park it before
-                    # deciding whether to resume or report it
-                    self.store.task_finish(tid, "interrupted",
-                                           "interrupted mid-run", [])
+                    # deciding whether to resume or report it. THE PARK COMES
+                    # FIRST (12-18): if it cannot be written the row still
+                    # reads running, and speaking for it would tell him a task
+                    # was interrupted when it may have finished - so this pass
+                    # says nothing and the next one parks it again.
+                    try:
+                        self.store.task_finish(tid, "interrupted",
+                                               "interrupted mid-run", [])
+                    except StoreOrphaned as e:
+                        self.trace("silence_park_lost", id=tid,
+                                   err=str(e)[:60])
+                        continue
                     self.trace("silence_orphan", id=tid)
+                # A "TOLD" FLAG NOBODY CAN RECORD IS NOT A REASON TO RISK
+                # SAYING IT TWICE (12-18). This flag is the only thing that
+                # stops the next pass speaking for the same task, so a lost
+                # write here used to be a duplicate he would hear and could
+                # not explain. The pass says nothing and the row keeps its
+                # place in the queue instead.
+                if not self._kv_set(f"silence_told:{tid}", "1"):
+                    self.trace("silence_flag_unwritable", id=tid)
+                    continue
                 title = (row["title"] or "that task").strip()
                 if row["status"] == "done":
                     # a done row whose message never went out: the delivery
@@ -2882,7 +2917,7 @@ class Solus:
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
             try:
-                self.store.kv_set("alive_ts", str(time.time()))
+                self._kv_set("alive_ts", str(time.time()))
             except Exception as e:      # noqa: BLE001 - the loop must keep going
                 # NOT A PASS (main 12-17): a loop whose only output is a write
                 # that fails was indistinguishable from a loop that was working,
@@ -4119,7 +4154,7 @@ class Solus:
                     sorted(_usage.blind_providers(self.cfg)))
             if (self.store.kv_get("cap_blind_warned") or "") == key:
                 return
-            self.store.kv_set("cap_blind_warned", key)
+            self._kv_set("cap_blind_warned", key)
             if text:
                 self.trace("cap_blind_warning", key=key[:120])
                 self._emit_app("usage", kind="cap_blind", text=text)
@@ -4139,7 +4174,12 @@ class Solus:
             if _usage.weekday() != 6 \
                     or self.store.kv_get("weekly_digest") == day:
                 return
-            self.store.kv_set("weekly_digest", day)
+            # THE MARKER COMES BEFORE THE MESSAGE (12-18). It is what stops
+            # the digest going out twice on one Sunday; a lost write used to
+            # mean the next nightly pass sent it again. The marker answers,
+            # and a lost one is named rather than swallowed.
+            if not self._kv_set("weekly_digest", day):
+                self.trace("weekly_digest_marker_lost", day=str(day))
             # the stale-thread review rides the same Sunday gate, with its
             # own kv key so a digest that already ran cannot swallow it
             try:
@@ -4174,8 +4214,8 @@ class Solus:
         self._emit_app("usage", kind=kind, text=text)
         try:
             self._spawn(self._say(text))
-        except RuntimeError:
-            pass
+        except RuntimeError as e:
+            self.trace("line_unsaid", where="_usage_notice", what="_say", err=type(e).__name__)
 
     def _telegram_control(self, action: str) -> dict:
         """Telegram pairing from the app: list pending codes, approve a
@@ -4676,8 +4716,8 @@ class Solus:
                 if type_ in _TURN_HIST_EVENTS and h is not None:
                     kw.setdefault("msg_id", h)
                 self.appapi.emit(type_, **kw)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_emit_app", what="emit", err=type(e).__name__)
 
     # the two app events that carry model text as it lands (see _emit_app)
     _STREAMED_TEXT_EVENTS = ("delta", "reasoning")
@@ -5022,8 +5062,8 @@ class Solus:
         try:
             await self._say(f"Saved {name}. I can use it where you allowed, "
                             "and I never see the value.")
-        except Exception:              # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="app_secret_saved", what="_say", err=type(e).__name__)
 
     def approvals_pending(self) -> list:
         """The open approval cards, for an app that reconnects or restarts
@@ -5071,10 +5111,13 @@ class Solus:
                 pseq = 0
         pseq += 1
         self._phone_ap_seq = pseq
-        try:
-            self.store.kv_set("phone_ap_seq", str(pseq))
-        except Exception:
-            pass
+        # THE COUNTER IS PERSISTED, THE MEMORY COPY IS THE FLOOR (12-18).
+        # The in-memory sequence is what keeps two approvals in one second
+        # apart within this process; the stored one is what keeps a restart
+        # from reusing a key a pending approval still holds. A lost write
+        # costs a collision after a restart, so it is named rather than
+        # swallowed - and the memory copy still bounds it here.
+        self._kv_set("phone_ap_seq", str(pseq))
         key = -pseq
         ev = asyncio.Event()
         card = {"id": f"ap-{key}", "summary": summary[:300], "risk": level,
@@ -5297,8 +5340,8 @@ class Solus:
                                 "I kept the file instead of deleting one I "
                                 "cannot judge. The next snapshot runs on "
                                 "schedule.")
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            self.trace("line_unsaid", where="_backup_run", what="_say", err=type(e).__name__)
                     return
                 os.unlink(dst)
                 self.trace("weekly_backup_bad", file=os.path.basename(dst))
@@ -5308,8 +5351,8 @@ class Solus:
                             "The weekly backup failed its integrity check, "
                             "so I deleted it. Your live data opened fine when "
                             "I copied it; the next snapshot runs on schedule.")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        self.trace("line_unsaid", where="_backup_run", what="_say", err=type(e).__name__)
                 return
             for f in memfiles.FILES.values():
                 p = os.path.join(self.cfg.data_dir, f)
@@ -5364,7 +5407,7 @@ class Solus:
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
-            self.store.kv_set("last_prune", today)
+            self._kv_set("last_prune", today)
             self.trace("nightly_prune", **res)
             # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
             # already holds every other retention: age, count and bytes per
@@ -5374,7 +5417,7 @@ class Solus:
             try:
                 from . import photocache as _photos
                 _pc = _photos.sweep(self.store, self.cfg.data_dir)
-                self.store.kv_set("last_photo_sweep", today)
+                self._kv_set("last_photo_sweep", today)
                 self.trace("photo_cache_sweep", **{k: v for k, v in _pc.items()
                                                    if k != "why"})
             except Exception as e:        # noqa: BLE001 - never the job's end
@@ -5386,8 +5429,7 @@ class Solus:
                         "last_secret_audit", "0") or 0) > 6.5 * 86400:
                     from . import audit
                     rep = audit.secret_audit(self.store)
-                    self.store.kv_set("last_secret_audit",
-                                      str(time.time()))
+                    self._kv_set("last_secret_audit", str(time.time()))
                     self.trace("secret_audit", clean=rep["clean"],
                                found=json.dumps(rep["found"]))
             except Exception as e:
@@ -5472,10 +5514,13 @@ class Solus:
         except (TypeError, ValueError):
             stamps = []
         stamps = [t for t in stamps if now - t < 86400] + [now]
-        try:
-            self.store.kv_set("restart_ts", json.dumps(stamps[-50:]))
-        except Exception:       # noqa: BLE001
-            pass
+        # THE COUNT IN THE LINE COMES FROM HERE (12-18). A lost write does
+        # not lose the line, it makes the line say "the first time" when it
+        # is the fifth - a false statement about his own box, in the one
+        # message he reads on a bad morning. So the write answers and a lost
+        # one is named; the line still goes out with what it has.
+        if not self._kv_set("restart_ts", json.dumps(stamps[-50:])):
+            self.trace("restart_history_lost")
         hour = [t for t in stamps if now - t < 3600]
         # one line per quarter hour: a crash loop is worth one explanation,
         # not twelve, and the streak count is inside the line when it is
@@ -5504,7 +5549,11 @@ class Solus:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
                 self.store.add_message(CHAT_SESSION, "assistant", text)
-                self.store.kv_set("restart_said_ts", str(now))
+                # ABSENT MEANS SPEAK (12-18): a lost stamp explains the
+                # restart again on the next boot within the quarter hour,
+                # which is a duplicate rather than a silence about why his
+                # box went down.
+                self._kv_set("restart_said_ts", str(now))
                 self._restart_explained = True
                 self.trace("restart_explained", in_hour=len(hour),
                            cause=cause)
@@ -5560,7 +5609,11 @@ class Solus:
         # again by the watcher, on its own evidence.
         try:
             for _name in loopsmod.LOOPS:
-                self.store.kv_set(f"loop_stuck:{_name}", "")
+                # A CLEAR THAT CANNOT BE WRITTEN LEAVES THE LOOP READING
+                # STUCK (12-18): the next pass reports the same recovery
+                # again. Named, not swallowed.
+                if not self._kv_set(f"loop_stuck:{_name}", ""):
+                    self.trace("loop_stuck_clear_lost", name=str(_name)[:20])
         except Exception:       # noqa: BLE001
             pass
         # TURNS A RESTART CUT IN HALF (main 12-16). An answered one is closed
@@ -5800,8 +5853,8 @@ class Solus:
             try:
                 if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
-            except Exception:
-                pass            # the trace still carries the story
+            except Exception as e:
+                self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
         await self._cap_blind_check()
         prev_exit = ("first" if not last else
                      "clean" if clean else "killed")
@@ -5824,8 +5877,8 @@ class Solus:
                     self.store.task_finish(int(t["id"]), "failed", _txt, [])
                     try:
                         await self._say(_txt)
-                    except Exception:
-                        pass            # a note never blocks boot
+                    except Exception as e:
+                        self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
                     continue
                 # benchmark 1: a checkpointed task is resumed from its
                 # saved tree instead of parked, with a one-line note
@@ -5835,8 +5888,8 @@ class Solus:
                     await self._say(
                         f"Picked up your '{_clip(t['title'], 60)}' task from "
                         "where it stopped.")
-                except Exception:
-                    pass            # a note never blocks the resume
+                except Exception as e:
+                    self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
                 self.trace("task_resumed_at_boot", id=t["id"])
                 continue
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
@@ -5869,8 +5922,8 @@ class Solus:
                                approval={"id": cid, "status": "interrupted"})
             if open_cards:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
-        except Exception:
-            pass          # no outbox table yet: first boot
+        except Exception as e:
+            self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
         try:
             # an approval spent but never written: finish it, never let the
             # card's closure be the last word on it (REG-670)
@@ -6801,8 +6854,8 @@ class Solus:
             if item.get("message_id"):
                 self._react_pick(item["message_id"], reacts.QUEUED)
             self.trace("turn_queued_noted", msg=item.get("message_id"))
-        except Exception:          # noqa: BLE001 - a notice never breaks a turn
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_send_queued_notice", what="_say", err=type(e).__name__)
 
     def _cancel_pending_flushes(self) -> None:
         """Drop every scheduled merge flush.
@@ -7236,8 +7289,8 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", note)
             self._emit_app("reply", text=note)
             await self._say(note)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_reap_once", what="_emit_app,_say", err=type(e).__name__)
         return True
 
     def _missed_slots(self, r, now: float) -> int:
@@ -7537,8 +7590,8 @@ class Solus:
                                 if not same:
                                     await self._say(_schedule_fail_line(
                                         r, note))
-                            except Exception:       # noqa: BLE001
-                                pass
+                            except Exception as e:      # noqa: BLE001
+                                self.trace("line_unsaid", where="_run", what="_say", err=type(e).__name__)
                         finally:
                             self._schedule_runs.discard(sid)
                             (self.__dict__.get("_schedule_task")
@@ -8144,8 +8197,8 @@ class Solus:
             # skipped it skipped the claim guard, the id guard and the fan-out
             # to every chat he has (main 12-16)
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_backup", what="_say", err=type(e).__name__)
 
     async def _say_boot_disk(self) -> None:
         """The one boot line about a disk that is already nearly full. Said
@@ -8156,8 +8209,8 @@ class Solus:
         self._boot_disk_line = ""
         try:
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_disk", what="_say", err=type(e).__name__)
 
     def _note_window_floor(self) -> None:
         """Measure the floor once and, when the window cannot hold it, leave
@@ -8215,8 +8268,8 @@ class Solus:
         self._boot_window_line = ""
         try:
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_window", what="_say", err=type(e).__name__)
 
     async def _budget_loop(self) -> None:
         """Hold every store that grows to its bound (12-16). Counting is
@@ -9144,8 +9197,8 @@ class Solus:
                 self._reminder_ack_lines[mid] = _line
                 self.trace("reminder_ack_held_for_reply", mid=str(mid),
                            text=_r[:60])
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_reminder_backstop", what="_say", err=type(e).__name__)
 
     def _complete_pending_schedule(self) -> str:
         """Finish a schedule whose approval was spent but whose row was
@@ -9507,6 +9560,30 @@ class Solus:
                                     + "</app-instruction>"})
         notes.clear()
 
+    def _front_acts(self, mid) -> tuple:
+        """(the tool names this TURN's record shows as having succeeded,
+        whether that record could be read at all).
+
+        The same shape as _worker_acts, for the other half of the product: a
+        worker's result line is checked against its task's rows, and the
+        front's own sentences are checked against the rows written for the
+        message the turn answers. An unreadable record returns False, and the
+        caller leaves the words alone - a broken lookup is not a verdict."""
+        acts: set = set()
+        if mid is None:
+            return acts, False
+        try:
+            rows = self.store.db.execute(
+                "SELECT action, ok FROM audit WHERE actor='front' AND"
+                " (detail=? OR detail LIKE ?)",
+                (f"msg={int(mid)}", f"msg={int(mid)} %")).fetchall()
+        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict
+            return acts, False
+        for r in rows:
+            if r["ok"]:
+                acts.add(str(r["action"]))
+        return acts, True
+
     def _worker_acts(self, task_id) -> tuple:
         """(the tool names this run's audit rows record as having succeeded,
         whether that record could be read at all).
@@ -9657,11 +9734,18 @@ class Solus:
                     mine = True
             except Exception:      # noqa: BLE001 - a claim we cannot write
                 pass
+        # A WORKER'S RESULT IS ALREADY CHECKED (12-18). _deliver_body runs
+        # _verified_result, which checks the worker's words against the TASK's
+        # own rows before anything sends them. The front's run-claim guard
+        # must not check them again against the FRONT's record, which knows
+        # nothing about what the worker did and would drop a true sentence.
+        self._delivering_result = True
         try:
             await self._deliver_body(res)
         except BaseException:
             # the claim stays: the line may have gone, and a second copy is
             # worse than a result he can ask for again
+            self._delivering_result = False
             raise
         else:
             if tid and mine:
@@ -9669,6 +9753,7 @@ class Solus:
                     self.store.kv_del(f"delivery_sending:{tid}")
                 except Exception:      # noqa: BLE001
                     pass
+            self._delivering_result = False
 
     async def _deliver_body(self, res: dict) -> None:
         # the row is the record of what he has been told: a second
@@ -9830,8 +9915,14 @@ class Solus:
                 self._note_answered(origin0)
                 # the record the next worker's result is judged against
                 verdict = "ok" if res.get("ok") and delivered_ok is not False else "fail"
-                self.store.kv_set(f"ask_delivered:{origin0}",
-                                  f"{res.get('task_id')}:{verdict}")
+                # ANSWERS, SO A LOST ONE IS TRACED (12-18). This flag is what
+                # makes a SECOND worker's result fold into the answer already
+                # given instead of being spoken as a second message for one
+                # ask. Absent reads as "nothing delivered yet", which speaks -
+                # a duplicate rather than silence about an answer he may never
+                # have had.
+                self._kv_set(f"ask_delivered:{origin0}",
+                             f"{res.get('task_id')}:{verdict}")
         finally:
             try:
                 self._close_turn_if_done(
@@ -10384,8 +10475,8 @@ class Solus:
                         else f"That piece did not go through: {str(out)[:200]}")
                 if line:
                     asyncio.ensure_future(self._say(line))
-            except Exception:          # noqa: BLE001 - never lose the trace
-                pass
+            except Exception as e:      # noqa: BLE001
+                self.trace("line_unsaid", where="done", what="_say", err=type(e).__name__)
         piece.add_done_callback(done)
 
     async def _run_handbacks(self, tid, res: dict) -> dict:
@@ -10486,7 +10577,11 @@ class Solus:
                     _have = {str(x) for x in (res.get("files") or [])}
                     res["files"] = list(res.get("files") or []) + [
                         f for f in _held_list if f not in _have]
-                    self.store.kv_set(f"files_bounce:{tid}", "")
+                    if not self._kv_set(f"files_bounce:{tid}", ""):
+                        # the files were carried, so the answer is whole; a
+                        # lost clear means they are carried a second time,
+                        # which is a duplicate attachment and not a lie
+                        self.trace("files_bounce_clear_lost", id=tid)
                     self.trace("files_bounce_carried", id=tid,
                                files=len(_held_list))
             res = self._apply_replacement(tid, res)
@@ -10961,7 +11056,15 @@ class Solus:
             row0 = self.store.task_get(tid) if tid else None
             if row0 is not None and not self.store.kv_get(
                     f"empty_bounce:{tid}"):
-                self.store.kv_set(f"empty_bounce:{tid}", "1")
+                # NO FLAG, NO RE-RUN (12-18). This flag is what stops the
+                # same task being bounced into a second run of itself; a lost
+                # write means the next pass bounces again, and a re-run costs
+                # a worker and can produce a second answer. The bounce is
+                # skipped and the loss named instead.
+                if not self._kv_set(f"empty_bounce:{tid}", "1"):
+                    self.trace("empty_bounce_lost", id=tid)
+                    row0 = None
+            if row0 is not None:
                 self.trace("empty_delivery_bounce", id=tid)
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
@@ -11020,20 +11123,27 @@ class Solus:
             row1 = self.store.task_get(tid)
             if row1 is not None and not self.store.kv_get(
                     f"files_text_bounce:{tid}"):
-                self.store.kv_set(f"files_text_bounce:{tid}", "1")
+                # same rule: the flag is the thing that stops the re-run
+                # happening twice, so no flag means no re-run
+                if not self._kv_set(f"files_text_bounce:{tid}", "1"):
+                    self.trace("files_text_bounce_lost", id=tid)
+                    row1 = None
+            if row1 is not None:
                 self.trace("files_text_bounce", id=tid)
                 # THE FILE IS HELD, NOT DROPPED: the bounce asks for the
                 # answer that belongs beside this file, so the file travels
                 # with that answer. Without this the re-run delivered its
                 # text, marked the task delivered, and the file was never
                 # sent while the record said it was (12-16).
-                try:
-                    if files:
-                        self.store.kv_set(
-                            f"files_bounce:{tid}",
-                            json.dumps([str(f) for f in files]))
-                except Exception:
-                    pass
+                # A HOLD THAT CANNOT BE WRITTEN IS A FILE THAT WILL NOT
+                # ARRIVE (12-18). The re-run's answer carries these files;
+                # with the list lost the answer says the file is there and it
+                # never is. So the hold answers, and a lost one is named -
+                # the file is still on disk and the record says where.
+                if files and not self._kv_set(
+                        f"files_bounce:{tid}",
+                        json.dumps([str(f) for f in files])):
+                    self.trace("files_bounce_lost", id=tid, n=len(files))
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
                         tid, row1["title"],
@@ -12405,8 +12515,8 @@ class Solus:
                                 "script_note:" + os.path.abspath(str(path)), "")
                             if _note:
                                 await self._say(_note, reply_to=reply_to)
-                    except Exception:        # noqa: BLE001 - never blocks a send
-                        pass
+                    except Exception as e:      # noqa: BLE001
+                        self.trace("line_unsaid", where="_deliver_files", what="_say", err=type(e).__name__)
                     sent.append(path)
                     self._record_file_sent(name, path, reply_to)
                     self.trace("deliver_step", step="attached",
@@ -12800,8 +12910,8 @@ class Solus:
                          "'retry' and I run it again.")
                 self.store.add_message(CHAT_SESSION, "assistant", _note)
                 await self._say(_note, reply_to=reply_to)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_queued_retry", what="_say", err=type(e).__name__)
 
     async def _auto_remember_call(self, text: str,
                                   one_thought: bool = False):
@@ -13577,8 +13687,8 @@ class Solus:
                 except Exception as _se:           # noqa: BLE001
                     self.trace("stated_not_stored_say_failed",
                                err=type(_se).__name__)
-        except Exception:                              # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_memory_extract", what="_say", err=type(e).__name__)
         # the extraction returned, so the turn is written: the intake row
         # goes only now
         if intake is not None:
@@ -14514,8 +14624,8 @@ class Solus:
             try:
                 await asyncio.sleep(3)
                 await self.tg.react(message_id, "😐")
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_run", what="react", err=type(e).__name__)
         self._spawn(_run())
 
     def _decor(self, coro) -> None:
@@ -15281,7 +15391,7 @@ class Solus:
             # each evicted entry's name and arrival time is kept, and a miss
             # can be matched to it (main 12-10)
             try:
-                self.store.kv_set("inbound_evicted",
+                self._kv_set("inbound_evicted",
                                   str(self._inbound_evicted() + dropped))
                 log = self._inbound_evicted_log()
                 for g in gone_rows:
@@ -15289,7 +15399,7 @@ class Solus:
                         log.append({"name": str(g.get("name") or "")[:80],
                                     "ts": float(g.get("ts") or 0),
                                     "evicted_at": time.time()})
-                self.store.kv_set("inbound_evicted_log",
+                self._kv_set("inbound_evicted_log",
                                   json.dumps(log[-100:]))
                 for g in gone_rows:
                     if isinstance(g, dict):
@@ -15300,7 +15410,7 @@ class Solus:
             except Exception:
                 pass
         try:
-            self.store.kv_set("inbound_files", json.dumps(keep))
+            self._kv_set("inbound_files", json.dumps(keep))
         except Exception:
             pass
 
@@ -16375,8 +16485,8 @@ class Solus:
                 pass
             try:
                 await self._say(note)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_safe_handle", what="_say", err=type(e).__name__)
         finally:
             turn_tasks, turn_text = self._tt()
             for i in ids:
@@ -23186,8 +23296,8 @@ class Solus:
         try:
             self.store.add_message(CHAT_SESSION, "assistant", note)
             await self._say(note, reply_to=reply_to)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_turn_dropped", what="_say", err=type(e).__name__)
         try:
             self.store.kv_set("dropped_turn", json.dumps({
                 "text": text, "photo_id": photo_id,
@@ -27591,14 +27701,14 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - never lose a send to this
             self.trace("send_row_failed", err=type(e).__name__)
 
-    def _caption(self, caption: str, guard_key=None) -> str:
+    def _caption(self, caption: str, guard_key=None, files=()) -> str:
         """The words on a file go through the same funnel a reply does, and
         are read against the turn that produced the file when one is known."""
         try:
             from . import outgoing as _out
             caption, changed = _out.apply(
                 caption, _out.Ctx(app=self, reply_to=guard_key,
-                                  kind="caption"))
+                                  kind="caption", files=files))
             if changed:
                 self.trace("outgoing_guards", guards=",".join(changed),
                            where="caption")
@@ -27607,12 +27717,14 @@ class Solus:
         return caption
 
     async def _say_document(self, path, caption="", guard_key=None, **kw):
+        # the file the caption rides on is the file the caption may name
         return await self.tg.send_document(
-            path, caption=self._caption(caption, guard_key), **kw)
+            path, caption=self._caption(caption, guard_key, files=(path,)), **kw)
 
     async def _say_photo(self, path, caption="", guard_key=None, **kw):
         sent = await self.tg.send_photo(
-            path, caption=self._caption(caption, guard_key), **kw)
+            path, caption=self._caption(caption, guard_key, files=(path,)),
+            **kw)
         self._record_media_sent(path, caption, "photo", sent)
         return sent
 
@@ -28670,8 +28782,8 @@ class Solus:
                 args_r = _tool_args_view(name, str(fn.get("arguments", "")))
                 self._emit_app("tool_call", name=name, ok=None, call_id=cid,
                                args=args_r[:200])
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_tool_started", what="_emit_app", err=type(e).__name__)
         return cid
 
     async def _front_tool(self, call: dict, origin: str = "model") -> str:
@@ -28752,8 +28864,14 @@ class Solus:
         # a person can type a secret into a command line, and an audit row
         # lives on disk and goes out in every backup: the arguments are
         # redacted here for the same reason _trace_tool redacts them
-        self.store.audit_add("front", fn.get("name", "?"),
-                             redact(str(fn.get("arguments", "")))[:120], ok)
+        # THE ROW IS KEYED TO THE MESSAGE THE TURN ANSWERS (12-18): the same
+        # row the audit has always written for a front tool call is now also
+        # the record a sentence about this turn is checked against, so the
+        # claim check reads one row per call rather than a second ledger.
+        self.store.audit_add(
+            "front", fn.get("name", "?"),
+            "msg=%s " % getattr(self, "_current_msg_id", None)
+            + redact(str(fn.get("arguments", "")))[:120], ok)
         self._trace_tool(fn, out, ok, "front",
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
@@ -29383,6 +29501,11 @@ class Solus:
         finally:
             if ctx.network_ok:
                 ctx.network_ok = False
+        # WHAT THIS TURN DID, IN THE ONE TABLE THAT OUTLIVES IT (12-18).
+        # The front restates a tool result in its own words and nothing read
+        # that sentence against the run: the claim checker existed and was
+        # called only for a worker's result line. This row is the record the
+        # check reads, keyed to the message the turn answers.
         if not str(out or "").startswith(
                 ("error", "refused", "denied", "not scheduled",
                  "superseded", "not searched")):
@@ -30398,8 +30521,8 @@ class Solus:
                 await self._say(
                     line, reply_to=self._origin(task_id, pop=False))
                 sent[task_id] = line
-        except asyncio.CancelledError:
-            pass
+        except asyncio.CancelledError as e:
+            self.trace("line_unsaid", where="_progress_nudge", what="_say", err=type(e).__name__)
 
     async def _worker(self, task_id: int, title: str, brief: str,
                       max_steps: int | None = None,
@@ -30436,8 +30559,8 @@ class Solus:
                 self.trace("task_held_memory", task=task_id, why=why[:120])
                 try:
                     await self._say(why, proactive=True)
-                except Exception:       # noqa: BLE001
-                    pass
+                except Exception as e:      # noqa: BLE001
+                    self.trace("line_unsaid", where="_worker", what="_say", err=type(e).__name__)
                 self.store.db.execute(
                     "UPDATE tasks SET status='queued' WHERE id=? AND "
                     "status='running'", (task_id,))
@@ -30452,8 +30575,8 @@ class Solus:
                     self._emit_app("queued", title=(ttl["title"] if ttl
                                    else "task")[:80],
                                    position=len(self._waiting))
-                except Exception:
-                    pass               # a notice never blocks the task
+                except Exception as e:
+                    self.trace("line_unsaid", where="_worker", what="_emit_app", err=type(e).__name__)
             async with self.semaphore:          # extras queue, never fail
                 self._waiting.discard(task_id)
                 self.memguard.note_finished("a new job")
@@ -31276,10 +31399,10 @@ class Solus:
                     if not self._receipt_still_wanted(tid):
                         return
                     try:
-                        await self._milestone("web_search", t, None,
-                                              task_id=tid)
-                    except Exception:   # noqa: BLE001 - a receipt is optional
-                        pass
+                        await self._milestone(self._receipt_kind(tid), t,
+                                              None, task_id=tid)
+                    except Exception as e:      # noqa: BLE001
+                        self.trace("line_unsaid", where="_receipt_later", what="_milestone", err=type(e).__name__)
                 try:
                     _receipt = asyncio.ensure_future(_receipt_later())
                 except Exception:
@@ -32175,7 +32298,7 @@ class Solus:
                 _rb = set(getattr(ctx, "read_paths", ()) or ()) & set(
                     getattr(ctx, "written_paths", ()) or ())
                 if _rb:
-                    self.store.kv_set(f"task_readback:{task_id}", "1")
+                    self._kv_set(f"task_readback:{task_id}", "1")
             except Exception:
                 pass
             cur = self.store.task_get(task_id)
@@ -32212,7 +32335,7 @@ class Solus:
                     declared=_declared,
                     text_is_stop_line=bool(locals().get("force_reason")),
                     failed=_failed)
-                self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
+                self._kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial, "failed_tools": _failed}))
                 # DONE AND ONE STEP DID NOT RUN IS NOT A WHOLE TRUTH
@@ -32349,10 +32472,29 @@ class Solus:
                 _acked = False
         if _acked:
             return ("Writing the PDF now" if kind == "pdf"
+                    else "Still on that" if kind == "working"
                     else "Researching that now")
         base = self._milestone_name(task_id, title)
         return (f"{base}, writing the PDF" if kind == "pdf"
+                else f"{base}, still on that" if kind == "working"
                 else f"{base}, researching")
+
+    def _receipt_kind(self, task_id) -> str:
+        """Which progress wording the run's own record backs (main 12-18).
+
+        The receipt fires on a timer, not on a tool call, so it is the one
+        progress line that can assert a step nothing did: a run 30 seconds in
+        may have searched, fetched and read nothing at all. "Researching that
+        now" needs a read in the run's audit rows; a run without one says
+        "Still on that", which the live task row backs and nothing more.
+
+        An unreadable record is not a finding, so it gets the sentence that
+        claims less rather than the one that claims a step."""
+        from . import verify as _vf
+        acts, recorded = self._worker_acts(task_id)
+        if not recorded:
+            return "working"
+        return "web_search" if (acts & _vf.READ_ACTS) else "working"
 
     def _milestone_name(self, task_id, title: str) -> str:
         """The name a progress line carries.
@@ -32634,10 +32776,14 @@ class Solus:
         if _claim and _now_c - _claim < ACK_CLAIM_S:
             self.trace("task_ack_in_flight", id=task_id)
             return False
-        try:
-            self.store.kv_set(f"ack_sending:{task_id}", str(_now_c))
-        except Exception:      # noqa: BLE001 - the ack still goes out
-            pass
+        if not self._kv_set(f"ack_sending:{task_id}", str(_now_c)):
+            # A CLAIM NOBODY CAN RECORD IS NOT A REASON TO RISK A SECOND ACK
+            # (12-18). The claim is what stops the sweep and the delegating
+            # turn both speaking the start line for one task; with the write
+            # lost, the next caller reads no claim and speaks again. This
+            # caller says nothing and the sweep tries on its next pass.
+            self.trace("ack_claim_unwritable", id=task_id)
+            return False
         if self._ack_dropped(task_id):
             # the answer is in hand: an ack now would be the second message
             self.trace("task_ack_skipped_answer_first", id=task_id)
@@ -32922,8 +33068,8 @@ class Solus:
                                                progress=True)
                     _say(line)
                     return progress_id
-                except Exception:
-                    pass
+                except Exception as e:
+                    self.trace("line_unsaid", where="_milestone", what="_say", err=type(e).__name__)
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
@@ -32943,7 +33089,7 @@ class Solus:
                 sent.pop(key, None)
                 try:
                     self.store.kv_del(kv_key) if hasattr(self.store, "kv_del") \
-                        else self.store.kv_set(kv_key, "")
+                        else self._kv_set(kv_key, "")
                 except Exception:
                     pass
                 raise
@@ -32981,10 +33127,11 @@ class Solus:
                     return int(_seen_mid)
                 except (TypeError, ValueError):
                     return progress_id
-            try:
-                self.store.kv_set(_lk, "pending")
-            except Exception:          # noqa: BLE001
-                pass
+            # THE CLAIM IS WHAT STOPS TWO PROGRESS LINES FOR ONE STEP
+            # (12-18). Lost, both callers speak; it is a duplicate line and
+            # not a false one, so the loss is named and the line goes out.
+            if not self._kv_set(_lk, "pending"):
+                self.trace("milestone_claim_lost", id=task_id)
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 # the line already exists, so a later milestone edits THAT
@@ -33027,10 +33174,10 @@ class Solus:
                     mid = await self._say(line)
                     if task_id:
                         self._milestone_set(task_id, mid=str(mid))
-                    try:
-                        self.store.kv_set(_lk, str(mid))
-                    except Exception:      # noqa: BLE001
-                        pass
+                    # the mid is what lets the NEXT milestone edit the line
+                    # he already has instead of sending a second one
+                    if not self._kv_set(_lk, str(mid)):
+                        self.trace("milestone_mid_lost", id=task_id)
                 except Exception:
                     sent.pop(key, None)
                     self._milestone_clear(key)
@@ -33437,8 +33584,8 @@ class Solus:
             if isinstance(task_id, int) and task_id > 0:
                 self._record_task_event(task_id, name, args_r, result_r,
                                         ok, fn)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_trace_tool", what="_emit_app", err=type(e).__name__)
 
     # task events never keep these: press-key and phone-mcp arguments can
     # carry secrets, and typed-text/page-state results can echo what was

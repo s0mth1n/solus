@@ -2598,8 +2598,12 @@ def _memory_file(args, ctx, app):
         if app is not None:
             app._emit_app("memory_file", file=memfiles.FILES[key],
                           op=args.get("op"), by="agent")
-    except Exception:
-        pass
+    except Exception as e:      # noqa: BLE001 - the file is written either way
+        # the app panel not hearing about it is not a reason to fail the
+        # write, but it is a reason to leave a mark (12-18)
+        if app is not None and hasattr(app, "trace"):
+            app.trace("line_unsaid", where="tools.memory_file",
+                      what="_emit_app", err=type(e).__name__)
     note = " Tell the owner SOUL.md changed." if key == "soul" else ""
     return f"{out} in {memfiles.FILES[key]}.{note}"
 
@@ -10928,8 +10932,12 @@ async def _set_reminder(args, ctx, app):
             # names the message it answered instead of setting a flag.
             app.__dict__.setdefault("_reminder_ack_mids", set()).add(
                 getattr(app, "_current_msg_id", None))
-        except Exception:
-            pass
+        except Exception as e:      # noqa: BLE001 - the result still returns
+            # the ack's own key, so the reply path can find the line under its
+            # id; a lost key means a second ack line, which is worth a mark
+            if app is not None and hasattr(app, "trace"):
+                app.trace("line_unsaid", where="tools._ack_line",
+                          what="_say", err=type(e).__name__)
     # ONE FORMATTER FOR ONE FACT (main 12-17). The result and the ack describe
     # the same instant; when his words named a clock, the result names it too,
     # through the formatter the ack uses, so the two cannot disagree and

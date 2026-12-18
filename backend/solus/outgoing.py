@@ -63,14 +63,18 @@ class Ctx:
     """What a guard may need: the app, who it is for, the envelope, and any
     span that must reach him byte for byte (a card's command)."""
 
-    __slots__ = ("app", "reply_to", "kind", "verbatim")
+    __slots__ = ("app", "reply_to", "kind", "verbatim", "files")
 
     def __init__(self, app=None, reply_to=None, kind: str = "text",
-                 verbatim=()):
+                 verbatim=(), files=()):
         self.app = app
         self.reply_to = reply_to
         self.kind = kind
         self.verbatim = tuple(v for v in (verbatim or ()) if v)
+        # the files this envelope carries, when the sender knows them: a
+        # caption rides on a document, so the file claim it makes can be
+        # checked against the file that is actually going with it
+        self.files = tuple(f for f in (files or ()) if f)
 
 
 def register(name: str, fn, kinds=("text",), before: str | None = None) -> None:
@@ -376,6 +380,52 @@ register("untrusted_tags", _untrusted_tags, kinds=("text", "caption"),
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))
+def _run_claims(text: str, ctx) -> str:
+    """A sentence about what this run did is checked against the run.
+
+    The worker's result line has been checked since 12-18 (solus/verify.py,
+    called from _verified_result). The front's own sentences were not: "I've
+    emailed Ana", "it is in the file", "I checked it" went out as written,
+    because the only caller of the checker was the delivery path for a task.
+    This is the same checker, not a second one - same four kinds, same
+    correction sentences - reading the front's record for the message this
+    turn answers.
+
+    A record that cannot be read leaves the words alone: a broken lookup is
+    not a verdict about the model."""
+    app = getattr(ctx, "app", None)
+    if app is None or not str(text or "").strip():
+        return text
+    if getattr(app, "_delivering_result", False):
+        # a worker's result line: _verified_result already checked it against
+        # the task's own rows, and this record knows nothing about those
+        return text
+    try:
+        from . import verify as _vf
+        if not _vf.claims(text):
+            return text
+        acts, recorded = app._front_acts(getattr(ctx, "reply_to", None))
+        if not recorded:
+            return text
+        # a file claim is checked only where the sender handed over the file
+        # it is sending: without that list there is nothing to check it
+        # against, and a kind a caller cannot back is a kind it must not judge
+        _files = tuple(getattr(ctx, "files", ()) or ())
+        _only = ("send", "store", "verify", "file") if _files \
+            else ("send", "store", "verify")
+        out, dropped, _emptied = _vf.worker_result(
+            text, acts=acts, files=_files, only=_only,
+            data_dir=getattr(app.cfg, "data_dir", ""), recorded=True)
+        if dropped:
+            app.trace("front_claim_corrected", kinds=",".join(dropped))
+        return out
+    except Exception as e:      # noqa: BLE001 - never lose a reply to this
+        app.trace("front_claim_check_failed", err=type(e).__name__)
+        return text
+
+
+register("run_claims", _run_claims, kinds=("text", "card", "caption"),
+         before="score")
 register("score", _score, kinds=("text", "card", "caption"))
 register("display", _display, kinds=("text", "caption"))
 

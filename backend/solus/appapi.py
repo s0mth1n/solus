@@ -2149,8 +2149,12 @@ class AppAPI:
             # the app stops treating silence as undelivered once it can
             # see the message was accepted and is waiting for its turn
             self.emit("queued", msg_id=hid, text=text.strip()[:200])
-        except Exception:
-            pass
+        except Exception as e:      # noqa: BLE001 - a notice never blocks a post
+            # A LINE THAT COULD NOT BE SENT IS A FACT (12-18): the app stops
+            # treating silence as undelivered only when it sees this event, so
+            # a lost one is why a queued message looks stuck. Named.
+            self.trace("line_unsaid", where="appapi._message", what="emit",
+                       err=type(e).__name__)
         await self._json(writer, 202, {"ok": True, "msg_id": hid})
         # pinned: an unreferenced task can be GC'd before the turn starts
         t = asyncio.ensure_future(self._deliver(item))
