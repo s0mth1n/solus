@@ -344,3 +344,61 @@ def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
     assert not left, (
         "a store that could not be checked was moved aside as if it were "
         "corrupt: %r" % (left,))
+
+
+def test_the_loop_detecting_first_still_leaves_a_record(tmp_path):
+    """THE LOOP RUNS WHETHER OR NOT ANYTHING IS WRITTEN.
+
+    On the live box the unlink happened while the store was idle, so the alive
+    loop found it on its twenty-second pass and the write path never saw it.
+    That path calls reopen() with no transaction to replay. The record must
+    still be written: it is the only trace a live detection leaves that health
+    and the doctor can read, and a detection that leaves no trace is the
+    silence this whole file is about.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")        # something for the WAL to hold
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+
+    # exactly what the alive loop does, with no write in between
+    res = st.reopen("its files were replaced under it")
+
+    assert res["ok"], res
+    events = [e.get("event") for e in _log(tmp_path)]
+    assert "store_orphan_recorded" in events, (
+        "the loop's detection left no line: %r" % (events,))
+    rec = _read(tmp_path, "store_orphan_last")
+    assert rec, "a detection by the loop left no record of itself"
+    got = json.loads(rec)
+    assert any(t.endswith("-wal") for t in got.get("targets") or []), got
+    assert got.get("reopened") is True, got
+
+
+def test_the_loop_detecting_first_still_keeps_the_bytes(tmp_path):
+    """THE KEEP STEP HAS TO RUN BEFORE THE OLD HANDLE IS CLOSED.
+
+    The frames in the WAL nobody can see are the only copy of what was written
+    since the last checkpoint, and closing the old handle is what makes them
+    unreachable. If the keep ran after the close, an idle store would lose them
+    every time the loop found the fault first - which, on this box, is the
+    common case.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    st.kv_set("marker2", "before2")
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+
+    res = st.reopen("its files were replaced under it")
+
+    kept = res.get("kept") or {}
+    assert kept.get("bytes", 0) > 0, (
+        "the WAL the loop found held frames and none were kept, so the only "
+        "copy of them is gone")
+    assert os.path.exists(kept["path"]), kept
+    magic = _wal_bytes(kept["path"])
+    assert magic in (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83"), (
+        "the kept file is not a SQLite WAL (magic %r)" % (magic,))
+    rec = json.loads(_read(tmp_path, "store_orphan_last"))
+    assert rec["kept"]["bytes"] == kept["bytes"], rec

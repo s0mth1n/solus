@@ -8947,6 +8947,15 @@ class Store:
         data/orphans/, named in the log and named in the record. What cannot be
         recovered is still findable, which is the difference between lost and
         thrown away.
+
+        THE LIMIT, STATED RATHER THAN DISCOVERED LATER (12-18): this reads the
+        bytes through the descriptor the process still holds on the unlinked
+        file, so it can only keep what that descriptor can still reach. If
+        SQLite has already closed the -wal (a connection that errored out, a
+        mode change), there is nothing to read and nothing is kept - the
+        frames are unreachable from here and no later step can bring them
+        back. Frames already checkpointed into solus.db are in the database
+        and were never at risk; only what was in the WAL is.
         """
         out = {"path": "", "bytes": 0}
         want = os.path.join(self.data_dir, "solus.db") + "-wal"
