@@ -111,7 +111,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 4 | ZeroClaw | zeroclaw-labs/zeroclaw | Rust agent runtime, memory decay/conflict, security crates | read (code) |  |
 | 5 | PicoClaw | sipeed/picoclaw | Go light agent, seahorse compaction, routing | read (compaction, routing, credentials) |  |
 | 6 | NullClaw | nullclaw/nullclaw | Zig agent, sandboxes, 30 channels, ranked memory | read (code) | <!--claim: row_6 | test=tests/test_a_keep_that_was_a_steer.py::test_a_bare_keep_on_a_running_task_is_a_steer --> |
-| 7 | NanoClaw | qwibitai/nanoclaw | Container-per-agent assistant, credential gateway | read (compaction rules, circuit breaker, recurrence; group A) | |
+| 7 | NanoClaw | qwibitai/nanoclaw | Container-per-agent assistant, credential gateway | read (compaction rules, circuit breaker, recurrence; group A) | <!--claim: row_7 | test=tests/test_stop_is_a_real_stop.py::test_stop_ends_a_running_worker_and_counts_it --> |
 | 8 | IronClaw | nearai/ironclaw | Rust agent with WASM tools, leak detection | read (memory recall prompt, compaction contracts; group A) | mid-rewrite |
 | 9 | Moltis | moltis-org/moltis | Rust multi-channel agent with sandbox, connectors | read (compaction, memory writer; group A) plus crate-level skim |  |
 | 10 | mika | wangzan101/Mika | Android-native phone agent (Kotlin) | read (code, via group C) | Apache-2.0 |
