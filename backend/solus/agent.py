@@ -9739,6 +9739,27 @@ class Solus:
                 await self._ack_after_failed_delivery(
                     (res or {}).get("task_id"))
 
+    def _shape(self, where: str, before, after):
+        """What a transform did to an answer's shape, never to its words.
+
+        THE NUMBER IS THE EVIDENCE (main 12-19). A live run answered 38
+        characters at the model's final step and handed off 24, and the
+        fifteen that vanished were newlines and list markers. Reading seven
+        functions to guess which one ate them is slower and less certain than
+        one line per transform carrying the length and the line count in and
+        out. The text never goes in the log: the log is not the place for
+        what he was told.
+        """
+        try:
+            self.trace("text_shape", where=where,
+                       before=len(str(before or "")),
+                       after=len(str(after or "")),
+                       nl_before=str(before or "").count("\n"),
+                       nl_after=str(after or "").count("\n"))
+        except Exception:      # noqa: BLE001 - a trace never breaks a run
+            pass
+        return after
+
     def _trace_queue(self, ev: str, res, **extra) -> None:
         """One summary of a queue hand-off, identical on both sides, so the
         two lines pair up in the log."""
@@ -9890,6 +9911,7 @@ class Solus:
             text, acts=acts, files=files,
             data_dir=str(getattr(self.cfg, "data_dir", "") or ""),
             recorded=readable)
+        self._shape("worker_result", text, out)
         if not dropped:
             return res
         self.trace("worker_claim_unbacked", id=tid, kinds=",".join(dropped),
@@ -12401,23 +12423,41 @@ class Solus:
             shown = {}
         n = shown.get("count")
         listed = shown.get("scope") == "shared" and isinstance(n, int)
-        out = []
-        for part in _SENT_SPLIT.split(text):
-            if not part.strip():
-                continue
+
+        def _fix(part: str) -> str:
+            """The sentence with its claim answered by the listing, or the
+            sentence unchanged."""
             m = _LOC_CLAIM.search(part)
             if not m or not _NONE_CLAIM.search(part):
-                out.append(part)
-                continue
+                return part
             place = _place_name(m.group(1))
             if listed and _OUT_PLACE.search(place):
-                out.append(f"The output folder listing showed {n} "
-                           f"{'entry' if n == 1 else 'entries'}." if n else
-                           "The output folder was empty when I listed it.")
-            else:
-                out.append(f"I didn't verify what {place} holds in that "
-                           "run, so I can't tell you.")
-        return " ".join(out)
+                return (f"The output folder listing showed {n} "
+                        f"{'entry' if n == 1 else 'entries'}." if n else
+                        "The output folder was empty when I listed it.")
+            return (f"I didn't verify what {place} holds in that run, so I "
+                    "can't tell you.")
+
+        # AN ANSWER THAT CLAIMS NOTHING IS NOT REWRITTEN (main 12-19). This
+        # split every delivered report into sentences and joined them with
+        # single spaces on the way out, whatever it found, so a list written
+        # one item per line arrived as one sentence. A live run: the worker
+        # answered 38 characters with four newlines, the result was handed off
+        # whole, and the payload went out at 24 characters with none. The
+        # flattening was here, after the claim guards and before the send.
+        # Nothing to answer now means the text goes back exactly as it came,
+        # and a sentence that is answered is edited inside its own line.
+        parts = [p for p in _SENT_SPLIT.split(text) if p.strip()]
+        if not any(_fix(p) != p for p in parts):
+            return text
+        out = []
+        for line in text.split("\n"):
+            if not line.strip():
+                out.append(line)
+                continue
+            sents = [p for p in _SENT_SPLIT.split(line) if p.strip()]
+            out.append(" ".join(_fix(p) for p in sents) if sents else line)
+        return "\n".join(out).strip("\n")
 
     def _named_question_file(self, task_id: int, ask: str, *,
                              allow_root: bool = True):
@@ -32637,7 +32677,9 @@ class Solus:
                                          "or STATUS: BLOCKED."})
                             continue
                         if declared0:
-                            declared, text = _split_status(text)
+                            _sd, _st = _split_status(text)
+                            text = self._shape("split_status", text, _st)
+                            declared = _sd
                         else:
                             # THE WORKER DID NOT SAY, WHICH IS NOT THE SAME AS
                             # SAYING PART OF IT IS UNFINISHED (main 12-17). A
@@ -32881,8 +32923,11 @@ class Solus:
                 # product's sentence and nothing else - no delivered status
                 # report, no worker narration stitched onto it.
                 ctx.refusal_outcome = True
-            text = _strip_foreign_list(text, f"{title} {brief}", ctx)
-            text = _apply_list_count(text, ctx)
+            text = self._shape(
+                "strip_foreign_list", text,
+                _strip_foreign_list(text, f"{title} {brief}", ctx))
+            text = self._shape("apply_list_count", text,
+                               _apply_list_count(text, ctx))
             if status == "done" and getattr(ctx, "list_rows", None) \
                     and not _compound_ask(_owner_ask(
                         self.store, task_id, title, brief)):
@@ -32990,8 +33035,9 @@ class Solus:
                         max_steps=max_steps, timeout=timeout)
                 # no file, but the worker did the work: paste it rather
                 # than drop the content behind a "no file" line
-                status, text = _file_fallback(
-                    text, _last_shell_evidence(msgs))
+                _fb = _file_fallback(text, _last_shell_evidence(msgs))
+                status = _fb[0]
+                text = self._shape("file_fallback", text, _fb[1])
             _rc = _last_shell_rc(msgs)
             if real and _rc not in (None, 0):
                 # FILES ARRIVED FROM A COMMAND THAT EXITED NON-ZERO: they are
@@ -33129,7 +33175,9 @@ class Solus:
                 if srcs:
                     text = f"{text.rstrip()}\nSources: " + " ".join(srcs)
             if status == "done" and text:
-                text = _rec_clean(text, brief, locals().get("srcs") or [])
+                text = self._shape(
+                    "rec_clean", text,
+                    _rec_clean(text, brief, locals().get("srcs") or []))
             if status == "done":
                 problem = _final_check(title, brief, text, real)
                 if problem and not _retry:
@@ -33320,7 +33368,9 @@ class Solus:
                     _keep = [x for x in re.split(r"(?<=[.!?])\s+", text)
                              if not (any(t in x.lower() for t in _toks)
                                      and _PAST_CUE.search(x))]
+                    _before = text
                     text = _sent + (" " + " ".join(_keep) if _keep else "")
+                    self._shape("premise_correction", _before, text)
                     self.store.kv_set(f"task_counted_line:{task_id}", _sent)
                     self.trace("premise_corrected", id=task_id,
                                claim=sorted(_toks)[0][:24])
@@ -42687,9 +42737,28 @@ def _report_reply(text: str) -> str:
                                     or _is_generic_ack(x)
                                     or x.lower().rstrip(".!") in
                                     ("done", "ok", "okay", "finished", "all good"))]
-    is_list = sum(1 for x in sents if _LIST_LINE.match(x)) >= 3 \
-        or len(_INLINE_ITEM.findall(t)) >= 3
-    out = ("\n" if is_list else " ").join(keep)
+    # A REPORT IS EDITED LINE BY LINE, NOT REJOINED (main 12-19). This joined
+    # the surviving sentences with a space or a newline of its own choosing,
+    # so every blank line in the report went and every indent inside a code
+    # fence went with it: a fence came out flush left and a list lost the gap
+    # above it. A live run lost four newlines and fifteen characters here,
+    # after the worker had answered whole and the guards had kept its shape.
+    # The lines the report was written in are the shape he reads, so only the
+    # sentences this function drops are removed; every other line goes out as
+    # it came.
+    dropped = {x.strip() for x in sents if x not in keep}
+    if not dropped:
+        out = t.strip()
+    else:
+        lines = []
+        for line in t.split("\n"):
+            if not line.strip():
+                lines.append(line)
+                continue
+            parts = [p for p in _SENT_SPLIT.split(line) if p.strip()]
+            held = [p for p in parts if p.strip() not in dropped]
+            lines.append(line if len(held) == len(parts) else " ".join(held))
+        out = "\n".join(lines).strip("\n").strip()
     if not out:
         return ""
     out = out[:1].upper() + out[1:]
