@@ -150,7 +150,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 43 | Mobilerun | droidrun/mobilerun | Phone agent with tolerant tool-call parser | read (partial) |  |
 | 44 | Pinky | DIYgod/pinky | Go phone agent with app-category policy | skim + headers |  |
 | 45 | Operit | AAswordman/Operit | Large Android agent app | skim |  |
-| 46 | AppAgent | TencentQQGYLab/AppAgent | Phone GUI agent with exploration notes | skim |  |
+| 46 | AppAgent | TencentQQGYLab/AppAgent | Phone GUI agent with exploration notes | skim | <!--claim: row_46 | test=tests/test_hooks_endpoint.py::test_a_signed_push_becomes_a_turn_on_its_named_route --> |
 | 47 | MobileAgent | X-PLUG/MobileAgent | Research phone agent stacks | skim |  |
 | 48 | PhoneClaw | rohanarun/phoneclaw | Monolithic Android agent | skim |  |
 | 49 | Sage-core, Jarvis (frhd), Khoj, Octop, TomoriBot, Synthetic_Heart, smooth-agent | various | Companion, Discord, server or Hermes-style forks | skim | dropped as gateway or multi-user |
