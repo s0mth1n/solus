@@ -33672,13 +33672,20 @@ class Solus:
         if origin is None:
             return
         try:
-            if await self._ack_task(task_id, origin):
+            # THE ONE CASE WHERE AN ENDED TASK IS STILL OWED ITS START LINE
+            # (main 12-19): the answer went out and did not land, so the row
+            # is closed and he has heard nothing at all. Saying the work had
+            # started is what keeps that from being silence, and the guard
+            # that stops a finished task's ack from arriving late must not
+            # stop this one.
+            if await self._ack_task(task_id, origin, answer_lost=True):
                 self.trace("ack_after_failed_delivery", id=task_id)
         except Exception as e:          # noqa: BLE001 - a line never breaks
             self.trace("ack_after_failed_delivery_failed", id=task_id,
                        err=type(e).__name__)
 
-    async def _ack_task(self, task_id: int, origin, ask: str = "") -> bool:
+    async def _ack_task(self, task_id: int, origin, ask: str = "",
+                        answer_lost: bool = False) -> bool:
         """He is told the work started, in one short line of our own
         words, before the worker's first step.
 
@@ -33728,6 +33735,24 @@ class Solus:
         if self._ack_dropped(task_id):
             # the answer is in hand: an ack now would be the second message
             self.trace("task_ack_skipped_answer_first", id=task_id)
+            self._ack_pending_clear(task_id)
+            return False
+        # A START LINE BELONGS TO A RUNNING TASK (main 12-19). "Working on
+        # <its title> now." is true while the work is going and false the
+        # moment it ends, and the sweep only knew that an ack was never sent.
+        # Live, two of these arrived ahead of an unrelated answer, from tasks
+        # that had finished minutes earlier. The row is the authority: a task
+        # that is not running, or whose answer is already in hand, is owed no
+        # start line - the delivery sweep speaks for a result.
+        try:
+            _r0 = self.store.task_get(task_id)
+        except Exception:      # noqa: BLE001 - an unreadable row is not a stop
+            _r0 = None
+        if _r0 is not None and not answer_lost \
+                and ((_r0["status"] or "") != "running" or _r0["delivered"]):
+            self.trace("task_ack_skipped_task_ended", id=task_id,
+                       status=_r0["status"],
+                       delivered=bool(_r0["delivered"]))
             self._ack_pending_clear(task_id)
             return False
         if int(origin or 0) in (self.__dict__.get("_approval_acked_mids")

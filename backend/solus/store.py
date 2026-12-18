@@ -10947,9 +10947,19 @@ class Store:
         """Owner tasks he has never been told about: the row exists and no
         word has gone out. A crash between the row and the line, or a
         restart in that gap, used to leave the ask in silence."""
+        # A START LINE FOR A TASK THAT HAS ENDED IS NOT AN ACK (main 12-19).
+        # This asked only for "never acked", so a task that finished before
+        # its ack went out - a fast one, or one whose ack was refused - was
+        # still owed a "Working on <its title> now." later, and the sweep
+        # sent it into whatever conversation was current. Live, two of those
+        # arrived ahead of an unrelated answer, from tasks that had been
+        # finished for minutes. The line says the work has started; a row
+        # that is not running and not undelivered has nothing to say it
+        # about, and an undelivered result is the delivery sweep's job.
         return self.db.execute(
             "SELECT id, title, brief, origin_msg, status, created FROM tasks"
             " WHERE ack_sent = 0 AND origin_msg IS NOT NULL"
+            " AND status = 'running' AND delivered = 0"
             " AND created > ? ORDER BY id", (now - window,)).fetchall()
 
     def tasks_undelivered(self, now: float) -> list:
