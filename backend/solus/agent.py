@@ -3324,6 +3324,10 @@ class Solus:
             if _google_ready:
                 self._extra_tools += tools.google_tools()
                 self.trace("google_tools_on")
+            if getattr(self.cfg, "mailbox", None):
+                # HIS OWN MAILBOX IS NOT GOOGLE (12-18): offered when config
+                # names an imap_host, because that is when it can work.
+                self._extra_tools += tools.mailbox_tools()
 
     # ---------- emergency stop (idea: hermes agent/estop.py, MIT, which
     # ported gastown's estop.go) ----------
@@ -28614,11 +28618,17 @@ class Solus:
             self._last_browser_ts = time.time()
             return redact(await self._browser_call(name, args))
 
-        if name in ("mail_send", "calendar_manage"):
+        if name in ("mail_send", "calendar_manage", "mailbox_send"):
             denied = await self._google_gate(name, args,
                                              self._new_request_id())
             if denied:
                 return denied
+            if name == "mailbox_send":
+                # THE CARD SAID YES, SO THE SEND MAY GO (12-18): the tool
+                # itself refuses without this, so a code path that reaches
+                # mailbox_send without passing this gate cannot send. Set here
+                # and cleared after the call, never stored.
+                self._mailbox_send_approved = True
         if name == "delegate_group":
             return await self._delegate_group(args)
         if name == "delegate_task":
@@ -33126,7 +33136,7 @@ class Solus:
             return tier in (risk.MEDIUM, risk.HIGH, risk.CONSENT)
         if name.startswith("browser_") and hasattr(self, "browser_run"):
             return bool(risk.browser_outward(name, args))
-        if name == "mail_send":
+        if name in ("mail_send", "mailbox_send"):
             return True
         if name == "calendar_manage" and str(args.get("action", "")).lower() \
                 in ("create", "update", "delete", "respond"):
@@ -33144,7 +33154,7 @@ class Solus:
         if self.cfg.approval_mode == "off":
             return ""
         what = ""
-        if name == "mail_send":
+        if name in ("mail_send", "mailbox_send"):
             to = str(args.get("to") or "").strip()
             subj = str(args.get("subject") or "").strip()
             body = " ".join(str(args.get("body") or "").split())

@@ -347,6 +347,9 @@ class Config:
                                  # ~/.ssh, the data folder, its databases and
                                  # the secrets store are always denied
     app_port: int = 8787
+    #: his own mailbox over IMAP/SMTP (solus/mail.py). The credential is NOT
+    #: here: `secret` names a vault item, read when mail is used.
+    mailbox: dict = None
     approval_mode: str = "smart"   # smart | manual | off (solus/risk.py)
     public_base_url: str = ""     # https origin a one-time consent link is
                                   # built on; empty = in-chat answers only
@@ -790,6 +793,7 @@ def load(path: str) -> Config:
         gateway_account_rpd=int((raw.get("gateway") or {}).get(
             "account_rpd", 10000)),
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
+        mailbox=dict(raw.get("mailbox") or {}),
         approval_mode=(raw.get("approval_mode") if raw.get("approval_mode")
                        in ("smart", "manual", "off") else "smart"),
         public_base_url=str(raw.get("public_base_url", "") or "").rstrip("/"),

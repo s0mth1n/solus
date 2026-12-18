@@ -34,6 +34,20 @@ net:
 # {"NAME": {"value": "...", "hosts": ["example.com"]}}. The model writes
 # {{secret:NAME}} in browser_fill or browser_type; the value is filled in code,
 # only on those hosts, and scrubbed from every reply.
+# His own mailbox over IMAP/SMTP (solus/mail.py): any provider, not just
+# Gmail. The password is NOT here - `secret` names a vault item, read when mail
+# is used. Gmail, Fastmail, iCloud and most work servers take an app password
+# (2FA on, then a one-time app password in the provider's security settings);
+# a provider that requires OAuth instead will not work this way.
+# mailbox:
+#   imap_host: imap.gmail.com
+#   imap_port: 993
+#   smtp_host: smtp.gmail.com
+#   smtp_port: 465
+#   user: him@example.com
+#   folder: INBOX
+#   secret: MAILBOX_APP_PASSWORD
+
 services:
   app_api: true                 # the phone app talks to Solus on loopback
   # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
