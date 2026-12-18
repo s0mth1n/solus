@@ -1647,6 +1647,11 @@ class Solus:
         # timeout must not kill them, the card's own clock governs
         self._approval_awaiters: set = set()
         self.worker_stall = 240     # seconds a model call may take
+        # A TOOL CALL IS THE OTHER WAY A RUN WEDGES (live 12-18): task 43
+        # sat at running with the worker silent from step 12. The model
+        # call was bounded and a tool with no bound of its own was not.
+        # This number applies only to those tools; see _SELF_BOUNDED.
+        self.tool_stall = 300       # seconds an UNBOUNDED tool may take
         self._denials: dict[int, int] = {}
         self._schedule_runs: set[int] = set()
         #: schedule id -> the task its current run started, so /unschedule can
@@ -35000,8 +35005,27 @@ class Solus:
             # the approval was for this one call: the next command starts
             # without it, whatever this one was allowed to reach
             ctx.network_ok = True
+        _bound = None if name in _SELF_BOUNDED else self.tool_stall
         try:
-            return await tools.run_tool(name, args, ctx, app=self)
+            _call = tools.run_tool(name, args, ctx, app=self)
+            if _bound is None:
+                return await _call
+            return await asyncio.wait_for(_call, timeout=_bound)
+        except asyncio.TimeoutError:
+            # THE ROW MUST END, NOT WAIT (live 12-18): a tool with no bound of
+            # its own left task 43 at running with the worker silent from step
+            # 12. The step is reported as a failure, which the seal names, so
+            # the run ends with a sentence he can act on. The sentence says
+            # WHICH bound was hit, so this never reads as a verdict on what
+            # the tool was doing.
+            self.trace("worker_tool_stalled", id=task_id, tool=name,
+                       after=_bound)
+            return (f"error: {name} carries no timeout of its own and did "
+                    f"not answer within {_bound} seconds, so the run's bound "
+                    "for unbounded tools stopped it. That is a timeout, not a "
+                    "verdict on what it was doing. Nothing after this step "
+                    "can be trusted: report what you did and what you could "
+                    "not do.")
         finally:
             if _net_ok:
                 ctx.network_ok = False
@@ -40577,6 +40601,21 @@ def _split_status(text: str) -> tuple[str | None, str]:
 _EMPTY_FINAL = "empty_final_response"
 # a done report naming a file that is not there (row 123, 12-18)
 _CLAIMED_FILE_MISSING = "claimed_file_missing"
+# TOOLS THAT ALREADY BOUND THEMSELVES ARE LEFT ALONE (main 12-19). A bound
+# has to come from what it encloses. shell clamps its command at 600s
+# (tools.py:3466, min(args timeout or cfg.shell_timeout, 600)) and a risky
+# command can wait 600s more on the owner's tap (agent._ask_approval), so any
+# single number wrapped around it either kills a legitimate nine-minute build
+# or is larger than the tool's own bound and protects nothing. The hole was
+# the tool with NO bound at all - start_command probing a sandbox that never
+# came back - and that is what this bound is for.
+_SELF_BOUNDED = frozenset({
+    "shell",             # tools.py:3466 clamps the command at 600s
+    "execute_code",      # tools.py:4372 the same clamp for a snippet
+    "web_fetch",         # _FETCH_DEADLINE = 25s, whole call
+    "image_generate",    # _IMAGE_DEADLINE = 100s, whole call
+})
+
 _HARD_STOPS = frozenset({"error", _EMPTY_FINAL})
 _SOFT_STOPS = frozenset({"steps", "time", "repeat", "errors", "stall"})
 
