@@ -32,11 +32,15 @@ def _box(monkeypatch, tmp_path, *, can_drop=True, bwrap=None):
                                  "drop": False})
     monkeypatch.setattr(shellrun, "shell_identity",
                         lambda *a, **k: dict(IDENT, can_drop=can_drop))
-    monkeypatch.setattr(
-        shellrun, "bwrap_argv",
-        lambda *a, **k: list(bwrap) if bwrap is not None else
-        ["/bin/bwrap", "--dev-bind", "/", "/", "--", "/bin/sh", "-c", "x"])
     seen = {}
+
+    def _bw(*a, **k):
+        seen["bwrap_kw"] = k
+        return (list(bwrap) if bwrap is not None else
+                ["/bin/bwrap", "--dev-bind", "/", "/", "--", "/bin/sh", "-c",
+                 "x"])
+
+    monkeypatch.setattr(shellrun, "bwrap_argv", _bw)
 
     class _P:
         pid = 4242
@@ -89,3 +93,35 @@ def test_an_unconfined_job_is_still_plain(monkeypatch, tmp_path):
     assert seen["argv"][0].endswith("sh")
     assert r["sandboxed"] is False
     assert r["sandbox_reason"] == "no bwrap here"
+
+
+def test_the_log_folder_is_not_bound_once_the_job_drops(monkeypatch, tmp_path):
+    """THE DATA FOLDER IS 0700 FOR THE APP USER ALONE (main 12-18). After the
+    drop the child is the shell user, so binding the log folder made bwrap
+    refuse to start at all: "Can't find source path .../bg: Permission
+    denied". The exit status travels on the log's last line instead."""
+    seen = _box(monkeypatch, tmp_path)
+    bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
+    assert seen["bwrap_kw"]["extra_rw"] == []
+    seen2 = _box(monkeypatch, tmp_path, can_drop=False)
+    bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
+    assert seen2["bwrap_kw"]["extra_rw"] == [str(tmp_path / "bg")]
+
+
+def test_the_last_line_the_child_wrote_carries_its_exit_code(tmp_path):
+    """The exit file is in a folder the dropped child cannot write, so the
+    wrapper prints the code with the job's own token. status() reads that when
+    the file is missing, instead of calling a finished job gone."""
+    import json
+    log = tmp_path / "bg" / "j1.log"
+    log.parent.mkdir()
+    log.write_text("hi\nSOLUS-EXIT:# SOLUS-BG-j1:0\n")
+    (tmp_path / "bg_jobs.json").write_text(json.dumps({"j1": {
+        "id": "j1", "command": "echo hi", "cwd": str(tmp_path),
+        "log": str(log), "exit_file": str(tmp_path / "bg" / "j1.exit"),
+        "started": 0, "status": "running", "token": "# SOLUS-BG-j1",
+        "sandboxed": True}}))
+    st = bgjob.status("j1", data_dir=str(tmp_path))
+    assert st["status"] == "finished", st
+    assert st["exit_code"] == 0, st
+    assert not st.get("record_lost"), st

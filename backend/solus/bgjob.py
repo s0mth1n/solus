@@ -142,8 +142,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # the token rides IN the command line as a comment: that is what
     # proves a pid is still ours after a restart, when the app is no longer
     # the parent and cannot reap or trust a recycled pid
+    # THE CHILD SAYS HOW IT ENDED ON ITS OWN STDOUT (main 12-18). The exit
+    # file lives in the app's data folder, which the shell user cannot reach
+    # once the job drops to it, so the file is a fallback now and the last
+    # line of the log is the record: the parent owns that file and it
+    # survives a restart. The token in the line is what proves it is ours.
     wrapped = (f"# {token}\n{command}\n"
-               f"printf '%s' $? > {shlex.quote(exit_path)}\n")
+               f"_solus_rc=$?\n"
+               f"printf '%s' \"$_solus_rc\" > {shlex.quote(exit_path)} "
+               f"2>/dev/null\n"
+               f"printf 'SOLUS-EXIT:%s:%s\\n' \"$SOLUS_BG_ID\" \"$_solus_rc\"\n")
     shell = shellrun.scrub_env().get("SHELL") or "/bin/sh"
     # ONE READ OF THE STATE, USED FOR BOTH DECISIONS (main 12-16).
     # bwrap_available() is itself sandbox_state() == "passed", so asking it and
@@ -164,8 +172,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # no exit file was ever written, and status() read a missing file
             # as gone/lost for every job that ended. The log file looked fine
             # because the parent captures stdout into it.
+            # THE LOG FOLDER IS ONLY BOUND WHEN THE CHILD IS THE APP USER
+            # (main 12-18). After the drop the child is the shell user, and
+            # the data folder is 0700 for the app user alone: bwrap cannot
+            # even stat the bind ("Can't find source path ... Permission
+            # denied") and the job died on it. The exit status travels on the
+            # log's last line instead, so nothing is lost by leaving it out.
+            _ident = shellrun.shell_identity()
+            _extra = [] if shellrun.drops(_ident) else [logs]
             _bwrap = shellrun.bwrap_argv(wrapped, cwd, shell, net,
-                                         data_dir=data_dir, extra_rw=[logs])
+                                         data_dir=data_dir, extra_rw=_extra)
         except _landlock.UnsafeWorkspace as e:
             # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
             # bwrap binds whatever it is handed, and a job outlives the turn,
@@ -183,7 +199,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # prefix, same reason: use the caps for the uid change, clear them,
             # then exec bwrap - so the job also runs as the shell user rather
             # than keeping the identity that holds the keys.
-            argv = shellrun._exec_prefix(shellrun.shell_identity()) + _bwrap
+            argv = shellrun._exec_prefix(_ident) + _bwrap
             _confined = True
     if not argv:
         argv = [shell, "-c", wrapped]
@@ -254,12 +270,27 @@ def status(jid: str, *, data_dir: str) -> dict:
             exit_code = int((f.read() or "").strip() or -1)
     except (OSError, ValueError):
         exit_code = None
+    lines, size, capped = _tail(row.get("log") or "")
+    if exit_code is None:
+        # THE LAST LINE THE CHILD WROTE IS ITS STATUS (main 12-18). The exit
+        # file sits in a folder the dropped child cannot write to, so the
+        # wrapper also prints the code, with the job's own token in the line.
+        want = str(row.get("token") or "")
+        for ln in reversed(lines):
+            if not ln.startswith("SOLUS-EXIT:"):
+                continue
+            bits = ln.split(":")
+            if len(bits) >= 3 and bits[1] == want:
+                try:
+                    exit_code = int(bits[2])
+                except ValueError:
+                    exit_code = None
+            break
     running = _alive(int(row.get("pid") or 0), row.get("token") or "")
     if exit_code is not None:
         running = False
     out["running"] = running
     out["exit_code"] = exit_code
-    lines, size, capped = _tail(row.get("log") or "")
     out["tail"] = lines
     out["bytes"] = size
     out["capped"] = capped
