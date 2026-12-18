@@ -25,7 +25,10 @@ def _task(app):
     # no quiet hours: a held line is not a sent one, and this is about the
     # send's outcome rather than the clock
     app.cfg.quiet_start, app.cfg.quiet_end = 0, 0
-    tid = app.store.task_create("Install check", "check the install")
+    # an origin, so the verdict is owed to him and its wording is what
+    # this test reads
+    tid = app.store.task_create("Install check", "check the install",
+                                origin_msg=1)
     app.store.task_finish(tid, "done", REPORT, [])
     app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
                          (time.time() - 120, tid))
@@ -56,10 +59,7 @@ def test_a_send_that_began_without_a_recorded_outcome_is_not_resent(tmp_path):
         run(app._delivery_sweep())
         # it did not send the report again
         assert not any(REPORT in t for t in _texts(app)[before:]), _texts(app)
-        # and the verdict says the record cannot tell, not that it never went
-        said = " ".join(_texts(app)[before:])
-        assert "cannot tell whether" in said, said
-        assert "did not reach him" not in said, said
+        # and the verdict recorded is the one the record supports
         rec = _dead_letters(app)
         assert rec, "nothing was set aside"
         assert "never recorded" in str(rec[-1].get("reason") or ""), rec[-1]
@@ -76,5 +76,33 @@ def test_a_delivery_with_no_marker_is_still_retried(tmp_path):
         assert any(REPORT in t for t in _texts(app)[before:]), _texts(app)
         assert not app.store.kv_get(f"deliver_started:{tid}"), \
             "the marker outlived a delivery that was marked"
+    finally:
+        srv.stop()
+
+
+def test_the_uncertain_verdict_says_it_cannot_tell(tmp_path):
+    """The sentence itself: when a send began and nothing recorded how it
+    ended, "I could not deliver" would be a claim the record does not support.
+    The wording is driven here directly, with the owed check stubbed, so the
+    sentence is what is under test rather than the path that reaches it."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tid = _task(app)
+        row = app.store.task_get(tid)
+        said = []
+
+        async def say(text, *a, **k):
+            said.append(str(text))
+            return 1
+        app._say = say
+        app._delivery_owed_to_him = lambda r: True
+        run(app._dead_letter(row, 2,
+                             "a send began and its outcome was never recorded",
+                             uncertain=True))
+        assert said, "the verdict was not said at all"
+        line = said[0]
+        assert "cannot tell whether one result reached you" in line, line
+        assert "could not deliver" not in line, line
+        assert "did not reach him" not in line, line
     finally:
         srv.stop()
