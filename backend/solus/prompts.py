@@ -60,9 +60,9 @@ Hard rules:
 # one sentence per switch, chosen by the config value
 _SWITCHES = (
     ("shell_enabled",
-     "Shell is on: shell and execute_code run commands in the data folder.",
-     "Shell is off: no shell or execute_code tool; a task that needs a "
-     "command says so."),
+     "Shell is on. A command or background-job ask is a delegate_task.",
+     "Shell is off: a command or a background-job ask cannot run; say so "
+     "plainly."),
     ("browser_enabled",
      "Browser is on: browser_* tools open, read and click pages.",
      "Browser is off: no browser_* tools; an unreadable page is named as "
