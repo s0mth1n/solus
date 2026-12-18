@@ -199,6 +199,41 @@ bisect. It has NOT been applied to the 83 greens. The rule for doing it: a file
 needs the pass when its test input arrives through routing, dispatch or config
 rather than being built inside the test. Start the next chunk with those.
 
+## Re-checked against main e473822e (12-18)
+
+The 1-320 block was measured at `627f191` and its reds were never re-run. They
+have now been re-run at `e473822e`, so this is what survives of them.
+
+STILL RED, and each needs its own bisect before anyone calls it stale:
+
+| File | Now |
+| --- | --- |
+| `test_a_deadline_is_ours.py` | 1 failed, 1 passed: `test_read_page_s_deadline_names_our_own_deadline_too` |
+| `test_a_reason_only_if_we_checked.py` | 1 failed, 9 passed: `test_a_failed_save_carries_the_error` |
+| `test_ask_always_answers.py` | 1 failed, 38 passed: the vague-ask case, `shift my evening thing to tomorrow evening` |
+| `test_back_online.py` | 1 failed, 5 passed |
+| `test_code_verified.py` | 3 failed, 4 passed: `test_the_check_runs_on_a_copy_and_never_his_files`, `test_a_failure_is_named_not_guessed`, and the dependencies case |
+
+NOW GREEN at this head, so their old reds are history rather than work:
+`test_a_run_that_produced_nothing_is_not_a_success.py` (fixed on
+`solus/j-119-and-the-red`), `test_a_shown_time_is_his_time.py`,
+`test_a_summary_survives_the_digest.py`, `test_appapi.py` (52 passed),
+`test_backupcheck.py`, `test_bg_process_list.py`, `test_bg_stopped.py`,
+`test_cron_manage.py`, `test_day_fact_guard.py`.
+
+That is nine of the fourteen files whose reds were recorded at `627f191`. The
+greens in 1-320 have NOT been re-run, so this section says nothing about them.
+
+## Work opened from the 792-884 block
+
+| Branch | What it settles |
+| --- | --- |
+| `unit-directive-is-exact` | row 106's marker: the unit is read as directives, in the source and in what the install wrote under the fake root, so appending to a value reds. Needed the fake repo to carry the real `deploy/solus.service` instead of the placeholder `UNIT` |
+| `the-funnel-never-reports-a-send-it-did-not-make` | `0ab17fa0`'s duplicate guard returned the earlier send's id for a line it suppressed, so a cap-blind warning was recorded in the kv store and the messages table while nothing went out. A suppression now answers 0, only a landed line is suppressed, and a caller that owns its own state says so with `repeat_ok` |
+| `the-dedupe-floor-is-aged-not-the-row` | the third `test_unsent_row_dropped` red: the dedupe window is five seconds on (session, words) with TWO marks, and the test aged only the row's ts. The memory floor is stamped from the wall clock, so the test's time-travel never reached it. Product right, test stale |
+| `the-failed-step-is-named-not-hidden` | `test_worker_tool_failed_not_done.py` rewritten: the run is done when the answer is there, the step that did not run is named in his words, and the record keeps `stop_reason` `tool_failed` and `failed_tools` |
+| `install-record-of-what-it-left-running` | WIP, deliberately red: the record the no-op rule needs when the process cannot be asked. The write is never reached on the update path; see the commit message |
+
 ## Not run
 
 Nothing in the 884-file list at `b4ea1bf` is now unattempted. Five files are
