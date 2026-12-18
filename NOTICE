@@ -132,3 +132,17 @@ shell runner's script operand by POSIX argv option rules, and re-reading that
 script as a command. Their parser is tree-sitter-bash and is neither used nor
 vendored; the lexer walk is Solus's own, on solus/shelllex.py. No source code
 is copied.
+
+Shell gate (solus/shellgate/): the rail ids fetch-to-exec, raw-disk-op and
+catastrophic-delete, the HIGH/UNKNOWN split that keeps "cannot tell" out of
+"safe", the wrapper option-arity tables and the typed view over a bash parse
+are adapted from OpenHands' software-agent-sdk
+(OpenHands/software-agent-sdk, MIT License, Copyright (c) 2026 OpenHands
+contributors), security/defense_in_depth/policy_rails.py,
+security/defense_in_depth/shell_semantics.py and security/_shell_ast.py. The
+read-only command allowlist and its per-argument exceptions (find -exec,
+base64 -o, rg --pre) and the wrapper depth cap that fails closed are adapted
+from OpenAI Codex (openai/codex, Apache License 2.0, Copyright OpenAI),
+codex-rs/shell-command/src/command_safety/. Both are reimplemented in Python
+against tree-sitter-bash (MIT); no Rust or TypeScript source is vendored. The
+rails Solus adds, the reasons, the tier mapping and the corpus are our own.
