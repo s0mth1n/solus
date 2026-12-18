@@ -129,6 +129,22 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
         {"tool_calls": [("web_search", {"query": "free llm providers 2"})]},
         {"content": "OpenRouter, Gemini and Groq have free tiers."}]}
     app, srv = make_app(tmp_path, script)
+    # THE ACK IS HELD FOR A MOMENT SINCE 12-17 (cfg.ack_delay_s, 4s by
+    # default) so a task that answers in a second costs one message. This
+    # worker answers in under a second, so with the shipped hold there is no
+    # line at all and nothing to count - which made this assertion vacuous
+    # rather than true (measured 12-19: the only text was the answer and the
+    # trace said task_ack_dropped). The subject is the BOUNCE, so the hold is
+    # set short and the worker is held past it: the line goes out first, the
+    # empty pass is bounced and re-run, and D1 says he still reads it once.
+    app.cfg.ack_delay_s = 0.2
+    real = type(app)._worker_run
+
+    async def slow(*a, **k):
+        await asyncio.sleep(1.0)      # past the hold, not past the test
+        return await real(app, *a, **k)
+
+    app._worker_run = slow
 
     async def go():
         delivery = asyncio.create_task(app._delivery_loop())

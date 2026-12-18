@@ -19,9 +19,11 @@ REG-178):
 import asyncio
 import json
 import time
+from datetime import datetime
 
 import pytest
 
+from clockpin import IST, pin_both
 from test_core import FakeTG, make_app, run
 from solus import agent as agent_mod
 from solus.agent import Solus
@@ -350,7 +352,8 @@ def test_a_placeholder_in_a_statement_asks_which_thing(tmp_path):
     srv.stop()
 
 
-def test_a_placeholder_clause_does_not_swallow_the_clause_beside_it(tmp_path):
+def test_a_placeholder_clause_does_not_swallow_the_clause_beside_it(
+        tmp_path, monkeypatch):
     """Two clauses, one vague: the fact is stored and the question is asked
     about the other one, in its own words. Neither clause may answer for
     both - a row dropped because the sentence also asked is the silence this
@@ -358,6 +361,12 @@ def test_a_placeholder_clause_does_not_swallow_the_clause_beside_it(tmp_path):
     answer."""
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}],
                                    "worker": []})
+    # THE EXPECTATION IS A CALENDAR DATE, SO THE CLOCK IS PINNED (12-19).
+    # "saturday" said on a Saturday resolves to the next one, so the row read
+    # "Saturday 26 Dec 2026" the first time this ran on a Saturday: the date
+    # in the assertion was a fact about the day it was written. Pinned to a
+    # Friday, the next Saturday is the 19th and the expectation is stable.
+    pin_both(monkeypatch, app, datetime(2026, 12, 18, 10, 0, tzinfo=IST))
     run(asyncio.wait_for(app.handle(
         {"text": "move my evening thing to friday, and the shoot is on "
                  "saturday", "message_id": 5}), 30))

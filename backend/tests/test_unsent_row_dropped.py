@@ -98,8 +98,12 @@ def test_only_the_newest_of_two_identical_rows_is_dropped(tmp_path):
         app.store.db.execute("UPDATE messages SET ts=ts-60 WHERE id=?",
                              (older,))
         app.store.db.commit()
-        for _k, (_c, _t) in list(getattr(app.store, "_said_mem", {}).items()):
-            app.store._said_mem[_k] = (_c, _t - 60)
+        # THE FLOOR IS (words, stamp, row id) SINCE 12-18: the third field is
+        # what says whether the line is still on top, so aging the stamp has
+        # to carry it. Unpacking two values here was the test reading a shape
+        # the store no longer has.
+        for _k, _v in list(getattr(app.store, "_said_mem", {}).items()):
+            app.store._said_mem[_k] = (_v[0], _v[1] - 60, _v[2])
         newer = app.store.add_message(CHAT_SESSION, "assistant", text)
         assert newer and newer != older, (older, newer)
 

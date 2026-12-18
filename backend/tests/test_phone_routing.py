@@ -122,7 +122,15 @@ def test_phone_tools_offered_to_front_when_phone_on(tmp_path):
     front = [r for r in srv.requests if r.get("tools")]
     assert front, "front never called the model with tools"
     names = _tool_names(front[0])
-    assert "delegate_task" in names
+    # A TURN THAT CARRIES A FRONT-ONLY TOOL DOES NOT DELEGATE (12-17). The
+    # phone tools are front-only, so the delegate names are taken off this
+    # turn's list - a worker is offered none of the phone tools, and a
+    # delegated phone ask ends in the worker's refusal plus the model's own
+    # claim on top of it. This assertion used to be the opposite, which
+    # pinned the shape that rule exists to remove
+    # (tests/test_front_only_turn.py).
+    assert "delegate_task" not in names, names
+    assert "delegate_group" not in names, names
     assert {"phone_tree", "phone_text"} <= names or \
         any(n.startswith("phone_") for n in names)
 

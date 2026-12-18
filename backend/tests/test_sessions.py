@@ -343,10 +343,17 @@ def test_z5_history_search_hardened(tmp_path):
                   (time.time() - 400 * 86400,))
     st.db.commit()
     assert st.history_search("100% sure") == []
-    # long content is capped
+    # long content is capped - ON THE QUOTE (12-19). The cap is the 300
+    # characters history_search keeps of the row; the untrusted prefix, the
+    # day and the speaker tag are added outside it, so a bound on the whole
+    # line has to allow for a tag it never counted (it read 382 against a 380
+    # ceiling). Count the thing the sentence is about.
     st.add_message("chat", "user", "ramble " + "x" * 500)
     hit = st.history_search("ramble")[0]
-    assert len(hit) <= len(UNTRUSTED_PRE) + 320
+    assert hit.startswith(UNTRUSTED_PRE)
+    quote = hit[len(UNTRUSTED_PRE):].split(": ", 1)[1]
+    assert len(quote) <= 300, len(quote)
+    assert quote.count("x") <= 300, quote.count("x")
 
 
 def test_z6_rekey_once_and_keeps_rename(tmp_path):

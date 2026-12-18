@@ -46,6 +46,15 @@ def test_read_page_s_deadline_names_our_own_deadline_too(monkeypatch):
 
     monkeypatch.setattr(webread, "_get", hang)
     monkeypatch.setattr(webread, "FETCH_DEADLINE", 0.05)
+
+    # THE ADDRESS RULE ANSWERS FIRST (12-17): read_page checks egress before
+    # it fetches, and 10.255.255.1 is a private address, so the call never
+    # reached the patched _get and the reason was the policy's, not ours.
+    # This test is about the deadline sentence, so the address is declared -
+    # the way a caller declares one it means to reach.
+    async def allow(url):
+        return ""
+    monkeypatch.setattr(webread.egress, "acheck", allow)
     page = run(webread.read_page("http://10.255.255.1/x"))
     assert page.text == ""
     assert "did not answer within" in page.reason
