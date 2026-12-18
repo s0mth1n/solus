@@ -1488,7 +1488,7 @@ PY
   SANDBOX_UNPROVEN=0
   proof_py=/tmp/solus-install-proof-$$.py
   ( umask 022; cat > "$proof_py" <<'PROOF'
-import os, shutil, sys, time
+import os, shutil, sys, tempfile, time
 from solus import bgjob, shellrun
 
 ws = sys.argv[1]

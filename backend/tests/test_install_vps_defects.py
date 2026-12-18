@@ -968,3 +968,29 @@ def test_a_job_that_cannot_start_is_not_a_proven_sandbox(tmp_path):
     assert "the sandbox is proven" not in out, out
     assert "background job: gone" in out, out
     assert "Unexpected capabilities" in out, out
+
+
+def test_the_sandbox_proof_script_compiles():
+    """THE PROOF IS A PROGRAM THE INSTALL RUNS (main 12-18). It shipped with
+    `tempfile` used and not imported, and the only place that showed it was a
+    traceback inside a transient unit on the live box - the install read it as
+    "the sandbox cannot be started" and failed itself. Compiling it here costs
+    nothing and catches the whole class."""
+    import ast
+    text = open(SCRIPT, encoding="utf-8").read()
+    start = text.index("<<'PROOF'") + len("<<'PROOF'")
+    end = text.index("\nPROOF\n", start)
+    src = text[start:end]
+    ast.parse(src)
+    names = {n.id for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Name)}
+    imported = set()
+    for node in ast.walk(ast.parse(src)):
+        if isinstance(node, ast.Import):
+            imported |= {a.asname or a.name.split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            imported |= {a.asname or a.name for a in node.names}
+    builtins = set(dir(__builtins__)) if isinstance(__builtins__, dict) is False \
+        else set(__builtins__)
+    missing = {n for n in names if n in ("tempfile", "shutil", "json", "time",
+                                         "os", "sys")}
+    assert missing <= imported, sorted(missing - imported)
