@@ -77,6 +77,14 @@ OUTBOUND = [
 # not the recipient of the send, and the thing sent went to him in chat. So the
 # signal is the RECIPIENT SLOT of the send verb ("sent Ins the ask", "sent it
 # to the builder"), not a third party mentioned anywhere in the sentence.
+#
+# THE SECOND BREAKER, FOR THE SLOT RULE ITSELF: "I already sent the Tailscale
+# key vault link, please fill it in". A capitalized token in the slot is not a
+# person - it is a product name, and "sent the author X" and "sent the
+# Tailscale key" look the same to a naive capital-letter test. So the slot
+# rule needs the capitalized token to be a name on its own (followed by "the",
+# punctuation or the end), not a modifier of a lowercase noun. Both breakers
+# stay in the corpus so the next person meets them before writing the rule.
 
 
 def _corrected(sentence):
