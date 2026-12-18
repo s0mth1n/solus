@@ -37,7 +37,13 @@ def _repo(tmp_path):
         services:
           app_api: false
     """))
-    (src / "deploy" / "solus.service").write_text("UNIT\n")
+    # THE UNIT THE REPO CARRIES, NOT A PLACEHOLDER (12-18): this used to write
+    # "UNIT", so the installed-unit assertion below could only ever read a
+    # stub and row 106's marker proved nothing about the unit that lands on a
+    # hosted box. Copying the real file costs nothing and makes the assertion
+    # about the thing the row names.
+    (src / "deploy" / "solus.service").write_text(
+        open(os.path.join(os.path.dirname(SCRIPT), "solus.service")).read())
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)
     subprocess.run(["git", "add", "-A"], cwd=src, check=True)
@@ -109,6 +115,14 @@ def test_one_command_installs_everything_it_needs(tmp_path):
     assert "OPENROUTER_API_KEY=sk-or-test" in env.read_text()
     # the unit, the operator command, the rotation rule
     assert (root / "etc/systemd/system/solus.service").exists()
+    # AND THE UNIT THAT LANDED ON THE BOX, READ AS DIRECTIVES (12-18): a
+    # hosted deploy is proven by what the installer wrote under
+    # /etc/systemd/system, and a substring is not a directive - appending to
+    # the value used to leave the marker true.
+    installed = (root / "etc/systemd/system/solus.service").read_text()
+    assert _directive(installed, "Restart") == ["always"], installed
+    assert _directive(installed, "WantedBy") == ["multi-user.target"], \
+        installed
     assert (root / "usr/local/bin/solus-ctl").exists()
     assert (root / "etc/logrotate.d/solus").exists()
     # and it was enabled (starts on boot) and started
@@ -117,12 +131,26 @@ def test_one_command_installs_everything_it_needs(tmp_path):
     assert "restart solus" in calls
 
 
+def _directive(unit, key):
+    """The values a unit gives a directive, one per line it appears on.
+
+    A SUBSTRING IS NOT A DIRECTIVE (12-18). This test used to assert
+    `"Restart=always" in unit`, which stays true if the value is appended to
+    ("Restart=always and more"), so the marker for row 106 named a check that
+    could not fail for the thing it names. Reading the value between the `=`
+    and the end of the line is what bites.
+    """
+    return [line.split("=", 1)[1].strip() for line in unit.splitlines()
+            if line.strip().startswith(key + "=")]
+
+
 def test_the_unit_restarts_on_failure_starts_on_boot_and_is_not_root():
     unit = open(os.path.join(os.path.dirname(SCRIPT), "solus.service")).read()
-    assert "Restart=always" in unit
-    assert "WantedBy=multi-user.target" in unit
-    assert "User=solus" in unit and "User=root" not in unit
-    assert "ReadWritePaths=/var/lib/solus" in unit
+    assert _directive(unit, "Restart") == ["always"], _directive(unit,
+                                                                 "Restart")
+    assert _directive(unit, "WantedBy") == ["multi-user.target"]
+    assert _directive(unit, "User") == ["solus"]
+    assert _directive(unit, "ReadWritePaths") == ["/var/lib/solus"]
 
 
 def test_logs_have_a_rotation_rule_that_bounds_them():
