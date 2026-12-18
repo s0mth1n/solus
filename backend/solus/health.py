@@ -22,27 +22,16 @@ from . import config as config_mod
 
 def lock_state(data_dir: str) -> str:
     """'held' when a live process holds the data-dir lock, 'free' when the
-    lock file is there and nobody holds it, 'missing' before the first run."""
-    path = os.path.join(data_dir, "solus.lock")
-    if not os.path.exists(path):
-        return "missing"
-    try:
-        import fcntl
-    except ImportError:          # not a POSIX host: no lock to read
-        return "unknown"
-    try:
-        fd = os.open(path, os.O_RDWR)
-    except OSError:
-        return "unknown"
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return "held"        # someone else holds it: the agent is up
-        fcntl.flock(fd, fcntl.LOCK_UN)
-        return "free"
-    finally:
-        os.close(fd)
+    lock file is there and nobody holds it, 'missing' before the first run,
+    and 'unlocked <reason>' when the filesystem would not let the store take
+    it at all.
+
+    ONE ANSWER FOR THE WHOLE BOX (12-19): the read moved into dirlock, which
+    is what takes the claim, so health and the doctor cannot report different
+    things about the same file.
+    """
+    from . import dirlock
+    return dirlock.state(data_dir)
 
 
 def _pid(data_dir: str) -> int | None:
@@ -484,6 +473,22 @@ def _store(data_dir: str) -> dict:
     # caught - by this probe when the box is down, and by the pulse when it is
     # up.
     _dir = dirlock.state(data_dir)
+    if not _dir.startswith("unlocked"):
+        # THE LOCK FILE MAY BE THE ONE THING THAT COULD NOT BE WRITTEN (12-19):
+        # a lock file it may not open leaves no note in the file, so the store
+        # records the reason in the kv and this is where it is picked up.
+        try:
+            _con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                   timeout=2.0)
+            try:
+                _row = _con.execute(
+                    "SELECT v FROM kv WHERE k='store_dir_unlocked'").fetchone()
+            finally:
+                _con.close()
+            if _row and _row[0]:
+                _dir = "unlocked " + str(_row[0])
+        except sqlite3.Error:
+            pass
     if lock_state(data_dir) == "held":
         return {"ok": True, "writable": None, "path": path, "error": "",
                 "dir_lock": _dir}

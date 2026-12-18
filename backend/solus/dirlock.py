@@ -70,6 +70,15 @@ class StoreBusy(RuntimeError):
         super().__init__(msg)
 
 
+def _errname(e: OSError) -> str:
+    try:
+        import errno as _errno
+        return _errno.errorcode.get(getattr(e, "errno", None), "") \
+            or type(e).__name__
+    except Exception:        # noqa: BLE001 - the name is a nicety
+        return type(e).__name__
+
+
 def _lock_path(data_dir: str) -> str:
     return os.path.join(data_dir, "solus.lock")
 
@@ -101,7 +110,12 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
     granted. A filesystem without flock yields a token with fd None and
     unlocked set: the store runs, and says so.
     """
-    os.makedirs(data_dir, exist_ok=True)
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+    except OSError:
+        # a data dir that cannot be created is the store's problem to report,
+        # not the lock's to crash on; the open below will fail and say why
+        pass
     key = os.path.realpath(data_dir)
     path = _lock_path(data_dir)
     token = {"data_dir": data_dir, "path": path, "key": key, "fd": None,
@@ -125,7 +139,22 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
             token.update(fd=held["fd"], exclusive=held["exclusive"],
                          refs=held["refs"], unlocked=held.get("unlocked", ""))
             return token
-        fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+        except OSError as e:
+            # A LOCK FILE THAT CANNOT BE OPENED MUST NOT STOP A START (main
+            # 12-19): a read-only data dir, a lock file owned by someone else,
+            # a directory with the wrong mode. The store runs, unlocked, and
+            # the reason is written where health and the doctor read it - if
+            # it can be written at all, which on a read-only dir it cannot, so
+            # the state falls back to reading the errno from the file's
+            # absence.
+            name = _errname(e)
+            _write_text(path, f"unlocked {name} pid {os.getpid()}\n")
+            token["unlocked"] = name
+            _registry[key] = {"fd": None, "exclusive": bool(exclusive),
+                              "refs": 1, "unlocked": name}
+            return token
         try:
             fcntl.flock(fd, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
                         | fcntl.LOCK_NB)
@@ -137,28 +166,26 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
                 name = _errno.errorcode.get(err, "") if err else ""
             except Exception:        # noqa: BLE001 - the name is a nicety
                 name = ""
-            if name in _NO_LOCK_ERRNOS:
-                # A BOX THAT CANNOT LOCK MUST STILL WORK (main 12-19): this is
-                # the filesystem, not a second process. Open, and say so where
-                # the pulse and the doctor will find it.
-                _write_text(path, f"unlocked {name or err} pid {os.getpid()}\n")
+            if name in ("EAGAIN", "EWOULDBLOCK"):
+                # someone holds it: a reader degrades and reads read-only (see
+                # below), a writer is refused
+                if not exclusive:
+                    token["degraded"] = (
+                        "a writer holds it; reading without a claim")
+                    os.close(fd)
+                    return token
                 os.close(fd)
-                token["unlocked"] = name or str(err)
-                _registry[key] = {"fd": None, "exclusive": bool(exclusive),
-                                  "refs": 1, "unlocked": token["unlocked"]}
-                return token
+                raise StoreBusy(data_dir, _read_pid(path)) from None
+            # NOT "SOMEONE HOLDS IT": flock failed for a reason this code does
+            # not know - ENOTSUP on a filesystem without locks, EACCES on a
+            # lock file it may not touch, ENOSYS. A store that cannot lock must
+            # still work, so it runs unlocked and says why (main 12-19).
+            _write_text(path, f"unlocked {name or err} pid {os.getpid()}\n")
             os.close(fd)
-            if not exclusive:
-                # A READER IS NOT A WRITER (main 12-19). flock will not grant a
-                # shared lock while another process holds exclusive, so a
-                # reader that insisted would be locked out of a live box -
-                # exactly the backup and health paths that must keep working.
-                # It reads without a claim, read-only, which is what it was
-                # going to do anyway; the refusal that matters is the second
-                # WRITER's, and that one is raised below.
-                token["degraded"] = "a writer holds it; reading without a claim"
-                return token
-            raise StoreBusy(data_dir, _read_pid(path)) from None
+            token["unlocked"] = name or str(err)
+            _registry[key] = {"fd": None, "exclusive": bool(exclusive),
+                              "refs": 1, "unlocked": token["unlocked"]}
+            return token
         _write_text(path, f"pid {os.getpid()}\n")
         _registry[key] = {"fd": fd, "exclusive": bool(exclusive), "refs": 1,
                           "unlocked": ""}

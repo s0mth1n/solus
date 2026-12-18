@@ -1002,7 +1002,21 @@ def doctor(app, cfg_path: str = "") -> dict:
         from . import health
         state = health.lock_state(cfg.data_dir)
         pid = _read_pid(cfg.data_dir)
-        if state == "held":
+        if state.startswith("unlocked"):
+            # THE PERSON RUNNING THE DOCTOR NEEDS THIS ONE (main 12-19): the
+            # store opened, and the one-writer rule is not being enforced on
+            # this filesystem. Same sentence as health's problem list, because
+            # two wordings for one fact is how they drift apart.
+            add("lock", "warn",
+                "The store is running without its directory lock ("
+                + state.split(" ", 1)[-1] + "), so a second process could open "
+                "the same database and replace its write-ahead log. The data "
+                "is fine; the one-writer rule is not being enforced on this "
+                "filesystem.",
+                "Nothing to fix in the store: this filesystem does not support "
+                "flock. Run it on one that does if a second writer is possible "
+                "here.")
+        elif state == "held":
             add("lock", "ok", "The data folder is in use"
                 + (f" by pid {pid}" if pid else "") + ".")
         elif state == "free" and pid and not _pid_alive(pid):

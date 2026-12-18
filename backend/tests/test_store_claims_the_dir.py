@@ -161,3 +161,47 @@ def test_the_state_reads_from_the_file_not_from_this_process(tmp_path):
     finally:
         st.close()
     assert dirlock.state(str(tmp_path)) == "free"
+
+
+def test_a_lock_file_that_cannot_be_opened_still_starts(tmp_path):
+    """A lock file owned by someone else, or a data dir the service may not
+    write: the store must run unlocked and say which, never crash on the lock
+    path itself (main 12-19)."""
+    if os.geteuid() == 0:
+        pytest.skip("root can open anything, so this cannot be shown here")
+    lock = tmp_path / "solus.lock"
+    lock.write_text("pid 1\n")
+    os.chmod(lock, 0o000)
+    st = Store(str(tmp_path))
+    try:
+        st.remember("fact", "written with a lock file it could not open")
+        assert st.recall("could not open")
+    finally:
+        st.close()
+        os.chmod(lock, 0o600)
+    # the reason cannot be written into a lock file this process may not open,
+    # so it is on the store and in the kv - which is where health reads it
+    assert st.dir_unlocked, "the store did not record why it is unlocked"
+    assert "EACCES" in st.dir_unlocked or "Permission" in st.dir_unlocked, \
+        st.dir_unlocked
+
+
+def test_a_read_only_data_dir_does_not_crash_the_lock_path(tmp_path):
+    """The claim itself must survive a data dir it cannot write to: it returns
+    an unlocked token naming the errno instead of raising, so whatever fails
+    next is the store saying it cannot write, not the lock exploding."""
+    d = tmp_path / "ro"
+    d.mkdir()
+    os.chmod(d, 0o500)                 # read-only, and no lock file in it yet
+    try:
+        token = dirlock.claim(str(d), exclusive=True)
+        assert token["fd"] is None, token
+        assert token["unlocked"], token
+        dirlock.release(token)
+        # and a directory that cannot even be created: the lock path must not
+        # be the thing that raises
+        token2 = dirlock.claim(str(d / "sub"), exclusive=True)
+        assert token2["fd"] is None and token2["unlocked"], token2
+        dirlock.release(token2)
+    finally:
+        os.chmod(d, 0o700)
