@@ -3,10 +3,13 @@
 Everything here builds a throwaway repo and a bin directory of shims, then runs
 the real deploy/install.sh as a subprocess. Nothing here is collected as a test.
 """
+import http.server
+import json
 import os
 import re
 import subprocess
 import textwrap
+import threading
 
 import pytest
 
@@ -225,6 +228,65 @@ PIP
         fi
         exec {real} "$@"
     """))
+
+
+class _Api:
+    """The app API as the install sees it: /v1/health with a bearer token.
+
+    The install's no-op rule asks the running process which build it is on, so
+    a case that wants a no-op needs a box whose API answers. One of these is a
+    real HTTP server on a real port, and `build` is what it reports.
+    """
+
+    def __init__(self):
+        self.build = ""
+        self.seen = []
+        api = self
+
+        class _H(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):               # noqa: N802 - http.server API
+                api.seen.append((self.path,
+                                 self.headers.get("Authorization", "")))
+                body = json.dumps({"ok": True, "build": api.build}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = http.server.HTTPServer(("127.0.0.1", 0), _H)
+        self.port = self.srv.server_address[1]
+        self.thread = threading.Thread(target=self.srv.serve_forever,
+                                       daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+def _point_the_box_at(tmp_path, api, on=True):
+    """Give the installed box the config and token an API-exposing box has.
+
+    install.sh writes services.app_api: false and leaves an existing config
+    alone, so a box that turned it on is this edit plus the token the app
+    writes when it first serves.
+    """
+    cfg = tmp_path / "root/etc/solus/config.yaml"
+    text = cfg.read_text()
+    if on:
+        assert "app_api: false" in text, text
+        text = text.replace("app_api: false", "app_api: true")
+        if "app_port:" not in text:
+            text = text.replace("  app_api: true",
+                                "  app_api: true\n  app_port: %d" % api.port)
+        cfg.write_text(text)
+    data = tmp_path / "root/var/lib/solus/data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "app_token").write_text("tok-123", encoding="utf-8")
 
 
 def _step_reached(out: str) -> str:

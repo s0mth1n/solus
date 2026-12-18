@@ -325,8 +325,9 @@ solus_py() {
 }
 
 #: the build the RUNNING process reports, and what asking it returned
-#: (see the capture below). RUNNING_ASK: 0 answered, 3 could not be asked,
-#: 4 the box's config turns the app API off so it cannot be asked at all.
+#: (see the capture below). RUNNING_ASK: 0 answered, 3 the app API did not
+#: answer, 4 the box's config turns the app API off so it cannot be asked.
+#: Both non-zero cases restart: see must_restart_for_build.
 RUNNING_BUILD=""
 RUNNING_ASK=0
 
@@ -352,11 +353,6 @@ running_is_disk() {
 
 # IS A RESTART OWED FOR THE BUILD? Only when the process was asked and its
 # answer is not the code on disk. A box that turns the app API off (exit 4)
-# cannot be asked by design, so restarting it would interrupt a working agent
-# and still not answer the question: the files are the only evidence there is
-# and the run says so. Exit 3 is the opposite fact - the API is on and does not
-# answer - and that box is restarted, because the files cannot vouch for the
-# process.
 #: services.app_api as the box's config states it (true/false/empty)
 config_says_app_api() {
   awk '/^[[:space:]]*app_api:/{print $2; exit}' "$ETC/config.yaml" 2>/dev/null \
@@ -402,16 +398,34 @@ RBASK
   printf '%s' "$_rb_out"
 }
 
+# A NEEDLESS RESTART IS CHEAPER THAN A GREEN RESULT OVER A STALE PROCESS
+# (main 12-18, decided). So the rule is: restart unless the process is PROVEN to
+# be on this code. Asked and matching is the only no-op. Asked and different is
+# a restart, and so is every way the question cannot be put - the app API off in
+# the config, no token, nothing listening - because none of them make the files
+# evidence about the process, and the cost of being wrong is a fix that looks
+# deployed and is not. There is no box where a restart is impossible: the
+# rehearsal and dry-run paths exit before this decision, and the real path has
+# already required systemd.
 must_restart_for_build() {
-  # 3: the API is on and nothing answered. That box is restarted, because the
-  # files cannot vouch for the process and something is wrong with the route.
-  [ "${RUNNING_ASK:-0}" = "3" ] && return 0
-  # ANY OTHER NON-ZERO: the question could not be put - the app API is off in
-  # the config, or the package cannot be imported yet (a box mid-install). No
-  # restart answers that, so the files stay the evidence.
-  [ "${RUNNING_ASK:-0}" = "0" ] || return 1
   running_is_disk && return 1
   return 0
+}
+
+# Why the code on disk is not what is running, in the words that fit the case.
+say_not_this_code() {
+  _disk=$(disk_sha)
+  if [ "${RUNNING_ASK:-0}" = "0" ] && [ -n "$RUNNING_BUILD" ]; then
+    printf '  the code on disk is %s but the running process reports %s\n' \
+      "${_disk:0:12}" "$RUNNING_BUILD"
+  elif [ "${RUNNING_ASK:-0}" = "4" ]; then
+    printf '  the app API is off in %s, so the running process could not be\n' \
+      "$ETC/config.yaml"
+    printf '  asked which build it is running\n'
+  else
+    printf '  the app API did not answer, so the running process could not be\n'
+    printf '  asked which build it is running\n'
+  fi
 }
 
 # Says why a restart is happening when the reason is the process rather than
@@ -420,17 +434,8 @@ must_restart_for_build() {
 why_restart() {
   [ "${CODE_CURRENT:-0}" = "1" ] || return 0
   must_restart_for_build || return 0
-  _disk=$(disk_sha)
-  if [ -n "$RUNNING_BUILD" ]; then
-    printf '  the code on disk is %s but the running process reports %s,\n' \
-      "${_disk:0:12}" "$RUNNING_BUILD"
-    printf '  so it is restarted: a process that is not running this code is a\n'
-    printf '  stale process behind a green result\n'
-  else
-    printf '  the code on disk is %s, and the running process could not be asked\n' \
-      "${_disk:0:12}"
-    printf '  which build it is running, so it is restarted rather than trusted\n'
-  fi
+  say_not_this_code
+  printf '  so it is restarted rather than assumed to be on this code\n'
 }
 CURRENT_STEP=""
 CURRENT_WHAT=""
@@ -973,20 +978,6 @@ if [ "$DRY" != "1" ]; then
   # the code out from under it.
   RUNNING_ASK=0
   RUNNING_BUILD=$(running_build_asked) || RUNNING_ASK=$?
-  if [ "$RUNNING_ASK" != "0" ] && [ "$RUNNING_ASK" != "3" ]; then
-    # UNASKABLE IS NOT A FAULT AND NOT A PROOF (main 12-18): services.app_api
-    # is off, or there is no package to import yet, so there is no route to the
-    # process and a restart would not create one. Say that the files are all
-    # this run could check, rather than let a no-op look like a proof.
-    if [ "$RUNNING_ASK" = "4" ]; then
-      printf '  the app API is off in %s, so the running process cannot be asked\n' \
-        "$ETC/config.yaml"
-    else
-      printf '  the running process could not be asked which build it is running\n'
-      printf '  (--running-build exited %s)\n' "$RUNNING_ASK"
-    fi
-    printf '  which build it is running: the files are all this run can check\n'
-  fi
 
   if [ -d "$PREFIX/.git" ]; then
     # BEFORE ANY GIT COMMAND THAT WRITES THE INDEX (main 12-17): a checkout killed
@@ -1084,8 +1075,8 @@ if [ "$DRY" != "1" ]; then
         else
           # running, and not on this code: say which, rather than let the
           # restart below arrive as a surprise under "the service is running"
-          printf '  and the service is running, but it reports %s and not %s\n' \
-            "${RUNNING_BUILD:-no build it could name}" "$(disk_sha | cut -c1-12)"
+          printf '  and the service is running, but not on this code:\n'
+          say_not_this_code
           printf '  so it is restarted below: the files being right is not the\n'
           printf '  process being right\n'
         fi

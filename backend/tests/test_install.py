@@ -12,6 +12,8 @@ import textwrap
 
 import pytest
 
+from install_vps_support import _Api, _point_the_box_at
+
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))), "..", "deploy", "install.sh")
 
@@ -145,11 +147,21 @@ def test_a_restart_after_a_kill_is_what_the_unit_is_for(tmp_path):
 def test_a_second_run_with_nothing_new_is_a_no_op(tmp_path):
     """The upgrade path with nothing to upgrade: it says so and stops,
     without touching the data or the config. A real upgrade (a newer
-    revision, a migration, a rollback) is tests/test_upgrade.py."""
+    revision, a migration, a rollback) is tests/test_upgrade.py.
+
+    NOTHING NEW NOW INCLUDES THE PROCESS (main 12-18): the install asks the
+    running process which build it is on and restarts unless the answer is the
+    code on disk, so a no-op case needs a box whose API answers. That is what
+    the server here is; without it the run would restart, correctly."""
     repo = _repo(tmp_path)
     fakebin, log = _fakebin(tmp_path)
     assert _install(tmp_path, repo, fakebin).returncode == 0
     root = _root(tmp_path)
+    api = _Api()
+    api.build = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--short", "HEAD"],
+        capture_output=True, text=True, check=True).stdout.strip()
+    _point_the_box_at(tmp_path, api)
     his = root / "var/lib/solus/data/solus.db"
     his.write_text("his memory")
     cfg = root / "etc/solus/config.yaml"
@@ -162,6 +174,7 @@ def test_a_second_run_with_nothing_new_is_a_no_op(tmp_path):
     assert cfg.read_text() == before
     # nothing was restarted for a no-op
     assert log.read_text().count("restart solus") == calls_before
+    api.stop()
 
 
 def test_rollback_with_no_record_says_so_and_keeps_the_data(tmp_path):
