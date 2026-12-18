@@ -279,3 +279,67 @@ tablecraft shoot"), and the test is the spec for it.
 Nothing in the 884-file list at `b4ea1bf` is now unattempted. Five files are
 unmeasured rather than green (above), and the 1-320 block needs re-checking
 against main before any of its reds is believed.
+
+## The group-four closure sweep, and the regression it found (12-18)
+
+The group-four landing was gated per branch and on its assembled head, but the
+closure sweep over the whole tree ran after the merge rather than before it.
+That order has a price and this is the invoice: the sweep found two regressions
+in group four that no per-branch measurement could have shown.
+
+The sweep ran at `eb943fb6`, spanning `9de770e8` to `eb943fb6`, over 509 test
+files: **481 green, 15 red, 10 slow, 2 skip, 1 empty**. The per-file ledger with
+the head beside every row is outside the repo at the time of writing
+(`sweep-ledger-g4b.txt` in the working directory), because it is a measurement
+of a tree, not a fact about the code.
+
+The ten slow files, measured afterwards at `b02db317`:
+
+| File | Result |
+|---|---|
+| `test_core.py` | 161 passed, 1 failed, split into two halves by node id. The failure was `test_memory_update_injected`; `51fd1e43` then fixed it and this file has not been re-run since |
+| `test_delegate_dedupe.py` | 165 passed, 95s |
+| `test_dead_target_mark.py` | 17 passed, two halves |
+| `test_dg3_fixes.py` | 15 passed, three parts |
+| `test_fragment_chain.py` | 15 of 15 nodes green, five runs of 5, 3, 3, 2, 2 |
+| `test_vision_big.py` | 6 passed, 50s |
+| `test_install_check_is_silent.py` | 8 passed, 75.86s, one whole-file run |
+| `test_orphan_sentence.py` | 4 of 5 nodes measured, one still unmeasured |
+| `test_fixes.py` | 1002 nodes, still unmeasured |
+| `test_group_ack.py` | red - see below |
+
+### The regression the sweep found
+
+`test_group_ack.py` passes 3 of 3 at `396c7be77`, the head before group four,
+and fails 2 of 3 at `9de770e8` where group four landed and on main after it:
+`test_a_group_says_one_line_before_the_first_sibling_moves` and
+`test_every_sibling_is_recorded_as_told`.
+
+Bisected by measurement, not by argument. One-owner alone: green.
+Store-one-writer plus one-owner: green. Memory-update alone on `396c7be77`:
+green. Phone-regress alone on `396c7be77`: 3 passed. No-config alone on
+`396c7be77`: 2 failed, 1 passed. The culprit is
+`no-config-is-not-a-wider-turn` `83dcad5b`.
+
+The mechanism: `delegate_group` is in `FRONT_ADMIN` and also in
+`FRONT_DISPATCH_NAMES`, and the dispatcher branch of `front_call_allowed`
+returned `True` before the admin gate was ever read. That branch is what let a
+group delegation work on a turn that never granted admin. The no-config branch
+added `admin_gate(ctx)` with a closed default and read the gate before the
+dispatcher branch, so on a plain front turn `delegate_group` was refused, no
+group started, and the test's drive loop hit "the work never finished".
+
+The fix is not a test edit. `d82b0024` takes `delegate_group` out of
+`FRONT_ADMIN` and puts it on the front schema: 386 bytes, 37 tools, 15,257
+measured, and the schema line raised from 15,000 to 15,400 so the headroom is
+143 bytes. `delegate_task` had been on the front schema and ungated all along,
+so the product had already decided that starting work is not an administrative
+act; the gate on the fan-out form was a byte decision from 12-16 wearing an
+authority label. The ordering rule the no-config branch was built for still
+holds and is now pinned by a name made admin for the length of one test.
+
+The lesson, in one line: `fact_history`, `memory_update` and `delegate_group`
+were all byte decisions wearing an admin label, and the label made each of them
+look like an authority decision to the next person who read it. An act belongs
+in `FRONT_ADMIN` when someone decides it deserves one, and that decision has to
+be readable where the block is defined.
