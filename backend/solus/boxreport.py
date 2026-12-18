@@ -79,6 +79,20 @@ def collect(cfg_path: str) -> dict:
                      "not there, so a command has nowhere to write)")
         if ident["runs_as_shell_user"]:
             return {"ok": True, "line": line}
+        # THE CHECK ASKS THE SERVICE, NOT ITSELF (main 12-18). This process is
+        # started without the unit's AmbientCapabilities, so "can I drop?" is
+        # the wrong question here: it said BAD shell all day on a box whose
+        # service held both caps and whose shell was running commands as the
+        # shell user. What matters is the process that runs the commands.
+        if not ident["can_drop"]:
+            import os as _os
+            held = shellrun.service_holds_caps(
+                _os.path.join(cfg.data_dir, "solus.pid"))
+            if held:
+                return {"ok": True, "line": line + (
+                    f" (this check runs in its own process, which the unit's "
+                    f"capabilities do not reach; the running service holds "
+                    f"CAP_SETUID and CAP_SETGID and drops to {ident['user']})")}
         return {"ok": False, "line": line + "; " + ident["why"]}
 
     def _update():

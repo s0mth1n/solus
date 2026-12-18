@@ -325,3 +325,44 @@ def test_doctor_counts_short_secrets_and_withholds_their_names(tmp_path):
     for name in ("short-one", "also-short", "long-enough"):
         assert name not in line["message"], line
     assert "captured or forwarded" in line["message"], line
+
+
+def test_the_report_asks_the_running_service_about_the_caps(monkeypatch,
+                                                            tmp_path):
+    """THE CHECKER IS NOT THE AGENT (main 12-18). The doctor runs in its own
+    process, started without the unit's AmbientCapabilities, so "this process
+    cannot drop to it" answered about the checker and not about the agent: his
+    box printed BAD shell all day while the service held both caps and the
+    in-turn shell ran commands as the shell user. The line has to come from the
+    process that runs the commands."""
+    cfg, data = _box(tmp_path)
+    monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: {
+        "user": "solus-shell", "uid": 997, "gid": 989, "set": True,
+        "can_drop": False, "reaches_secrets": False,
+        "why": ("solus-shell cannot read them, but this process cannot drop "
+                "to it: it has neither root nor CAP_SETUID and CAP_SETGID"),
+        "effective": "solus", "runs_as_shell_user": False})
+    monkeypatch.setattr(shellrun, "service_holds_caps", lambda p: True)
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "shell"][0]
+    assert sec["ok"] is True, sec
+    assert "the running service holds" in sec["line"], sec["line"]
+    # when the service does not hold them either, the alarm stays
+    monkeypatch.setattr(shellrun, "service_holds_caps", lambda p: None)
+    r = boxreport.collect(cfg)
+    sec = [s for s in r["sections"] if s["name"] == "shell"][0]
+    assert sec["ok"] is False, sec
+
+
+def test_service_caps_are_read_from_the_process_not_the_caller(monkeypatch,
+                                                               tmp_path):
+    """The reader itself: a pid file that names a process without the two caps
+    is False, an unreadable or stale one is None, and the caller must not turn
+    either into "fine"."""
+    pid_file = tmp_path / "solus.pid"
+    pid_file.write_text(str(os.getpid()))
+    # this test process does not hold CAP_SETUID/CAP_SETGID
+    assert shellrun.service_holds_caps(str(pid_file)) in (False, None)
+    pid_file.write_text("not a pid")
+    assert shellrun.service_holds_caps(str(pid_file)) is None
+    assert shellrun.service_holds_caps(str(tmp_path / "missing.pid")) is None
