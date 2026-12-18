@@ -35539,7 +35539,23 @@ _MEMORY_WORD = re.compile(
 # store work. The patterns are matched one by one rather than joined: an
 # inline (?i) is only legal at the start of an expression, so joining them
 # warns on 3.10 and raises on 3.11+
-_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)
+# A BACKGROUND JOB IS AN ACTION TOO (live 12-18). "Background job started: id
+# 1, title sleep 300" reached him from a turn that made no tool call, and
+# neither this test nor _claim_class had a family for starting one - the
+# sentence names an id and a title, which reads like evidence and is not: the
+# predicates are family-based, and the family did not exist. The artefact in
+# the sentence is what made it convincing to a reader and invisible to us.
+_JOB_CLAIM = re.compile(
+    r"(?i)\bbackground\s+(?:job|task|command|process|worker)s?\b"
+    r"[^.!?]{0,40}?\b(?:started|running|launched|spawned|begun)\b"
+    r"|\b(?:started|launched|spawned|kicked off)\b[^.!?]{0,50}?"
+    r"\b(?:in the background|as a background (?:job|task|command|process))\b"
+    r"|\b(?:job|task|command|process)\s+(?:id\s*)?#?\d+\s+(?:is\s+)?"
+    r"(?:running|started|in progress)\b"
+    r"|\bstarted\s+(?:the\s+)?(?:job|task|command|process)\s+(?:id\s*)?#?\d+")
+
+_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM,
+                    _JOB_CLAIM)
 
 
 def _any_action_claim(text: str) -> bool:
@@ -35603,6 +35619,8 @@ def _claim_class(sentence: str) -> str:
     """Which action a sentence claims it performed, or "" for none."""
     if not sentence:
         return ""
+    if _JOB_CLAIM.search(sentence):
+        return "job"
     if _LINK_CLAIM.search(sentence):
         return "link"
     if _FILE_CLAIM.search(sentence):
@@ -35616,6 +35634,8 @@ def _claim_class(sentence: str) -> str:
 
 def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
     """Whether the app did the thing this class claims."""
+    if kind == "job":
+        return bool(acts & {"start_command"})
     if kind == "link":
         return "request_secret" in acts
     if kind == "file":
@@ -35634,6 +35654,10 @@ def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
 
 def _claim_truth(kind: str) -> str:
     """What did not happen, and what he can do about it."""
+    if kind == "job":
+        return ("No background job was started: this run has no record of "
+                "one starting. Ask me again and I will start it and give you "
+                "its real id.")
     if kind == "link":
         try:
             from . import consent as _cns
