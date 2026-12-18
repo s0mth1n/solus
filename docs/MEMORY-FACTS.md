@@ -107,3 +107,31 @@ difference there ("is now", "actually" and "no wait" all leave two rows).
 That route needs a model configured. Without one the two rows stand and the
 answer still names the newer value as the current one, which is what
 test_number_subject.py pins.
+
+## How recall ranks, and what that means for a fact with no date
+
+Written down because nobody decided it out loud (12-19), and the next person
+should not have to discover it by being surprised.
+
+`store._rank_recall` scores every live row on three things: **relevance**
+0.5 (the row's bm25 as a share of the best candidate in that query),
+**recency** 0.3 (a 30-day half-life on the row's `ts`), and **trust** 0.2
+(owner / agent / web). Superseded rows never come back at all.
+
+What follows from that, and is a product decision even though it was never
+written as one:
+
+- **Nothing expires.** `valid_to` exists on the table and nothing sets it
+  from a date in the text. A dated fact that has passed - "the dentist is on
+  Sunday 20 Dec 2026" - stays live and stays findable afterwards.
+- **Nothing is exempt from fading.** A fact with no date at all is not
+  treated differently from a dated one: "I owe sam 500 rupees" never goes
+  stale, but its recency term halves every month, so after a few months a
+  fresher row with a weaker match will outrank it. That is the wrong shape
+  for a standing fact and it is the current behaviour, not a design.
+- **`pinned` is the only lever.** A pinned row keeps full recency
+  (`RECALL_PIN_FULL_RECENCY`), and nothing pins a row on write today.
+
+If a standing fact needs to stay near the top - money owed, a deposit, a
+password's home - the two candidate answers are pinning it on write, or
+exempting undated rows from the recency decay. Neither is decided here.
