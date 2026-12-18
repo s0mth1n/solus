@@ -1219,6 +1219,26 @@ def doctor(app, cfg_path: str = "") -> dict:
         add(f"key:{p.name}", "warn",
             f"Provider {p.name} is enabled but {p.api_key_env} is not set, "
             "so it is skipped.", f"Set {p.api_key_env} or disable {p.name}.")
+    # A WINDOW THAT IS NOT DECLARED IS A GUARD THAT IS NOT THERE (12-19).
+    # Every provider that declares context gets its system message fitted: the
+    # drop order, the refusal and the trace all need that number. A provider
+    # with context: 0 is not fitted at all, which looks exactly like a provider
+    # with plenty of room. That is the shell gate's shape - a capability that
+    # is silently absent - so it is a fact about the box, said where the other
+    # facts about the box are.
+    _nowin = [p.name for p in cfg.providers
+              if p.enabled and not int(getattr(p, "context", 0) or 0)]
+    if _nowin:
+        add("window", "warn",
+            "No context window is declared for "
+            + ", ".join(_nowin)
+            + ", so the system message is not fitted to it: the drop order, "
+            "the refusal and the trace all need that number, and a zero reads "
+            "the same as a big one.",
+            "Add `context: <tokens>` to that provider in config.yaml.")
+    else:
+        add("window", "ok", "Every enabled provider declares its context "
+            "window, so the system message is fitted to it.")
     states = app.llm.provider_states()
     cool = [s["name"] for s in states if s["state"] == "cooldown"]
     if cool and len(cool) == sum(1 for s in states if s["state"] != "disabled"):

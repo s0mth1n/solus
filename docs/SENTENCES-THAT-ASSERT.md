@@ -292,3 +292,40 @@ That one is a prompt change too, so it waits on the same ceiling.
   textually and the instrument lane's version should win that file.
 - `tests/test_prompt_clock.py::test_a_time_in_another_zone_is_computed_not_recalled`
   is red at 02:00 local and unrelated to this work.
+
+## A guard that is only as good as a number nobody declared (12-19)
+
+The system message is fitted to the model's window by dropping whole named
+blocks (`sysprompt.assemble`), and when even the floor does not fit the turn is
+refused with a sentence rather than sent truncated. All three paths are real -
+and all three need `Provider.context`. With `context: 0` (the default)
+`_context_info()` returns None, the budget is None, and nothing is fitted,
+dropped, refused or traced: a provider with no declared window looks exactly
+like a provider with plenty of room.
+
+Every active provider in `backend/config.example.yaml` declares `context:
+131072`, so the deployed shape has about 19x headroom (351,747 characters of
+budget against a ~20,700-character message, with the front tool block measured
+at 15,257). The guard is real there. On a box that leaves it out it is absent
+and silent, which is the shell-gate failure mode again.
+
+The fact is now said where the other facts about the box are: `doctor` reports
+`window: ok` when every enabled provider declares one, and `window: warn`
+naming the provider when one does not; `health`'s providers line names the
+providers with no declared window. No refusal, no behaviour change - the fact
+only.
+
+Two stale tests came out of the same question, both red on main:
+
+- `tests/test_sysprompt.py::test_a_real_front_turn_is_fitted_to_its_window`
+  typed `12000` as the window, chosen to sit just inside the floor. The front
+  schema grew (people, watch, recipes, world, tool_search) and the floor
+  crossed the line: at 12000 tokens with a 15,257-character tool block the room
+  is 18,343 characters and the message is a few over. It derives the window now
+  (`min_window(len(whole), tools)` minus one step) and asserts what holds at
+  any window short of the whole: a named drop happened and was recorded, and
+  his standing rules survived it.
+- `...::test_every_lane_that_builds_a_system_message_fits_it` counted
+  `self._system_parts(` occurrences and expected 3. There are 4: the front, the
+  side chat, the quick lane, and the boot-time window measurement, which is not
+  a lane. It names them now, and says which one is the measurement.

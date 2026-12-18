@@ -127,23 +127,47 @@ def test_a_real_front_turn_is_fitted_to_its_window(tmp_path):
     app.trace = lambda event, **kw: (traced.append((event, kw)),
                                      real_trace(event, **kw))[1]
 
-    # a window that cannot hold his box but can hold the floor: below about
-    # 11,600 tokens the turn is refused outright (see test_window_refusal), so
-    # the drop path is exercised where dropping can still save the turn
-    app._context_info = lambda: {"full_tokens": 12000, "used_tokens": 0,
+    # THE WINDOW IS DERIVED, NOT TYPED (12-19). This pinned 12000 by hand,
+    # chosen to sit just inside the floor when the front schema was smaller;
+    # the schema then grew (people, watch, recipes, world, tool_search) and the
+    # floor crossed the line, so the test started failing for a reason it does
+    # not mention. Ask the module what the whole message needs, and set the
+    # window one character below it: the drop path is exercised because the
+    # message cannot fit whole, and the floor still fits because the droppable
+    # blocks are several thousand characters.
+    app._context_info = lambda: {"full_tokens": 400_000, "used_tokens": 0,
+                                 "source": "estimate"}
+    _whole = app._front_messages("what did i say")[0]["content"]
+    _tools = app._tool_block_chars()
+    # the smallest window that holds the whole message, then one step below
+    # it: the room is now short of the whole by about 1000 characters, so the
+    # droppable blocks have to give, and the floor sits thousands under that
+    _whole_fits = S.min_window(len(_whole), _tools) or 0
+    _need = max(_whole_fits - 250, 1_000)
+    assert _whole_fits, "the front message cannot be fitted to any window"
+    app._context_info = lambda: {"full_tokens": _need, "used_tokens": 0,
                                  "source": "estimate"}
     big = app._front_messages("what did i say")[0]["content"]
-    assert "Owner profile" not in big
+    # SOMETHING NAMED WAS DROPPED, AND THE RULES WERE NOT (12-19). Which block
+    # goes first depends on how short the room is, so the test asserts the two
+    # facts that hold at any window short of the whole: a named drop happened
+    # and was recorded, and his standing rules survived it. Pinning "the
+    # profile is gone" pinned one point on that scale, and the scale moved when
+    # the schema grew.
+    _reduced = [k for e, k in traced if e == "system_prompt_reduced"]
+    assert _reduced, traced
+    assert _reduced[0].get("dropped"), traced
+    assert len(big) < len(_whole)
     assert "Standing rules from the owner" in big
-    assert any(e == "system_prompt_reduced" for e, _k in traced)
+    assert "You are Solus" in big
 
-    # and the same box on a large window keeps it
+    # and the same box on a window that holds it whole keeps it
     traced.clear()
-    app._context_info = lambda: {"full_tokens": 32000, "used_tokens": 0,
-                                 "source": "estimate"}
+    app._context_info = lambda: {"full_tokens": _whole_fits + 5_000,
+                                 "used_tokens": 0, "source": "estimate"}
     kept = app._front_messages("what did i say")[0]["content"]
-    assert "Owner profile" in kept
     assert len(kept) > len(big)
+    assert kept == _whole or len(kept) == len(_whole)
     assert not any(e == "system_prompt_reduced" for e, _k in traced)
     srv.stop()
 
@@ -219,7 +243,16 @@ def test_every_lane_that_builds_a_system_message_fits_it():
     # count three of each, which was the duplication itself.
     assert text.count("system = _sysp.Recorder()") == 1
     assert text.count("_sysp.assemble(system.parts, _win,") == 1
-    assert text.count("self._system_parts(") == 3
+    # NAME THE LANES, DO NOT COUNT CALL SITES (12-19). A count is a proxy for
+    # "no lane forgot to fit its message", and a fourth call site appeared that
+    # is not a lane at all - the boot-time window measurement, which builds the
+    # message inside a try only to learn how long the floor is. The count said
+    # 3, the tree had 4, and the failure named nothing.
+    assert 'self._system_parts(t, lane="quick"' in text
+    assert 'lane="side", sess=sess' in text
+    assert 'lane="front",' in text
+    # the fourth caller: the boot-time window check, which is a measurement
+    assert 'self._system_parts("", lane="front", summ={})' in text
 
 
 

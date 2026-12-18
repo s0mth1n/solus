@@ -197,3 +197,29 @@ def test_default_install_has_no_red_permission_checks(tmp_path):
     assert not [c for c in d["checks"] if c["id"].startswith("perm:")
                 and c["level"] == "fail"], d["checks"]
     srv.stop()
+
+
+def test_the_doctor_says_which_providers_declare_a_window(tmp_path):
+    """A provider with no declared context is never fitted (12-19).
+
+    The system message is fitted to the window the provider declares; a zero
+    is not a big number, it is no guard at all, and nothing said so.
+    """
+    from solus import doctor
+    from test_core import make_app
+    app, srv = make_app(tmp_path, [])
+    try:
+        for p in app.cfg.providers:
+            p.context = 131072
+        d = doctor.doctor(app)
+        got = [c for c in d["checks"] if c["id"] == "window"]
+        assert got and got[0]["level"] == "ok", got
+        # one provider with no declared window, named
+        app.cfg.providers[0].context = 0
+        d = doctor.doctor(app)
+        got = [c for c in d["checks"] if c["id"] == "window"]
+        assert got and got[0]["level"] == "warn", got
+        assert app.cfg.providers[0].name in got[0]["message"], got
+        assert "not fitted" in got[0]["message"], got
+    finally:
+        srv.stop()

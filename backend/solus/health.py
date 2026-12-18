@@ -380,7 +380,11 @@ def _providers(cfg) -> list[dict]:
         else:
             key = "keyless" if p.keyless else "missing"
         out.append({"name": p.name, "model": p.model,
-                    "key_env": p.api_key_env, "key": key})
+                    "key_env": p.api_key_env, "key": key,
+                    # A ZERO WINDOW IS NOT A BIG ONE (12-19): with no declared
+                    # context the system message is never fitted, and nothing
+                    # says so. Carried here so the providers line can.
+                    "window": int(getattr(p, "context", 0) or 0)})
     return out
 
 
@@ -897,7 +901,11 @@ def render(h: dict) -> str:
              ] + _loop_lines(h.get("loops") or {}) + [
              f"channel:   {'reachable (' + h['channel']['detail'] + ')' if h['channel']['ok'] else 'none: ' + h['channel']['detail']}",
              f"providers: {prov['with_key']}/{prov['count']} with a key"
-             + (f" ({names})" if names else ""),
+             + (f" ({names})" if names else "")
+             + (f", no declared window for "
+                + ", ".join(i["name"] for i in prov["items"]
+                            if not i.get("window")) if any(
+                    not i.get("window") for i in prov["items"]) else ""),
              f"telegram:  {tg_line}",
              f"whatsapp:  {wa_line}"]
     for problem in h["problems"]:

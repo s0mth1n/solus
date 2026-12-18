@@ -351,3 +351,28 @@ def test_a_degraded_line_still_names_an_unreachable_channel(tmp_path):
     h["channel"] = {"ok": False, "kind": "telegram", "detail": "getMe refused"}
     line = [ln for ln in H.render(h).splitlines() if ln.startswith("status:")][0]
     assert "no channel can reach it: getMe refused" in line, line
+
+
+def test_a_provider_with_no_declared_window_is_named_on_the_line(tmp_path):
+    """A zero window is not a big one (12-19): with no declared context the
+    system message is never fitted, and the providers line said nothing."""
+    from types import SimpleNamespace
+    from solus import health
+
+    def _prov(name, ctx):
+        return SimpleNamespace(name=name, model="m", api_key_env="K",
+                               context=ctx, enabled=True, keyless=True,
+                               api_key=lambda: "x")
+
+    cfg = SimpleNamespace(providers=[_prov("nim-main", 131072),
+                                     _prov("groq", 0)])
+    items = health._providers(cfg)
+    assert [i["window"] for i in items] == [131072, 0]
+    h = {"process": {"state": "up", "pid": 1, "data_dir": str(tmp_path)},
+         "store": {"ok": True}, "channel": {"ok": True, "detail": "x"},
+         "providers": {"count": 2, "with_key": 2, "items": items},
+         "telegram": {"enabled": False}, "whatsapp": {"enabled": False},
+         "loops": {}, "problems": [], "ok": True, "version": "1", "build": "b"}
+    line = health.render(h)
+    assert "no declared window for groq" in line, line
+    assert "no declared window for nim-main" not in line, line
