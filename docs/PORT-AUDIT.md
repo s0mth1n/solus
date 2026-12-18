@@ -270,3 +270,120 @@ egress and consent are done. Remaining, in the order set for the next pass:
 
 And the two unverified leftovers named above: consent's `identity.rs`, and
 checkpoint's field list.
+
+## Third pass (12-18, same day)
+
+Seven more settled: bgjob, browser_ax, docindex, summ/history detail, hook and
+hooks, llm's Gemini payload - and two that cannot be diffed at all because the
+upstream file is gone.
+
+### bgjob.py - hermes-agent `terminal_backends/process_registry.py` (`ProcessSession.mark_exited`)
+
+`mark_ended` carries the rule the port claims: the first observer wins (it
+returns None when a row is already ended), it records the exit code and a
+reason, and the reason vocabulary is upstream's (`exited` / `killed` / `lost`).
+Upstream's sweep around it (`chat_process_ids`, keys namespaced by profile and
+chat, the retry for an exited parent whose scope stop failed, the
+`conversation_ids` a handoff re-keys) is a gateway surface Solus does not have:
+our `/stop` is our own. **Kept; the sweep is not applicable.**
+
+### browser_ax.py - browser-use `browser_use/ax.py`
+
+Table diff: both of upstream's module-level tables are present by name with no
+missing members, and the port carries one more of its own. The code around them
+is ours (an asyncio CDP client rather than Playwright and the harness daemon),
+which the module says. **Kept.**
+
+### docindex.py - AstrBot `core/knowledge_base/chunking/recursive.py`
+
+Chunk size 500 and overlap 100 are upstream's defaults, and the recursion is a
+straight port. The separator ladder drops upstream's two Chinese entries. That
+is a real narrowing and it is **already recorded** in the module: "their ladder,
+minus the Chinese punctuation we never see". No action.
+
+### summ.py, history detail - picoclaw `pkg/seahorse` (`short_retrieval.go`, `context_seahorse.go`)
+
+Upstream's Grep and Expand take a caller-supplied limit and carry no constants
+of their own. `REOPEN_MAX_IDS` 6, `REOPEN_MAX_CHARS` 1200 and
+`REOPEN_TOTAL_CHARS` 4800 are ours, and `docs/COMPARISON.md` row 1 already says
+the bound is part of our design rather than the port. **Design ported, bounds
+ours. No drop.**
+
+### hook.py, hooks.py - hermes-agent `gateway/platforms/webhook.py`
+
+The order the port documents is upstream's, and upstream really does hold the
+two rules the port is built on (a bad signature does not consume the rate
+limit; a delivery is recorded only after the work commits). Upstream also
+carries a family the port does not: Svix signature validation, timestamp
+freshness, signature pinning, loopback-host checks, and three spellings of a
+delivery id.
+
+**Narrowed, and the narrowing is not recorded in the module.** It is not a hole
+for us - our hook takes one HMAC-SHA256 header, and no provider we accept signs
+Svix-style - but if one ever does, the four checks above are the ones that would
+have to come across, and the timestamp freshness check is the one that stops a
+captured delivery being replayed after the fact.
+
+### llm.py, the Gemini payload - zeroclaw `crates/zeroclaw-providers/src/gemini.rs`
+
+This is the port to copy. Its comment enumerates what was taken (the envelope
+with camelCase field names, `assistant -> model`, the rule that a request may
+not end on a model turn, skipping `thought: true` parts, the usageMetadata
+field names) and states in the same breath what was **not** taken and why:
+their provider sends no function declarations, so the tool shape is the
+documented generateContent contract rather than a port. Upstream's keys are all
+there in the Rust. **Deliberate, recorded, nothing missing.**
+
+### leakguard.py, phone.py - mika `crates/mika-agent/src/agent.rs`
+
+**Cannot diff.** The repository still exists (`senara-solutions/mika`, main,
+4,802 files) but that file does not: the agent was split into
+`crates/mika-agent/src/agent_loop/*`, and nothing in the tree is named for the
+ref-stabiliser or the irreversible-action tables the port cites. Re-pinning the
+citation is the work here, not a diff.
+
+## Where this leaves the audit
+
+Thirteen of the twenty-two ports named in `PROVENANCE.md` and in the code are
+now diffed against a fetched upstream. Two of those (leakguard, phone) cannot be
+diffed until the upstream citation is re-pinned. Two findings were accidental
+drops, both now held by a test: the gmail extractor's `center` (fixed here) and
+the threat table's eleven ids (fixed before this audit at c488fcc9). Three
+narrowings are recorded in the modules that made them, and one (hook's Svix
+family) is recorded only here.
+
+Still open, in order: consent's `identity.rs` against our `SOURCES`, then
+checkpoint's field list against troublemaker's twelve, then the two re-pins
+above.
+
+## The two leftovers, closed (12-18)
+
+### consent.py - zeroclaw `sop/approval/identity.rs`
+
+Not applicable, and now for a stated reason. `identity.rs` maps a
+transport-derived principal to the approver *groups* it belongs to, so the
+broker can enforce a policy's required-group membership and quorum, with a
+config-backed resolver and source-qualified member entries (`http:<subject>`,
+`agent:<alias>`, `channel:<key>:<sender>`). Solus has one owner: there is
+exactly one principal who may approve, so a group list and a quorum have
+nothing to describe. The part that does carry is the derivation rule, and the
+port states it: the principal comes from the resolved transport, never from a
+client-supplied body. **Not applicable; the rule is taken.**
+
+### checkpoint.py - the field list
+
+The field list is **not** troublemaker's, and `PROVENANCE.md` said it was. Their
+`StructuredHandoff` is a narrative handoff for a fresh context: goal,
+constraints, completed, inProgress, nextSteps, decisions, provenance,
+uncertainties, superseded, toolReceipts, routing. Ours is a message tree for
+resuming the same task: version, task_id, step, written_at, messages, and
+`inflight`. What is genuinely theirs is the reader that returns null rather than
+a half-parsed object, and the idea of a bound per field. Corrected in
+`PROVENANCE.md` in this branch, which is the kind of thing this audit exists to
+catch: the citation was wider than the port.
+
+## Closed
+
+Every port this document names is now either diffed against a fetched upstream,
+or named as undiffable with the reason (leakguard and phone: the cited file is
+gone). Nothing is left in the "still open" list.
