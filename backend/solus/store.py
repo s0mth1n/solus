@@ -2351,7 +2351,13 @@ class Store:
         except PermissionError:
             return ("unknown", "this account may not read the file")
         except OSError as e:
-            return ("unknown", f"{type(e).__name__}: {e}"[:160])
+            # THE ERROR'S OWN WORDS, NOT ITS CLASS (12-18). This reason
+            # is read by him - it is the sentence beside a page or a
+            # backup that will not open - so a Python class name in it
+            # says machinery where the store could say what went wrong.
+            # tests/test_sentences_say_why_not_what.py holds the rule
+            # across solus/; this line was the one it found.
+            return ("unknown", words(e)[:160])
         try:
             con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
                                   timeout=2.0)
