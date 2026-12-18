@@ -84,6 +84,16 @@ def _lock_path(data_dir: str) -> str:
 
 
 def _read_pid(path: str) -> int | None:
+    """The pid written in the lock file, for naming the holder in a message.
+
+    THE TEXT IS A LABEL, NOT THE TRUTH (measured 12-19). After a SIGKILL the
+    file still read "pid 1304" while the claim state was "free", because the
+    kernel released the flock when the process died and nothing rewrote the
+    file. So: never read this to decide whether the directory is held - call
+    state(), which asks the kernel - and never tell someone the store is held
+    because the file names a pid. The pid here is only good enough to print in
+    a refusal, where a stale number is better than no number.
+    """
     try:
         with open(path, encoding="utf-8") as fh:
             text = fh.read(200)
@@ -175,6 +185,8 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
                     os.close(fd)
                     return token
                 os.close(fd)
+                # the pid is read for the sentence only: the flock is what
+                # said no, and the file's text is not evidence (see _read_pid)
                 raise StoreBusy(data_dir, _read_pid(path)) from None
             # NOT "SOMEONE HOLDS IT": flock failed for a reason this code does
             # not know - ENOTSUP on a filesystem without locks, EACCES on a
@@ -237,6 +249,9 @@ def state(data_dir: str) -> str:
             text = fh.read(200)
     except OSError:
         return "unknown"
+    # THE FLOCK IS THE ANSWER, NOT THE TEXT (12-19): a killed holder leaves its
+    # pid in this file, and a reader that trusted the text would call a free
+    # directory held for ever. Everything below asks the kernel.
     if text.startswith("unlocked"):
         pid = _read_pid(path)
         if pid is None or _alive(pid):
