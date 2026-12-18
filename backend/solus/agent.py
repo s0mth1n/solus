@@ -56,6 +56,7 @@ from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
+from .store import StoreOrphaned
 from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
 from .visible import strip_placeholders, scrub_ids
@@ -2495,7 +2496,7 @@ class Solus:
                 continue
             try:
                 if self.store.kv_get(f"silence_told:{tid}"):
-                    self.store.task_mark_delivered(tid)
+                    self._mark_delivered(tid)
                     continue
                 self.store.kv_set(f"silence_told:{tid}", "1")
                 if row["status"] == "running":
@@ -2530,7 +2531,7 @@ class Solus:
                     self._react_pick(row["origin_msg"], reacts.FAILED,
                                      failure=True)
                     if self._went_ok(_mid_sweep1):
-                        self.store.task_mark_delivered(tid)
+                        self._mark_delivered(tid)
                     else:
                         # NOTHING WENT OUT, SO NOTHING IS MARKED DELIVERED
                         # (main 12-17): a task closed as answered with
@@ -2556,7 +2557,7 @@ class Solus:
                         _mid_refused = await self._say(
                             _txt, reply_to=row["origin_msg"])
                         if self._went_ok(_mid_refused):
-                            self.store.task_mark_delivered(tid)
+                            self._mark_delivered(tid)
                         else:
                             self.trace("line_not_delivered", id=tid)
                         spoke += 1
@@ -2596,7 +2597,7 @@ class Solus:
                 self._react_pick(row["origin_msg"], reacts.FAILED,
                                  failure=True)
                 if self._went_ok(_mid_sweep2):
-                    self.store.task_mark_delivered(tid)
+                    self._mark_delivered(tid)
                 else:
                     self.trace("line_not_delivered", id=tid)
                 spoke += 1
@@ -2735,7 +2736,7 @@ class Solus:
             self.trace("delivery_unconfirmed_row_failed", id=tid,
                        err=type(e).__name__)
         try:
-            self.store.task_mark_delivered(tid)
+            self._mark_delivered(tid)
         except Exception as e:      # noqa: BLE001
             self.trace("delivery_close_mark_failed", id=tid,
                        err=type(e).__name__)
@@ -2926,6 +2927,35 @@ class Solus:
             "I cannot save anything right now - reminders, memory and "
             "schedules are not being written. I am still answering, and I "
             "will tell you when saving works again.")
+
+    def _mark_delivered(self, tid, *args, **kw) -> bool:
+        """Record that he has been told, and never report a lost write as saved.
+
+        A store that cannot save raises StoreOrphaned (solus/store.py), and
+        almost every caller here is inside a `except Exception` somewhere
+        above, so the refusal is easy to turn into "carry on". A delivered
+        mark is the one write where that lie has a cost: the row still reads
+        undelivered, the sweep speaks the same report again, and he is told
+        twice. So the mark is wrapped once, here:
+
+        - the write is tried and the answer is returned, so a caller can say
+          what happened;
+        - a lost mark is traced as lost and answered False, so nothing
+          downstream reports it as saved. The sweep repeating the words is
+          already stopped by the one-ask-one-message rule (ask_said), which is
+          where that decision lives; a second guard here changed no test when
+          it was removed, so there is one rule rather than two;
+        - the store's own hook still says the cannot-save line: this adds no
+          second voice, it stops the first one being contradicted."""
+        try:
+            # the store's own method, never this one: every delivery path and
+            # the sweep's retry come through here, and a helper that called
+            # itself would recurse instead of saving.
+            self.store.task_mark_delivered(tid, *args, **kw)
+        except StoreOrphaned as e:
+            self.trace("delivered_mark_lost", id=tid, err=str(e)[:80])
+            return False
+        return True
 
     def _store_write_recovered(self) -> None:
         """Saving works again - and only if he was told it stopped.
@@ -5438,7 +5468,7 @@ class Solus:
                     pass
                 if not (row["result"] or "").strip() and not files:
                     _sweep["empty"] += 1
-                    self.store.task_mark_delivered(row["id"])
+                    self._mark_delivered(row["id"])
                     continue
                 _sweep["requeued"] += 1
                 self.trace("task_redeliver", id=row["id"])
@@ -5723,7 +5753,7 @@ class Solus:
                 # sweep must not speak for them a second time
                 for t in lost:
                     try:
-                        self.store.task_mark_delivered(t["id"])
+                        self._mark_delivered(t["id"])
                     except Exception:
                         pass
 
@@ -9467,7 +9497,7 @@ class Solus:
                 # finding a cheaper fare must not vanish)
                 folded = await self._fold_later_result(origin0, res)
                 try:
-                    self.store.task_mark_delivered(res.get("task_id"), folded)
+                    self._mark_delivered(res.get("task_id"), folded)
                 except Exception:
                     pass
                 if tok is not None:
@@ -10152,7 +10182,7 @@ class Solus:
                 _went = await self._say(line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 if self._went_ok(_went):
-                    self.store.task_mark_delivered(tid, [])
+                    self._mark_delivered(tid, [])
                 return False
             # one record of what he was told: if the run already said there
             # is nothing to give, no document goes out after it
@@ -10210,7 +10240,7 @@ class Solus:
             # only thing wrong here was the name - "schedule_silent_delivery"
             # says delivery for a branch that delivers nothing - so it says
             # what it does, and said=False says what did not happen.
-            self.store.task_mark_delivered(tid, [])
+            self._mark_delivered(tid, [])
             self.trace("schedule_silent_marked", id=tid, said=False)
             return
         if not res["ok"]:
@@ -10227,7 +10257,7 @@ class Solus:
                 _went = await self._say(_line, reply_to=origin)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 if tid and _went:
-                    self.store.task_mark_delivered(tid, [])
+                    self._mark_delivered(tid, [])
                 self.trace("say_as_is" if _went else "say_as_is_not_said",
                            id=tid, chars=len(_line))
                 return
@@ -10251,7 +10281,7 @@ class Solus:
                     _went = await self._say(_line, reply_to=origin)
                     self._react_pick(origin, reacts.UNCLEAR)
                     if tid and _went:
-                        self.store.task_mark_delivered(tid, [])
+                        self._mark_delivered(tid, [])
                     # the trace moves after the send so it can say which
                     # happened: it records that the report was kept, which is
                     # decided above, and whether the words went, which is not
@@ -10262,7 +10292,7 @@ class Solus:
                 _went = await self._say(_q, reply_to=origin)
                 self._react_pick(origin, reacts.UNCLEAR)
                 if tid and _went:
-                    self.store.task_mark_delivered(tid, [])
+                    self._mark_delivered(tid, [])
                 self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40],
                            said=bool(_went))
                 return
@@ -10317,7 +10347,7 @@ class Solus:
                     _went = await self._say(line, proactive=True)
                 self._react_pick(origin, reacts.FAILED, failure=True)
                 if self._went_ok(_went):
-                    self.store.task_mark_delivered(tid, [])
+                    self._mark_delivered(tid, [])
                 self.trace("blocked_report" if self._went_ok(_went)
                            else "blocked_report_not_said", id=tid)
                 return
@@ -10334,7 +10364,7 @@ class Solus:
                 # makes the reason a reader needs explicit.
                 self.trace("late_failure_suppressed", id=tid,
                            len=len(str(res.get("text") or "")), said=False)
-                self.store.task_mark_delivered(tid, [])
+                self._mark_delivered(tid, [])
                 return
             _stop_said = ""
             if tid:
@@ -10549,7 +10579,7 @@ class Solus:
             # delivered after a refused send closed the task with nothing on
             # the wire, and the silence sweep then had no task to speak for.
             if tid and self._went_ok(_went):
-                self.store.task_mark_delivered(tid, sent_files)
+                self._mark_delivered(tid, sent_files)
             return
         # a composed result is delivered as written: it was cut to its first
         # sentence here, mid-flow, with none of the data it carried (live
@@ -10635,7 +10665,7 @@ class Solus:
                 # the message went out, so the row is delivered: without
                 # this the silence sweep spoke for the same task again
                 # twenty seconds later with a different cause (REG-265)
-                self.store.task_mark_delivered(tid, [])
+                self._mark_delivered(tid, [])
             return
         if files and (not line or _is_generic_ack(line)
                       or line.strip().lower().rstrip(".!")
@@ -11047,11 +11077,11 @@ class Solus:
             if _said or sent_files:
                 # durable delivery: a crash before this mark means the boot
                 # sweep re-delivers the result once
-                self.store.task_mark_delivered(tid, sent_files,
+                self._mark_delivered(tid, sent_files,
                                                index_files=True)
                 self.trace("deliver_step", id=tid, step="marked")
             elif _line_held:
-                self.store.task_mark_delivered(tid, sent_files,
+                self._mark_delivered(tid, sent_files,
                                                index_files=True)
                 self.trace("deliver_step", id=tid, step="marked_held",
                            files=len(sent_files))
@@ -29014,7 +29044,7 @@ class Solus:
             # the row has answered: nothing may speak for it afterwards, and
             # a failed row is exactly what the silence sweep looks for
             # (REG-266)
-            self.store.task_mark_delivered(tid, [])
+            self._mark_delivered(tid, [])
         else:
             # A ROW THAT NEVER WENT OUT IS NOT WRITTEN (main 12-17): this
             # site sent before it wrote, so the row and the mark both follow
@@ -29887,7 +29917,7 @@ class Solus:
             _mid_stop = await self._say(line, reply_to=origin)
             if self._went_ok(_mid_stop):
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-                self.store.task_mark_delivered(task_id, [])
+                self._mark_delivered(task_id, [])
                 self.trace("denials_stopped_spoke", id=task_id)
             else:
                 self.trace("line_not_delivered", id=task_id)

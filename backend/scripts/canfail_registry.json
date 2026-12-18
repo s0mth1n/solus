@@ -488,5 +488,19 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "a delivered mark that could not be saved is not reported as saved",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            # the store's own method, never this one: every delivery path and\n            # the sweep's retry come through here, and a helper that called\n            # itself would recurse instead of saving.\n            self.store.task_mark_delivered(tid, *args, **kw)",
+  "replace": "        try:\n            return True                     # MUTATION: the mark is not written\n            self.store.task_mark_delivered(tid, *args, **kw)",
+  "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_a_delivered_mark_that_could_not_be_saved_is_not_reported_as_saved"
+ },
+ {
+  "name": "the store says it cannot save once, on the orphaned path",
+  "file": "backend/solus/agent.py",
+  "find": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        self._store_said_failed = True",
+  "replace": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        return                              # MUTATION: the line is not said\n        self._store_said_failed = True",
+  "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_the_store_hook_says_it_once_on_the_orphaned_path"
  }
 ]
