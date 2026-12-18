@@ -1611,6 +1611,16 @@ def front_default_toolsets() -> set:
 # Measured cost of the change: the front schema goes from 33 tools / 13,338
 # bytes to 34 / 13,783, so 443 bytes and nothing had to leave to make room.
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
+               # THE WRITE IS THE DELIBERATE ACT (12-18): memory_file has been
+               # in this set since the block existed, so reading the owner
+               # profile is gated, and memory_update was not, so writing it
+               # was the one memory action a front turn got for free. The
+               # asymmetry is the wrong way round - an edit to the always-on
+               # block is rarer and more consequential than reading it - and
+               # it is what tests/test_worker_w3.py's admin-hiding assertion
+               # found once the ceiling assertion above it stopped failing
+               # first. One use_toolsets call reaches it (prompts.py rule 19).
+               "memory_update",
                "fact_history",
                "list_schedules", "device_status",
                # off the front block since 12-16 to hold it under the
