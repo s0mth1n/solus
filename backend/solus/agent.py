@@ -19871,7 +19871,14 @@ class Solus:
         # a minute later. Same one line as the photo lane, same grace.
         self._arm_wait_note(VOICE_WAIT_LINE)
         if _asr.resolve(self.cfg) is None:
-            await self._say(_asr.plain("no_key") + " Type it for me?")
+            # WHICH PIECE IS MISSING (12-18): a box asked for the local engine
+            # and has no model was told "voice notes need a key", which sends
+            # him looking for a key he does not need and can never install
+            # the thing that is actually missing.
+            local = str(getattr(self.cfg, "asr_engine", "") or "").lower() == "local"
+            line = _asr.plain("no_local_model" if local else "no_key")
+            await self._say(line if line.rstrip().endswith("?")
+                            else line + " Type it for me?")
             return
         try:
             data = await self.tg.file_bytes(item["voice_file_id"])
@@ -19906,7 +19913,13 @@ class Solus:
             from . import tts as _tts
             self._voice_lang = _tts.detect_language(text)
             self._voice_want = _tts.asks_for(text)
-        except Exception:
+        except Exception as e:
+            # A NOTE ANSWERED IN THE WRONG VOICE, SILENTLY: detect_language and
+            # asks_for are pure regex over a string, so this fires only when
+            # the tts import is broken - and then a Hinglish note is read out
+            # in the English voice with nothing anywhere saying why (12-18)
+            self.trace("voice_language_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
             self._voice_lang, self._voice_want = "", {}
         self._record_transcript(item["message_id"], text)
         await self._echo_transcript(text)
@@ -19927,8 +19940,20 @@ class Solus:
             if turn_text != text:
                 self.trace("transcript_transliterated",
                            chars=len(text), kept_latin=len(turn_text))
-        except Exception:
-            turn_text = text      # a transliterator must never cost the turn
+        except Exception as e:
+            # a transliterator must never cost the turn, but a broken one
+            # leaves the turn on a Devanagari transcript where every Latin
+            # parser behind it goes quiet, and the turn still runs, so nothing
+            # else would ever say so (12-18)
+            self.trace("transliterator_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
+            turn_text = text
+        if not str(turn_text or "").strip():
+            # A TRANSLITERATOR THAT RETURNS NOTHING IS NOT AN EMPTY NOTE: the
+            # words were heard and echoed, so the turn runs on them rather
+            # than on nothing (12-18)
+            self.trace("transliterator_empty", chars=len(text))
+            turn_text = text
         await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -19951,10 +19976,22 @@ class Solus:
                 if _g and not _grp.voice_replies(
                         self.store.group_get(int(_g["chat_id"])) or {}):
                     return False
-            except Exception:
-                pass
-            if not reply_to or reply_to < 0 \
-                    or not hasattr(self.tg, "send_voice"):
+            except Exception as e:
+                # AN UNREADABLE GROUP IS TREATED AS TEXT (12-18): the costly
+                # direction is speaking into a room, and a check that cannot be
+                # read is not permission to speak. A trace alone left the
+                # behaviour unchanged, which is a note to ourselves, not a fix.
+                self.trace("voice_group_check_failed",
+                           error=f"{type(e).__name__}: {e}"[:120])
+                return False
+            if not reply_to or reply_to < 0:
+                return False
+            if not hasattr(self.tg, "send_voice"):
+                # a transport with no voice send at all is the one channel
+                # where the mirror cannot happen; without this line it is
+                # indistinguishable from the policy choosing text (12-18)
+                self.trace("voice_no_transport",
+                           transport=type(self.tg).__name__)
                 return False
             # A CARD IS READ, NOT HEARD (12-18): when an approval card went
             # out for this message the card is the answer. A spoken paraphrase

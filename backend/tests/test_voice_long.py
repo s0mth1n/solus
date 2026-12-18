@@ -78,9 +78,22 @@ def test_a_partial_note_says_how_much_was_heard_and_asks_for_text():
 
 
 def test_a_note_that_arrived_whole_says_nothing():
-    assert asr.partial_line({"split": True, "pieces": 5, "heard": 5}) == ""
+    """A note that was never split says nothing, because nothing was lost.
+
+    A SPLIT note says it was read in parts even when every piece was heard
+    (12-19): the loss happens in the split, not in the hearing - the measured
+    recovery on that path is 50 of 62 words - so a five-piece note with five
+    pieces heard can still be missing a fifth of its words. Saying nothing
+    there is the claim the sentence exists to remove. The case below pins the
+    unsplit note, which is what "arrived whole" means.
+    """
     assert asr.partial_line({"split": False, "pieces": 1, "heard": 1}) == ""
     assert asr.partial_line(None) == ""
+
+
+def test_a_split_note_says_it_was_read_in_parts_even_when_all_were_heard():
+    line = asr.partial_line({"split": True, "pieces": 5, "heard": 5})
+    assert "5" in line and "parts" in line, line
 
 
 # ---------------------------------------------------------- through the door
