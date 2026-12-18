@@ -3056,10 +3056,19 @@ class Solus:
         if not origin:
             return False
         try:
-            return self.store.db.execute(
-                "SELECT 1 FROM messages WHERE id=? AND role='user'",
-                (int(origin),)).fetchone() is not None
+            if self.store.db.execute(
+                    "SELECT 1 FROM messages WHERE id=? AND role='user'",
+                    (int(origin),)).fetchone() is not None:
+                return True
         except Exception:           # noqa: BLE001 - unprovable is not owed
+            return False
+        # A ROW THAT WAS LOST IS NOT A MESSAGE HE NEVER SENT (12-18). This
+        # process wrote his message and remembers its id; a store that could
+        # not keep the row does not turn "he asked for this" into "nobody
+        # asked", which would leave a report set aside in silence.
+        try:
+            return int(origin) in getattr(self, "_user_rows_mem", ())
+        except (TypeError, ValueError):
             return False
 
     async def _dead_letter(self, row, n: int, reason: str) -> None:
@@ -3221,11 +3230,20 @@ class Solus:
         #: without this the same line becomes two rows the moment one write is
         #: lost, and the model then reads itself saying it twice.
         self._last_said_mem = {}
+        #: the ids of HIS messages this process wrote, so a guard that asks
+        #: "did he ask for this?" can still answer when the row was lost.
+        self._user_rows_mem = set()
 
         def add_message(*a, **kw):
             session = a[0] if a else kw.get("session")
             role = a[1] if len(a) > 1 else kw.get("role")
             content = a[2] if len(a) > 2 else kw.get("content")
+            msg_id = a[3] if len(a) > 3 else kw.get("msg_id")
+            if role == "user" and msg_id is not None:
+                try:
+                    self._user_rows_mem.add(int(msg_id))
+                except (TypeError, ValueError):
+                    pass
             if role == "assistant" and isinstance(content, str) and session:
                 last = self._last_said_mem.get(session)
                 if (last and last[0] == content
@@ -3237,7 +3255,14 @@ class Solus:
             try:
                 return self._add_message_real(*a, **kw)
             except StoreOrphaned as e:
-                self.trace("message_row_lost", err=str(e)[:80])
+                # THE EVENT NAME SAYS WHICH KIND (12-18). A reader at 3am
+                # should not have to correlate a role field to know whether a
+                # reply or his own words went missing: the two mean different
+                # things (a lost assistant row makes the history lie, a lost
+                # user row is a lost record).
+                self.trace("message_row_lost_assistant"
+                           if role == "assistant"
+                           else "message_row_lost_user", err=str(e)[:80])
                 return None
 
         add_message._solus_wrapped = True
