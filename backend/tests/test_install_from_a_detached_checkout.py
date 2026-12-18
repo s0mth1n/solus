@@ -93,8 +93,23 @@ def test_an_install_from_a_detached_checkout_installs_that_commit(tmp_path):
     assert sha in out, out
 
 
-def test_a_checkout_on_a_branch_still_installs_that_branch(tmp_path):
-    """The fix must not fire here: a branch checkout is a branch."""
+def test_a_checkout_on_a_branch_installs_that_branch_pinned_to_its_commit(tmp_path):
+    """A branch deploy lands DETACHED at the commit that branch was at (12-19).
+
+    THIS TEST USED TO ASSERT THE OPPOSITE, and the change is in the guarantee
+    rather than in the implementation: it asserted `--abbrev-ref HEAD` was
+    "main" on the box, because when it was written the script's only promise
+    was "whatever the branch is at fetch time". At that time "on main" was the
+    truthful description. It stopped being truthful when the install began
+    resolving the branch to a commit once and verifying the box against it:
+    "on main" is a claim that goes false the moment main moves, and it is the
+    claim that produced two tree mismatches on the box tonight - the deploy said
+    it was on a branch and was in fact on a commit that branch had left.
+
+    So what this pins is the guarantee: the box ends up on the commit that was
+    resolved, detached, and the pin is what it is verified against. It fails if
+    the pin ever stops pinning - not merely if the word "main" disappears.
+    """
     src, repo, sha = _checkout(tmp_path, detach=False)
     assert _git(src, "rev-parse", "--abbrev-ref", "HEAD") == "main"
 
@@ -102,10 +117,12 @@ def test_a_checkout_on_a_branch_still_installs_that_branch(tmp_path):
     out = r.stdout + r.stderr
     assert r.returncode == 0, out
     assert "branch main" in out, out
-    # it installed main as a branch, not the sha it happened to be at
-    assert sha not in out, out
+    # the pin was used and it was said out loud
+    assert sha[:12] in out, out
     prefix = tmp_path / "root" / "opt" / "solus"
-    assert _git(prefix, "rev-parse", "--abbrev-ref", "HEAD") == "main", out
+    # detached, at the commit that was asked for - not on a name that can move
+    assert _git(prefix, "rev-parse", "--abbrev-ref", "HEAD") == "HEAD", out
+    assert _git(prefix, "rev-parse", "HEAD") == sha, out
 
 
 def test_a_tree_that_is_not_a_checkout_still_installs_main(tmp_path):

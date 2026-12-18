@@ -104,7 +104,12 @@ def state(prefix: str = "") -> dict:
     rc, rev = _git(prefix, "rev-parse", "--short", "HEAD")
     out["revision"] = rev if rc == 0 else ""
     rc, br = _git(prefix, "rev-parse", "--abbrev-ref", "HEAD")
-    out["branch"] = br if rc == 0 else ""
+    # A DETACHED CHECKOUT IS NOT ON A BRANCH CALLED "HEAD" (12-19). A pinned
+    # deploy lands detached at a commit, and `--abbrev-ref HEAD` answers "HEAD"
+    # there - reporting that as the branch name would put a word in a report
+    # that is not a branch and cannot be fetched. Empty says what is true: this
+    # box is on a commit, not on a branch.
+    out["branch"] = br if rc == 0 and br != "HEAD" else ""
     priv = _privilege(installer)
     out["privilege"] = priv["how"]
     out["command"] = " ".join(priv["argv"] + ["bash", installer, "--upgrade"])

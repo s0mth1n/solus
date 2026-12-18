@@ -963,7 +963,17 @@ if [ "$DRY" != "1" ]; then
   # a missing commit. So the remote is asked once: if a head of that name
   # exists, this is a branch and the commit path is not taken.
   REMOTE_SAID=""
-  if [ -n "$REF_SHA" ]; then
+  # THE ORDINARY CASE IS A BRANCH NAME, AND IT IS RESOLVED HERE TOO (12-19).
+  # This block used to run only when REF_SHA was already set, so a deploy by
+  # branch name - which is how the box deployed all night - never resolved
+  # anything: it fetched origin/$BRANCH later and took whatever was there by
+  # then, and the final verification, guarded by the same condition, never ran.
+  # Asking here covers both, at the point the remote is already being asked, so
+  # a dry run and an offline run are unaffected. The consequence is that a
+  # branch deploy lands DETACHED at that commit, which is the only state that
+  # cannot decay: "on main" is a claim that is false the moment main moves, and
+  # it is the claim that produced two tree mismatches on the box.
+  if true; then
     _ls_err=$(mktemp)
     if ! _ls_out=$(git ls-remote --heads "$REPO" "$BRANCH" 2>"$_ls_err"); then
       # THE REMOTE AND THE COMMIT ARE DIFFERENT PROBLEMS (main 12-16): a
