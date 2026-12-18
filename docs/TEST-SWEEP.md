@@ -26,6 +26,29 @@ grew from 872 to 883 and then to 884 in between; the same file
 (`test_recall_correction_first.py`) sits at position 566 in both later lists, so
 the blocks join with no gap and no overlap.
 
+## Why a bisect often has no floor here
+
+This repo's history is a series of merged imports, not one line. `git rev-list
+--max-parents=0` returns several roots, and 627f191 - the head the 1-320 block
+was measured at - is one of them. So:
+
+* a bisect works only inside a merged range. Between two merges of ordinary
+  work it finds the commit that changed the behaviour, and that is how the
+  funnel and install reds were pinned on 12-18;
+* a red that is red at the oldest commit reachable is not a shallow-clone
+  artefact. It is a fact about the tree: nothing in this history was ever
+  green for that test, so there is nothing to bisect to and the only way in is
+  to read the failure;
+* five reds in the 792-884 block's follow-up work were exactly that -
+  `test_back_online.py`, `test_ask_always_answers.py` and the three in
+  `test_code_verified.py` are all red at a2321a6e, a root. Three of them
+  turned out to be one cause (a required argument the call sites were never
+  told) and one a branch its own setup could not take.
+
+Before bisecting anything here, check `git rev-list --count <commit>` and
+`git rev-list --max-parents=0 <commit>`: a count of 1 means the commit is a
+root and the bisect will fail rather than find anything.
+
 ## Chunks that ran
 
 | Files | Result |
