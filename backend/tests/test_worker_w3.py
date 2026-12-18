@@ -199,9 +199,17 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     # and the people group stays, for the reason in tools.py
     assert "send_person" in names
     assert not names & {"commitment", "constraint", "memory_file",
-                        "memory_update", "skills_admin", "list_schedules",
+                        "skills_admin", "list_schedules",
                         "device_status",
                         "agent_settings", "messaging_admin", "service_set"}
+    # memory_update is NOT admin (row 25, 12-18): his own chat has to edit the
+    # always-on block on a plain "remember this", and it was here only because
+    # a symmetry argument put it back without engaging row 25. It is asserted
+    # present rather than absent so the next person cannot re-add it here
+    # without a red.
+    assert "memory_update" in names, (
+        "memory_update is the write behind a plain 'remember this'; an "
+        "administrative turn is not required for it (row 25)")
     assert {"delegate_task", "set_reminder", "watch", "remember"} <= names
 
 
