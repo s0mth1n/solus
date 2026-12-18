@@ -24,6 +24,11 @@ def _record(app):
     app.replies = []
     orig = app.tg.send
 
+    async def send(text, reply_to=None, buttons=None):
+        app.replies.append((text, reply_to))
+        return await orig(text, reply_to=reply_to, buttons=buttons)
+    app.tg.send = send
+
 
 def _with_browser(app):
     """Register the browser the way Solus.__init__ does when
@@ -39,11 +44,6 @@ def _with_browser(app):
     """
     browser.register(app)
     app._extra_tools += app.browser_tools
-
-    async def send(text, reply_to=None, buttons=None):
-        app.replies.append((text, reply_to))
-        return await orig(text, reply_to=reply_to, buttons=buttons)
-    app.tg.send = send
 
 
 def _finished(app):
