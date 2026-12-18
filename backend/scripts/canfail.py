@@ -205,14 +205,42 @@ def _journal_dir() -> str:
     return os.path.join(tempfile.gettempdir(), "canfail-journal-" + tag)
 
 
-def _journal_write(path: str, src: str) -> None:
+def _head(root: str = "") -> str:
+    """The commit this tree is at, or "" when it cannot be asked."""
+    try:
+        proc = subprocess.run(["git", "-C", root or ROOT, "rev-parse", "HEAD"],
+                              capture_output=True, text=True)
+    except OSError:
+        return ""
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()
+
+
+def _journal_write(path: str, src: str, mutated: str = "") -> None:
+    """Write the original bytes down BEFORE the file is touched.
+
+    THE JOURNAL NAMES THE COMMIT AND BOTH VERSIONS (12-19). It used to hold
+    only the path and the original bytes, and it survives a SIGKILL by design -
+    so a run killed at one commit left a journal that the next run would apply
+    over a tree that had moved on. That happened: a file was put back to a
+    version two commits old and a whole 4076-test run described neither
+    commit. A leftover must never be able to rewrite a newer tree, so the
+    entry carries the head it was taken at and a hash of both versions: the
+    recovery restores only when the commit is the same and the bytes on disk
+    are the mutation this journal wrote.
+    """
     d = _journal_dir()
     try:
         os.makedirs(d, exist_ok=True)
         name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
         tmp = os.path.join(d, name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"path": os.path.abspath(path), "src": src}, f)
+            json.dump({"path": os.path.abspath(path), "src": src,
+                       "commit": _head(), "src_sha": _sha(src),
+                       "mut_sha": _sha(mutated) if mutated else ""}, f)
         os.replace(tmp, os.path.join(d, name + ".json"))
     except OSError as e:
         print("canfail: could not write the mutation journal: %s" % e,
@@ -240,16 +268,48 @@ def recover_journal() -> list:
         names = sorted(n for n in os.listdir(d) if n.endswith(".json"))
     except OSError:
         return done
+    here = _head()
     for n in names:
         full = os.path.join(d, n)
         try:
             with open(full, encoding="utf-8") as f:
                 got = json.load(f)
             path, src = got["path"], got["src"]
+            there = str(got.get("commit") or "")
+            mut_sha = str(got.get("mut_sha") or "")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    now = f.read()
+            except OSError:
+                now = ""
+            # A LEFTOVER MAY NOT REWRITE A NEWER TREE (12-19). Three ways this
+            # refuses rather than writing, and every one of them leaves the
+            # file exactly as it is:
+            #   - the commit cannot be read, here or in the entry, so nobody
+            #     can say the bytes belong to this tree;
+            #   - the entry was taken at a different commit, so what is on disk
+            #     is a later version of the file and this journal is history;
+            #   - the file holds neither the mutation this journal wrote nor
+            #     the bytes it saved, so somebody else has edited it since.
+            if not there or not here:
+                _refuse_journal(full, path, there, here,
+                                "cannot identify the commit")
+                continue
+            if there != here:
+                _refuse_journal(full, path, there, here,
+                                "the journal is from a different commit")
+                continue
+            if mut_sha and _sha(now) != mut_sha:
+                if _sha(now) == str(got.get("src_sha") or _sha(src)):
+                    os.unlink(full)          # already put back
+                    continue
+                _refuse_journal(full, path, there, here,
+                                "the file is not the mutation this journal "
+                                "wrote")
+                continue
             with open(path, "w", encoding="utf-8") as f:
                 f.write(src)
-            shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
-                          ignore_errors=True)
+            _drop_bytecode(path)
             os.unlink(full)
             done.append(path)
             print("canfail: A PREVIOUS RUN WAS KILLED with %s mutated - put "
@@ -259,6 +319,25 @@ def recover_journal() -> list:
             print("canfail: could not restore %s from the journal: %s"
                   % (full, e), file=sys.stderr)
     return done
+
+
+def _refuse_journal(full: str, path: str, there: str, here: str,
+                    why: str) -> None:
+    """Say why a journal entry was not applied, and keep it as evidence.
+
+    The entry is renamed rather than deleted: it is the only record that a run
+    died with this file mutated, and the person who has to decide what the tree
+    should be needs to see it. Renaming also stops every later run refusing on
+    the same entry for ever, which a permanent refusal would do.
+    """
+    try:
+        os.replace(full, full[:-5] + ".refused")
+    except OSError:
+        pass
+    print("canfail: REFUSED to restore %s from the journal: %s (journal at %s, "
+          "tree at %s). The file was left exactly as it is."
+          % (os.path.relpath(path, ROOT), why, there[:12] or "unknown",
+             here[:12] or "unknown"), file=sys.stderr)
 
 
 def _on_signal(signum, _frame):
@@ -331,7 +410,7 @@ def run_entry(entry: dict, root: str = "") -> dict:
     intended = src.replace(find, replace)
     try:
         _MUTATED[path] = src
-        _journal_write(path, src)
+        _journal_write(path, src, intended)
         try:
             with open(path, "w", encoding="utf-8") as f:
                 # a seam for the test that proves the read-back refuses: it
