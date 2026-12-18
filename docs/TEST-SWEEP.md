@@ -255,7 +255,24 @@ greens in 1-320 have NOT been re-run, so this section says nothing about them.
 | `the-funnel-never-reports-a-send-it-did-not-make` | `0ab17fa0`'s duplicate guard returned the earlier send's id for a line it suppressed, so a cap-blind warning was recorded in the kv store and the messages table while nothing went out. A suppression now answers 0, only a landed line is suppressed, and a caller that owns its own state says so with `repeat_ok` |
 | `the-dedupe-floor-is-aged-not-the-row` | the third `test_unsent_row_dropped` red: the dedupe window is five seconds on (session, words) with TWO marks, and the test aged only the row's ts. The memory floor is stamped from the wall clock, so the test's time-travel never reached it. Product right, test stale |
 | `the-failed-step-is-named-not-hidden` | `test_worker_tool_failed_not_done.py` rewritten: the run is done when the answer is there, the step that did not run is named in his words, and the record keeps `stop_reason` `tool_failed` and `failed_tools` |
-| `install-record-of-what-it-left-running` | WIP, deliberately red: the record the no-op rule needs when the process cannot be asked. The write is never reached on the update path; see the commit message |
+| `install-record-of-what-it-left-running` | WIP, deliberately red, superseded by the `-r2` branch below. Left pushed as it was |
+| `install-record-of-what-it-left-running-r2` | the record the no-op rule needs when the process cannot be asked: written at both exits, and consulted only for the app-API-off case, because an API that is on and silent is a fault and restarts whatever the record says |
+| `the-failed-save-still-carries-its-error` | the save red was the test's failure point: it patched `open` on the target, the replace became atomic and wrote beside it, so no error was raised and he was told "nothing actually changed". Product right, test now raises from the writer |
+| `the-missed-line-names-its-next-run` | the back-online red asserted "next at", which is the one-missed-slot branch; its setup is an hourly job three days old, so it takes the many branch ("picking up at"). The test now reads the fact it is for |
+| `the-check-is-told-its-data-dir` | the three `test_code_verified` reds were one cause: `run_check` gained a required keyword-only `data_dir` and three call sites were never told |
+
+## One red left as a diagnosis rather than a fix
+
+`test_ask_always_answers.py::test_a_vague_ask_asks_what_the_thing_is` - "shift
+my evening thing to tomorrow evening" is answered "Noted - the evening thing
+is on Saturday 19 Dec 2026" where the test wants a question. Not a missing
+verb: "shift" is deliberately absent from `_DAY_INSTRUCTION`, because the
+comment above that list records that move/change/reschedule/postpone were
+removed on 12-16 when refusing "move the tablecraft shoot to monday" lost the
+record. The gap is the vague SUBJECT - a row is stored named after a thing he
+never named. A vague-subject question is a product change with a real design
+question in it (where the line sits between "the evening thing" and "the
+tablecraft shoot"), and the test is the spec for it.
 
 ## Not run
 
