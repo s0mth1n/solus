@@ -33167,23 +33167,31 @@ class Solus:
                 what += "\n(it answers the message he is replying to)"
         elif name == "calendar_manage":
             act = str(args.get("action") or "").strip().lower()
+            # WHO GETS EMAILED IS PART OF WHAT HE IS APPROVING (main 12-18):
+            # the default is no email, and the card says so. When he asks for
+            # notify=all the card says that too, because that is the moment
+            # another person receives something because of him.
+            from . import gcal as _gcal
+            guests = _gcal.notify_words(args)
             if act == "create":
                 who = args.get("attendees") or []
                 what = (f'Create the event "{str(args.get("summary") or "")}" '
                         f'{args.get("start", "?")} to {args.get("end", "?")}')
                 if who:
-                    what += f", inviting {', '.join(str(w) for w in who)[:200]}"
+                    what += (f", inviting {', '.join(str(w) for w in who)[:200]}"
+                             + guests)
             elif act == "update":
                 fields = [k for k in ("summary", "start", "end", "location",
                                       "attendees", "recurrence")
                           if args.get(k)]
                 what = (f'Change the event {str(args.get("event_id") or "?")}'
-                        f' ({", ".join(fields) or "nothing named"})')
+                        f' ({", ".join(fields) or "nothing named"})' + guests)
             elif act == "delete":
-                what = f'Delete the event {str(args.get("event_id") or "?")}'
+                what = (f'Delete the event {str(args.get("event_id") or "?")}'
+                        + guests)
             elif act == "respond":
                 what = (f'Answer the invitation {str(args.get("event_id") or "?")}'
-                        f' as {str(args.get("response") or "?")}')
+                        f' as {str(args.get("response") or "?")}' + guests)
         if not what:
             return ""
         try:

@@ -572,8 +572,40 @@ async def _respond(args, ctx, zone: str) -> str:
 
 
 def _notify(args) -> str:
-    n = str(args.get("notify") or "all").strip().lower()
-    return n if n in ("all", "externalOnly", "none") else "all"
+    """Who gets emailed about this write. Default NONE (main 12-18).
+
+    An invite that reaches other people because he did not think to say
+    notify=none is the dangerous direction, and his whole safety story is that
+    consequential things ask. So silence is the default and notify=all is the
+    explicit ask. An unrecognised value falls to none for the same reason: a
+    typo must not be the difference between a quiet change and an email to
+    every guest.
+    """
+    n = str(args.get("notify") or "none").strip().lower()
+    # THE VALUE IS LOWERCASED BEFORE THE COMPARISON, so externalOnly has to be
+    # matched in lower case too: the old code compared the lowered value
+    # against the camel-case spelling and never accepted it at all (12-18).
+    if n == "all":
+        return "all"
+    if n == "externalonly":
+        return "externalOnly"
+    return "none"
+
+
+def notify_words(args) -> str:
+    """What the approval card has to say about the guests.
+
+    ONE PLACE DECIDES BOTH (main 12-18): the card and the request read the
+    same value through the same function, so a card that says nothing about
+    the guests while the default emails them cannot come back. A card that
+    stays silent about it would be the lie, not the default.
+    """
+    n = _notify(args)
+    if n == "all":
+        return ", and email the guests"
+    if n == "externalOnly":
+        return ", and email the guests outside his organisation"
+    return " (no email to the guests)"
 
 
 async def calendar_manage(args, ctx, app=None) -> str:

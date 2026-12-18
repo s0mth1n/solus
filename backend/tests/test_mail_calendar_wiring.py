@@ -215,3 +215,34 @@ def test_a_mail_ask_is_refused_while_google_is_not_connected(tmp_path):
         secrets.save(name, "fixture-not-a-real-credential",
                      ["oauth2.googleapis.com"])
     assert agent_mod._mail_ask_no_inbox("check my gmail for the invoice") is None
+
+
+def test_the_card_says_whether_the_guests_are_emailed():
+    """A CARD THAT STAYS SILENT ABOUT THE GUESTS WOULD BE THE LIE (main
+    12-18): the default is no email, and the moment he asks for one the card
+    has to say that another person is about to receive something."""
+    out, g = gate("calendar_manage",
+                  {"action": "create", "summary": "Dentist",
+                   "start": "2026-12-17T15:00", "end": "2026-12-17T16:00",
+                   "attendees": ["ana@x.com"]})
+    assert "no email to the guests" in g.asked[0], g.asked[0]
+
+    out, g = gate("calendar_manage",
+                  {"action": "create", "summary": "Dentist",
+                   "start": "2026-12-17T15:00", "end": "2026-12-17T16:00",
+                   "attendees": ["ana@x.com"], "notify": "all"})
+    assert "and email the guests" in g.asked[0], g.asked[0]
+    assert "no email" not in g.asked[0], g.asked[0]
+
+    out, g = gate("calendar_manage", {"action": "delete", "event_id": "e1"})
+    assert "no email to the guests" in g.asked[0], g.asked[0]
+
+    out, g = gate("calendar_manage", {"action": "delete", "event_id": "e1",
+                                      "notify": "all"})
+    assert "and email the guests" in g.asked[0], g.asked[0]
+
+    # a create with nobody to invite says nothing about email
+    out, g = gate("calendar_manage",
+                  {"action": "create", "summary": "Dentist",
+                   "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"})
+    assert "email" not in g.asked[0], g.asked[0]
