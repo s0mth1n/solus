@@ -1235,6 +1235,27 @@ if [ -n "$REF_SHA" ]; then
 fi
 printf '  code: %s\n' "${_head_now:0:12}"
 
+# STAMP THE BUILD THE PROCESS WILL REPORT (main 12-18). buildinfo asks the
+# environment, then solus/BUILD, then git in the package directory - and on
+# this box the git fallback cannot work: the process runs as $USER_NAME, the
+# checkout is owned by root, and git refuses with "detected dubious ownership",
+# so /status reported version 1.0.0 with build "unknown" while the code on disk
+# was a real sha. The installer is the one thing here that knows which commit
+# it just put on the box, so it writes that where the package reads it first
+# (BUILD is git-ignored, and an untracked file is not what the dirty check
+# looks at). The no-op rule compares the process's answer with the commit on
+# disk; the stamp is written from that same commit, so the two agree by
+# construction, and "unknown" now means only "this code predates the stamp".
+if [ -d "$PREFIX/backend/solus" ] && [ -n "$_head_now" ]; then
+  if [ "$DRY" = "1" ]; then
+    printf '  would stamp the build: %s\n' "${_head_now:0:12}"
+  else
+    printf '%s\n' "${_head_now:0:12}" > "$PREFIX/backend/solus/BUILD" \
+      || die "the build stamp could not be written to $PREFIX/backend/solus/BUILD, so the box could not say which build it is running. Nothing was started."
+    printf '  build stamp: %s\n' "${_head_now:0:12}"
+  fi
+fi
+
 step 5/9 "python venv + dependencies"
 if [ "${SOLUS_TEST_FAST:-0}" = "1" ] && [ "$DRY" != "1" ]; then
   printf '  test run: venv and pip skipped\n'
