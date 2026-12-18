@@ -1622,16 +1622,24 @@ def front_default_toolsets() -> set:
 # Measured cost of the change: the front schema goes from 33 tools / 13,338
 # bytes to 34 / 13,783, so 443 bytes and nothing had to leave to make room.
 FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
-               # THE WRITE IS THE DELIBERATE ACT (12-18): memory_file has been
-               # in this set since the block existed, so reading the owner
-               # profile is gated, and memory_update was not, so writing it
-               # was the one memory action a front turn got for free. The
-               # asymmetry is the wrong way round - an edit to the always-on
-               # block is rarer and more consequential than reading it - and
-               # it is what tests/test_worker_w3.py's admin-hiding assertion
-               # found once the ceiling assertion above it stopped failing
-               # first. One use_toolsets call reaches it (prompts.py rule 19).
-               "memory_update",
+               # memory_update IS NOT AN ADMIN TOOL (row 25, 12-18). It was
+               # here twice: on 12-17 as part of the byte move, and again on
+               # 12-18 by a symmetry argument ("the write is the deliberate
+               # act") that did not engage with row 25, which had already
+               # answered the question the other way. Row 25 stands: his own
+               # chat has to be able to edit the always-on block on a plain
+               # "remember this", and memory that only an administrative turn
+               # can write is memory that does not hold. The symmetry was
+               # wrong about which two tools it was comparing - memory_file is
+               # not the read of this block, it is the EDITOR of the persona
+               # files (SOUL.md and friends), and the read side of the block
+               # is the prompt, which every front turn already carries
+               # (tests/test_core.py::test_memory_update_injected). Gating the
+               # file editor is a deliberate-act rule; gating the block's
+               # write was not.
+               # DO NOT RE-ADD IT HERE FOR BYTES: measured 12-18, it is 445
+               # bytes on the front schema (14424 -> 14869, 36 tools), and if
+               # the line is the problem, argue about the line.
                # fact_history LEFT this block on 12-18 and is now in
                # FRONT_TOOLS. It was put here on 12-17 as a byte move (596
                # bytes off a 14368-byte front schema), and a byte move is not
