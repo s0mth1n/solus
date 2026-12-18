@@ -453,7 +453,13 @@ CREATE TABLE IF NOT EXISTS memory (
   words TEXT,                -- his own words, as he said them
   superseded_by INTEGER,     -- null = live; id of the newer fact; 0 = retired
   valid_to REAL,             -- ts the fact stopped being true (history)
-  turn_seq INTEGER           -- monotonic turn sequence the row was written on
+  turn_seq INTEGER,          -- monotonic turn sequence the row was written on
+  -- a STANDING fact stays true until something changes it (a debt, a
+  -- balance): it keeps full recency in recall and NOTHING else reads this.
+  -- Deliberately not `pinned`, which means kept for good - a pinned row is
+  -- un-forgettable and excluded from supersede, and a debt must be both
+  -- forgettable and correctable (12-19).
+  standing INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE TABLE IF NOT EXISTS actions (
@@ -1619,6 +1625,38 @@ def _is_date_component(words: list, i: int) -> bool:
         if 0 <= j < len(words) and words[j] in months:
             return True
     return False
+
+
+# A STANDING FACT STAYS TRUE (12-19, decided in docs/MEMORY-FACTS.md): a
+# debt, a balance, a price he pays. It keeps full recency in recall, so it is
+# still there in March when he asks - and nothing else reads the flag.
+#
+# NOT `pinned`, which means kept for good: a pinned row is un-forgettable,
+# skipped by dream curation and EXCLUDED from the supersede query, so a pinned
+# debt could never be corrected. A debt must be both forgettable and
+# correctable, which is why this is its own column.
+#
+# Money or an obligation, and no day or clock anywhere: a balance is true
+# until something changes it, while an arrangement passes on its own.
+_OBLIGATION = re.compile(
+    r"(?i)\b(?:owe|owes|owed|owing|borrow|borrowed|borrowing|lent|lend|"
+    r"debt|debts|payable|unpaid|deposit|advance|salary|rent)\b")
+_MONEY = re.compile(
+    r"(?i)\b\d[\d,.]*\s*(?:rupees?|rs\b|inr|usd|eur|gbp|dollars?|"
+    r"euros?|pounds?|lakhs?|crores?|thousand|hundred)\b")
+_EVENT_TOKEN = re.compile(
+    r"(?i)\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+    r"today|tomorrow|tonight|yesterday)\b|\b\d{1,2}\s+(?:jan|feb|mar|apr|"
+    r"may|jun|jul|aug|sep|sept|oct|nov|dec)\b|"
+    r"\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b")
+
+
+def _standing_fact(text: str) -> bool:
+    """Whether this fact stays true until something changes it."""
+    t = text or ""
+    if _EVENT_TOKEN.search(t):
+        return False                # an arrangement passes on its own
+    return bool(_OBLIGATION.search(t) or _MONEY.search(t))
 
 
 def _comparable_values(words: list) -> set:
@@ -4295,11 +4333,12 @@ class Store:
                     break
         cur = self.db.execute(
             "INSERT INTO memory(kind, status, text, ts, source, trust,"
-            " source_message_id, turn_seq, chat_id, words)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?)",
+            " source_message_id, turn_seq, chat_id, words, standing)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
             (kind, status, text, ts or time.time(), source, trust,
              source_message_id, int(TURN_SEQ.get() or 0),
-             (chat_id or None), (words or None))
+             (chat_id or None), (words or None),
+             1 if _standing_fact(text) else 0)
         )
         self.db.execute(
             "INSERT INTO memory_fts(rowid, text) VALUES (?,?)", (cur.lastrowid, text)
@@ -5347,6 +5386,28 @@ class Store:
     RECALL_LANE_SHARE = True
     _TRUST_WEIGHT = {"owner": 1.0, "agent": 0.6, "peer": 0.4, "web": 0.3}
 
+    def _standing_ids(self, rows: list) -> set:
+        """The ids among these rows whose fact is one that stays true.
+
+        Read from the table for the same reason _pinned_ids is, and a box
+        whose schema predates the column gets an empty set rather than an
+        error: the arithmetic tests build rows by hand."""
+        ids = []
+        for r in rows:
+            try:
+                ids.append(int(r["id"]))
+            except (KeyError, IndexError, TypeError, ValueError):
+                continue
+        if not ids:
+            return set()
+        q = ",".join("?" for _ in ids)
+        try:
+            return {int(x[0]) for x in self.db.execute(
+                f"SELECT id FROM memory WHERE standing=1 AND id IN ({q})",
+                ids).fetchall()}
+        except sqlite3.OperationalError:
+            return set()
+
     def _pinned_ids(self, rows: list) -> set:
         """The ids among these rows the owner pinned.
 
@@ -5385,6 +5446,9 @@ class Store:
         two lanes' shares (RECALL_LANE_SHARE; sims carries each semantic
         row's cosine). Stable: equal scores keep their incoming order."""
         pins = self._pinned_ids(rows) if pinned is None else set(pinned)
+        # a standing fact does not fade: it is not "pinned" (see the column's
+        # comment) but it keeps the same full recency
+        pins = pins | self._standing_ids(rows)
         if len(rows) <= 1:
             if explain is not None and rows:
                 r = rows[0]
