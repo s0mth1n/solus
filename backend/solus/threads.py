@@ -70,7 +70,14 @@ def line(threads: list, now: float | None = None) -> str:
 async def weekly_review(app, now: float | None = None) -> str:
     """The Sunday pass: say the line once, or say nothing at all."""
     now = time.time() if now is None else now
-    day = time.strftime("%Y-%m-%d", time.localtime(now))
+    # HIS DAY, NOT THE BOX'S (12-18): this key is what stops the review
+    # running twice, so "today" has to be the day he is living in. On the live
+    # box the clock is UTC and the key rolled over at 05:30 his time, which
+    # let one of his days hold two reviews and gave another none. Same rule as
+    # every shown time (tests/test_a_shown_time_is_his_time.py), and the same
+    # helper cmdhist and store already use for a day key.
+    from . import dates as _ds
+    day = _ds.owner_str(now, "%Y-%m-%d")
     if app.store.kv_get("threads_review") == day:
         return ""
     try:
