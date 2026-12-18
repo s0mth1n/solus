@@ -12896,8 +12896,11 @@ def _google_impl(module: str, name: str):
 for _mail_name in ("mail_search", "mail_read", "mail_send", "mail_draft"):
     _IMPLS[_mail_name] = _google_impl("gmail", _mail_name)
 # THE MAILBOX IS DISPATCHED THE SAME WAY (12-18): one implementation per tool
-# name, found by name in solus/mail.py, so the registry check that catches a
-# schema with no branch catches this one too.
+# name, found by name in solus/mail.py. These were the three that escaped: the
+# schema contract and the prompt registry both read what a config OFFERS, and a
+# mailbox is offered only when one is configured, so deleting these three left
+# every check green. test_every_declared_schema_has_something_behind_it reads
+# the declarations instead, and reds on exactly these names.
 for _mb_name in ("mailbox_search", "mailbox_read", "mailbox_send"):
     _IMPLS[_mb_name] = _google_impl("mail", _mb_name)
 for _cal_name in ("calendar_list", "calendar_freebusy", "calendar_manage"):
