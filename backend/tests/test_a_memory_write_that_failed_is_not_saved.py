@@ -37,6 +37,13 @@ class _NoFts:
     def __getattr__(self, name):
         return getattr(self._real, name)
 
+    def __enter__(self):
+        self._real.__enter__()
+        return self
+
+    def __exit__(self, *a):
+        return self._real.__exit__(*a)
+
     def execute(self, sql, *a):
         if "INSERT INTO memory_fts" in sql:
             raise RuntimeError("database is locked")
@@ -64,11 +71,12 @@ def test_a_row_that_cannot_be_indexed_lands_nowhere():
     asyncio.run(go())
 
 
-def test_a_new_row_whose_old_row_did_not_retire_says_both_are_live():
-    """THE SHAPE THAT BIT HIM (12-19). The composer retires the row it
-    replaces after its own row is committed, so a raise there leaves two
-    facts that both read as true. He is told that, and asked which stands -
-    he is not told "something broke" over a store holding both."""
+def test_a_failed_retire_takes_the_new_row_with_it():
+    """THE SHAPE INTEGRATION FOUND (12-19). The composer inserts its row and
+    then retires the rows that row replaces, with a read and a decision in
+    between. One transaction holds the pair, so a retire that raises takes the
+    new row with it: he is told the fact is not in memory, and the store holds
+    the one fact it held before - never two that both read as true."""
     async def go():
         async with Door({"front": [{"content": "Got it."}],
                          "worker": []}) as d:
@@ -81,9 +89,10 @@ def test_a_new_row_whose_old_row_did_not_retire_says_both_are_live():
             d.app.store.supersede = refuse
             await d.say("the shoot is on monday")
             said = (d.last() or "")
-            assert "both read as true" in said, said
+            assert "not in memory" in said, said
             assert "Something broke" not in said, said
             rows = _live(d)
-            assert len(rows) == 2, rows
+            assert len(rows) == 1, rows
+            assert "friday" in rows[0].lower(), rows
 
     asyncio.run(go())

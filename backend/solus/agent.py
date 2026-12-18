@@ -17878,129 +17878,133 @@ class Solus:
         line = re.sub(r"(?i)\bset\s+(is|are|was|were)\s+on\b",
                       r"\1 set for", line)
         _hedged = bool(_HEDGE.search(q))
-        new_id = self.store.remember(
-            "fact", line, source="chat", log_action=True,
-            source_message_id=msg_id,
-            status="tentative" if _hedged else "confirmed")
-        if not new_id:
-            return line
-        new_key = _subj_key(subject)
-        # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
-        # "no wait" or "actually", so "no, my flight is to Delhi" carried no
-        # cue at all and the row it corrects stayed live beside it. Only at
-        # the start of the sentence, and only here, where the message has
-        # already been read as a day statement.
-        cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
-                   or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
-        rows = self.store.db.execute(
-            "SELECT id, text FROM memory WHERE superseded_by IS NULL"
-            " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
-        for r in rows:
-            body = r["text"] or ""
-            low = body.lower()
-            old_key = _row_subject_key(body)
-            if old_key:
-                # the same subject only: "the meeting" never retires
-                # "the board meeting". A shortened subject retires it
-                # only when he said so ("move", "instead of", "actually").
-                same = old_key == new_key
-                _new_w = set(new_key.split())
-                _old_w = set(old_key.split())
-                # a cue replaces a row whether the new subject is the
-                # shorter one ("move the board meeting") or the fuller
-                # one ("dinner with sam and priya ..., not friday"):
-                # both are him correcting the row he had, and only a cue
-                # opens it (main 12-16)
-                short = bool(cue) and old_key != new_key and \
-                    (_new_w < _old_w or _old_w < _new_w)
-                # THE SAME THING WITH A DIFFERENT VALUE (12-16): "my flight
-                # is to Goa" then "no, my flight is to Delhi" are keys
-                # "flight goa" and "flight delhi" - neither equal nor a subset
-                # - so the correction path never opened and both rows stayed
-                # live. Same head noun, and the same preposition carrying the
-                # part that changed: the destination moved, the thing did not.
-                #
-                # A HEAD MATCH IS NOT ENOUGH ON ITS OWN (gate 7, 12-16):
-                # "my interview is with Acme" and "my interview prep" share
-                # their head and are two different things, and so are "the
-                # parcel is for Ravi" and "the parcel pickup". Those pairs
-                # differ by losing the preposition, so requiring the same
-                # preposition on both sides is what tells a changed value from
-                # a changed thing. His sister's flight keys to "sister's
-                # flight delhi", so it fails on the head and stays its row.
-                # THE AMBIGUOUS CASE MERGES ON PURPOSE (main 12-16). "the
-                # parcel is for Ravi" then "no, the parcel is for Meera" is
-                # as likely a correction of the same parcel as a second one,
-                # and a bare "no," is the ordinary way he says which. It
-                # merges, and the reply names the row it replaced, so if he
-                # meant a second parcel he sees the sentence that says what
-                # went and can say so. The alternative - keeping both - is a
-                # wrong date he trusts, which is the worse of the two.
-                _cue_same = (bool(cue) and not same and not short
-                             and len(new_key.split()) >= 2
-                             and len(old_key.split()) >= 2
-                             and new_key.split()[0] == old_key.split()[0]
-                             and _same_value_slot(subject, body))
-            else:
-                words = set(re.findall(r"[a-z0-9]+", low))
-                same = bool(new_key) and all(
-                    w in words for w in new_key.split())
-                short = False
-                # BOUND ON EVERY PATH (12-19). This was assigned only in the
-                # branch above, so a row that took this one left it unbound
-                # and the next line raised UnboundLocalError - which surfaced
-                # as "Something broke on my side" and left BOTH rows live the
-                # first time a bound pronoun reached this loop.
-                _cue_same = False
-            if not (same or short or _cue_same):
-                continue
-            if _DAY_ANY.search(low) or _DATE_ANY.search(low):
-                if same and cue and not self._day_note:
-                    # a correction is announced: "I had Monday 14 Dec,
-                    # now Sunday 13 Dec" (IC-C3, dogfood 12-09)
-                    _old = re.search(
-                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
-                        r"saturday|sunday)\s+(\d{1,2}\s+[a-z]{3}\s+\d{4})",
-                        body)
-                    if _old:
+        # ONE TRANSACTION: the row and every retire that belongs to it land
+        # together or not at all (12-19). A raise between them used to leave
+        # the new fact beside the old one, both reading as true.
+        with self.store.memory_txn():
+            new_id = self.store.remember(
+                "fact", line, source="chat", log_action=True,
+                source_message_id=msg_id,
+                status="tentative" if _hedged else "confirmed")
+            if not new_id:
+                return line
+            new_key = _subj_key(subject)
+            # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
+            # "no wait" or "actually", so "no, my flight is to Delhi" carried no
+            # cue at all and the row it corrects stayed live beside it. Only at
+            # the start of the sentence, and only here, where the message has
+            # already been read as a day statement.
+            cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
+                       or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
+                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
+            rows = self.store.db.execute(
+                "SELECT id, text FROM memory WHERE superseded_by IS NULL"
+                " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
+            for r in rows:
+                body = r["text"] or ""
+                low = body.lower()
+                old_key = _row_subject_key(body)
+                if old_key:
+                    # the same subject only: "the meeting" never retires
+                    # "the board meeting". A shortened subject retires it
+                    # only when he said so ("move", "instead of", "actually").
+                    same = old_key == new_key
+                    _new_w = set(new_key.split())
+                    _old_w = set(old_key.split())
+                    # a cue replaces a row whether the new subject is the
+                    # shorter one ("move the board meeting") or the fuller
+                    # one ("dinner with sam and priya ..., not friday"):
+                    # both are him correcting the row he had, and only a cue
+                    # opens it (main 12-16)
+                    short = bool(cue) and old_key != new_key and \
+                        (_new_w < _old_w or _old_w < _new_w)
+                    # THE SAME THING WITH A DIFFERENT VALUE (12-16): "my flight
+                    # is to Goa" then "no, my flight is to Delhi" are keys
+                    # "flight goa" and "flight delhi" - neither equal nor a subset
+                    # - so the correction path never opened and both rows stayed
+                    # live. Same head noun, and the same preposition carrying the
+                    # part that changed: the destination moved, the thing did not.
+                    #
+                    # A HEAD MATCH IS NOT ENOUGH ON ITS OWN (gate 7, 12-16):
+                    # "my interview is with Acme" and "my interview prep" share
+                    # their head and are two different things, and so are "the
+                    # parcel is for Ravi" and "the parcel pickup". Those pairs
+                    # differ by losing the preposition, so requiring the same
+                    # preposition on both sides is what tells a changed value from
+                    # a changed thing. His sister's flight keys to "sister's
+                    # flight delhi", so it fails on the head and stays its row.
+                    # THE AMBIGUOUS CASE MERGES ON PURPOSE (main 12-16). "the
+                    # parcel is for Ravi" then "no, the parcel is for Meera" is
+                    # as likely a correction of the same parcel as a second one,
+                    # and a bare "no," is the ordinary way he says which. It
+                    # merges, and the reply names the row it replaced, so if he
+                    # meant a second parcel he sees the sentence that says what
+                    # went and can say so. The alternative - keeping both - is a
+                    # wrong date he trusts, which is the worse of the two.
+                    _cue_same = (bool(cue) and not same and not short
+                                 and len(new_key.split()) >= 2
+                                 and len(old_key.split()) >= 2
+                                 and new_key.split()[0] == old_key.split()[0]
+                                 and _same_value_slot(subject, body))
+                else:
+                    words = set(re.findall(r"[a-z0-9]+", low))
+                    same = bool(new_key) and all(
+                        w in words for w in new_key.split())
+                    short = False
+                    # BOUND ON EVERY PATH (12-19). This was assigned only in the
+                    # branch above, so a row that took this one left it unbound
+                    # and the next line raised UnboundLocalError - which surfaced
+                    # as "Something broke on my side" and left BOTH rows live the
+                    # first time a bound pronoun reached this loop.
+                    _cue_same = False
+                if not (same or short or _cue_same):
+                    continue
+                if _DAY_ANY.search(low) or _DATE_ANY.search(low):
+                    if same and cue and not self._day_note:
+                        # a correction is announced: "I had Monday 14 Dec,
+                        # now Sunday 13 Dec" (IC-C3, dogfood 12-09)
+                        _old = re.search(
+                            r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                            r"saturday|sunday)\s+(\d{1,2}\s+[a-z]{3}\s+\d{4})",
+                            body)
+                        if _old:
+                            self._day_note = (
+                                f" I had {_old.group(1).title()} {_old.group(2)}, "
+                                f"now {day.title()} {when}.")
+                    if (short or _cue_same) and not self._day_note:
+                        # he named a different subject: say which row went,
+                        # or a silent deletion looks like nothing happened
+                        _dropped = body.strip().rstrip(" .")
+                        # "I keep the Friday one" is only true when the days
+                        # differ: on a same-day correction both rows were Friday
+                        # and the clause claimed a choice that was never made
+                        # (gate 7, 12-16)
+                        _od = re.search(
+                            r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                            r"saturday|sunday)\b", body)
+                        _keep = ("" if (_od and _od.group(1).lower() == day)
+                                 else f" I keep the {day.title()} one.")
                         self._day_note = (
-                            f" I had {_old.group(1).title()} {_old.group(2)}, "
-                            f"now {day.title()} {when}.")
-                if (short or _cue_same) and not self._day_note:
-                    # he named a different subject: say which row went,
-                    # or a silent deletion looks like nothing happened
-                    _dropped = body.strip().rstrip(" .")
-                    # "I keep the Friday one" is only true when the days
-                    # differ: on a same-day correction both rows were Friday
-                    # and the clause claimed a choice that was never made
-                    # (gate 7, 12-16)
-                    _od = re.search(
-                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
-                        r"saturday|sunday)\b", body)
-                    _keep = ("" if (_od and _od.group(1).lower() == day)
-                             else f" I keep the {day.title()} one.")
-                    self._day_note = (
-                        f" That replaces what I had: {_dropped}.{_keep}")
-                if self._retire(r["id"], new_id):
-                    # THE DECISION IS WRITTEN DOWN (12-16): the row already
-                    # names its successor and the instant it stopped being
-                    # live, and none of that says WHY it went. A reader could
-                    # not tell the deliberate ambiguous merge from a wrong
-                    # one without re-deriving the rule from the two sentences.
-                    # The action is the rule's name - the same shape as the
-                    # store's own loose_row_dropped_agrees and
-                    # date_conflict_asks - and the texts are scrubbed through
-                    # the same redaction memory text gets, because an audit
-                    # row is a new place a card number could otherwise live.
-                    if same:
-                        _rule = "day_fact_replaced_same"
-                    elif short:
-                        _rule = "day_fact_replaced_subset"
-                    else:
-                        _rule = "day_fact_replaced_value_slot"
-                    _day_audit(self.store, _rule, r["id"], new_id, body, line)
-                self.trace("day_fact_supersede", old=r["id"], new=new_id)
+                            f" That replaces what I had: {_dropped}.{_keep}")
+                    if self._retire(r["id"], new_id):
+                        # THE DECISION IS WRITTEN DOWN (12-16): the row already
+                        # names its successor and the instant it stopped being
+                        # live, and none of that says WHY it went. A reader could
+                        # not tell the deliberate ambiguous merge from a wrong
+                        # one without re-deriving the rule from the two sentences.
+                        # The action is the rule's name - the same shape as the
+                        # store's own loose_row_dropped_agrees and
+                        # date_conflict_asks - and the texts are scrubbed through
+                        # the same redaction memory text gets, because an audit
+                        # row is a new place a card number could otherwise live.
+                        if same:
+                            _rule = "day_fact_replaced_same"
+                        elif short:
+                            _rule = "day_fact_replaced_subset"
+                        else:
+                            _rule = "day_fact_replaced_value_slot"
+                        _day_audit(self.store, _rule, r["id"], new_id, body, line)
+                    self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
             # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
             # is a new row, and saying so is what stops "Noted" reading like

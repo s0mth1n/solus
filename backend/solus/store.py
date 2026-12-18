@@ -18,6 +18,7 @@ import sqlite3
 import threading
 import time
 import contextvars
+import contextlib
 from collections import Counter
 from . import dates as _ds
 
@@ -950,7 +951,20 @@ class _GuardedDB:
         with self._lock:
             return self._raw.executemany(sql, *args)
 
+    def hold(self) -> None:
+        """Defer every commit until unhold(): the block owns the transaction
+        (12-19). One write and the retires that belong to it either land
+        together or not at all."""
+        self._hold = getattr(self, "_hold", 0) + 1
+
+    def unhold(self) -> None:
+        self._hold = max(0, getattr(self, "_hold", 0) - 1)
+
     def commit(self):
+        if getattr(self, "_hold", 0):
+            # the held block commits once, on its own exit: a commit here
+            # would land half of a pair the block is holding together
+            return None
         self._store._reconnect_if_owed()
         with self._lock:
             try:
@@ -5117,6 +5131,32 @@ class Store:
             except Exception:
                 pass
         return cur.rowcount > 0
+
+    @contextlib.contextmanager
+    def memory_txn(self):
+        """One transaction around an insert and every retire that belongs to
+        it (12-19).
+
+        The composer inserts its row and then retires the rows that row
+        replaces, in a loop, with a read and a decision in between. Any raise
+        in that gap used to leave the new fact and the old one both live, and
+        he was told "Something broke on my side". Held here, the pair either
+        lands or neither does, and MemoryWriteFailed says which: nothing
+        landed, because the transaction took the row back with it.
+        """
+        db = self.db
+        db.hold()
+        try:
+            with db:            # lock held, commit on exit, rollback on raise
+                yield
+        except MemoryWriteFailed as e:
+            # the row the message promised to keep is gone with the
+            # transaction, so "not saved" is the true sentence here
+            if getattr(e, "saved", False):
+                raise MemoryWriteFailed(str(e), saved=False) from e
+            raise
+        finally:
+            db.unhold()
 
     def retired_into(self, old_id: int, new_id: int) -> bool:
         """Was old_id retired in favour of new_id?
