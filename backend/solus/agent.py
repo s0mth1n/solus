@@ -11078,6 +11078,19 @@ class Solus:
                           in ("done", "ok", "okay", "finished")):
             # a done with nothing to show: bounce once, then plain words
             row0 = self.store.task_get(tid) if tid else None
+            _bounced_before = bool(self.store.kv_get(f"empty_bounce:{tid}")) \
+                if tid else False
+            if row0 is not None and _bounced_before:
+                # A SECOND VISIT FALLS THROUGH TO THE PLAIN WORDS (main 12-18).
+                # The flag says this task has already been bounced once, so
+                # the bounce below must not happen again - and the sentences
+                # under it are the half of "bounce once, then plain words"
+                # that never ran. Before this, a task that came back empty
+                # twice bounced a second time and returned, and he was told
+                # nothing at all: the silence class, in the branch that exists
+                # to end it.
+                self.trace("empty_bounce_second_visit", id=tid)
+                row0 = None
             if row0 is not None and not self.store.kv_get(
                     f"empty_bounce:{tid}"):
                 # NO FLAG, NO RE-RUN (12-18). This flag is what stops the
