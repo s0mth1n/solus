@@ -91,6 +91,20 @@
   "test": "tests/test_stream_text_display.py::test_a_delegated_turn_streams_no_partial_text_to_the_app"
  },
  {
+  "name": "a delivered mark that could not be saved is not reported as saved",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            # the store's own method, never this one: every delivery path and\n            # the sweep's retry come through here, and a helper that called\n            # itself would recurse instead of saving.\n            self.store.task_mark_delivered(tid, *args, **kw)",
+  "replace": "        try:\n            return True                     # MUTATION: the mark is not written\n            self.store.task_mark_delivered(tid, *args, **kw)",
+  "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_a_delivered_mark_that_could_not_be_saved_is_not_reported_as_saved"
+ },
+ {
+  "name": "a delivery that keeps failing is set aside instead of swept forever",
+  "file": "backend/solus/agent.py",
+  "find": "                if _tries >= self.DELIVERY_MAX_ATTEMPTS:",
+  "replace": "                if False:       # MUTATION: no bound",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_delivery_that_cannot_be_said_is_set_aside_and_not_swept_again"
+ },
+ {
   "name": "a denied tool is refused even with its group on",
   "file": "backend/solus/tools.py",
   "find": "    if deny_reason(name) is not None:      # the owner's list, before any\n        return False                        # group or pin can speak",
@@ -173,6 +187,13 @@
   "find": "NEVER_HELD = frozenset({\"reminder\", \"answer\"})",
   "replace": "NEVER_HELD = frozenset()",
   "test": "tests/test_quiet_hours.py::test_a_reminder_he_set_is_never_held"
+ },
+ {
+  "name": "a report whose origin cannot be replied to is not replied to",
+  "file": "backend/solus/agent.py",
+  "find": "                if self._replyable_origin(origin):\n                    _went = await self._say(line, reply_to=origin)\n                else:",
+  "replace": "                if True:\n                    _went = await self._say(line, reply_to=origin)\n                else:",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_report_whose_origin_cannot_be_replied_to_still_reaches_him"
  },
  {
   "name": "a search engine on a private address is fetched",
@@ -467,6 +488,13 @@
   "find": "            n = await self.stop_all()",
   "replace": "            n = 1  # the reply says stopped, nothing is stopped",
   "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
+ },
+ {
+  "name": "the store says it cannot save once, on the orphaned path",
+  "file": "backend/solus/agent.py",
+  "find": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        self._store_said_failed = True",
+  "replace": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        return                              # MUTATION: the line is not said\n        self._store_said_failed = True",
+  "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_the_store_hook_says_it_once_on_the_orphaned_path"
  },
  {
   "name": "the tree after a step's tool results is never checkpointed",
