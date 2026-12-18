@@ -12,6 +12,26 @@ the budget that the real sender needs; and a delivery is acknowledged only
 after the work is committed, so a provider retries instead of the event
 vanishing. Their test for the first ("invalid signature does not consume
 rate limit") came with the port.
+
+THE REPLAY GUARD (12-18, from the port audit). Upstream also carries a family
+this port did not take: timestamp freshness, signature pinning, a loopback-host
+check, and three spellings of a delivery id. Three of those four are now
+answered:
+
+  * timestamp freshness is IN. The timestamp is signed with the body
+    (signed_bytes), so a captured delivery cannot be re-dated, and one older or
+    newer than HOOK_WINDOW is refused. Before this, the signature covered the
+    body alone and the only thing bounding a replay was the store-backed
+    dedupe, which is empty after a restart when there is no store.
+  * signature pinning is already true here and always was: one header,
+    X-Hook-Signature, no alternates. There is nothing to pin.
+  * the loopback-host check does not apply. Upstream needs it because a route
+    can be pointed at any host and the check decides whether plain http is
+    acceptable there. Our server binds 127.0.0.1 by default, the bind is the
+    check, and we never read a forwarded header to decide anything, so a proxy
+    in front cannot change what we believe about the connection.
+  * the three delivery-id spellings stay out: the id we dedupe on is a digest
+    of the signed bytes, which a header cannot forge or omit.
 """
 
 from __future__ import annotations
@@ -27,6 +47,7 @@ HOOK_MAX_BODY = 256 * 1024     # a hook payload is small; a big one is a lie
 HOOK_RATE = 30                 # deliveries per window
 HOOK_RATE_WINDOW = 60.0
 HOOK_SEEN_TTL = 24 * 3600      # a provider may redeliver for a day
+HOOK_WINDOW = 300              # seconds a delivery stays fresh, either way
 MAX_HEADER = 32 * 1024
 
 REASONS = {200: "OK", 400: "Bad Request", 403: "Forbidden", 404: "Not Found",
@@ -38,14 +59,59 @@ class Refused(Exception):
     """The work could not be committed: answer 503 so the sender retries."""
 
 
-def signature_ok(body: bytes, header: str, secret: str) -> bool:
-    """Hermes' rule: the signature covers the raw bytes, and a missing or
-    blank secret refuses rather than accepting anything."""
+def signed_bytes(timestamp, body: bytes) -> bytes:
+    """What the signature covers: the timestamp, a full stop, the raw bytes.
+
+    THE TIMESTAMP HAS TO BE INSIDE THE SIGNATURE. A signature over the body
+    alone leaves a captured delivery valid forever: the timestamp header can be
+    re-dated and a window that only reads the header never notices. This is the
+    construction Stripe and Svix use, and it is the whole of the replay guard -
+    the freshness check below is only the clock half of it.
+    """
+    return str(int(timestamp)).encode() + b"." + (body or b"")
+
+
+def sign_body(timestamp, body: bytes, secret: str) -> str:
+    """The header value a sender puts on a delivery, for a given timestamp."""
+    mac = hmac.new(secret.encode("utf-8"), signed_bytes(timestamp, body),
+                   hashlib.sha256).hexdigest()
+    return "sha256=" + mac
+
+
+def _as_ts(value):
+    """A header value as whole seconds, or None. A float spelling is accepted
+    because a sender that formats with `str(time.time())` is not wrong, only
+    imprecise."""
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def signature_ok(body: bytes, header: str, secret: str,
+                 timestamp=None) -> bool:
+    """Hermes' rule, plus the timestamp: a missing or blank secret, a missing
+    header or a missing timestamp refuses rather than accepting anything."""
     if not secret or not isinstance(secret, str) or not header:
         return False
-    want = "sha256=" + hmac.new(secret.encode("utf-8"), body or b"",
-                                hashlib.sha256).hexdigest()
+    ts = _as_ts(timestamp)
+    if ts is None:
+        return False
+    want = sign_body(ts, body, secret)
     return hmac.compare_digest(want, str(header).strip().lower())
+
+
+def timestamp_ok(timestamp, now: float | None = None) -> bool:
+    """Is this delivery inside HOOK_WINDOW of now, either side?
+
+    Either side because a sender's clock runs ahead as readily as behind, and a
+    window that only looks backwards refuses a delivery that is merely early.
+    """
+    ts = _as_ts(timestamp)
+    if ts is None:
+        return False
+    now = time.time() if now is None else now
+    return abs(now - ts) <= HOOK_WINDOW
 
 
 def delivery_id(body: bytes) -> str:
@@ -192,9 +258,17 @@ class HookServer:
             return 413, b"payload too large"
         # auth before the rate limit: a bad signature never spends the
         # budget the real sender needs (Hermes' ordering)
+        stamp = headers.get("x-hook-timestamp", "")
         if not signature_ok(body, headers.get("x-hook-signature", ""),
-                            self.secret):
+                            self.secret, stamp):
             return 403, b"bad signature"
+        # REPLAY GUARD (12-18): the signature above covers the timestamp, so a
+        # captured delivery cannot be re-dated, and this bounds it in time.
+        # The dedupe below is the second line and not the first: it lives in
+        # the store, it is empty after a restart when there is no store, and it
+        # holds 2000 entries, so on its own it cannot bound a delivery in time.
+        if not timestamp_ok(stamp):
+            return 403, b"stale timestamp"
         if not self.rate_ok():
             return 429, b"rate limit exceeded"
         try:
