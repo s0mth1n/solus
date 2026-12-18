@@ -12699,6 +12699,9 @@ class Solus:
                 # Safe here: nothing has run yet (the retry is the first
                 # attempt at the turn), so the brief is his own words rather
                 # than a stale restatement, and no part of the work is done.
+                if self.__dict__.get("_turn_said"):
+                    self.trace("queued_empty_after_said")
+                    return
                 if _asks_for_work(text):
                     self.trace("queued_empty_delegated")
                     await self.delegate((str(text).strip()[:60] or "the ask"),
@@ -24002,6 +24005,23 @@ class Solus:
                     # the line is only for an ask with no work in it.
                     _ask = (user_content if isinstance(user_content, str)
                             else "")
+                    # NOT IF THE TURN ALREADY SAID SOMETHING (12-18). The rule
+                    # is that an empty answer must not leave a real ask
+                    # undone - not that an empty answer always delegates. A
+                    # turn that already told him something (the duplicate
+                    # reply: "that is done, ask me again if you want a fresh
+                    # run") has not left the ask undone, and delegating again
+                    # would start work he did not ask for, under a title built
+                    # from his raw text that does not dedupe against the
+                    # earlier task.
+                    if self.__dict__.get("_turn_said"):
+                        # THE TURN ALREADY ANSWERED: AN EMPTY MODEL ANSWER IS
+                        # THE END OF IT (12-18). Saying "the model answered
+                        # nothing ... nothing to show you" after a correct
+                        # line ("That one is still running.") contradicts the
+                        # line he just got, and nothing was missing.
+                        self.trace("turn_empty_after_said")
+                        return
                     if _asks_for_work(_ask):
                         self.trace("turn_empty_delegated")
                         await self.delegate((_ask.strip()[:60] or "the ask"),
