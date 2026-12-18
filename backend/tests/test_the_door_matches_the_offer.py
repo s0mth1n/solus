@@ -28,7 +28,10 @@ from test_core import make_app, run
 #: bytes. The full hidden set is derived, not frozen: main moves names on and
 #: off this block (history_search came back on 12-17, row 1), and a list of
 #: fifteen names measured once keeps asserting a rule that has changed.
-ANCHORS = ["commitment", "skills_admin", "need_access", "delegate_group"]
+#: delegate_group is no longer one of them (12-18): it left FRONT_ADMIN and is
+#: on the front schema now, because it is the fan-out form of delegate_task and
+#: bytes are not authority. memory_file replaces it as the admin anchor.
+ANCHORS = ["commitment", "skills_admin", "need_access", "memory_file"]
 
 
 def hidden_by_the_rules(c) -> set:
@@ -182,14 +185,31 @@ def test_a_name_the_dispatcher_answers_is_not_refused(tmp_path):
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
-    assert tools.front_call_allowed("delegate_task", {"use_toolsets"}, c) is True
-    # delegate_group is an ADMIN tool as well as a dispatchable one, and since
-    # 12-18 the gate is read before the dispatcher exemption. Before that the
-    # schema hid the fan-out and the door ran it anyway.
-    assert tools.front_call_allowed("delegate_group", {"use_toolsets"}, c) is False
-    c.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
-    assert tools.front_call_allowed("delegate_group", {"use_toolsets"}, c) is True
+    for name in ("delegate_task", "delegate_group"):
+        assert tools.front_call_allowed(name, {"use_toolsets"}, c) is True, name
     srv.stop()
+
+
+def test_an_admin_name_that_is_also_dispatchable_is_still_refused(tmp_path,
+                                                                 monkeypatch):
+    """The gate is read BEFORE the dispatcher exemption (12-18).
+
+    No shipped name is both any more - delegate_group left FRONT_ADMIN on
+    12-18 for the reason in tools.py - so this pins the ordering with a name
+    made admin for the length of the test. Without it, a future admin tool
+    the dispatcher also answers would walk straight through the door, which
+    is the fault the ordering exists for.
+    """
+    app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}]})
+    try:
+        c = front_ctx(app)
+        monkeypatch.setattr(tools, "FRONT_ADMIN",
+                            tools.FRONT_ADMIN | {"delegate_task"})
+        assert tools.front_call_allowed("delegate_task", set(), c) is False
+        c.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
+        assert tools.front_call_allowed("delegate_task", set(), c) is True
+    finally:
+        srv.stop()
 
 
 def test_a_family_name_the_turn_did_not_offer_is_refused(tmp_path):

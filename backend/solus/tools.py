@@ -1651,11 +1651,18 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                # was never in. Do not re-add it here for bytes; if the schema
                # line is the problem, argue about the line.
                "list_schedules", "device_status",
-               # off the front block since 12-16 to hold it under the
-               # 5000-byte budget: the fan-out tool. It stays one
-               # use_toolsets call away and the front prompt says which
-               # (prompts.py rule 19).
-               "delegate_group",
+               # delegate_group LEFT the block on 12-18 and is on the front
+               # schema. It was taken off on 12-16 to hold the schema under a
+               # 5000-byte budget - a real byte saving (386 bytes, it is in
+               # FRONT_TOOLS), but bytes are not authority. The class of act
+               # was never decided and does not survive being said out loud:
+               # delegate_group is the fan-out form of delegate_task, which
+               # has been on the front schema and ungated all along, so a
+               # plain turn could start one background task for free and had
+               # to hop through use_toolsets to start three. The deliberate-act
+               # case is memory_file (editing the persona files), not starting
+               # work he asked for. The line pays the 386 bytes and says so.
+
                # history_search came BACK on 12-17 (row 1): the front is the
                # only turn that reads the rolling summary, and the ids it
                # prints are how a message the summary replaced is opened
@@ -1803,9 +1810,11 @@ SCREEN_OFF = {"phone_launch", "phone_tree", "phone_read_list", "phone_mcp"}
 
 # THE NAMES THE FRONT ANSWERS WITHOUT OFFERING (row 61, 12-17). The front's
 # own dispatcher (agent._front_tool_inner) answers these two before run_tool
-# is reached, and a front schema does not carry either by design:
-# delegate_group is an admin tool the gate keeps out, and delegate_task is
-# taken off the list on a page turn and on a front-only turn. A model still
+# is reached, and a front schema does not always carry them: delegate_task is
+# taken off the list on a page turn and on a front-only turn, and
+# delegate_group was an admin tool until 12-18 (it is on the schema now, and
+# this set still has to name it because a page turn drops it with the rest of
+# the delegate family). A model still
 # names them - the prompt tells it to delegate - so a door that judged them
 # by the schema alone refused a call the product answers: the worker never
 # started and the turn never finished

@@ -115,7 +115,7 @@ def _front_schema(enabled=None):
 # the front model reads about its tools. That is a job with its own tests, not
 # an edit made to turn a number green. If the prose is trimmed, this line
 # comes back down to the number the trim actually reached.
-SCHEMA_LINE = 15000      # bytes, about 3750 tokens at four bytes a token
+SCHEMA_LINE = 15400      # bytes, about 3850 tokens at four bytes a token
 
 
 def _schema_report(v) -> str:
@@ -181,6 +181,16 @@ def test_the_front_schema_stays_under_its_ceiling_and_admin_hidden():
     deliberate headroom for ordinary edits to existing tool text again, not a
     remainder fitted to the code. If someone needs more than that, the
     argument is about the 3000-token budget, not about the tree.
+
+    Raised to 15400 on 12-18 for delegate_group (386 bytes, 37 tools, 15257
+    measured): it came off the block on 12-16 for bytes, and bytes are not
+    authority - it is the fan-out form of delegate_task, which was never
+    gated, so a plain turn could start one background task for free and had
+    to hop through use_toolsets to start three. That is the third name today
+    found to be a byte decision wearing an admin label (fact_history,
+    memory_update, delegate_group). The block's job is rare-and-expensive; an
+    act belongs in it when someone decides it deserves one, and a note in
+    this docstring is where that decision has to be readable.
     """
     import json
     v = _front_schema()
