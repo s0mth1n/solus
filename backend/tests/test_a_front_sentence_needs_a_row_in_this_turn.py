@@ -43,10 +43,20 @@ def test_a_send_this_turn_has_no_row_for_is_corrected(tmp_path):
     assert "Nothing was sent" in out, out
 
 
+def _would_be_dropped(text, kind):
+    """The positive tests are only worth something if the sentence is a claim
+    of that kind at all: an empty record must drop it."""
+    from solus import verify
+    _out, dropped, _e = verify.worker_result(text, acts=set(), files=(),
+                                             only=(kind,))
+    assert kind in dropped, (text, dropped)
+
+
 def test_a_send_the_record_shows_is_left_alone(tmp_path):
     app = _app(tmp_path)
     app.store.audit_add("front", "mail_send", "msg=41", ok=True)
     text = "I sent the file to Ana."
+    _would_be_dropped(text, "send")
     assert _say(app, text) == text
 
 
@@ -134,3 +144,31 @@ def test_a_failed_call_is_not_recorded_as_work(tmp_path):
     acts, recorded = app._front_acts(1)
     assert recorded
     assert "phone_screenshot" not in acts, acts
+
+
+# --- the other half: a claim the record DOES back is not touched ------------
+# Three kinds, three positive tests. Without these the file only proves the
+# guard fires; it would pass with a guard that corrected every sentence.
+
+def test_a_save_the_record_shows_is_left_alone(tmp_path):
+    app = _app(tmp_path)
+    app.store.audit_add("front", "remember", "msg=41 args", ok=True)
+    text = "I saved that to your notes."
+    _would_be_dropped(text, "store")
+    assert _say(app, text) == text
+
+
+def test_a_check_the_record_shows_is_left_alone(tmp_path):
+    app = _app(tmp_path)
+    app.store.audit_add("front", "read_file", "msg=41 args", ok=True)
+    text = "I checked the file and it says 42."
+    _would_be_dropped(text, "verify")
+    assert _say(app, text) == text
+
+
+def test_no_message_id_is_unsure_and_leaves_the_words_alone(tmp_path):
+    """Not sure is not the same as absent: with no message to look the record
+    up by, the guard has nothing to say and says nothing."""
+    app = _app(tmp_path)
+    text = "I sent the file to Ana."
+    assert _say(app, text, mid=None) == text
