@@ -1935,7 +1935,15 @@ class Solus:
                              "dropped": int(state.get("dropped") or 0),
                              "overflow": len(payload)}
                     payload = json.dumps(state)
-            self._kv_set("loops_state", payload)
+            # THE WRITE STAYS HERE, NOT BEHIND _kv_set (12-18). This function
+            # already guards its own write and says something more specific
+            # than the shared guard can: "loops_state_unsaved" names the
+            # registry, while the shared guard can only say a key was lost.
+            # Routing it through the guard also changed what a raising store
+            # reports - the pinned line in test_health_names_the_loop - which
+            # is the tell that the conversion was over-broad rather than the
+            # test being stale.
+            self.store.kv_set("loops_state", payload)
         except Exception as e:  # noqa: BLE001 - the health line never breaks a loop
             try:
                 self.trace("loops_state_unsaved", err=type(e).__name__)
