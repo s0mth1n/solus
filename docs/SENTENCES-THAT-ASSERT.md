@@ -283,13 +283,14 @@ That one is a prompt change too, so it waits on the same ceiling.
 
 ## Known reds on this branch
 
-- `tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_said_out_loud`
-  asserts the count line while the code has printed the named-phrase line
-  since 12-18. Red on b2e4b180 in a clean worktree, before this batch. Left
-  alone on the owner's instruction: the instrument lane re-baselined it on its
-  branch, and two lanes editing one assertion is how a test stops pinning
-  anything. This branch adds a test to the same file, so the two will conflict
-  textually and the instrument lane's version should win that file.
+- CLOSED 12-19. `test_a_lost_value_is_said_out_loud` asserted the count line
+  while the code has printed the named-phrase line since 12-18, and it was red
+  on b2e4b180. Left alone here on the owner's instruction, because two lanes
+  editing one assertion is how a test stops pinning anything. The instrument
+  lane re-baselined it on its branch and renamed it
+  `test_a_lost_value_is_named_not_counted`, which is the node the registry
+  names and which passes at this head; the old name no longer exists in the
+  tree, so anything still quoting it is quoting a test that is not there.
 - `tests/test_prompt_clock.py::test_a_time_in_another_zone_is_computed_not_recalled`
   is red at 02:00 local and unrelated to this work.
 
