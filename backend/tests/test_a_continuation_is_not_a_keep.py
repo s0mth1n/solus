@@ -16,8 +16,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from test_core import make_app  # noqa: E402
+from test_core import make_app  # noqa: E402, turns_called
 from solus.agent import CHAT_SESSION, _CONTINUATION, _PIN_CUE  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def run(c):
@@ -59,6 +60,9 @@ def test_a_continuation_with_work_running_is_an_acknowledgement(tmp_path):
         run(app.handle({"text": "okay keep working", "message_id": 900}))
         run(asyncio.sleep(0.3))
     finally:
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
     assert _notes(app) == [], _notes(app)
     assert (900, "👍") in app.tg.reacts, app.tg.reacts
@@ -100,6 +104,9 @@ def test_with_nothing_running_a_continuation_is_not_a_rule(tmp_path):
     try:
         run(app.handle({"text": "keep working", "message_id": 902}))
     finally:
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
     rules = [r["text"] for r in app.store.constraints()]
     assert rules == [], rules

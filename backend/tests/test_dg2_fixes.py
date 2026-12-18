@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def _texts(app):
@@ -177,6 +178,9 @@ def test_sb1_blocked_job_names_the_missing_login(tmp_path):
     # dogfood on 5bcaafa: 'granted credentials are missing login')
     assert 'Reply "granted hdfc"' in blocked[0], blocked[0]
     assert "blocked on every attempt" not in blocked[0]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 

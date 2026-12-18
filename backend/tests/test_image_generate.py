@@ -17,7 +17,7 @@ import base64
 import json
 import os
 
-from test_core import make_app, run
+from test_core import make_app, run, turns_called
 import solus.tools as T
 
 # a real 1x1 JPEG, so the test writes the same kind of bytes the provider does
@@ -84,6 +84,9 @@ def test_a_turn_that_asks_for_an_image_ends_with_a_file(tmp_path, monkeypatch):
                 return
             await asyncio.sleep(0.05)
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     made = [os.path.join(dp, f) for dp, _d, fs in os.walk(app.cfg.data_dir)
             for f in fs if f.endswith(".jpg")]

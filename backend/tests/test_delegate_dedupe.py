@@ -10,8 +10,9 @@ import types
 import pytest
 import time
 
-from test_core import make_app, run  # noqa: E402
+from test_core import make_app, run  # noqa: E402, turns_called
 from test_core import _drain, _texts  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def _at(app, hh, mm=0):
@@ -1942,6 +1943,9 @@ def test_day_statements_land_and_supersede_each_other(tmp_path):
             await asyncio.sleep(0.05)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     live = app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL AND "
@@ -1961,6 +1965,9 @@ def test_move_to_a_day_is_recorded_not_researched(tmp_path):
         await asyncio.sleep(0.5)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     assert not app.store.tasks(), "a move ask became a job"
     sent = " ".join(_texts(app))
@@ -2071,6 +2078,9 @@ def test_seven_statements_leave_one_live_row_and_one_date_in_the_reply(tmp_path)
             await asyncio.sleep(0.05)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     live = app.store.db.execute(
         "SELECT text FROM memory WHERE superseded_by IS NULL AND "
@@ -2461,6 +2471,9 @@ def test_the_memory_answer_wins_every_time_not_sometimes(tmp_path):
             await asyncio.sleep(0.1)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     answers = [b for k, b in app.tg.sent if k == "text"]
     assert len(answers) == 3, answers
@@ -2487,6 +2500,9 @@ def test_opening_one_named_url_reports_the_failure(tmp_path, monkeypatch):
         await asyncio.sleep(0.4)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     sent = " ".join(_texts(app))
     assert "did not load" in sent.lower(), sent
@@ -2517,6 +2533,9 @@ def test_a_plan_statement_is_always_a_statement(tmp_path):
             replies.append([b for k, b in app.tg.sent if k == "text"][-1])
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     assert not app.store.tasks(), "a statement or a day question started a job"
     for r in replies:
@@ -2560,6 +2579,9 @@ def test_a_correction_cue_is_not_part_of_the_subject_and_is_announced(tmp_path):
             await asyncio.sleep(0.1)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     live = _live_day_rows(app, "tablecraft")
     assert len(live) == 1, [r["text"] for r in live]
@@ -2588,6 +2610,9 @@ def test_the_replace_line_quotes_the_row_without_doubling_on(tmp_path):
             await asyncio.sleep(0.1)
 
     run(go())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     sent = " ".join(_texts(app))
     assert " on on " not in sent.lower(), sent
@@ -3650,6 +3675,9 @@ def test_a_weekday_statement_resolves_from_the_date_it_is_given(tmp_path):
         want = _row_day(_next_day_from(today, 6))
         run(app.handle({"text": "the tablecraft shoot is on sunday",
                         "message_id": _mid()}))
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
         live = _live_day_rows(app, "tablecraft")
         assert len(live) == 1, (when, [r["text"] for r in live])
