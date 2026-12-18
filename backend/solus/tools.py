@@ -886,8 +886,13 @@ WORKER_TOOLS = [
                                  "data directory"}},
         ["op", "lane"]),
     _fn("command_status",
-        "How is a background command going: running or finished, exit status, "
-        "last lines of output.", {"id": {"type": "string"}}, ["id"]),
+        # NOT "RUNNING OR FINISHED" (main 12-19): a job the sandbox
+        # refused to set up is neither, and a description that offered
+        # only those two made the third case read as the second.
+        "How is a background command going: whether it is still "
+        "running, whether it ever started, how it ended if it did, "
+        "the exit status, and the last lines of output.",
+        {"id": {"type": "string"}}, ["id"]),
     _fn("stop_command",
         "Stop a background command and its children, and say how it ended.",
         {"id": {"type": "string"}}, ["id"]),

@@ -93,7 +93,20 @@ def notice(row: dict) -> str:
     state = row.get("status")
     ran = _ran_for(row)
     cmd = _cmd(row)
-    if state in ("gone", "lost") or row.get("reason") == "lost":
+    if state == "not_started":
+        # A JOB THAT NEVER RAN IS NOT ANNOUNCED AS ONE THAT RAN (main 12-19).
+        # This line said "#id is not running any more" and "Ran for 2s" over
+        # the bwrap line that says the sandbox refused the working folder -
+        # an ending for a command that never started. The uptime is dropped
+        # too: two seconds of nothing is not how long it ran.
+        why = str(row.get("refusal") or "")
+        what = ("the sandbox refused its working folder" if "chdir" in why
+                else "the sandbox refused to set it up" if why
+                else "the sandbox never reached the command")
+        head = f"#{jid} did not start: {what}, so the command did not run."
+        if why:
+            head += f" The sandbox said: {why}"
+    elif state in ("gone", "lost") or row.get("reason") == "lost":
         # NO CAUSE IS NAMED THAT WAS NOT CHECKED (12-17). Two things make a
         # job leave no status: the command ended its own shell before the
         # trailer that writes one (`...; exit 7` does exactly that), or the
@@ -107,16 +120,28 @@ def notice(row: dict) -> str:
         why = bgjob.why_died(code)
         if why:
             head = f"#{jid} died: exit {code}, {why}."
-        elif code in (0, None):
-            head = f"#{jid} finished." if code == 0 else f"#{jid} finished."
+        elif code == 0:
+            head = f"#{jid} finished."
+        elif code is None:
+            # NO CODE IS NOT A FINISH (main 12-19). This branch read
+            # `code in (0, None)` and said "finished." for both, so a job with
+            # no status at all was announced as one that completed.
+            head = (f"#{jid} is not running, and it left no exit status, so "
+                    "I cannot say whether the command ran or how it ended.")
         else:
             head = f"#{jid} ended with exit {code}."
     bits = [head]
     if cmd:
-        bits.append(f"It ran: {cmd}")
-    if ran:
+        # "It ran" is not said about a command that never ran (main 12-19).
+        bits.append(("The command was: " if state == "not_started"
+                     else "It ran: ") + cmd)
+    if ran and state != "not_started":
         bits.append(f"Ran for {ran}.")
     tail = [ln for ln in (row.get("tail") or []) if ln.strip()]
+    if state == "not_started":
+        # the refusal is already in the line above, word for word
+        tail = [ln for ln in tail
+                if ln.strip() != str(row.get("refusal") or "").strip()]
     if tail:
         bits.append("Last lines:\n" + "\n".join(tail[-6:]))
     return "\n".join(bits)
@@ -141,6 +166,8 @@ def summary(data_dir: str) -> str:
             code = r.get("exit_code")
             why = bgjob.why_died(code)
             when = f"exit {code}" + (f" ({why})" if why else "")
+        elif state == "not_started":
+            when = "did not start"
         else:
             when = "gone without an exit status"
         out.append(f"#{r.get('id')} {when}: {cmd}" if cmd
