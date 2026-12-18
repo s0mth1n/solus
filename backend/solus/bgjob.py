@@ -143,16 +143,6 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # the token rides IN the command line as a comment: that is what
     # proves a pid is still ours after a restart, when the app is no longer
     # the parent and cannot reap or trust a recycled pid
-    # THE CHILD SAYS HOW IT ENDED ON ITS OWN STDOUT (main 12-18). The exit
-    # file lives in the app's data folder, which the shell user cannot reach
-    # once the job drops to it, so the file is a fallback now and the last
-    # line of the log is the record: the parent owns that file and it
-    # survives a restart. The token in the line is what proves it is ours.
-    wrapped = (f"# {token}\n{command}\n"
-               f"_solus_rc=$?\n"
-               f"printf '%s' \"$_solus_rc\" > {shlex.quote(exit_path)} "
-               f"2>/dev/null\n"
-               f"printf 'SOLUS-EXIT:%s:%s\\n' \"$SOLUS_BG_ID\" \"$_solus_rc\"\n")
     shell = shellrun.scrub_env().get("SHELL") or "/bin/sh"
     # ONE READ OF THE STATE, USED FOR BOTH DECISIONS (main 12-16).
     # bwrap_available() is itself sandbox_state() == "passed", so asking it and
@@ -161,6 +151,31 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # could reach without lying to one of them.
     _st = shellrun.sandbox_state()
     _proven = _st.get("state") == "passed"
+    _ident = shellrun.shell_identity()
+    _dropping = shellrun.drops(_ident)
+    # THE CHILD SAYS HOW IT ENDED ON ITS OWN STDOUT (main 12-18). The last
+    # line of the log is the record: the parent owns that file and it survives
+    # a restart, and the token in the line is what proves it is ours.
+    #
+    # THE EXIT FILE IS WRITTEN ONLY WHEN THE CHILD CAN REACH IT (main 12-18):
+    # after the drop the child is the shell user and the data folder is 0700
+    # for the app, so that write can only fail - it left one "cannot create
+    # ... .exit: Directory nonexistent" line at the top of every job's log,
+    # which reads like a fault and is not one. On a box that runs the job as
+    # the app user the file is still written, and status() prefers it.
+    #
+    # AN EDGE, NOT A BUG TO PATCH SILENTLY: a command that calls `exit`
+    # itself ends the shell there, so neither the file nor the marker line
+    # runs and the job reads "gone" with no exit code. The same is true of a
+    # command killed by a signal. Nothing here can capture that from inside
+    # the shell; the record is honest about it instead.
+    wrapped = (f"# {token}\n{command}\n"
+               f"_solus_rc=$?\n"
+               + ("" if _dropping else
+                  f"printf '%s' \"$_solus_rc\" > "
+                  f"{shlex.quote(exit_path)} 2>/dev/null\n")
+               + "printf 'SOLUS-EXIT:%s:%s\\n' \"$SOLUS_BG_ID\" "
+                 "\"$_solus_rc\"\n")
     argv = []
     _confined = False
     if sandbox and _proven:
@@ -179,8 +194,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # even stat the bind ("Can't find source path ... Permission
             # denied") and the job died on it. The exit status travels on the
             # log's last line instead, so nothing is lost by leaving it out.
-            _ident = shellrun.shell_identity()
-            _extra = [] if shellrun.drops(_ident) else [logs]
+            _extra = [] if _dropping else [logs]
             # THE JOB ASKS THE PROBE THE SAME QUESTION THE TURN DOES (main
             # 12-18). This host will not mount a private /proc ("bwrap: Can't
             # mount proc on /newroot/proc: Operation not permitted"), and the
