@@ -8033,9 +8033,20 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
+            # EACH FIRE IS ITS OWN ACT (12-19). The funnel's duplicate
+            # guard holds a line for ten seconds on (chat, text, ask), and
+            # a watch alert has no ask, so two fires whose words read the
+            # same - the same price, the same pattern - became one
+            # message. The watch's own record is the authority on how many
+            # alerts are owed: unmet->met, fire_each, and the cooldown
+            # decide that above, and repeat_ok hands the decision back to
+            # it. (test_condition_watch_fires_on_change_only,
+            # test_condition_watch_cooldown_defers_and_then_fires,
+            # test_condition_watch_fire_each_and_unreadable_verdict.)
             await self._autonomous_say(
                 f"Watch fired: {w['pattern']} "
-                f"({w['url']})" + (f". {ev}" if ev else ""), kind="watch")
+                f"({w['url']})" + (f". {ev}" if ev else ""), kind="watch",
+                repeat_ok=True)
             return
         self.store.watch_update(w["id"], state=f"{1 if met else 0}|{value}",
                                 next_due=now + every)
@@ -8639,7 +8650,7 @@ class Solus:
         return True
 
     async def _autonomous_say(self, text: str, reply_to=None,
-                             kind: str = ""):
+                             kind: str = "", repeat_ok: bool = False):
         """A message Solus starts, sent now or held for the start of his day.
 
         Quiet hours exist because a 3am ping about a changed page is the
@@ -8656,7 +8667,8 @@ class Solus:
             if _quiet.in_window(hour, win) \
                     and (kind or "").lower() not in _quiet.NEVER_HELD:
                 text = f"{text}\n{_quiet.why_now(text, kind)}"
-            return await self._say(text, reply_to=reply_to)
+            return await self._say(text, reply_to=reply_to,
+                                   repeat_ok=repeat_ok)
         self.store.held_add(text, reply_to=reply_to, kind=kind)
         self.trace("quiet_held", kind=kind, chars=len(text or ""), hour=hour)
         return None
