@@ -12694,6 +12694,18 @@ class Solus:
         except AllProvidersDown as e:
             if getattr(e, "kind", "") == "empty":
                 self.trace("queued_empty_answer", attempt=attempt)
+                # THE RULE IS ABOUT WHAT HE ASKED, NOT WHICH ENTRY POINT
+                # ANSWERED HIM (12-18). A parked turn whose retry came back
+                # empty is still a turn where he asked for something, so it
+                # delegates the same way and says nothing about the model.
+                # Safe here: nothing has run yet (the retry is the first
+                # attempt at the turn), so the brief is his own words rather
+                # than a stale restatement, and no part of the work is done.
+                if _asks_for_work(text):
+                    self.trace("queued_empty_delegated")
+                    await self.delegate((str(text).strip()[:60] or "the ask"),
+                                        str(text), origin=reply_to)
+                    return
                 await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                 return
             if attempt >= 10:
@@ -23962,6 +23974,19 @@ class Solus:
                     # QUOTAS THAT ARE FINE (12-17)
                     self.trace("turn_empty_answer",
                                provider=e.provider, model=e.model)
+                    # AN EMPTY ANSWER IS NOT A REFUSAL TO WORK (12-18). He
+                    # asked for something to happen and the model came back
+                    # with nothing; telling him "nothing to show you" about a
+                    # form he asked me to fill is worse than starting the
+                    # work. A task-shaped ask falls through to delegation, and
+                    # the line is only for an ask with no work in it.
+                    _ask = (user_content if isinstance(user_content, str)
+                            else "")
+                    if _asks_for_work(_ask):
+                        self.trace("turn_empty_delegated")
+                        await self.delegate((_ask.strip()[:60] or "the ask"),
+                                            _ask, origin=reply_to)
+                        return
                     await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                     return
                 if getattr(e, "permanent", False):
@@ -40795,8 +40820,32 @@ _NO_CALL_NOTE = ("You answered without calling any tool. If this ask needs "
 # WHAT AN EMPTY ANSWER SOUNDS LIKE (12-17). It is not a rate limit: nothing
 # is cooling off, and the honest line names what happened instead of sending
 # him to look at quotas that are fine.
+# IT NAMES THE MODEL AND ASKS NOTHING OF HIM (12-18). The morning change was
+# right that "nothing ran" leaves him wondering whether his message was
+# dropped; the model is the honest cause. What it must never do is ask him to
+# type it again - the ladder has already retried inside this same turn (an
+# empty completion is retried once with room to answer, solus/llm.py), so
+# "say it again" made a person repeat work the product had already done and
+# threw away the retry it had made.
 _EMPTY_ANSWER_LINE = ("The model answered nothing that time, so there is "
-                      "nothing to show you. Say it again and I'll run it.")
+                      "nothing to show you.")
+
+# WHAT COUNTS AS ASKING FOR SOMETHING TO HAPPEN (12-18). Deliberately narrow:
+# a doing verb, and not a question. A question, a remark or a greeting is not
+# work, and an empty answer to one of those is the line and nothing else.
+_WORK_VERB = re.compile(
+    r"(?i)\b(fill|book|pay|send|write|make|create|find|check|fix|order|buy|"
+    r"call|schedule|research|draft|plan|build|compare|look up|set up|sort out|"
+    r"organi[sz]e|renew|cancel|file|submit|arrange|prepare|review|"
+    r"summari[sz]e|translate|do what you can)\b")
+
+
+def _asks_for_work(text: str) -> bool:
+    """Whether a message asks for something to be done, not asked about."""
+    t = str(text or "").strip()
+    if len(t) < 8 or t.endswith("?"):
+        return False
+    return bool(_WORK_VERB.search(t))
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 

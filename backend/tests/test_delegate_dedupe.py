@@ -1778,6 +1778,28 @@ def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path, monkeypatch):
     sent = " ".join(_texts(app)).lower()
     assert "say it again" not in sent, sent
     assert app.store.tasks(), "no job started for a real ask"
+    # AND THE NOTHING-CAME-BACK LINE IS NOT SAID (12-18): the work started,
+    # so there is something to show him - telling him the model answered
+    # nothing about a task he asked for is the silence class with words on it.
+    assert "answered nothing" not in sent, sent
+
+
+def test_an_empty_answer_on_a_queued_retry_delegates_too(tmp_path, monkeypatch):
+    """The same rule at the other entry point (12-18): a parked turn whose
+    retry comes back empty is still a turn where he asked for something."""
+    real_sleep = asyncio.sleep
+
+    async def _brief(delay, *a, **k):
+        await real_sleep(0.002 if delay <= 30 else delay, *a, **k)
+    monkeypatch.setattr(asyncio, "sleep", _brief)
+    app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 10,
+                                   "worker": [{"content": "done"}] * 4})
+    run(app._queued_retry("i need the visa form filled and a call booked",
+                          None, None))
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert app.store.tasks(), "no job started for a queued retry"
+    assert "answered nothing" not in sent, sent
 
 
 def test_next_weekday_matches_the_calendar_for_every_day():
@@ -1840,7 +1862,13 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
     run(go())
     srv.stop()
     assert _texts(app), "silence for a bare '?'"
-    assert "say it once more" in " ".join(_texts(app)).lower()
+    said = " ".join(_texts(app)).lower()
+    # THE CAUSE, NOT A REQUEST TO REPEAT (12-18): the line names the model,
+    # and it never asks him to type it again - the ladder retried inside the
+    # same turn, so asking him to repeat throws that away and puts the work
+    # back on him.
+    assert "model" in said, said
+    assert "say it again" not in said and "say it once more" not in said, said
 
 
 
@@ -1874,8 +1902,16 @@ def _freeze_today(app, when=(2026, 12, 8)):
     except Exception:
         tz = None
     fixed = datetime(when[0], when[1], when[2], 10, 0, tzinfo=tz)
-    real = app._local_now
-    app._local_now = lambda ts=None: (real(ts) if ts is not None else fixed)
+    # THE ARRIVAL TIME IS FROZEN TOO (12-18). The day resolver is asked about
+    # the day he SAID it - _next_weekday_on(day, _local_now(_arrived_at)) -
+    # not about the clock. This used to freeze only the no-argument path, so
+    # the resolver read the real arrival time: a test frozen at 8 Dec expected
+    # "sunday" to be the 13th and got the 20th, on every head including main.
+    # In a test the arrival time IS the frozen instant, so both paths answer
+    # with it - and the product still sets _arrived_at per message, which is
+    # why the frozen clock has to answer for it rather than a patched value
+    # that handle() overwrites.
+    app._local_now = lambda ts=None: fixed
     return fixed.date()
 
 
