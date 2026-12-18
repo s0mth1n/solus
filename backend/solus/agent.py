@@ -3194,6 +3194,58 @@ class Solus:
         except Exception as e:      # noqa: BLE001
             self.trace("store_line_unsaid", err=type(e).__name__)
 
+    def _wrap_add_message(self) -> None:
+        """One wrapper for every message row, instead of 211 try blocks.
+
+        A row written into a store that cannot save is simply absent
+        afterwards, and an absent assistant row is not a small thing: the
+        model's own history says it never said it, and the dedupe that reads
+        the newest assistant row stops suppressing a repeat. It also feeds
+        _drop_unsent_row, which looks for the row this turn wrote.
+
+        The wrapper traces message_row_lost and lets the turn carry on. It
+        adds no second voice: the store's own hook already says the
+        cannot-save line, once. What it adds is that a lost row is a fact in
+        the log rather than nothing at all.
+
+        Installed once on the store object, so it covers every caller - 203
+        sites in agent.py and 8 in the other modules - without touching one of
+        them."""
+        real = getattr(self.store, "add_message", None)
+        if real is None or getattr(real, "_solus_wrapped", False):
+            return
+        self._add_message_real = real
+        #: the last assistant line this process wrote OR TRIED TO WRITE, per
+        #: session. This is the floor under the store's dedupe, which reads
+        #: the newest row: a row that was never written cannot be read, so
+        #: without this the same line becomes two rows the moment one write is
+        #: lost, and the model then reads itself saying it twice.
+        self._last_said_mem = {}
+
+        def add_message(*a, **kw):
+            session = a[0] if a else kw.get("session")
+            role = a[1] if len(a) > 1 else kw.get("role")
+            content = a[2] if len(a) > 2 else kw.get("content")
+            if role == "assistant" and isinstance(content, str) and session:
+                last = self._last_said_mem.get(session)
+                if (last and last[0] == content
+                        and time.time() - last[1] < 5):
+                    self.trace("row_dedupe_from_memory",
+                               session=str(session)[:20])
+                    return None
+                self._last_said_mem[session] = (content, time.time())
+            try:
+                return self._add_message_real(*a, **kw)
+            except StoreOrphaned as e:
+                self.trace("message_row_lost", err=str(e)[:80])
+                return None
+
+        add_message._solus_wrapped = True
+        try:
+            self.store.add_message = add_message
+        except Exception as e:      # noqa: BLE001 - a wrapper is best-effort
+            self.trace("add_message_wrap_failed", err=type(e).__name__)
+
     def _wire_modules(self) -> None:
         """Attach the optional modules the services toggles turn on."""
         # a write that fails is a state, not a pass (main 12-17)
@@ -3202,6 +3254,8 @@ class Solus:
             self.store.write_ok_hook = self._store_write_recovered
         except Exception:       # noqa: BLE001 - the hooks are best-effort
             pass
+        # and one wrapper for the rows themselves (12-18)
+        self._wrap_add_message()
         from . import (appapi, browser, dream, goals, heartbeat,
                        mirror, phone, watch)
         cfg = self.cfg
