@@ -19576,7 +19576,13 @@ class Solus:
             from . import tts as _tts
             self._voice_lang = _tts.detect_language(text)
             self._voice_want = _tts.asks_for(text)
-        except Exception:
+        except Exception as e:
+            # A NOTE ANSWERED IN THE WRONG VOICE, SILENTLY: detect_language and
+            # asks_for are pure regex over a string, so this fires only when
+            # the tts import is broken - and then a Hinglish note is read out
+            # in the English voice with nothing anywhere saying why (12-18)
+            self.trace("voice_language_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
             self._voice_lang, self._voice_want = "", {}
         self._record_transcript(item["message_id"], text)
         await self._echo_transcript(text)
@@ -19597,8 +19603,14 @@ class Solus:
             if turn_text != text:
                 self.trace("transcript_transliterated",
                            chars=len(text), kept_latin=len(turn_text))
-        except Exception:
-            turn_text = text      # a transliterator must never cost the turn
+        except Exception as e:
+            # a transliterator must never cost the turn, but a broken one
+            # leaves the turn on a Devanagari transcript where every Latin
+            # parser behind it goes quiet, and the turn still runs, so nothing
+            # else would ever say so (12-18)
+            self.trace("transliterator_failed",
+                       error=f"{type(e).__name__}: {e}"[:120])
+            turn_text = text
         if not str(turn_text or "").strip():
             # A TRANSLITERATOR THAT RETURNS NOTHING IS NOT AN EMPTY NOTE: the
             # words were heard and echoed, so the turn runs on them rather
@@ -19632,8 +19644,14 @@ class Solus:
                 # here is what would speak into a room (12-18)
                 self.trace("voice_group_check_failed",
                            error=f"{type(e).__name__}: {e}"[:120])
-            if not reply_to or reply_to < 0 \
-                    or not hasattr(self.tg, "send_voice"):
+            if not reply_to or reply_to < 0:
+                return False
+            if not hasattr(self.tg, "send_voice"):
+                # a transport with no voice send at all is the one channel
+                # where the mirror cannot happen; without this line it is
+                # indistinguishable from the policy choosing text (12-18)
+                self.trace("voice_no_transport",
+                           transport=type(self.tg).__name__)
                 return False
             # A CARD IS READ, NOT HEARD (12-18): when an approval card went
             # out for this message the card is the answer. A spoken paraphrase

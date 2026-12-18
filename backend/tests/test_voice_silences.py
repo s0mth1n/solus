@@ -112,3 +112,90 @@ def test_a_transliterator_that_returns_nothing_keeps_the_words(
               "voice_duration": 7, "voice_mime": "audio/ogg"})
     assert "transliterator_empty" in seen, seen[-20:]
     srv.stop()
+
+
+def _spy(app):
+    seen = []
+    real = app.trace
+
+    def spy(event, **kw):
+        seen.append(event)
+        return real(event, **kw)
+
+    app.trace = spy
+    return seen
+
+
+def _voice_item(mid):
+    return {"voice_file_id": "v", "message_id": mid, "text": "",
+            "voice_duration": 7, "voice_mime": "audio/ogg"}
+
+
+def test_a_transliterator_that_raises_is_traced(tmp_path, monkeypatch):
+    """The turn still runs on the raw transcript, so without the trace a box
+    whose transliterator throws looks perfectly healthy while every Latin
+    parser behind the turn reads nothing."""
+    app, srv, spoken = _app(tmp_path, {"front": [{"content": "ok"}]},
+                            monkeypatch)
+    app.cfg.asr = types.SimpleNamespace(api_key=lambda: "k", base_url="",
+                                        model="", name="groq")
+
+    async def transcribe(b):
+        return "kal paanch baje Suresh ko phone karna hai"
+
+    app._transcribe = transcribe
+    from solus import translit
+
+    def boom(text):
+        raise RuntimeError("transliterator is broken")
+
+    monkeypatch.setattr(translit, "to_latin", boom)
+    seen = _spy(app)
+    _go(app, _voice_item(81))
+    assert "transliterator_failed" in seen, seen[-15:]
+    srv.stop()
+
+
+def test_a_language_detector_that_raises_is_traced(tmp_path, monkeypatch):
+    """A Hinglish note answered in the English voice, with nothing saying
+    why, is the shape this trace exists to end."""
+    app, srv, spoken = _app(tmp_path, {"front": [{"content": "ok"}]},
+                            monkeypatch)
+    app.cfg.asr = types.SimpleNamespace(api_key=lambda: "k", base_url="",
+                                        model="", name="groq")
+
+    async def transcribe(b):
+        return "kal paanch baje Suresh ko phone karna hai"
+
+    app._transcribe = transcribe
+    from solus import tts
+
+    def boom(text):
+        raise RuntimeError("tts import is broken")
+
+    monkeypatch.setattr(tts, "detect_language", boom)
+    seen = _spy(app)
+    _go(app, _voice_item(82))
+    assert "voice_language_failed" in seen, seen[-15:]
+    srv.stop()
+
+
+def test_a_transport_with_no_voice_send_is_traced(tmp_path, monkeypatch):
+    """The one channel where the mirror cannot happen at all. Without the
+    trace it is indistinguishable from the policy choosing text."""
+    app, srv, spoken = _app(tmp_path, {"front": [
+        {"content": "Your flight lands at six tonight, and the hotel is "
+                    "booked."}]}, monkeypatch)
+    app.cfg.asr = types.SimpleNamespace(api_key=lambda: "k", base_url="",
+                                        model="", name="groq")
+
+    async def transcribe(b):
+        return "what time is my flight"
+
+    app._transcribe = transcribe
+    del app.tg.send_voice          # a transport that has no voice send
+    seen = _spy(app)
+    _go(app, _voice_item(83))
+    assert "voice_no_transport" in seen, seen[-15:]
+    assert spoken == []
+    srv.stop()
