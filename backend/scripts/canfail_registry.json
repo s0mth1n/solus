@@ -303,8 +303,8 @@
   {
     "name": "a worker may read a plain file in the data folder, not just its scratch",
     "file": "backend/solus/tools.py",
-    "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return None",
-    "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
+    "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return None",
+    "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
     "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
   },
   {
