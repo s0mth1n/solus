@@ -42,7 +42,12 @@ import urllib.request
 
 HOST = "127.0.0.1"
 PORT = 8787
-TIMEOUT = 60          # a turn is a model call; 60 s is generous and bounded
+# A CHECK A SLOW MODEL CAN FAIL IS MEASURING SPEED (main 12-18). A healthy
+# turn on this box took 53 s end to end, 19 s of it chain hold before the
+# turn even started, so 60 s per attempt turned a working box into a failed
+# install on any slow day. 120 s leaves room for a real answer; the elapsed
+# time is printed either way, so a slow box is visible without failing.
+TIMEOUT = 120         # a turn is a model call; 120 s covers the chain hold
 POLL = 1.0
 # A CHECK THAT CRIES WOLF AFTER EVERY RESTART IS NOT A CHECK (main 12-18). The
 # install runs this seconds after a restart, and the app is still warming: it
@@ -58,6 +63,21 @@ TRIES = 2             # the probe is posted at most this many times
 def probe_text() -> str:
     """What the check posts. Short, harmless, unique to this run."""
     return "install check %s: answer with one short line" % secrets.token_hex(3)
+
+
+def probe_client_id() -> str:
+    """The id this probe is posted under, and it must be new every run.
+
+    IT WAS A SLICE OF THE SENTENCE (main 12-18): "installcheck-" +
+    text[-6:] took the last six characters of "...answer with one short
+    line" - "t line", the same string every run - so every check after the
+    first was answered 202 "deduped" with the id the first one had stored.
+    Nothing was delivered, no turn started, and the installer reported a
+    working box as unfinished. The random part was there, three bytes of
+    it, in the middle of the text, which is not a place an id can be cut
+    from.
+    """
+    return "installcheck-" + secrets.token_hex(6)
 
 
 def token_for(data_dir: str) -> str:
@@ -176,10 +196,10 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
     all_started = time.time()
     for attempt in range(1, TRIES + 1):
         text = probe_text()
+        client_id = probe_client_id()
         try:
             posted = _call("/v1/message", token,
-                           {"text": text,
-                            "client_id": "installcheck-" + text[-6:]},
+                           {"text": text, "client_id": client_id},
                            base=base)
         except urllib.error.HTTPError as e:
             # the same trap one line down: a refused post is not a generic
@@ -190,6 +210,16 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
                        % (type(e).__name__, str(e)[:160]))
         msg_id = posted.get("msg_id")
         msg_ids.append(msg_id)
+        if posted.get("deduped"):
+            # A REPLAY IS NOT A PROOF (main 12-18). The app answered this
+            # post as one it has already seen, so nothing was delivered and
+            # no turn will ever start: waiting on it measures the dedupe
+            # store, not the box. A failed check with a nameable cause, not
+            # silence, and not a pass.
+            return 1, ("the app treated this post as a replay under "
+                       "client_id %s (msg_id %s) and delivered nothing, so "
+                       "no turn was started: the id must be new for every "
+                       "run" % (client_id, msg_id))
         started = time.time()
         while time.time() - started < timeout:
             try:
