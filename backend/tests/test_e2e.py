@@ -155,6 +155,16 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
     asyncio.run(asyncio.wait_for(go(), timeout=45))
     kinds = [k for k, _ in tg_srv.sent]
     assert kinds.count("doc") == 1                      # the PDF arrived
+    # AND THE RECORD AGREES WITH THE CHAT (main 12-18). One doc, one row: the
+    # same file used to go out twice - once relayed from the worker's own
+    # send_document, once from the delivery of the task's files - whenever the
+    # delivery's attach ran after the result landed. That is why this test
+    # failed one run in two. Asserting the row as well as the count means a
+    # future path that sends without recording, or records without sending,
+    # fails here rather than looking like flakiness.
+    _rows = [r for r in app.store.files_sent(limit=50)
+             if str(r["path"]).endswith("goa-trip.pdf")]
+    assert len(_rows) == 1, [dict(r) for r in _rows]
     texts = [b for k, b in tg_srv.sent if k == "text"]
     # the front acks a delegation by reaction, so the visible trail is the
     # worker's progress and the final report

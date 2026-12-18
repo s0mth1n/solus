@@ -7061,6 +7061,32 @@ class Store:
             "SELECT * FROM sent_files WHERE mid=? ORDER BY id ASC",
             (str(mid),)).fetchall()
 
+    def file_was_sent(self, path: str, task_id=None) -> bool:
+        """Whether this exact file already went out for this task.
+
+        The read side of sent_files (main 12-18): the record was written since
+        12-17 and nothing ever consulted it, so the same file could go out
+        twice - once relayed from the worker's own send_document, once from
+        the delivery of the task's files. Path, not name: the same file under
+        another name is the same file, and two different files with the same
+        name are not. Scoped by task when one is known, so asking again for a
+        file in a later turn is still a send and not a skip."""
+        p = str(path or "").strip()
+        if not p:
+            return False
+        try:
+            if task_id:
+                row = self.db.execute(
+                    "SELECT 1 FROM sent_files WHERE path=? AND task_id=?"
+                    " LIMIT 1", (p, int(task_id))).fetchone()
+            else:
+                row = self.db.execute(
+                    "SELECT 1 FROM sent_files WHERE path=? LIMIT 1",
+                    (p,)).fetchone()
+        except Exception:            # noqa: BLE001 - never block a send
+            return False
+        return bool(row)
+
     def said_add(self, mid, row_id, turn_id, text: str,
                  now: float | None = None) -> int:
         """One row per line that went to him. mid is the transport's id, which
