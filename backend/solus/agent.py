@@ -26888,13 +26888,46 @@ class Solus:
             names = ", ".join(p["name"] for p in matches[:5])
             return (f"{wanted} picks {len(matches)} copies: {names}. Say a "
                     "longer piece of the name.")
+        # A RESTORE LANDS UNDER A RUNNING TASK (12-18): measured, a writer
+        # going every 5ms across /restore left 26 of its rows inside the
+        # restored database, so "everything written since that copy is gone"
+        # was false and the count he was told was stale as he read it. Two
+        # writers to one database is indefensible at the one moment the
+        # database is being replaced, so the work is stopped first - the same
+        # ladder every other stop uses - and he is told, because a restore he
+        # asked for must not come with a silent casualty.
+        stopped: list[str] = []
+        try:
+            running = self.store.running_tasks()
+        except Exception:                   # noqa: BLE001 - never block a restore
+            running = []
+        for t in running:
+            _tid = int(t["id"])
+            w = self.workers.get(_tid)
+            if w is not None and not w.done():
+                w.cancel()
+            try:
+                from . import shellrun as _sr_restore
+                _sr_restore.kill_scope(f"task:{_tid}")
+            except Exception:               # noqa: BLE001
+                pass
+            try:
+                self.store.task_finish(_tid, "cancelled",
+                                       "stopped for a restore", [])
+            except Exception:               # noqa: BLE001
+                pass
+            stopped.append(f"#{_tid} '{t['title']}'")
         got = self.store.restore_from_point(matches[0]["name"])
         if not got.get("ok"):
             return (f"I can't restore from {matches[0]['name']}: "
                     f"{got.get('error')}. /backups lists what is there.")
-        return (f"Restored {got['from']}: schema {got['schema']}, "
+        line = (f"Restored {got['from']}: schema {got['schema']}, "
                 f"{got['messages']} messages, {got['facts']} facts. What was "
                 f"here before is kept as {got['safety']}.")
+        if stopped:
+            line += (" I stopped " + ", ".join(stopped) + " first, because it "
+                     "was writing; what it did is not in the copy.")
+        return line
 
     async def _read_more_request(self, text: str, item: dict) -> bool:
         """Continue the document he last sent: "pages 31-60", or "the next
