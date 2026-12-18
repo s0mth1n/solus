@@ -96,3 +96,29 @@ def test_a_failed_retire_takes_the_new_row_with_it():
             assert "friday" in rows[0].lower(), rows
 
     asyncio.run(go())
+
+
+def test_a_candidate_that_moved_is_not_retired():
+    """THE DECISION IS MADE BEFORE AN AWAIT (12-19). A transaction cannot be
+    held across a model call, so the light-model path decides optimistically
+    and re-checks at write time: a row that is no longer the text the model
+    was shown is left alone. Retiring it would delete a fact nobody decided
+    about, quietly."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday")
+            live = d.rows("SELECT id, text FROM memory WHERE superseded_by "
+                          "IS NULL")
+            assert len(live) == 1, live
+            old = live[0]
+            new_id = d.app.store.remember(
+                "fact", "the shoot is on Monday 21 Dec 2026", source="chat")
+            kept = d.app._retire_decided(
+                {"id": old["id"], "text": "the shoot is on thursday"},
+                new_id)
+            assert kept is False, "a row the model never saw was retired"
+            rows = _live(d)
+            assert any("friday" in t.lower() for t in rows), rows
+
+    asyncio.run(go())

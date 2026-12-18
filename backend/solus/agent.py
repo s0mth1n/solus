@@ -13018,7 +13018,7 @@ class Solus:
                 hit = next((c for c in cands
                             if _value_swap(nk, _value_words(c["text"]))),
                            None)
-                if hit and self.store.supersede(hit["id"], new_id):
+                if hit and self._retire_decided(hit, new_id):
                     self.trace("supersede_correction", old=hit["id"],
                                new=new_id)
                     return
@@ -13047,7 +13047,7 @@ class Solus:
                 self.trace("supersede_answer_unparsed", new=new_id,
                            answer=body[:60], cands=len(cands))
             for i in indices:
-                if self.store.supersede(cands[i - 1]["id"], new_id):
+                if self._retire_decided(cands[i - 1], new_id):
                     corrected = True
                     self.trace("supersede_auto",
                                old=cands[i - 1]["id"], new=new_id,
@@ -13059,6 +13059,11 @@ class Solus:
                                                f"correct: {fact[:60]}")
                 except Exception:
                     pass
+        except MemoryWriteFailed as e:
+            # the row is written and its retire did not happen: he hears
+            # which half he is holding (12-19)
+            self._store_line(_memory_write_note(e))
+            self.trace("supersede_check_error", error=str(e)[:120])
         except Exception as e:
             self.trace("supersede_check_error", error=str(e)[:120])
 
@@ -13138,7 +13143,7 @@ class Solus:
                     (new_v.lower(), r["id"])).fetchone()
                 new_id = row2["id"] if row2 else None
             if new_id:
-                retired = bool(self.store.supersede(r["id"], new_id))
+                retired = bool(self._retire(r["id"], new_id))
                 if not retired and self.store.retired_into(r["id"], new_id):
                     # ALREADY RETIRED IS NOT REFUSED (main 12-17).
                     # Store.remember runs its own write-time supersede check,
@@ -13225,12 +13230,16 @@ class Solus:
             _old_best = _best[4]
             self.trace("correction_pick", row=_best[1], score=_best[0],
                        of=len(_cands))
-            new_id = self.store.remember(
-                _best[2], _best[3], source="chat", log_action=False,
-                source_message_id=msg_id)
-            if not new_id:
-                return False
-            retired = bool(self.store.supersede(_best[1], new_id))
+            # ONE WRITE (12-19): the corrected row and the retire of the row
+            # it replaces land together or not at all, so a failure cannot
+            # leave the wrong row live beside the corrected one.
+            with self.store.memory_txn():
+                new_id = self.store.remember(
+                    _best[2], _best[3], source="chat", log_action=False,
+                    source_message_id=msg_id)
+                if not new_id:
+                    return False
+                retired = bool(self._retire(_best[1], new_id))
             if retired:
                 _day_audit(self.store, "day_fact_replaced_swap", _best[1],
                            new_id, _old_best, _best[3])
@@ -13319,12 +13328,14 @@ class Solus:
             # one-day branch above already recomputes the date through
             # _swap_date; this branch did the word swap alone.
             fixed = self._swap_date(fixed, new_day, q)
-            new_id = self.store.remember(r["kind"], fixed, source="chat",
-                                         log_action=False,
-                                         source_message_id=msg_id)
-            if not new_id:
-                continue
-            retired = bool(self.store.supersede(r["id"], new_id))
+            # ONE WRITE (12-19): see the picked-row swap above.
+            with self.store.memory_txn():
+                new_id = self.store.remember(r["kind"], fixed, source="chat",
+                                             log_action=False,
+                                             source_message_id=msg_id)
+                if not new_id:
+                    continue
+                retired = bool(self._retire(r["id"], new_id))
             if retired:
                 _day_audit(self.store, "day_fact_replaced_swap", r["id"],
                            new_id, r["text"], fixed)
@@ -13357,7 +13368,7 @@ class Solus:
                             and any(re.search(r"(?i)\b" + d + r"\b",
                                               r2["text"])
                                     for d in _WD_NUM if d != new_day):
-                        if self.store.supersede(r2["id"], new_id):
+                        if self._retire(r2["id"], new_id):
                             _day_audit(self.store, "day_fact_replaced_swap",
                                        r2["id"], new_id, r2["text"], text)
                             self._corr_applied = True
@@ -13427,6 +13438,9 @@ class Solus:
             self._corr_had_target = None
             try:
                 out["changed"] = bool(await self._correction_swap(q, msg_id))
+            except MemoryWriteFailed as e:
+                self._store_line(_memory_write_note(e))
+                self.trace("memory_prestep_failed", err=str(e)[:200])
             except Exception as e:
                 self.trace("memory_prestep_failed", err=str(e)[:200])
             if not out["changed"]:
@@ -17632,6 +17646,37 @@ class Solus:
             raise MemoryWriteFailed(
                 "row %s committed, %s did not retire: %s"
                 % (new_id, old_id, str(e)[:120]), saved=True) from e
+
+    def _retire_decided(self, cand, new_id) -> bool:
+        """Retire a candidate the model decided about, re-checked at write
+        time (12-19).
+
+        THE DECISION IS MADE BEFORE AN AWAIT, AND A TRANSACTION MUST NEVER BE
+        HELD ACROSS ONE. A transaction held over a model call is a database
+        lock held for the length of that call, with every other write in the
+        process waiting behind it. So the decision is optimistic and the write
+        re-checks it: retire only a row that is still live and still the text
+        the model was shown. A row that moved is left alone and named in the
+        trace, because retiring one the model never saw deletes a fact nobody
+        decided about.
+        """
+        try:
+            with self.store.db:     # the re-check and the retire, one lock
+                row = self.store.db.execute(
+                    "SELECT text, superseded_by FROM memory WHERE id=?",
+                    (int(cand["id"]),)).fetchone()
+                if not row or row["superseded_by"] is not None:
+                    self.trace("supersede_candidate_moved", id=cand["id"],
+                               why="not live")
+                    return False
+                if (row["text"] or "") != (cand["text"] or ""):
+                    self.trace("supersede_candidate_moved", id=cand["id"],
+                               why="text changed")
+                    return False
+                return bool(self._retire(cand["id"], new_id))
+        except MemoryWriteFailed as e:
+            self._store_line(_memory_write_note(e))
+            return False
 
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
@@ -23315,6 +23360,10 @@ class Solus:
                     # retires the old row exactly as a bare move does
                     try:
                         self._day_fact(text, reply_to)
+                    except MemoryWriteFailed as e:
+                        # the delegation still runs, so he must hear that
+                        # the move half of his sentence did not save
+                        self._store_line(_memory_write_note(e))
                     except Exception:
                         pass
                 for it in items[:8]:
@@ -24346,6 +24395,10 @@ class Solus:
                 # a value that was never stored (dogfood run9-ic8)
                 try:
                     await self._correction_swap(text, reply_to)
+                except MemoryWriteFailed as e:
+                    # the swap's row and its retire are one write: when it
+                    # fails he hears which half he is holding (12-19)
+                    self._store_line(_memory_write_note(e))
                 except Exception:
                     pass
             # the memory step for this message already started in the turn
