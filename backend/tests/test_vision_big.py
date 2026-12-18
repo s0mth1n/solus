@@ -44,8 +44,15 @@ def _jpeg(w, h, quality=85, noise=False):
     if noise:
         import random
         random.seed(11)
-        im.putdata([(random.randrange(256), random.randrange(256),
-                     random.randrange(256)) for _ in range(w * h)])
+        # THE NOISE IS BYTES, NOT A LIST OF TUPLES (12-19). A 4800x3600 frame
+        # as a Python list is 17.28 million tuples - about two gigabytes live
+        # before the encoder runs. Under load the process swaps and nothing can
+        # interrupt it, because the allocation is inside PIL and CPython rather
+        # than on a socket, so a per-test timeout never fires: two whole-tree
+        # runs hung on this node for over 600 seconds while everything else had
+        # already reported. The subject of these tests is the size cap, not the
+        # noise, and frombytes gives the same random pixels without the list.
+        im = Image.frombytes("RGB", (w, h), random.randbytes(w * h * 3))
     buf = io.BytesIO()
     im.save(buf, "JPEG", quality=quality)
     return buf.getvalue()
