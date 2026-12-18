@@ -13722,7 +13722,16 @@ class Solus:
         # The turn now says what he stated and the store says what it kept;
         # anything missing is written where it can be seen.
         try:
-            gap = self.store.stated_not_stored(text, msg_id)
+            # A SCHEDULE OPERATION IS ANSWERED BY ITS OWN ROW (main 12-19).
+            # The time he gave belongs to the reminder or the schedule written
+            # for it, not to a memory row - and now that the memory step skips
+            # schedule operations, this check read that as a dropped fact and
+            # told him "I did not keep what you told me about 'remind me to
+            # check the box at 12:30'" one line before the reminder it had
+            # just set. The row is the record; the gap check is for facts.
+            gap = ({"stated": [], "missing": []}
+                   if isinstance(text, str) and _schedule_imperative(text)
+                   else self.store.stated_not_stored(text, msg_id))
             if gap["missing"]:
                 # THE ONE EVENT THAT REFUSES A VALUE MUST NOT WRITE IT DOWN
                 # (main 12-16): this said which numbers and dates went
@@ -13861,6 +13870,17 @@ class Solus:
             elif await self._correction_swap(q, msg_id):
                 self.trace("correction_extract_skipped", why="inline")
                 return
+        if _schedule_imperative(q):
+            # A SCHEDULE OPERATION IS NOT A FACT (main 12-19). This step is
+            # the only writer of "what he told me", and it read a cancel and
+            # a reminder ask as facts about him. The row it wrote was then
+            # read back as a live reminder by a later turn, which is the
+            # worst shape: a promise that cannot fire, described as one that
+            # will. Nothing about a reminder or a schedule belongs here - the
+            # schedule lanes own it.
+            self.trace("auto_remember_schedule_op_skipped",
+                       text=q[:60])
+            return
         if _FORGET_CUE.search(q):
             # REG-620: "forget the electrician" reached the extractor, which
             # has no delete verb, so the reply said it was forgotten and the
@@ -13939,6 +13959,15 @@ class Solus:
                     else:
                         self.trace("auto_remember_rejected", text=fact[:60])
                         continue
+                if _schedule_like_fact(fact):
+                    # A REMINDER THE PRODUCT KEEPS IS NOT A FACT ABOUT HIM
+                    # (main 12-19). Even with the ask itself skipped, the
+                    # extractor can word one as a fact ("daily reminder at
+                    # 12:30 am to check the box"); stored, it is a promise
+                    # nothing fires, and read back it sounds live.
+                    self.trace("auto_remember_schedule_like_rejected",
+                               text=fact[:60])
+                    continue
                 if _day_fact_duplicate(self.store, fact):
                     self.trace("auto_remember_day_dup", text=fact[:60])
                     continue
@@ -19518,7 +19547,9 @@ class Solus:
                 return True
             # no note holds that word: fall through to the model, which
             # can still answer "remove what, exactly?"
-        mcancel = _REMIND_CANCEL.match(text)
+        mcancel = (_REMIND_CANCEL.match(text)
+                   or _REMIND_CANCEL_ANY.search(text)
+                   or _REMIND_STOP_ME.search(text))
         mbucket = None if mcancel else _BUCKET_CANCEL.match(text)
         if mcancel or mbucket:
             # A REMINDER IS NOT A TASK AND NOT A MEMORY ROW (main 12-17).
@@ -19602,13 +19633,17 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", line)
                 await self._send_and_record(line, reply_to=mid)
                 return True
-        if _SET_ASK.match(text):
+        _set_ask = _SET_ASK.match(text) or _REMIND_LIST.search(text)
+        if _set_ask:
             # ONE QUESTION, TWO TABLES (main 12-17). "what have I got set"
             # got "ok" while a reminder and a job were both live: nothing
             # read the two tables together, and no tool lists reminders at
             # all. The split is what let the cancel lane miss them too.
+            # THE SAME LANE IN HIS WORDS (main 12-19): "what are my
+            # reminders" was not in the anchored shape, so the model
+            # answered it from memory and called a note a live reminder.
             mid = item.get("message_id")
-            tail = (_SET_ASK.match(text).group(1) or "").lower()
+            tail = (_set_ask.group(1) or "").lower()
             want = "tomorrow" if "tomorrow" in tail else (
                 "today" if "today" in tail else "")
             line = self._set_things_line(want)
@@ -24742,7 +24777,7 @@ class Solus:
                     # is false and must not ride along with it
                     self.trace("false_running_claim_dropped", text=reply[:60])
                     reply = ""
-                elif not self.store.running_tasks() and _queue is not None \
+                elif not self._anything_running() and _queue is not None \
                         and not getattr(self, "_retried_claim", False):
                     # nothing is running: redo the turn with the facts
                     self.trace("false_running_claim_retry", text=reply[:60])
@@ -24765,7 +24800,7 @@ class Solus:
                         self._retried_claim = False
                     if not delegated and _claims_running(reply):
                         reply = "That one finished already. Want me to run it again?"
-                elif not self.store.running_tasks():
+                elif not self._anything_running():
                     # no turn to redo, nothing is running: a stray "Still
                     # running." after the task finished is false (B49)
                     self.trace("false_running_claim_no_task", text=reply[:60])
@@ -26272,7 +26307,20 @@ class Solus:
         for m in auto + mem:
             if m not in seen:
                 seen.add(m)
-                mem_lines.append(f"- {m}")
+                if _schedule_like_fact(m):
+                    # A NOTE THAT READS LIKE A REMINDER IS STILL A NOTE
+                    # (main 12-19). His store holds "daily reminder at 12:30
+                    # am to check the box" from before this rule, and the
+                    # model read it back as "Your active reminders right
+                    # now: ..." while nothing could fire. The row is his
+                    # words and is not deleted here; it is labelled where it
+                    # is read, so it cannot be reported as a live reminder.
+                    mem_lines.append(
+                        f"- {m} [a note he made, not a live reminder: check "
+                        "the reminders and schedules before you say one is "
+                        "set or will fire]")
+                else:
+                    mem_lines.append(f"- {m}")
         core = st.kv_get("core_memory", "")
         # behaviour rules + the capability block built from the registry
         _lt = self._local_now()
@@ -28003,6 +28051,51 @@ class Solus:
         except Exception:
             return 0
 
+    def _anything_running(self) -> bool:
+        """Whether any work this box started is still going.
+
+        THE TASKS TABLE IS NOT THE WHOLE BOX (main 12-19). "Still running"
+        was judged against `tasks` alone, so a background command started with
+        start_command - which lives in bgjob's registry, not in tasks - made a
+        true sentence look false: the turn was re-run with "nothing is
+        running", the model answered something else, and the answer he got was
+        not the one about his job. Both records are asked now.
+        """
+        try:
+            if self.store.running_tasks():
+                return True
+        except Exception:
+            pass
+        return bool(self._job_rows())
+
+    def _job_rows(self) -> dict:
+        """Every background job this box actually has, by id.
+
+        THE REGISTRY IS THE TRUTH, NOT THE SENTENCE (main 12-19). A claim
+        about a job is settled the way a claim about a file is settled - by
+        asking the thing that would hold it. bgjob writes one registry row
+        before the process exists and keeps it after, so a box with no row
+        has no job: "The job is already running (task 41)" on a box whose
+        registry is empty is a sentence about nothing, whatever words it
+        uses. A registry that cannot be read returns {} and the caller treats
+        the sentence as unbacked, which is the safe direction: the worst cost
+        is one extra honest line.
+        """
+        try:
+            from . import bgjob as _bg
+            return {str(r.get("id")): r for r in _bg.listing(
+                str(getattr(self.cfg, "data_dir", ".") or "."))}
+        except Exception:
+            return {}
+
+    def _job_claim_backed(self, sentence: str) -> bool:
+        """Whether the box can show the job this sentence is about."""
+        rows = self._job_rows()
+        ids = [a or b for a, b in _JOB_ID.findall(sentence or "")]
+        if ids:
+            return all(i in rows for i in ids)
+        return bool(rows)
+
     def _audit_actions(self, reply_to) -> set:
         """What the app recorded for this answer.
 
@@ -28072,11 +28165,13 @@ class Solus:
             has_files = bool((self._files_for or {}).get(reply_to))
         except Exception:
             has_files = False
-        if wm is None and not acts and not has_files:
-            # nothing was recorded for this answer at all, so the app is not
-            # evidence either way (an answer composed by a path that never
-            # opened a turn): leave the words alone rather than guess
-            return text
+        # NOTHING RECORDED IS NOT NOTHING KNOWN (main 12-19). This returned
+        # the words untouched when no turn record existed, which was right
+        # for the classes whose evidence is the turn's own audit rows - and
+        # wrong for a job, whose evidence is the box's registry and exists
+        # whether or not a turn record does. So the flag now suppresses only
+        # the classes it was written for; the job arm still runs.
+        _no_record = wm is None and not acts and not has_files
         kept: list[str] = []
         owed: list[str] = []
         for part in re.split(r"(?<=[.!?])\s+", body):
@@ -28084,6 +28179,24 @@ class Solus:
                 continue
             kind = _claim_class(part)
             if not kind:
+                kept.append(part)
+                continue
+            if kind == "job":
+                # A JOB IS JUDGED BY THE REGISTRY, NOT BY AN ACT (main
+                # 12-19). start_command is one way a job exists; the id the
+                # sentence names is the question, and a box that never
+                # started it cannot answer yes.
+                if self._job_claim_backed(part):
+                    kept.append(part)
+                    continue
+                line = _claim_truth("job")
+                self.trace("action_claim_unbacked", kind=kind,
+                           claim=part.strip()[:60], files=has_files,
+                           acts=len(acts))
+                if line not in owed:
+                    owed.append(line)
+                continue
+            if _no_record:
                 kept.append(part)
                 continue
             if _claim_backed(kind, acts, has_files):
@@ -28098,6 +28211,50 @@ class Solus:
             self.trace("action_claim_unbacked", kind=kind,
                        claim=part.strip()[:60], files=has_files,
                        acts=len(acts))
+            if line not in owed:
+                owed.append(line)
+        if not owed:
+            return text
+        rest = " ".join(p.strip() for p in kept).strip()
+        return (rest + "\n\n" + " ".join(owed)).strip() if rest \
+            else " ".join(owed)
+
+    def _withdraw_unbacked_claim(self, text: str, called_any: bool) -> str:
+        """A turn that called nothing cannot report an action (main 12-19).
+
+        THE RETRY IS NOT THE END OF THE GUARD. The backstop gives a claim one
+        more pass with the tools in front of it; when that pass answers with
+        the same lie in softer words, nothing looked at it again and the
+        softer lie went out. The live shape was "I did not call a tool
+        because ... The job is already running (task 41) and will finish on
+        its own." - the first draft said "Background job started", the retry
+        was written to sound like a correction, and both were false.
+
+        A turn that made no tool call at all is the one case where the app's
+        own record is proof: nothing was done, so nothing may be reported as
+        done, however it is worded. The claim is replaced by what is true
+        (the class's own line), never by another attempt at the claim.
+        """
+        body = str(text or "")
+        if called_any or not body.strip():
+            return text
+        kept, owed = [], []
+        for part in re.split(r"(?<=[.!?])\s+", body):
+            if not part.strip():
+                continue
+            kind = _claim_class(part)
+            if not kind:
+                kept.append(part)
+                continue
+            if kind == "job" and self._job_claim_backed(part):
+                kept.append(part)
+                continue
+            line = _claim_truth(kind)
+            if not line:
+                kept.append(part)
+                continue
+            self.trace("claim_without_call_withdrawn", kind=kind,
+                       claim=part.strip()[:60])
             if line not in owed:
                 owed.append(line)
         if not owed:
@@ -28788,7 +28945,15 @@ class Solus:
                             "Say it again?")
                 if page_loads and not any(ok for _u, ok, _w in page_loads):
                     self.trace("front_load_failed_gate", n=len(page_loads))
-                return _front_page_gate(page_loads, msg["content"])
+                # THE LAST WORD IS THE PRODUCT'S, NOT THE MODEL'S (main
+                # 12-19): a turn that called nothing has done nothing, so
+                # its answer cannot describe work - the retry above is the
+                # chance to call a tool, and this is what happens when it
+                # does not take it.
+                return self._withdraw_unbacked_claim(
+                    _front_page_gate(page_loads, msg["content"]),
+                    any(m.get("tool_calls") for m in msgs
+                        if m.get("role") == "assistant"))
             msgs.append({"role": "assistant", "content": msg["content"],
                          "tool_calls": msg["tool_calls"]})
             repeated = False
@@ -35941,21 +36106,100 @@ _MEMORY_WORD = re.compile(
 # sentence names an id and a title, which reads like evidence and is not: the
 # predicates are family-based, and the family did not exist. The artefact in
 # the sentence is what made it convincing to a reader and invisible to us.
-_JOB_CLAIM = re.compile(
-    r"(?i)\bbackground\s+(?:job|task|command|process|worker)s?\b"
-    r"[^.!?]{0,40}?\b(?:started|running|launched|spawned|begun)\b"
-    r"|\b(?:started|launched|spawned|kicked off)\b[^.!?]{0,50}?"
-    r"\b(?:in the background|as a background (?:job|task|command|process))\b"
-    r"|\b(?:job|task|command|process)\s+(?:id\s*)?#?\d+\s+(?:is\s+)?"
-    r"(?:running|started|in progress)\b"
-    r"|\bstarted\s+(?:the\s+)?(?:job|task|command|process)\s+(?:id\s*)?#?\d+")
+# A JOB'S STATE IS A CLASS, NOT A PHRASE (main 12-19). The first version of
+# this family listed the wordings that had been seen - "background job
+# started", "job 3 is running", "started the job #12" - and the live box
+# answered the same lie in a wording none of them knew: "The job is already
+# running (task 41) and will finish on its own." One adverb between the noun
+# and the verb was enough. A phrase list always has one more sentence in it,
+# so the test is now the SHAPE a claim about a job has, not its wording: the
+# sentence names a job (a job noun or a job's id), and it is not a question
+# and not a denial. What it says about that job is then decided against the
+# box's own job registry (_job_claim_backed), never against the words.
+_JOB_NOUN = re.compile(
+    r"(?i)\b(?:jobs?|tasks?|process(?:es)?|commands?|workers?)\b"
+    r"|\bbackground\b")
+# "task 41", "job #3", "(task 41)", "process id 7": the id is the part a
+# reader takes as evidence, and it is the part the registry can settle.
+_JOB_ID = re.compile(
+    r"(?i)\b(?:job|task|process|command|worker)\s*(?:id\s*|#\s*)?(\d+)\b"
+    r"|\b(?:job|task|process|command)\s*\(\s*(\d+)\s*\)")
+# the state words, kept wide on purpose: this arm only says "the sentence is
+# about a job's state at all"; whether that state is real is the registry's
+# question, so a wider net here costs nothing but a lookup.
+_JOB_STATE = re.compile(
+    r"(?i)\b(?:started|starting|running|active|live|in progress|underway|"
+    r"launched|spawned|begun|queued|pending|waiting|finished|done|"
+    r"completed|ended|stopped|killed|failed|alive|working|still|already)\b"
+    r"|\b(?:is|are|was|were|has been|have been|will be|will)\b")
+# A DENIAL IS NOT A CLAIM, and it is the answer this guard wants the model to
+# reach: "I have not started it", "no background job was started", "nothing
+# is running". Read from the whole sentence so a claim cannot hide behind its
+# own first clause.
+# A SCHEDULE IS NOT A BACKGROUND JOB (main 12-19). "That one is a one-time
+# job whose time has passed" is a sentence about a schedule row, and the
+# registry that answers this guard holds background commands. Read as a job
+# claim it was withdrawn and replaced with "No background job was started" -
+# a true line about the wrong thing, which is its own kind of false. The
+# schedule's own words take the sentence out of this class.
+_SCHEDULE_SENSE = re.compile(
+    r"(?i)\b(?:one-?time|daily|weekly|monthly|every\s+(?:day|week|month)|"
+    r"recurring|repeats?|paused|resumed?|schedule[sd]?|scheduling)\b")
+_JOB_DENIAL = re.compile(
+    r"(?i)\b(?:no|not|nothing|none|never|didn'?t|did not|hasn'?t|haven'?t|"
+    r"wasn'?t|weren'?t|isn'?t|aren'?t|couldn'?t|could not|unable)\b")
 
-_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM,
-                    _JOB_CLAIM)
+
+# A DENIAL COVERS ITS OWN CLAUSE, NOT THE SENTENCE (main 12-19). Read whole,
+# the live retry passed because it opened with one: "I did not call a tool
+# because the ask was a one-off background job ... The job is already running
+# (task 41)". The denial was true and the claim beside it was not, so the
+# sentence is cut into clauses and each one is judged on its own.
+_CLAUSE_SPLIT = re.compile(
+    r"(?<=[.!?])\s+|[,;:]\s+|\s+(?:and|but|so|because|while|though|"
+    r"although|which|then|plus)\s+", re.I)
+
+
+def _asserts_job_state(sentence: str) -> bool:
+    """Whether this sentence asserts a state of a background job.
+
+    The class, not a list of phrasings: a clause that names a job (a job noun
+    or a job's id) and carries a state word, in a clause that is neither a
+    question nor a denial. "Do you want me to start a background job?" is a
+    question, "The job is already running (task 41)" is a claim about one,
+    "I have not started it" is a denial, and "I ran sleep 300 for five
+    minutes" names no job at all - that last one is the shell tool's own
+    business, not this guard's.
+    """
+    s = (sentence or "").strip()
+    if not s or s.endswith("?"):
+        return False
+    for clause in _CLAUSE_SPLIT.split(s):
+        c = (clause or "").strip()
+        if not c or c.endswith("?"):
+            continue
+        if _JOB_DENIAL.search(c):
+            continue
+        if _SCHEDULE_SENSE.search(c):
+            continue
+        if _JOB_ID.search(c):
+            return True
+        if _JOB_NOUN.search(c) and _JOB_STATE.search(c):
+            return True
+    return False
+
+
+_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)
 
 
 def _any_action_claim(text: str) -> bool:
-    return any(p.search(text or "") for p in _ACTION_PATTERNS)
+    t = text or ""
+    if any(p.search(t) for p in _ACTION_PATTERNS):
+        return True
+    # the job arm is judged a sentence at a time: a denial in one sentence
+    # must not suppress a claim in the next
+    return any(_asserts_job_state(p)
+               for p in re.split(r"(?<=[.!?])\s+", t))
 
 
 #: TWO ARMS THAT LIVE ONLY IN THE BACKSTOP (main 12-17). The reminder
@@ -36015,7 +36259,7 @@ def _claim_class(sentence: str) -> str:
     """Which action a sentence claims it performed, or "" for none."""
     if not sentence:
         return ""
-    if _JOB_CLAIM.search(sentence):
+    if _asserts_job_state(sentence):
         return "job"
     if _LINK_CLAIM.search(sentence):
         return "link"
@@ -36051,9 +36295,13 @@ def _claim_backed(kind: str, acts: set, has_files: bool) -> bool:
 def _claim_truth(kind: str) -> str:
     """What did not happen, and what he can do about it."""
     if kind == "job":
-        return ("No background job was started: this run has no record of "
-                "one starting. Ask me again and I will start it and give you "
-                "its real id.")
+        # THE REFUSAL NEEDS SOMEWHERE TRUE TO GO (main 12-19). "Ask me again"
+        # made him repeat the ask to get work the product had already been
+        # given; the honest line says what is true and offers the next step
+        # without costing him a second message.
+        return ("No background job was started. I have not started it, and "
+                "nothing in this run did. Say the word and I will start it "
+                "now and give you its real id.")
     if kind == "link":
         try:
             from . import consent as _cns
@@ -37367,6 +37615,111 @@ _REMIND_CANCEL = re.compile(
     r"(?:the\s+|my\s+|that\s+|this\s+|all\s+)?"
     r"(?P<obj>[^.!?\n]*?)\s*"
     r"(?:reminders?|alerts?|nudges?|alarms?)\b(?P<tail>[^.!?\n]*)$")
+
+# THE SAME CANCEL, ANYWHERE IN THE SENTENCE (main 12-19). The lane above is
+# anchored at the start, so it read "cancel the reminder ..." and not "I want
+# to cancel the reminder that says to call the dentist". That phrasing reached
+# the model, which called set_reminder with his own cancel instruction as the
+# text: he asked to remove one reminder and got a new one whose body was the
+# request to remove it. The words are the same words; only the position
+# differed, so this arm finds them anywhere in the message.
+_REMIND_CANCEL_ANY = re.compile(
+    r"(?is)\b(?:cancel|delete|remove|drop|forget|clear|scrap|kill|"
+    r"get rid of|do away with|ditch)\s+"
+    r"(?:the\s+|my\s+|that\s+|this\s+|all\s+)?"
+    r"(?P<obj>[^.!?\n]*?)\s*"
+    r"(?:reminders?|alerts?|nudges?|alarms?|timers?)\b(?P<tail>[^.!?\n]*)$")
+
+# "stop reminding me to call the dentist" names no reminder noun at all: the
+# verb is the reminder. It is a cancel in the same sense, and it is the
+# commonest way a person asks for one to stop.
+_REMIND_STOP_ME = re.compile(
+    r"(?is)\b(?:stop|quit|don'?t|do not)\s+remind(?:ing)?\s+me\b"
+    r"(?P<obj>)(?P<tail>[^.!?\n]*)$")
+
+# A LIST IS AN OPERATION TOO (main 12-19). "what are my reminders" was not a
+# question any lane owned, so the model answered it from memory: the row
+# "daily reminder at 12:30 am to check the box" came back as "Your active
+# reminders right now: ..." while the reminders and schedules tables held
+# nothing. The listing lane reads both tables; this is the shape that reaches
+# it, in the words a person asks it in.
+# REMINDERS, NOT SCHEDULES (main 12-19). "what schedules do I have" already
+# has a lane that names each job in his words, with its interval and no ids;
+# a wider noun here took that question over and answered it in the reminders
+# listing's shape, which is a different sentence about the same rows.
+_REMIND_LIST = re.compile(
+    r"(?is)(?:what(?:'s|\s+is|\s+are)?\s+(?:my|the)\s+"
+    r"(?:reminders?|alarms?|timers?)\b"
+    r"|what\s+(?:reminders?|alarms?|timers?)\s+"
+    r"(?:do\s+i\s+have|have\s+i\s+got)\b"
+    r"|(?:do\s+i\s+have|have\s+i\s+got)\s+(?:any\s+)?"
+    r"(?:reminders?|alarms?|timers?)\b"
+    r"|(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
+    r"(?:reminders?|alarms?|timers?)\b)(.*)$")
+
+# the things a schedule operation acts on, and the verbs it acts with: the
+# pair is what makes a message an OPERATION rather than a fact about his life
+_SCHED_OBJECT = re.compile(
+    r"(?i)\b(?:reminders?|reminding|alerts?|nudges?|alarms?|timers?|"
+    r"schedules?|watches|watch)\b")
+_SCHED_OP_VERB = re.compile(
+    r"(?i)\b(?:set|create|add|make|move|reschedule|shift|change|update|"
+    r"cancel|delete|remove|drop|clear|scrap|kill|stop|pause|resume|list|"
+    r"show|turn off|switch off|end|get rid of|do away with|ditch)\b")
+
+# A LINE THAT READS LIKE A REMINDER ROW. "daily reminder at 12:30 am to check
+# the box" is the product's own promise in a sentence; stored as a fact about
+# him it is a promise nothing can fire, and read back it sounds live.
+_SCHED_LIKE_FACT = re.compile(
+    r"(?i)\b(?:daily|weekly|every\s+day|each\s+day|every\s+\w+day)?\s*"
+    r"(?:reminders?|alarms?|timers?|nudges?)\b"
+    r"[^.!?]{0,40}?\b(?:at|for|to|on)\b")
+
+
+def _schedule_like_fact(text: str) -> bool:
+    """Whether a sentence reads like a reminder the product keeps."""
+    return bool(_SCHED_LIKE_FACT.search(text or ""))
+
+
+def _schedule_imperative(text: str) -> bool:
+    """Whether this message is an OPERATION on a reminder or a schedule.
+
+    A SCHEDULE OPERATION IS NOT A FACT (main 12-19). The memory extractor
+    reads every message that is not a question, so "cancel the reminder that
+    says to call the dentist" was filed as a durable fact about him - and the
+    daily reminder ask was filed twice: once as the schedule row it asked for,
+    and once as the memory row "daily reminder at 12:30 am to check the box",
+    which the model later read back to him as a live reminder. What he asks
+    the product to do is not something the product should remember about him.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _is_a_reminder_request(t) or _SET_ASK.match(t) \
+            or _REMIND_LIST.search(t) or _RESCHED_PLAIN.match(t) \
+            or _MAKE_IT_PLAIN.match(t) or _BUCKET_CANCEL.match(t) \
+            or _REMIND_CANCEL.match(t) or _REMIND_CANCEL_ANY.search(t) \
+            or _REMIND_STOP_ME.search(t):
+        return True
+    # the same operation in any word order, when it names the thing itself
+    return bool(_SCHED_OBJECT.search(t) and _SCHED_OP_VERB.search(t))
+
+
+def _schedule_op_on_existing(text: str) -> bool:
+    """Whether this message changes or stops something already scheduled.
+
+    The opposite shape to a set: "remind me to ..." asks for one, "cancel the
+    reminder", "move my reminder to 9" and "stop reminding me" act on one that
+    exists. Used where a SET is about to be written, so a cancel cannot become
+    a new row.
+    """
+    t = (text or "").strip()
+    if not t:
+        return False
+    if _is_a_reminder_request(t):
+        # "remind me to ..." is a set, whatever else the sentence names
+        return False
+    return bool(_SCHED_OBJECT.search(t) and _SCHED_OP_VERB.search(t))
 
 # "make that 9pm instead", "make it 10", "set that to 7:30am": the item is
 # the one just named, so there is no description to match (main 12-17)

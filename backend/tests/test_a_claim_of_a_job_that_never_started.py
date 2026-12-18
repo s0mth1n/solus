@@ -41,13 +41,26 @@ def test_the_other_shapes_of_the_same_claim():
 
 
 def test_ordinary_prose_is_not_a_claim():
-    """A job that finished, a job that was asked about, a command that was
-    run in the turn: none of these says one was started."""
-    for s in ("The sleep 300 job finished at 3.",
-              "Do you want me to start a background job?",
+    """A question, and a command that was run in the turn: neither asserts a
+    job's state.
+
+    A DECISION, NOT A TEST BENT TO FIT (main 12-19). This used to hold "The
+    sleep 300 job finished at 3" as ordinary prose, because the old family
+    only knew the words that say one was STARTED. That narrower rule is
+    exactly what let the live sentence through - "The job is already running
+    (task 41)" names a job's state with none of the starting words - so the
+    class is now "a job noun or id in a clause that is not a question and not
+    a denial", and a finished job is a claim about a job like any other. It is
+    not refused for being a claim: it is judged by the box's registry, and
+    kept when the job is there (see the next test).
+    """
+    for s in ("Do you want me to start a background job?",
               "I ran sleep 300 for five minutes."):
         assert A._claim_class(s) != "job", s
         assert not A._light_claim(s), s
+    # the class, and what settles it
+    assert A._claim_class("The sleep 300 job finished at 3.") == "job"
+    assert A._asserts_job_state("The sleep 300 job finished at 3.")
 
 
 def test_the_claim_is_backed_by_start_command_and_nothing_else():

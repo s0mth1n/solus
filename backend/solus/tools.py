@@ -2873,6 +2873,20 @@ def _remember(args, ctx, app):
                     "plainly in your reply: tell him you did not save it and "
                     "what kind of thing it was. Never refuse in silence.")
         owner_dictated = True
+    if not getattr(ctx, "is_worker", False):
+        from . import agent as _ag
+        _own = (_ag._TURN_TEXT.get() or "").strip()
+        if _own and _ag._schedule_imperative(_own):
+            # A SCHEDULE OPERATION IS NOT A FACT (main 12-19). "cancel the
+            # reminder that says to call the dentist" was stored as a durable
+            # fact about him - by the chat extractor and, when the model
+            # chose it, by this tool - and the row then read back as a live
+            # reminder. What he asks the product to do is not a fact about
+            # him; the schedule lanes own it, and the reply says what they
+            # did.
+            return ("refused: his message is an instruction about a "
+                    "reminder or a schedule, not a fact to keep. Do not save "
+                    "it; the schedule lane answers this message.")
     if _from_own_reply(ctx.store, text):
         # never file our own sentence as his fact, whatever the model
         # decided to save
@@ -10729,6 +10743,20 @@ async def _set_reminder(args, ctx, app):
     if app is not None and not getattr(ctx, "is_worker", False):
         from . import agent as _ag
         _own = (_ag._TURN_TEXT.get() or "").strip()
+        if _own and _ag._schedule_op_on_existing(_own):
+            # A CANCEL IS NOT A SET (main 12-19). The cue test above asks
+            # "does his message name a reminder", which is the right question
+            # inside a tool that has already been chosen - and the wrong one
+            # here, because "I want to cancel the reminder that says to call
+            # the dentist" names one. The model called this tool with that
+            # sentence as the text, and he got a new reminder whose body was
+            # his request to remove one. A message that changes or stops
+            # something already scheduled is the schedule lane's, never a new
+            # row: refuse, and say what this was.
+            return ("error: his message asks to change or stop a reminder "
+                    "that already exists, not to set one. Do not set one, and "
+                    "do not say one was set - the cancel/move lane answers "
+                    "this message.")
         if _own and not _reminder_asked(_own):
             return ("error: his message asks for no reminder - do not set "
                     "one, and do not mention a reminder in your reply")
@@ -11149,6 +11177,15 @@ def _history_open(args, ctx):
 async def _schedule_task(args, ctx, app):
     if app is None:
         return "error: scheduling unavailable"
+    if not getattr(ctx, "is_worker", False):
+        # the same rule as set_reminder: a message that changes or stops
+        # something already scheduled is not a new scheduled task (12-19)
+        from . import agent as _ag
+        _own = (_ag._TURN_TEXT.get() or "").strip()
+        if _own and _ag._schedule_op_on_existing(_own):
+            return ("error: his message asks to change or stop something "
+                    "already scheduled, not to schedule work. Do not schedule "
+                    "anything and do not say anything was scheduled.")
     return await app.schedule_gated(args["when"], args["text"],
                                     _gate_id(ctx))
 
