@@ -83,3 +83,54 @@ def test_a_workers_result_is_not_checked_against_the_fronts_record(tmp_path):
     app._delivering_result = True
     text = "I saved the summary as summary.txt."
     assert _say(app, text) == text
+
+
+class _Phone:
+    """A phone whose answer is fixed, so the tool's outcome is the variable."""
+
+    def __init__(self, out):
+        self.out = out
+
+    async def call(self, name, args, **kw):
+        return self.out
+
+
+def _tool_app(tmp_path, out):
+    from test_core import make_app
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    app.phone = _Phone(out)
+    app._current_msg_id = 1
+    return app, srv
+
+
+def _call(name):
+    import json
+    return {"function": {"name": name, "arguments": json.dumps({})}}
+
+
+def test_the_tool_call_writes_the_row_the_guard_reads(tmp_path):
+    """End to end: the front's tool call is what writes the row, keyed to the
+    message the turn answers. Without this the guard reads an empty record and
+    corrects a sentence that was true."""
+    from test_core import run
+    app, srv = _tool_app(tmp_path, "1: FrameLayout [0,0][1080,2400]")
+    try:
+        run(app._front_tool(_call("phone_tree")))
+    finally:
+        srv.stop()
+    acts, recorded = app._front_acts(1)
+    assert recorded, "the record could not be read"
+    assert "phone_tree" in acts, acts
+
+
+def test_a_failed_call_is_not_recorded_as_work(tmp_path):
+    """A call that came back an error is a row, and not a record of the work."""
+    from test_core import run
+    app, srv = _tool_app(tmp_path, "error: the phone returned no screenshot")
+    try:
+        run(app._front_tool(_call("phone_screenshot")))
+    finally:
+        srv.stop()
+    acts, recorded = app._front_acts(1)
+    assert recorded
+    assert "phone_screenshot" not in acts, acts

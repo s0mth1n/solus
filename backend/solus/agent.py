@@ -9516,7 +9516,8 @@ class Solus:
         try:
             rows = self.store.db.execute(
                 "SELECT action, ok FROM audit WHERE actor='front' AND"
-                " detail=?", (f"msg={int(mid)}",)).fetchall()
+                " (detail=? OR detail LIKE ?)",
+                (f"msg={int(mid)}", f"msg={int(mid)} %")).fetchall()
         except Exception:       # noqa: BLE001 - an unreadable record is not a verdict
             return acts, False
         for r in rows:
@@ -28500,8 +28501,14 @@ class Solus:
         # a person can type a secret into a command line, and an audit row
         # lives on disk and goes out in every backup: the arguments are
         # redacted here for the same reason _trace_tool redacts them
-        self.store.audit_add("front", fn.get("name", "?"),
-                             redact(str(fn.get("arguments", "")))[:120], ok)
+        # THE ROW IS KEYED TO THE MESSAGE THE TURN ANSWERS (12-18): the same
+        # row the audit has always written for a front tool call is now also
+        # the record a sentence about this turn is checked against, so the
+        # claim check reads one row per call rather than a second ledger.
+        self.store.audit_add(
+            "front", fn.get("name", "?"),
+            "msg=%s " % getattr(self, "_current_msg_id", None)
+            + redact(str(fn.get("arguments", "")))[:120], ok)
         self._trace_tool(fn, out, ok, "front",
                          int((time.monotonic() - t_tool) * 1000), cid)
         return redact(out)
@@ -29129,16 +29136,6 @@ class Solus:
         # that sentence against the run: the claim checker existed and was
         # called only for a worker's result line. This row is the record the
         # check reads, keyed to the message the turn answers.
-        try:
-            _okc = not str(out or "").startswith(
-                ("error", "refused", "denied", "not scheduled",
-                 "superseded", "not searched"))
-            self.store.audit_add(
-                "front", str(name)[:60],
-                f"msg={getattr(self, '_current_msg_id', None)}", ok=_okc)
-        except Exception as e:      # noqa: BLE001 - a record never blocks a call
-            self.trace("front_act_unrecorded", tool=str(name)[:40],
-                       err=type(e).__name__)
         if not str(out or "").startswith(
                 ("error", "refused", "denied", "not scheduled",
                  "superseded", "not searched")):

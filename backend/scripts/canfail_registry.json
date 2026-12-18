@@ -653,8 +653,8 @@
   {
     "name": "front claim needs a row in this turn",
     "file": "backend/solus/agent.py",
-    "find": "        try:\n            _okc = not str(out or \"\").startswith(\n                (\"error\", \"refused\", \"denied\", \"not scheduled\",\n                 \"superseded\", \"not searched\"))\n            self.store.audit_add(\n                \"front\", str(name)[:60],\n                f\"msg={getattr(self, '_current_msg_id', None)}\", ok=_okc)\n        except Exception as e:      # noqa: BLE001 - a record never blocks a call\n            self.trace(\"front_act_unrecorded\", tool=str(name)[:40],\n                       err=type(e).__name__)",
-    "replace": "        pass",
+    "find": "        self.store.audit_add(\n            \"front\", fn.get(\"name\", \"?\"),\n            \"msg=%s \" % getattr(self, \"_current_msg_id\", None)\n            + redact(str(fn.get(\"arguments\", \"\")))[:120], ok)",
+    "replace": "        self.store.audit_add(\"front\", fn.get(\"name\", \"?\"),\n                             redact(str(fn.get(\"arguments\", \"\")))[:120], ok)",
     "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py"
   },
   {
