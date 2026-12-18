@@ -274,6 +274,9 @@ class Config:
     # spaces a multi-image request by this. The provider's number, not ours.
     image_slot_s: float = 45.0
     asr: Provider | None = None
+    asr_engine: str = ""           # "" = a key uploads, else local; "local"
+                                   # reads the note on this box (asr.py)
+    asr_local_dir: str = ""        # offline model folder; "" = <data>/asr
     tts: Provider | None = None    # optional keyed /audio/speech (survey 8)
     voice_local_dir: str = ""      # local voice model folder; "" = <data>/tts
     voice_style: int = 0           # which of the model's speakers to use
@@ -738,6 +741,8 @@ def load(path: str) -> Config:
         timezone=raw.get("timezone", "Asia/Calcutta"),
         image_slot_s=float(raw.get("image_slot_s", 45.0) or 45.0),
         asr=(Provider(**raw["asr"]) if raw.get("asr") else None),
+        asr_engine=str(raw.get("asr_engine") or ""),
+        asr_local_dir=str(raw.get("asr_local_dir") or ""),
         tts=(Provider(**raw["tts"]) if raw.get("tts") else None),
         voice_local_dir=str(raw.get("voice_local_dir") or ""),
         voice_style=int(raw.get("voice_style", 0) or 0),
