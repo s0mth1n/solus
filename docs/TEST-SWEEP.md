@@ -4,10 +4,11 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 `nice -n 19 ionice -c3`. No parallel workers, no `-x`, no per-test timeout plugin
 (not installed in this box).
 
-This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 791 of the 884 files in the list at `b4ea1bf` have been attempted, and the
-first 566 of those were measured at older heads (see below).
-Anything not listed here has not been run and says nothing about its state.
+This is a ledger of what was actually run. All 884 files in the list at
+`b4ea1bf` have now been attempted, but the first 566 of them were measured at
+older heads (see below), so their readings describe a tree that no longer
+exists. Anything not listed here has not been run and says nothing about its
+state.
 
 ## Two heads, and why it matters
 
@@ -18,7 +19,9 @@ that block may already be fixed and a green there proves less than it looks.
 Treat 1-320 as history: a true reading of a tree that no longer exists, and any
 red in it needs re-checking against main before it is believed.
 
-Files 321-565 were measured at `c2acee39` and 567-791 at `b4ea1bf`. The file list
+Files 321-565 were measured at `c2acee39`, 567-791 at `b4ea1bf`, and 792-884 at
+`67ff11c6`, which is current main - so the last block is the only one whose
+readings are about the tree we ship. The file list
 grew from 872 to 883 and then to 884 in between; the same file
 (`test_recall_correction_first.py`) sits at position 566 in both later lists, so
 the blocks join with no gap and no overlap.
@@ -165,7 +168,39 @@ about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
 `test_reminders_memory.py`, `test_rollback_rehearsal.py`, `test_run10.py`,
 `test_score_audit.py`, `test_standing_from_card.py`.
 
+## Files 792-884 at 67ff11c6, one file at a time
+
+93 files measured with a 20-second cap each: 83 green, 5 red, 5 unmeasured.
+This block was measured at current main, so unlike the blocks above a red here
+is a red on the tree we ship. Each red was then re-run at `b4ea1bf` and bisected
+across `b4ea1bf..67ff11c6` to name the commit that changed the behaviour.
+
+| File | First reading |
+| --- | --- |
+| `test_unsent_row_dropped.py` (3 red) | Green at `b4ea1bf`, red at main. Bisected to `0ab17fa0`, the merge of "funnel: the backstop is keyed on the ask". Two of the three follow from that change as intended: the funnel now suppresses a repeat inside a 10-second window and hands back the first id, so a second `_say` whose transport would refuse reports success (line 73), and an ack refused then retried on a working transport is swallowed (line 187). The third, `newer is None` at line 95, is a store dedupe refusing a row whose neighbour was aged 60 seconds; that is not explained by the funnel merge and needs its own bisect. Nobody has yet decided whether the tests or the product are wrong here - do not read this row as "stale" |
+| `test_upgrade.py` (1 red) | `test_a_second_upgrade_is_a_no_op`: the second install prints "already current" and restarts the service anyway, 3 restarts where the test expects 2. Bisected to `9b8b5d03`, "install: restart when the process cannot be asked at all", written on 12-18. The no-op rule is defeated wherever the process cannot be asked: the test's box has no running process, so every re-run restarts. This is a defect in that change, not a stale test |
+| `test_upgrade_rehearsal.py` | This box's partial clone: it fails the same way at `b4ea1bf` and on main, so it is not the branch and not a regression |
+| `test_wa_voice_backstop.py` | `test_wa_text_turn_still_says_nothing_ran`: red at `b4ea1bf` too, so pre-existing, not a regression. The turn answers with the "the model answered nothing that time" sentence where the test expects the other one |
+| `test_worker_tool_failed_not_done.py` | Green at `b4ea1bf`, red at main. Bisected to `3ffafec3`, the merge of the "seal" commits, whose last is "seal: name the step that did not run in words he would use". A worker now ends `done` with `stop_reason: tool_failed` and says which step did not run; the test still asserts a run with an unrecovered failed step is never done. Stale against a deliberate change, and the new sentence is the better behaviour - but the test should be rewritten to assert the step is named, not deleted |
+
+Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
+about them - `test_vision_big.py`, `test_vision_chain.py`,
+`test_wa_flood_and_dead.py`, `test_worker_process.py`, `test_worker_w3.py`.
+
+## The decay rule, added 12-18
+
+For each test that names a behaviour, note what would have to change upstream
+for its input to stop reaching that behaviour. A green that decays without a
+red is invisible to a mutation run: the test keeps passing because the input
+stopped arriving, not because the behaviour holds.
+
+Applied so far to the five reds in the 792-884 block, where the answer is the
+bisect. It has NOT been applied to the 83 greens. The rule for doing it: a file
+needs the pass when its test input arrives through routing, dispatch or config
+rather than being built inside the test. Start the next chunk with those.
+
 ## Not run
 
-Files 792-884 of the 884-file list at `b4ea1bf` have not been run. Nothing here
-covers them.
+Nothing in the 884-file list at `b4ea1bf` is now unattempted. Five files are
+unmeasured rather than green (above), and the 1-320 block needs re-checking
+against main before any of its reds is believed.
