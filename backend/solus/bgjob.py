@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import signal
 import tempfile
 import threading
@@ -364,7 +365,17 @@ def mark_ended(data_dir: str, jid: str, reason: str,
 
 
 def _signal(pid: int, sig) -> None:
-    """Signal the job's whole session, or the process when the group is gone."""
+    """Signal the job's whole session, or the process when the group is gone.
+
+    A DROPPED JOB IS ANOTHER USER (main 12-18). The app runs as the user that
+    holds the keys; a sandboxed job runs as the shell user. kill(2) then
+    answers EPERM and the job survives its own stop - measured on the live
+    box: stop() returned stopped:false and every process was still alive
+    after the grace. The unit holds CAP_SETUID and CAP_SETGID for the drop, so
+    the signal is sent from a child that has changed to the shell user: the
+    same uid as the target, so no CAP_KILL is needed (and CAP_KILL would let
+    the app signal anything on the box).
+    """
     for group in (True, False):
         try:
             if group:
@@ -372,10 +383,33 @@ def _signal(pid: int, sig) -> None:
             else:
                 os.kill(pid, sig)
             return
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            if _signal_as_shell(pid, sig, group):
+                return
             continue
         except OSError:
             continue
+
+
+def _signal_as_shell(pid: int, sig, group: bool) -> bool:
+    """Send sig to the job's group (or pid) from the shell user's own uid.
+
+    THE GROUP FIRST, BECAUSE A JOB SPAWNS CHILDREN (main 12-18): killing the
+    bwrap pid alone leaves whatever it started running.
+    """
+    ident = shellrun.shell_identity()
+    if not shellrun.drops(ident):
+        return False
+    target = f"-{pid}" if group else str(pid)
+    argv = shellrun._exec_prefix(ident) + [
+        "/bin/kill", "-" + signal.Signals(sig).name, "--", target]
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:

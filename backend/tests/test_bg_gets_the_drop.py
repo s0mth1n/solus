@@ -140,3 +140,51 @@ def test_the_job_asks_for_proc_only_when_the_probe_says_it_can(monkeypatch,
                                  "drop": False})
     bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
     assert seen["bwrap_kw"]["proc"] is False
+
+
+def test_stop_signals_the_group_as_the_shell_user(monkeypatch, tmp_path):
+    """A JOB THAT RUNS AS ANOTHER USER CANNOT BE KILLED BY THIS ONE (main
+    12-18). kill(2) answers EPERM, stop() reported stopped:false and the
+    process survived. The unit's CAP_SETUID is used to send the signal from
+    the shell user's own uid, and the group is the target because a job
+    spawns children."""
+    import signal as _signal
+    from solus import bgjob
+
+    monkeypatch.setattr(sandbox, "_DROP_FAILED", False, raising=False)
+    monkeypatch.setattr(shellrun, "shell_identity", lambda *a, **k: dict(IDENT))
+    calls = []
+
+    def _killpg(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    def _kill(pid, sig):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(bgjob.os, "killpg", _killpg)
+    monkeypatch.setattr(bgjob.os, "kill", _kill)
+
+    class _Done:
+        returncode = 0
+
+    def _run(argv, **kw):
+        calls.append(list(argv))
+        return _Done()
+
+    monkeypatch.setattr(bgjob.subprocess, "run", _run)
+    bgjob._signal(4242, _signal.SIGTERM)
+    assert calls, "the signal was never sent as the shell user"
+    argv = calls[0]
+    assert argv[0] == "setpriv" and "--reuid=997" in argv
+    assert argv[-2:] == ["--", "-4242"], argv
+    assert "-SIGTERM" in argv
+
+
+def test_stop_does_not_invent_a_shell_user_when_there_is_none(monkeypatch):
+    """A box with no shell user keeps the plain signal path: the prefix would
+    change nothing and pretending otherwise would hide the failure."""
+    from solus import bgjob
+    monkeypatch.setattr(shellrun, "shell_identity",
+                        lambda *a, **k: dict(IDENT, can_drop=False))
+    monkeypatch.setattr(shellrun, "drops", lambda ident: False)
+    assert bgjob._signal_as_shell(4242, 15, True) is False
