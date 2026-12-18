@@ -344,3 +344,144 @@ def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
     assert not left, (
         "a store that could not be checked was moved aside as if it were "
         "corrupt: %r" % (left,))
+
+
+def test_the_loop_detecting_first_still_leaves_a_record(tmp_path):
+    """THE LOOP RUNS WHETHER OR NOT ANYTHING IS WRITTEN.
+
+    On the live box the unlink happened while the store was idle, so the alive
+    loop found it on its twenty-second pass and the write path never saw it.
+    That path calls reopen() with no transaction to replay. The record must
+    still be written: it is the only trace a live detection leaves that health
+    and the doctor can read, and a detection that leaves no trace is the
+    silence this whole file is about.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")        # something for the WAL to hold
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+
+    # exactly what the alive loop does, with no write in between
+    res = st.reopen("its files were replaced under it")
+
+    assert res["ok"], res
+    events = [e.get("event") for e in _log(tmp_path)]
+    assert "store_orphan_recorded" in events, (
+        "the loop's detection left no line: %r" % (events,))
+    rec = _read(tmp_path, "store_orphan_last")
+    assert rec, "a detection by the loop left no record of itself"
+    got = json.loads(rec)
+    assert any(t.endswith("-wal") for t in got.get("targets") or []), got
+    assert got.get("reopened") is True, got
+
+
+def test_the_loop_detecting_first_still_keeps_the_bytes(tmp_path):
+    """THE KEEP STEP HAS TO RUN BEFORE THE OLD HANDLE IS CLOSED.
+
+    The frames in the WAL nobody can see are the only copy of what was written
+    since the last checkpoint, and closing the old handle is what makes them
+    unreachable. If the keep ran after the close, an idle store would lose them
+    every time the loop found the fault first - which, on this box, is the
+    common case.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    st.kv_set("marker2", "before2")
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+
+    res = st.reopen("its files were replaced under it")
+
+    kept = res.get("kept") or {}
+    assert kept.get("bytes", 0) > 0, (
+        "the WAL the loop found held frames and none were kept, so the only "
+        "copy of them is gone")
+    assert os.path.exists(kept["path"]), kept
+    magic = _wal_bytes(kept["path"])
+    assert magic in (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83"), (
+        "the kept file is not a SQLite WAL (magic %r)" % (magic,))
+    rec = json.loads(_read(tmp_path, "store_orphan_last"))
+    assert rec["kept"]["bytes"] == kept["bytes"], rec
+
+
+def _record(tmp_path):
+    raw = _read(tmp_path, "store_orphan_last")
+    return json.loads(raw) if raw else {}
+
+
+def test_an_empty_wal_says_there_was_nothing_to_keep(tmp_path):
+    """kept_bytes 0 used to mean three different things. This is the healthy
+    one: the WAL held nothing, so there was nothing to keep, and the record
+    says so in words a person can act on."""
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    st.wal_checkpoint("TRUNCATE")
+    _unlink_sides(tmp_path)
+    res = st.reopen("its files were replaced under it")
+
+    kept = res["kept"]
+    assert kept["bytes"] == 0, kept
+    assert kept["why"] == "empty", kept
+    assert "empty" in kept["words"], kept
+    rec = _record(tmp_path)
+    assert rec["kept"]["why"] == "empty", rec
+    assert rec["kept"]["words"] == kept["words"], rec
+
+
+def test_a_keep_that_could_not_be_written_says_so(tmp_path):
+    """The WAL held frames and they could not be written beside the store:
+    the one case where bytes are lost while the process was still able to read
+    them, so it has to be the loudest of the three."""
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    # the orphans path exists and is not a directory: makedirs cannot win
+    (tmp_path / "orphans").write_text("not a directory")
+    _unlink_sides(tmp_path)
+    res = st.reopen("its files were replaced under it")
+
+    kept = res["kept"]
+    assert kept["bytes"] == 0, kept
+    assert kept["why"] == "failed", kept
+    assert "could not be written" in kept["words"], kept
+    rec = _record(tmp_path)
+    assert rec["kept"]["why"] == "failed", rec
+
+
+def test_a_wal_it_can_no_longer_reach_says_so(tmp_path, monkeypatch):
+    """The frames may have been there and the descriptor is gone, so nothing
+    can be kept and nothing later can bring them back. The state is forced
+    here by taking the scan's answer away, because a descriptor cannot be made
+    to disappear from outside the process."""
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    _unlink_sides(tmp_path)
+    monkeypatch.setattr(Store, "_orphan_wal_fd", lambda self: "")
+    res = st.reopen("its files were replaced under it")
+
+    kept = res["kept"]
+    assert kept["bytes"] == 0, kept
+    assert kept["why"] == "unreachable", kept
+    assert "no longer reach" in kept["words"], kept
+    rec = _record(tmp_path)
+    assert rec["kept"]["why"] == "unreachable", rec
+
+
+def test_the_three_reasons_are_three_values(tmp_path):
+    """The point of the field: a reader must be able to tell them apart. If
+    two collapse into one, this fails on the pair."""
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    st.wal_checkpoint("TRUNCATE")
+    _unlink_sides(tmp_path)
+    empty = st.reopen("its files were replaced under it")["kept"]
+    # unreachable, forced
+    _unlink_sides(tmp_path)
+    real = Store._orphan_wal_fd
+    Store._orphan_wal_fd = lambda self: ""
+    try:
+        unreachable = st.reopen("its files were replaced under it")["kept"]
+    finally:
+        Store._orphan_wal_fd = real
+    assert empty["why"] != unreachable["why"], (empty, unreachable)
+    assert {empty["why"], unreachable["why"]} == {"empty", "unreachable"}, (
+        empty, unreachable)
