@@ -98,6 +98,13 @@
   "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_a_delivered_mark_that_could_not_be_saved_is_not_reported_as_saved"
  },
  {
+  "name": "a delivery claim that cannot be written does not speak",
+  "file": "backend/solus/agent.py",
+  "find": "            if not self._kv_set(f\"delivery_sending:{row['id']}\", str(now)):",
+  "replace": "            if not (self._kv_set(f\"delivery_sending:{row['id']}\", str(now)) or True):",
+  "test": "tests/test_a_flag_that_cannot_be_written.py::test_a_claim_that_cannot_be_written_does_not_speak_or_use_up_a_pass"
+ },
+ {
   "name": "a delivery that keeps failing is set aside instead of swept forever",
   "file": "backend/solus/agent.py",
   "find": "                if _tries >= self.DELIVERY_MAX_ATTEMPTS:",
@@ -236,6 +243,13 @@
   "find": "_DAY_PHRASE = (r\"(\" + _REL_DAY + r\"|(?:(?:next|this|coming)\\s+)?(?:",
   "replace": "_DAY_PHRASE = (r\"(\" + _REL_DAY + r\"|(?:",
   "test": "tests/test_day_fact_next_weekday.py::test_a_next_weekday_fact_is_stored_with_the_computed_date"
+ },
+ {
+  "name": "an ask_said flag that cannot be written is traced as lost",
+  "file": "backend/solus/agent.py",
+  "find": "            self._kv_set(\n                f\"ask_said:{origin}\", _json.dumps(",
+  "replace": "            try:\n              self.store.kv_set(\n                f\"ask_said:{origin}\", _json.dumps(",
+  "test": "tests/test_a_flag_that_cannot_be_written.py::test_an_ask_said_that_cannot_be_written_is_traced_as_lost"
  },
  {
   "name": "an expired cooldown is honoured after a restart",
@@ -462,25 +476,11 @@
   "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
  },
  {
-  "name": "the stop counts a command it never confirmed dead",
-  "file": "backend/solus/shellrun.py",
-  "find": "        if gone or p.poll() is not None:\n            stopped += 1\n        else:\n            unstopped.append(pid)",
-  "replace": "        stopped += 1          # counts before it knows\n        if not gone:\n            unstopped.append(pid)",
-  "test": "tests/test_kill_count_is_the_truth.py::test_a_kill_the_kernel_refuses_is_not_counted"
- },
- {
   "name": "the stop path never asks the bot for offline",
   "file": "backend/solus/agent.py",
   "find": "        _off = getattr(self.tg, \"status_offline\", None)",
   "replace": "        _off = None",
   "test": "tests/test_status_indicator.py::test_a_clean_shutdown_asks_the_bot_for_offline"
- },
- {
-  "name": "the stop reply says stopped and nothing stops",
-  "file": "backend/solus/agent.py",
-  "find": "            n = await self.stop_all()",
-  "replace": "            n = 1  # the reply says stopped, nothing is stopped",
-  "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
  },
  {
   "name": "the stop reply says stopped and nothing stops",
