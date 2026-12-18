@@ -485,3 +485,58 @@ def test_the_three_reasons_are_three_values(tmp_path):
     assert empty["why"] != unreachable["why"], (empty, unreachable)
     assert {empty["why"], unreachable["why"]} == {"empty", "unreachable"}, (
         empty, unreachable)
+
+
+def test_the_kept_wal_is_recorded_beside_it(tmp_path):
+    """THE ANNOUNCEMENT CANNOT BE A LATER STEP (12-19). On the box an orphan
+    file appeared at 20:14:07 with no line anywhere and store_orphan_last
+    unmoved: the copy had happened and the process did not live to record it.
+    The record is now written by the code that writes the file, before it
+    returns, so an orphan cannot exist without one."""
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    _unlink_sides(tmp_path)
+    res = st.reopen("its files were replaced under it")
+
+    kept = res["kept"]
+    assert kept["bytes"] > 0, kept
+    side = kept.get("sidecar")
+    assert side and os.path.exists(side), (
+        "the kept WAL has no record beside it: if this process died before the "
+        "log line, nothing would say the orphan exists")
+    rec = json.load(open(side))
+    assert rec["bytes"] == kept["bytes"], rec
+    assert rec["pid"] == os.getpid(), rec
+    assert rec["wal"] == kept["path"], rec
+
+
+def test_health_names_an_orphan_that_was_never_announced(tmp_path):
+    """The file is the evidence, not the record: health reads the directory,
+    so an orphan kept by a process that died is still named."""
+    from solus import health as H
+
+    d = tmp_path / "data"
+    (d / "orphans").mkdir(parents=True)
+    orphan = d / "orphans" / "solus.db-wal.20261218-201407-503060"
+    orphan.write_bytes(b"\x37\x7f\x06\x82" + b"x" * 4000)
+
+    got = H._orphans(str(d))
+    assert got["count"] == 1, got
+    assert got["unrecorded"], got
+    assert got["unrecorded"][0]["file"] == orphan.name, got
+    assert got["bytes"] == 4004, got
+
+
+def test_health_does_not_call_a_recorded_orphan_unannounced(tmp_path):
+    """A keep writes its own sidecar and the store's record, so the healthy
+    case must not be reported as a silence."""
+    from solus import health as H
+
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    _unlink_sides(tmp_path)
+    st.reopen("its files were replaced under it")
+
+    got = H._orphans(str(tmp_path))
+    assert got["count"] == 1, got
+    assert not got["unrecorded"], got

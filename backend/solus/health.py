@@ -230,6 +230,54 @@ def _who_removed(holders: dict, owner_pid: int | None) -> str:
             "them has exited and cannot be named from here")
 
 
+def _orphans(data_dir: str) -> dict:
+    """Orphan WALs kept under data/orphans/, and whether each has a record.
+
+    THE FILE IS THE EVIDENCE, NOT THE RECORD (12-19). An orphan file exists
+    because some process copied it out of a deleted inode; the log line and
+    the kv record were later steps that process might not have survived. On
+    the box one was created at 20:14:07 and nothing said so anywhere, so the
+    files are read first here and the record is only used to explain them.
+    """
+    out = {"count": 0, "bytes": 0, "files": [], "unrecorded": []}
+    d = os.path.join(data_dir, "orphans")
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return out
+    rec_kv = _incident(data_dir)
+    rec_ts = float(rec_kv.get("ts") or 0)
+    for name in names:
+        if name.endswith((".json", ".part")):
+            continue
+        path = os.path.join(d, name)
+        try:
+            st = os.stat(path)
+        except OSError:
+            continue
+        side = path + ".json"
+        side_rec = {}
+        if os.path.exists(side):
+            try:
+                with open(side, encoding="utf-8") as fh:
+                    side_rec = json.load(fh) or {}
+            except (OSError, ValueError):
+                side_rec = {}
+        row = {"file": name, "bytes": st.st_size,
+               "at": time.strftime("%Y-%m-%dT%H:%M:%S",
+                                   time.localtime(st.st_mtime)),
+               "pid": side_rec.get("pid"),
+               "recorded": bool(side_rec)}
+        out["count"] += 1
+        out["bytes"] += st.st_size
+        out["files"].append(row)
+        # no record beside it, or the store's own record is older than the
+        # file: either way this orphan was never announced
+        if not side_rec or st.st_mtime > rec_ts + 60:
+            out["unrecorded"].append(row)
+    return out
+
+
 def _incident(data_dir: str) -> dict:
     """The last orphan incident the store itself recorded, if any."""
     raw = _kv_str(data_dir, "store_orphan_last")
@@ -610,6 +658,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
     store["orphan_last"] = _incident(cfg.data_dir)
+    orphans = _orphans(cfg.data_dir)
+    store["orphans"] = orphans
     pulse = _pulse(cfg.data_dir, pid_now)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
@@ -643,6 +693,19 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             "restarts. Restart it. Its -wal and -shm were removed by name "
             "while it was running, and "
             + _who_removed(pulse.get("holders") or {}, pid_now))
+    if orphans["unrecorded"]:
+        # AN ORPHAN THAT WAS KEPT AND NEVER ANNOUNCED (12-19): the file is the
+        # recoverable half, the silence is not. Said here because health is
+        # the one thing that reads the data dir whether or not the store is up.
+        first = orphans["unrecorded"][0]
+        problems.append(
+            "an orphan WAL was kept and never announced: "
+            f"{first['file']} ({first['bytes']} bytes) at {first['at']}"
+            + (f" by pid {first['pid']}" if first["pid"] else "")
+            + ". The store copies those bytes before it reconnects, so the "
+            "detection happened and the process did not live to record it. "
+            f"{orphans['count']} kept in all, {orphans['bytes']} bytes: they "
+            "are readable and they are not in the database.")
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:

@@ -9124,7 +9124,42 @@ class Store:
             return out
         out.update(path=path, bytes=len(blob), why="kept",
                    words=f"kept {len(blob)} bytes that were never checkpointed")
+        # THE KEEP ANNOUNCES ITSELF, IN THE SAME STEP (12-19). On the box an
+        # orphan file was created at 20:14:07 and nothing anywhere said so: no
+        # store_orphaned, no store_orphan_recorded, store_orphan_last never
+        # moved. Whatever killed that process between the copy and the record,
+        # the lesson is the same - the announcement cannot be a later step that
+        # something else has to survive to reach. So the record is written
+        # beside the file, by the code that wrote the file, before it returns.
+        out["sidecar"] = self._orphan_sidecar(path, out)
         return out
+
+    def _orphan_sidecar(self, path: str, out: dict) -> str:
+        """One small JSON file next to the kept WAL: what it is, when, by
+        which process, and how many bytes.
+
+        Written before the reconnect, so an orphan can never exist without a
+        record of itself. Returns its path, or "" if even that could not be
+        written (which health then reports as an orphan with no record).
+        """
+        side = path + ".json"
+        rec = {"ts": round(time.time(), 3),
+               "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+               "pid": os.getpid(),
+               "bytes": int(out.get("bytes") or 0),
+               "why": out.get("why") or "",
+               "wal": path,
+               "data_dir": self.data_dir}
+        try:
+            tmp = side + ".part"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(rec, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, side)
+        except OSError:
+            return ""
+        return side
 
     def _orphan_wal_fd(self) -> str:
         """The descriptor this process still holds on the unlinked -wal.
