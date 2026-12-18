@@ -1592,6 +1592,17 @@ def _is_value_number(words: list, i: int) -> bool:
     flat sits next to a number it is nowhere near in the sentence."""
     if i and words[i - 1] in _TIME_CUES:
         return True
+    # A UNIT THAT FOLLOWS THE NUMBER IS THE VALUE'S OWN (12-19). List A is
+    # nouns that sit BEFORE the number, so "I owe sam 500 rupees" had no
+    # quantity noun anywhere and its number stayed in the subject - the
+    # restatement "I owe sam 700 rupees" then landed as a second live fact
+    # about his money. A currency or unit word is not naming the thing, it is
+    # the value's own unit, and it can only follow: this is not the adjacency
+    # test the paragraph above rejects. "the ticket 137" and "order 500"
+    # carry no unit and stay in the subject, which is the negative that
+    # matters - an identifier merged into a value retires a real fact.
+    if i + 1 < len(words) and words[i + 1] in _AMOUNT_WORDS:
+        return True
     return any(_singular(w) in _QUANTITY_NOUNS for w in words[:i])
 
 

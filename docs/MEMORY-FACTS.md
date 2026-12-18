@@ -72,6 +72,27 @@ is present at all, and the code's other guards (`_value_tokens`,
 `_id_numbers`) use it to ask the reverse question - which numbers label an
 item rather than state a value.
 
+## A unit that follows the number (12-19)
+
+List A is nouns that sit BEFORE the number ("the rent is 40000"), and the
+adjacency argument above is about those nouns. A currency or a unit is a
+different thing: it belongs to the value and follows it - "I owe sam 500
+rupees". No List A noun is anywhere in that sentence, so the number was read
+as part of the subject and the restatement "I owe sam 700 rupees" landed as a
+second live fact about his money: the exact wrong-number class this document
+exists to prevent.
+
+The rule now: a plain number whose NEXT token is a currency or unit word
+(`_AMOUNT_WORDS`: rupees, rs, inr, lakh, crore, dollars, euros, pounds, and
+their codes) is a value, whatever the subject says. It is not the adjacency
+test the section above rejects, because a unit is not naming the thing - it
+is the value's own unit, and it can only follow.
+
+The negatives matter more than the positive here: "the ticket 137" then
+"138" is still two tickets, and "order 500" then "order 700" is still two
+orders, because neither carries a unit and a number with no unit stays in
+the subject.
+
 ## The cases the lists do not cover
 
 Both are real, and the default above is what happens today.
@@ -132,6 +153,9 @@ written as one:
 - **`pinned` is the only lever.** A pinned row keeps full recency
   (`RECALL_PIN_FULL_RECENCY`), and nothing pins a row on write today.
 
-If a standing fact needs to stay near the top - money owed, a deposit, a
-password's home - the two candidate answers are pinning it on write, or
-exempting undated rows from the recency decay. Neither is decided here.
+**Decided 12-19:** an undated standing fact does not expire and is not left
+to fade. A fact whose text carries money, a quantity or an obligation is
+PINNED at write, using the `pinned` flag that already keeps full recency;
+everything else fades as it does today. Recency fading is right for
+conversation and wrong for a debt - "I owe sam 500 rupees" must still be there
+in March when he asks about it.
