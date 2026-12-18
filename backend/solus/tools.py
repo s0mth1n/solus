@@ -1814,6 +1814,14 @@ def front_call_allowed(name: str, schema_names, ctx) -> bool:
         # BEFORE the dispatcher branch: delegate_task is answered without a
         # schema, so a deny below this line would never be read for it.
         return False
+    if name in FRONT_ADMIN and admin_gate(ctx):
+        # AN ADMIN ACTION IS NOT EXEMPT BECAUSE IT IS DISPATCHABLE (12-18).
+        # delegate_group is in FRONT_DISPATCH_NAMES because the front's own
+        # dispatcher answers it, and that branch returned before the gate was
+        # ever read - so the schema kept the tool out and the door ran it: a
+        # second opinion overruling a decision it could not see, the same
+        # fault as a guard keyed by the text of an ask.
+        return False
     if name in FRONT_DISPATCH_NAMES:
         return True
     if name.startswith(FRONT_FAMILIES):

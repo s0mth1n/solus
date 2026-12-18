@@ -182,8 +182,13 @@ def test_a_name_the_dispatcher_answers_is_not_refused(tmp_path):
     app, srv = make_app(str(tmp_path), {"front": [{"content": "x"}],
                                         "worker": [{"content": "x"}]})
     c = front_ctx(app)
-    for name in ("delegate_task", "delegate_group"):
-        assert tools.front_call_allowed(name, {"use_toolsets"}, c) is True, name
+    assert tools.front_call_allowed("delegate_task", {"use_toolsets"}, c) is True
+    # delegate_group is an ADMIN tool as well as a dispatchable one, and since
+    # 12-18 the gate is read before the dispatcher exemption. Before that the
+    # schema hid the fan-out and the door ran it anyway.
+    assert tools.front_call_allowed("delegate_group", {"use_toolsets"}, c) is False
+    c.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
+    assert tools.front_call_allowed("delegate_group", {"use_toolsets"}, c) is True
     srv.stop()
 
 
