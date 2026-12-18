@@ -28376,12 +28376,52 @@ class Solus:
         except Exception:
             return {}
 
-    def _job_claim_backed(self, sentence: str, acts: set = frozenset()) -> bool:
+    def _turn_since(self, reply_to) -> float:
+        """When the turn that answers this message began, in epoch seconds.
+
+        THE SCOPE OF A JOB CLAIM IS THIS TURN (live 12-19): the front's acts do
+        not carry a worker's start_command. Task 44's job was started by the
+        worker, so an acts test called a running job unbacked and told him
+        three times that nothing had been started while pid 521996 ran the
+        command. The registry is the source - it holds a row from before the
+        process exists - and this is the window it is asked about.
+        """
+        try:
+            row = self.store.db.execute(
+                "SELECT ts FROM messages WHERE id=?", (reply_to,)).fetchone()
+            if row and row["ts"]:
+                return float(row["ts"])
+        except Exception:
+            pass
+        try:
+            wm = self._audit_wm_by_msg.get(reply_to)
+            if wm is not None:
+                row = self.store.db.execute(
+                    "SELECT ts FROM audit WHERE id=?", (wm,)).fetchone()
+                if row and row["ts"]:
+                    return float(row["ts"])
+        except Exception:
+            pass
+        return 0.0
+
+    def _job_claim_backed(self, sentence: str, acts: set = frozenset(),
+                          since: float = 0.0) -> bool:
         """Whether the box can show the job this sentence is about."""
         rows = self._job_rows()
         ids = [a or b for a, b in _JOB_ID.findall(sentence or "")]
         if ids:
             return all(i in rows for i in ids)
+        if since:
+            # A JOB STARTED DURING THIS TURN IS THE BACKING (live 12-19). The
+            # act is not the evidence: a worker's start_command is in the
+            # worker's turn record, not the front's, and the row that wedged
+            # the first fix was a job the worker really started.
+            for r in rows.values():
+                try:
+                    if float(r.get("started") or 0) >= float(since):
+                        return True
+                except (TypeError, ValueError):
+                    continue
         # NO ID IS NOT A FREE PASS (live 12-18). This returned True whenever
         # ANY job existed, so "Working on this in the background: sleep now.
         # I'll send you the result when it's done." was backed by a row that
@@ -28467,6 +28507,7 @@ class Solus:
         # whether or not a turn record does. So the flag now suppresses only
         # the classes it was written for; the job arm still runs.
         _no_record = wm is None and not acts and not has_files
+        _since = self._turn_since(reply_to)
         kept: list[str] = []
         owed: list[str] = []
         for part in re.split(r"(?<=[.!?])\s+", body):
@@ -28481,7 +28522,7 @@ class Solus:
                 # 12-19). start_command is one way a job exists; the id the
                 # sentence names is the question, and a box that never
                 # started it cannot answer yes.
-                if self._job_claim_backed(part, acts):
+                if self._job_claim_backed(part, acts, _since):
                     kept.append(part)
                     continue
                 line = _claim_truth("job")

@@ -72,3 +72,40 @@ def test_an_acknowledgement_with_no_id_is_not_backed_by_some_other_job(tmp_path)
         assert app._job_claim_backed("Job 9 is running.") is False
     finally:
         srv.stop()
+
+def test_a_job_the_worker_started_backs_the_acknowledgement(tmp_path):
+    """THE LIVE SHAPE THAT BROKE THE FIRST FIX (12-19): the front's acts never
+    hold a worker's start_command, so an acts test called a running job
+    unbacked and told him three times that nothing had been started while the
+    process ran. The registry, scoped to this turn, is the backing."""
+    app, srv = _app(tmp_path)
+    try:
+        now = 1_800_000_000.0
+        app._job_rows = lambda: {
+            "521996": {"id": "521996", "command": "sleep 45",
+                       "started": now + 1, "status": "running"}}
+        # the turn began a moment before the job was created
+        assert app._job_claim_backed(ACK, set(), since=now) is True
+        # a job from before this turn is not this turn's backing
+        assert app._job_claim_backed(ACK, set(), since=now + 5) is False
+        # and with no window and no act, it stays unbacked
+        assert app._job_claim_backed(ACK, set()) is False
+    finally:
+        srv.stop()
+
+def test_the_turn_window_comes_from_his_message(tmp_path):
+    """The window is his ask, not the front's act record: a worker's job
+    starts after the message that asked for it."""
+    app, srv = _app(tmp_path)
+    try:
+        mid = app.store.add_message("front", "user",
+                                    "run this in the background: sleep 45")
+        assert mid, "no message row to read the window from"
+        row = app.store.db.execute(
+            "SELECT ts FROM messages WHERE id=?", (mid,)).fetchone()
+        got = app._turn_since(mid)
+        assert got == float(row["ts"]), (got, row["ts"])
+        assert got > 0
+        assert app._turn_since(999999) == 0.0
+    finally:
+        srv.stop()
