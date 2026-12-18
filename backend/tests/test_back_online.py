@@ -7,6 +7,7 @@ replayed, and anything that will not be answered named rather than dropped
 """
 
 import asyncio
+import re
 import json
 import time
 
@@ -114,7 +115,15 @@ def test_a_schedule_too_old_to_run_is_named_not_dropped(tmp_path):
         said = [t for t in _said(app) if "too old to run now" in t]
         assert len(said) == 1, _said(app)
         assert "check the flights" in said[0]
-        assert "next at" in said[0]
+        # THE SENTENCE HAS TWO BRANCHES, AND THIS SETUP TAKES THE OTHER ONE
+        # (12-18). One missed slot says "next at"; more than one says how many
+        # runs went by and when it picks up. This schedule is hourly and three
+        # days old, so it is the many branch - "next at" could never appear,
+        # and the test had been red since the second branch was written. What
+        # the test is for is that the next time is named rather than the
+        # schedule dropped quietly, so that is what it reads.
+        assert "picking up at" in said[0], said[0]
+        assert re.search(r"\bpicking up at \d{1,2}:\d{2}\b", said[0]), said[0]
     finally:
         srv.stop()
 
