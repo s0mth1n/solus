@@ -411,9 +411,10 @@ def test_a_box_whose_shell_works_never_says_the_shell_is_unusable(tmp_path):
     _zfs_swap_shims(bin_dir)
     _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
     # a working box: the check runs and the sandbox is proven
+    # the proof asks two questions now: can a command run, and does a
+    # background job start and report what it printed (main 12-18)
     _shim(bin_dir, "systemd-run",
-          "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *sandbox_reason*)"
-          " echo proven; exit 0;; esac; done\necho proven\nexit 0\n")
+          "#!/bin/sh\necho 'sandbox: proven'\necho 'job: ok'\nexit 0\n")
     r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
                        capture_output=True, text=True, timeout=180)
     out = r.stdout + r.stderr
@@ -924,3 +925,46 @@ def test_a_migration_that_fails_says_the_service_is_stopped(tmp_path):
     assert "the service is STOPPED" in out, out
     assert "systemctl start solus" in out, out
     assert "still running" not in out, out
+
+
+def test_the_sandbox_proof_starts_a_real_background_job():
+    """A JOB BUILDS ITS OWN ARGV (main 12-18). The in-turn path runs through
+    shellrun._exec_prefix and worked; bgjob exec'd bwrap itself, so on the live
+    box every background job died on its first line while the install printed
+    "the sandbox is proven". A proof that only asks about the in-turn path
+    cannot see that, so it has to run the job path too."""
+    text = open(SCRIPT, encoding="utf-8").read()
+    assert "from solus import bgjob, shellrun" in text
+    assert "bgjob.start(" in text
+    assert "solus-job-proof" in text
+    assert "job: ok" in text
+
+
+def test_the_proof_is_not_skipped_on_a_degraded_box():
+    """"degraded" is a normal system state on his box (it answers exactly
+    that), and gating the proof on `is-system-running` sent every install down
+    the no-capability path - the one configuration where bwrap cannot fail."""
+    text = open(SCRIPT, encoding="utf-8").read()
+    assert "systemctl is-system-running >/dev/null 2>&1; then" not in text
+    assert "systemd-run" in text
+
+
+def test_a_job_that_cannot_start_is_not_a_proven_sandbox(tmp_path):
+    """The other half of the job proof: when the job path fails, the install
+    must not call the sandbox proven."""
+    repo = _repo(tmp_path)
+    bin_dir = tmp_path / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    _shim(bin_dir, "systemd-run",
+          "#!/bin/sh\necho 'sandbox: proven'\n"
+          "echo 'job: gone exit=None said=bwrap: Unexpected capabilities but"
+          " not setuid, old file caps config?'\nexit 1\n")
+    r = subprocess.run(["bash", SCRIPT], env=_env(tmp_path, repo, bin_dir),
+                       capture_output=True, text=True, timeout=180)
+    out = r.stdout + r.stderr
+    assert "the sandbox is proven" not in out, out
+    assert "background job: gone" in out, out
+    assert "Unexpected capabilities" in out, out
