@@ -21,6 +21,8 @@ import asyncio
 import socket
 import threading
 import time
+
+import pytest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from solus import egress, webread
@@ -28,6 +30,12 @@ from solus import egress, webread
 TICK_S = 0.02
 SLOW_S = 0.5          # one blocking resolution
 CEILING_S = 0.25      # a frozen loop shows up as a gap >= SLOW_S
+# THE BOX ITSELF HAS TO BE MEASURED (12-18). On a starved box the ticker stalls
+# with everything else, so a gap proves nothing: the first run of this file
+# after a sandbox restart hung past 80s while a `git fetch` in the same box took
+# 51s. Three outcomes, and "starved" is not a pass - it is an inconclusive run
+# that says so with its numbers, so a real freeze on a busy day cannot hide in
+# it.
 
 
 class _Page(BaseHTTPRequestHandler):
@@ -63,6 +71,58 @@ def _slow_resolver(monkeypatch, addresses=("127.0.0.1",)):
     return slow
 
 
+def _verdict(loop_gap: float, box_gap: float) -> str:
+    """Which of the three this run is: clear, frozen, or starved.
+
+    The box gap is the discriminator. If a plain thread in this process also
+    gapped past the ceiling, the box was unavailable and the loop's gap says
+    nothing about the product - the run is inconclusive, not a pass.
+    """
+    if box_gap >= CEILING_S:
+        return "starved"
+    if loop_gap >= CEILING_S:
+        return "frozen"
+    return "clear"
+
+
+def _report(loop_gap: float, box_gap: float) -> None:
+    """Raise the outcome this run earned: skip if starved, fail if frozen."""
+    verdict = _verdict(loop_gap, box_gap)
+    if verdict == "starved":
+        pytest.skip(
+            f"inconclusive: a plain thread in this process gapped "
+            f"{box_gap:.2f}s while the loop gapped {loop_gap:.2f}s, so the box "
+            f"was starved and the loop's gap proves nothing")
+    if verdict == "frozen":
+        pytest.fail(
+            f"the loop was frozen for {loop_gap:.2f}s during one fetch while "
+            f"the box itself was healthy ({box_gap:.2f}s); a blocking resolver "
+            f"on the loop stalls every other turn on the box")
+
+
+class _Beat:
+    """The loop ticker AND a plain thread, timed the same way."""
+
+    def __init__(self):
+        self.ticks: list = []
+        self.box: list = []
+        self._stop = threading.Event()
+
+    def __enter__(self):
+        def beat():
+            # timestamps, not gaps: the same _longest_gap measures both lists
+            while not self._stop.is_set():
+                time.sleep(TICK_S)
+                self.box.append(time.monotonic())
+        self._thread = threading.Thread(target=beat, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc):
+        self._stop.set()
+        return False
+
+
 def _longest_gap(ticks):
     gaps = [b - a for a, b in zip(ticks, ticks[1:])]
     return max(gaps) if gaps else 0.0
@@ -93,19 +153,16 @@ def test_the_fetch_does_not_freeze_the_loop_while_it_resolves(monkeypatch):
     """The check and the belt both resolve; neither may hold the loop."""
     srv, port = _serve()
     _slow_resolver(monkeypatch)
-    ticks: list = []
     try:
-        r = asyncio.run(_run_watched(
-            egress.guarded_get(f"http://127.0.0.1:{port}/page",
-                               allowed=["127.0.0.1"], timeout=10),
-            ticks))
+        with _Beat() as beat:
+            r = asyncio.run(_run_watched(
+                egress.guarded_get(f"http://127.0.0.1:{port}/page",
+                                   allowed=["127.0.0.1"], timeout=5),
+                beat.ticks))
     finally:
         srv.shutdown()
     assert r.status_code == 200
-    gap = _longest_gap(ticks)
-    assert gap < CEILING_S, (
-        f"the loop was frozen for {gap:.2f}s during one fetch; a blocking "
-        f"resolver on the loop stalls every other turn on the box")
+    _report(_longest_gap(beat.ticks), _longest_gap(beat.box))
 
 
 def test_reading_a_page_does_not_freeze_the_loop_while_it_resolves(
@@ -113,14 +170,34 @@ def test_reading_a_page_does_not_freeze_the_loop_while_it_resolves(
     """read_page's pre-check resolves too, and it runs in the research loop
     once per search result."""
     _slow_resolver(monkeypatch)
-    ticks: list = []
-    page = asyncio.run(_run_watched(
-        webread.read_page("http://slow.example/", timeout=5), ticks))
+    with _Beat() as beat:
+        page = asyncio.run(_run_watched(
+            webread.read_page("http://slow.example/", timeout=5), beat.ticks))
     # the outcome is the address rule's business (a name answering loopback is
     # refused); the property here is that the loop kept running while it was
     # decided
     assert page.ok is False
-    gap = _longest_gap(ticks)
-    assert gap < CEILING_S, (
-        f"the loop was frozen for {gap:.2f}s while one page was checked; a "
-        f"blocking resolver on the loop stalls every other turn on the box")
+    _report(_longest_gap(beat.ticks), _longest_gap(beat.box))
+
+
+# ---- the discriminator itself, because "starved" must never be a pass -----
+
+def test_a_healthy_box_and_a_healthy_loop_is_a_pass():
+    assert _verdict(0.10, 0.02) == "clear"
+    assert _report(0.10, 0.02) is None
+
+
+def test_a_frozen_loop_on_a_healthy_box_is_a_failure():
+    with pytest.raises(pytest.fail.Exception) as e:
+        _report(0.90, 0.02)
+    assert "frozen" in str(e.value)
+
+
+def test_a_starved_box_is_inconclusive_not_a_pass():
+    """The one nobody writes: if a plain thread gapped too, the run proves
+    nothing either way, and a pass here would let a real freeze through on a
+    busy day."""
+    assert _verdict(0.90, 0.60) == "starved"
+    with pytest.raises(pytest.skip.Exception) as e:
+        _report(0.90, 0.60)
+    assert "inconclusive" in str(e.value)
