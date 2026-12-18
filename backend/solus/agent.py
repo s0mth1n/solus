@@ -2806,11 +2806,24 @@ class Solus:
                     _win = (f"{_mins} minute" + ("" if _mins == 1 else "s")
                             if _period >= 60 and _period % 60 == 0
                             else f"{_period} seconds")
+                    _kept = (_res.get("kept") or {})
+                    # WHAT WAS KEPT, WHEN THERE IS SOMETHING TO KEEP (12-18):
+                    # the frames in the deleted WAL are the only copy of what
+                    # was written since the last checkpoint, so the store
+                    # copies them out before it closes the dead handle. The
+                    # line names the file, because "lost" and "thrown away" are
+                    # different things and these can still be read back.
+                    _kept_line = (
+                        " I kept the "
+                        f"{max(1, round(_kept.get('bytes', 0) / 1024))} KB I "
+                        f"could not save at {_kept.get('path')}."
+                        if _kept.get("path") else "")
                     await self._poll_say(
                         "My database connection lost the files it was writing "
                         "to. Anything since my last checkpoint, up to "
-                        f"{_win}, is not in the database any more. "
-                        "I have reconnected, and this is the only copy now."
+                        f"{_win}, is not in the database any more."
+                        + _kept_line +
+                        " I have reconnected, and this is the only copy now."
                         if _res.get("ok") else
                         "My database connection lost the files it was writing "
                         "to and could not reconnect. Nothing I save is "

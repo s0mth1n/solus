@@ -140,6 +140,108 @@ def _fd_identity(data_dir: str, pid: int | None) -> dict:
     return out
 
 
+def _holders(data_dir: str, owner_pid: int | None = None) -> dict:
+    """Who has the store's files open right now, named.
+
+    A fuser-style scan of /proc: every process's descriptors, read as links,
+    kept when the target is the database or one of its two sides. This is what
+    health could not say on 12-18 - it caught the fault exactly and then said
+    "who removes them is not yet named", which is true of a process that has
+    exited and useless to the operator standing in front of the box.
+
+    It names holders, not culprits: having the file open is not evidence of
+    removing it. What it does establish is whether anything else has the store
+    open now, and how much of /proc this user could actually read - which is
+    what separates "nobody has it" from "nothing was looked at".
+    """
+    out = {"checked": False, "scanned": 0, "unreadable": 0,
+           "holders": [], "others": [], "own": []}
+    try:
+        pids = [p for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return out
+    out["checked"] = True
+    want = os.path.join(data_dir, "solus.db")
+    seen = set()
+    for p in pids:
+        try:
+            fds = os.listdir(f"/proc/{p}/fd")
+        except OSError:
+            out["unreadable"] += 1
+            continue
+        out["scanned"] += 1
+        pid = int(p)
+        for fd in fds:
+            try:
+                tgt = os.readlink(f"/proc/{p}/fd/{fd}")
+            except OSError:
+                continue
+            deleted = tgt.endswith(" (deleted)")
+            base = tgt[:-len(" (deleted)")] if deleted else tgt
+            if base != want and not base.startswith(want + "-"):
+                continue
+            if (pid, base) in seen:
+                continue
+            seen.add((pid, base))
+            comm = ""
+            try:
+                with open(f"/proc/{p}/comm") as f:
+                    comm = f.read().strip()[:40]
+            except OSError:
+                pass
+            rec = {"pid": pid, "comm": comm, "target": base,
+                   "deleted": deleted}
+            out["holders"].append(rec)
+            (out["own"] if pid == owner_pid else out["others"]).append(rec)
+    return out
+
+
+def _who_removed(holders: dict, owner_pid: int | None) -> str:
+    """Who holds the store now, or what was looked at when nobody does.
+
+    A CHECK THAT CANNOT NAME THE PROCESS CAN STILL NAME ITS SEARCH (main
+    12-18). The old sentence said the remover was "not yet named" and stopped
+    there, which leaves an operator unable to tell a live second writer from a
+    long-gone one.
+    """
+    if not holders.get("checked"):
+        return ("who removed them is not known: this process could not read "
+                "/proc, so nothing was looked at")
+    scanned = int(holders.get("scanned") or 0)
+    blind = int(holders.get("unreadable") or 0)
+    checked = (f"checked the open files of {scanned} processes"
+               + (f" ({blind} could not be read by this user)" if blind
+                  else ""))
+    others = holders.get("others") or []
+    if others:
+        who = ", ".join(
+            f"pid {o['pid']}" + (f" ({o['comm']})" if o.get("comm") else "")
+            + f" has {o['target']} open"
+            + (" (deleted)" if o.get("deleted") else "")
+            for o in others[:3])
+        more = (f", and {len(others) - 3} more" if len(others) > 3 else "")
+        return ("who removed them is not certain, but another process has the "
+                "store open now: " + who + more + ". " + checked
+                + ", so this is every holder there is.")
+    own = (f"the only holder is this agent's own pid {owner_pid}"
+           if owner_pid else "nothing else holds it")
+    return ("who removed them: nothing else has the store open. "
+            + checked + ", and " + own + ", so the process that removed "
+            "them has exited and cannot be named from here")
+
+
+def _incident(data_dir: str) -> dict:
+    """The last orphan incident the store itself recorded, if any."""
+    raw = _kv_str(data_dir, "store_orphan_last")
+    if not raw:
+        return {}
+    try:
+        got = json.loads(raw)
+    except ValueError:
+        return {}
+    return got if isinstance(got, dict) else {}
+
+
 def _proc_start_wall(pid: int | None) -> float | None:
     """When this process started, in the wall clock the pulse is written in.
 
@@ -210,6 +312,9 @@ def _pulse(data_dir: str, pid: int | None = None) -> dict:
     except OSError:
         pass
     out.update(_fd_identity(data_dir, pid if pid is not None else _pid(data_dir)))
+    if out.get("orphaned"):
+        # only when the fault is there: a healthy box pays nothing for this
+        out["holders"] = _holders(data_dir, _pid_here)
     return out
 
 
@@ -504,6 +609,7 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
     up = lock == "held" or _alive(pid_now)
     tg = _telegram(cfg, _last_poll(cfg.data_dir), probe=probe_telegram)
     store = _store(cfg.data_dir)
+    store["orphan_last"] = _incident(cfg.data_dir)
     pulse = _pulse(cfg.data_dir, pid_now)
     chan = _channel(cfg, tg)
     wa = _whatsapp(cfg, cfg.data_dir)
@@ -535,9 +641,8 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             + ", ".join(pulse["targets"]) + " and not at the file on disk, so "
             "anything it saves now is invisible here and will be lost when it "
             "restarts. Restart it. Its -wal and -shm were removed by name "
-            "while it was running, and who removes them is not yet named: "
-            "a second process opening the store read-write was measured "
-            "on 12-17 and does not do this")
+            "while it was running, and "
+            + _who_removed(pulse.get("holders") or {}, pid_now))
     if not with_key:
         problems.append("no provider has its key in the environment")
     if not chan["ok"]:

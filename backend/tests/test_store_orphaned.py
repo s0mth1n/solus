@@ -70,8 +70,17 @@ def test_the_pulse_is_visible_again_after_the_reconnect(tmp_path):
         "process: the connection is writing into a deleted inode")
 
 
-def test_while_orphaned_the_new_pulse_is_unreadable_to_others(tmp_path):
-    """The trap, stated as a test: the write SUCCEEDS and nobody else sees it.
+def test_while_orphaned_a_connection_writes_where_nobody_can_read(tmp_path):
+    """The trap, stated at the level it is true at: the write SUCCEEDS and
+    nobody else sees it.
+
+    THE STORE IS NO LONGER THE THING THAT SHOWS THIS (12-18). It repairs
+    itself now, so a store write after the unlink lands where it should - see
+    test_store_keeps_its_writes.py. The fault is still real, and it is still
+    what an ordinary sqlite3 connection does when its -wal is removed under
+    it, which is the shape of every second writer on the box. That is what
+    this asserts, so the fixture is proven to reproduce the incident even
+    though the product no longer falls into it.
 
     On the box this is what the record holds. Another process reading the
     store got stale values (that is how health reported the pulse frozen at
@@ -81,17 +90,23 @@ def test_while_orphaned_the_new_pulse_is_unreadable_to_others(tmp_path):
     """
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", "1")
-    _unlink_sides(tmp_path)
-    assert st.orphaned()
-    st.kv_set("alive_ts", "2")      # succeeds, which is the whole trap
-    try:
-        seen = _fresh_pulse(tmp_path)
-    except sqlite3.Error as e:
-        seen = "raised %s: %s" % (type(e).__name__, e)
-    assert seen != "2", (
-        "a pulse written while the store was orphaned was readable by "
-        "another process, so the fault this file exists for did not happen "
-        "in this fixture")
+    db = os.path.join(str(tmp_path), "solus.db")
+    other = sqlite3.connect(db)             # a plain connection, as a second
+    try:                                    # writer opens this store
+        other.execute("SELECT 1 FROM kv").fetchone()
+        _unlink_sides(tmp_path)
+        other.execute("INSERT OR REPLACE INTO kv(k, v) VALUES('alive_ts','2')")
+        other.commit()                      # succeeds, which is the whole trap
+        try:
+            seen = _fresh_pulse(tmp_path)
+        except sqlite3.Error as e:
+            seen = "raised %s: %s" % (type(e).__name__, e)
+        assert seen != "2", (
+            "a pulse written into a deleted -wal was readable by another "
+            "process, so the fault this file exists for did not happen in "
+            "this fixture")
+    finally:
+        other.close()
 
 
 def test_the_reconnect_is_never_silent(tmp_path):
@@ -143,10 +158,13 @@ def test_health_names_the_orphaned_store_in_the_incidents_own_state(tmp_path):
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", "1")
     _unlink_sides(tmp_path)
-    st.kv_set("alive_ts", "2")          # still writing into the deleted inode
+    # NO STORE WRITE HERE (12-18): the store repairs itself on the next write
+    # now, and this test is about the reading, not the repair. The connection
+    # is left holding the deleted inode, which is the state the reading has to
+    # be right about.
     wal = os.path.join(str(tmp_path), "solus.db-wal")
     # the other process's open created a new, EMPTY -wal at the path; the
-    # agent's own writes are still going into the deleted inode
+    # agent's own descriptors still point at the deleted inode
     open(wal, "w").close()
     old = time.time() - 600
     os.utime(wal, (old, old))           # the incident's frozen on-disk mtime
