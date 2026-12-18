@@ -4119,7 +4119,11 @@ class Solus:
             if text:
                 self.trace("cap_blind_warning", key=key[:120])
                 self._emit_app("usage", kind="cap_blind", text=text)
-                if await self._say(text):
+                # repeat_ok: the kv state above is this warning's own record
+                # of what it has said, and a state that was cleared and set
+                # again is a warning owed again even when the words match the
+                # ones said ten seconds ago (12-18).
+                if await self._say(text, repeat_ok=True):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
         except Exception as e:
             self.trace("cap_blind_error", err=type(e).__name__)
@@ -26897,7 +26901,7 @@ class Solus:
         return (said.rstrip() + " " + line).lstrip()
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
-                   proactive=False, owner_only=False, **kw):
+                   proactive=False, owner_only=False, repeat_ok=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
         rather than a check at each branch that answers him (REG-622).
 
@@ -27043,11 +27047,32 @@ class Solus:
                     if _now - _v[0] > DUPLICATE_WINDOW_S:
                         _seen.pop(_k, None)
             _prev = _seen.get(_dk)
-            if _prev is not None and _now - _prev[0] < DUPLICATE_WINDOW_S:
+            # A SUPPRESSED LINE NEVER HANDS BACK AN ID (12-18). This used to
+            # return the earlier send's id, so the caller was told a line went
+            # out when nothing left: _cap_blind_check wrote "warned" to the kv
+            # store and a message row for a warning he never got, and the next
+            # thing to read that state believed him warned. A suppression is
+            # the same answer an empty or failed send gives - 0, nothing sent -
+            # so no caller can mistake it for delivery.
+            #
+            # ONLY A LINE THAT LANDED IS WORTH SUPPRESSING (12-18). The mark
+            # is written before the send, so a first attempt the transport
+            # refused was recorded with no id and then swallowed the retry
+            # that would have worked. A refusal is not a duplicate.
+            #
+            # AND A CALLER THAT OWNS THE STATE CAN SAY SO (12-18): a cap-blind
+            # warning is owed once per state and re-owed after the state is
+            # cleared, so the same sentence twice inside ten seconds can be
+            # two states rather than a repeat. repeat_ok skips this guard for
+            # that caller, whose own state is the authority on whether it is
+            # owed.
+            if not repeat_ok and _prev is not None \
+                    and _now - _prev[0] < DUPLICATE_WINDOW_S \
+                    and self._went_ok(_prev[1]):
                 self.trace("duplicate_suppressed", chars=len(str(text or "")),
                            window=DUPLICATE_WINDOW_S, ask=str(_origin),
-                           text=str(text or "")[:60])
-                return _prev[1] or 0
+                           sent=False, text=str(text or "")[:60])
+                return 0
             _seen[_dk] = (_now, None)
         except Exception as e:      # noqa: BLE001 - never lose a reply
             self.trace("duplicate_guard_failed", err=type(e).__name__)

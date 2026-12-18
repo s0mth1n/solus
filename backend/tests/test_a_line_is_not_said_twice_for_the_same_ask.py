@@ -93,3 +93,55 @@ def test_the_window_is_the_configured_one(tmp_path, monkeypatch):
     finally:
         srv.stop()
     assert len(app.tg.sent) == 2, app.tg.sent
+
+
+def test_a_suppressed_line_returns_nothing_and_leaves_no_row(tmp_path):
+    """A SUPPRESSION IS NOT A SEND, AND MUST NOT LOOK LIKE ONE (12-18).
+
+    The guard used to hand the caller the first send's id. _cap_blind_check
+    writes "warned" to the kv store before it sends and a message row after,
+    so a suppressed warning recorded both while nothing left the box - and
+    test_cost17 caught it as a warning that never reached him.
+
+    Two things pinned here: the suppressed call answers 0, the same answer an
+    empty or failed send gives, and the messages table gains no row for it.
+    """
+    app, srv, seen = _app(tmp_path)
+    try:
+        first = run(app._say("a line he got", reply_to=7))
+        rows_before = len(app.store.db.execute(
+            "SELECT id FROM messages").fetchall())
+        second = run(app._say("a line he got", reply_to=7))
+        rows_after = len(app.store.db.execute(
+            "SELECT id FROM messages").fetchall())
+    finally:
+        srv.stop()
+    assert first, "the first line did not go out"
+    assert not second, (
+        f"a suppressed line answered {second!r}, which a caller reads as sent")
+    assert len(app.tg.sent) == 1, app.tg.sent
+    assert rows_after == rows_before, (
+        "a suppressed line wrote a message row: " + str(rows_after))
+
+
+def test_a_line_whose_first_attempt_was_refused_is_not_suppressed(tmp_path):
+    """A REFUSAL IS NOT A DUPLICATE (12-18). The guard's mark is written
+    before the send, so the first attempt the transport refused left an entry
+    with no id - and then swallowed the retry that would have worked. Only a
+    line that landed is worth suppressing."""
+    app, srv, seen = _app(tmp_path)
+    real = app.tg.send
+
+    async def _refuse(t, reply_to=None, buttons=None, chat_id=None):
+        return None
+
+    try:
+        app.tg.send = _refuse
+        assert not run(app._say("a line that did not go", reply_to=7))
+        app.tg.send = real
+        assert run(app._say("a line that did not go", reply_to=7)), (
+            "the retry was suppressed by the attempt that never landed")
+    finally:
+        app.tg.send = real
+        srv.stop()
+    assert len(app.tg.sent) == 1, app.tg.sent
