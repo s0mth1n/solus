@@ -1840,7 +1840,13 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
     run(go())
     srv.stop()
     assert _texts(app), "silence for a bare '?'"
-    assert "say it once more" in " ".join(_texts(app)).lower()
+    said = " ".join(_texts(app)).lower()
+    # THE CAUSE, NOT A REQUEST TO REPEAT (12-18): the line names the model,
+    # and it never asks him to type it again - the ladder retried inside the
+    # same turn, so asking him to repeat throws that away and puts the work
+    # back on him.
+    assert "model" in said, said
+    assert "say it again" not in said and "say it once more" not in said, said
 
 
 
@@ -1874,8 +1880,16 @@ def _freeze_today(app, when=(2026, 12, 8)):
     except Exception:
         tz = None
     fixed = datetime(when[0], when[1], when[2], 10, 0, tzinfo=tz)
-    real = app._local_now
-    app._local_now = lambda ts=None: (real(ts) if ts is not None else fixed)
+    # THE ARRIVAL TIME IS FROZEN TOO (12-18). The day resolver is asked about
+    # the day he SAID it - _next_weekday_on(day, _local_now(_arrived_at)) -
+    # not about the clock. This used to freeze only the no-argument path, so
+    # the resolver read the real arrival time: a test frozen at 8 Dec expected
+    # "sunday" to be the 13th and got the 20th, on every head including main.
+    # In a test the arrival time IS the frozen instant, so both paths answer
+    # with it - and the product still sets _arrived_at per message, which is
+    # why the frozen clock has to answer for it rather than a patched value
+    # that handle() overwrites.
+    app._local_now = lambda ts=None: fixed
     return fixed.date()
 
 

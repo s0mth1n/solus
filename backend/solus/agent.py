@@ -40759,8 +40759,15 @@ _NO_CALL_NOTE = ("You answered without calling any tool. If this ask needs "
 # WHAT AN EMPTY ANSWER SOUNDS LIKE (12-17). It is not a rate limit: nothing
 # is cooling off, and the honest line names what happened instead of sending
 # him to look at quotas that are fine.
+# IT NAMES THE MODEL AND ASKS NOTHING OF HIM (12-18). The morning change was
+# right that "nothing ran" leaves him wondering whether his message was
+# dropped; the model is the honest cause. What it must never do is ask him to
+# type it again - the ladder has already retried inside this same turn (an
+# empty completion is retried once with room to answer, solus/llm.py), so
+# "say it again" made a person repeat work the product had already done and
+# threw away the retry it had made.
 _EMPTY_ANSWER_LINE = ("The model answered nothing that time, so there is "
-                      "nothing to show you. Say it again and I'll run it.")
+                      "nothing to show you.")
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 
