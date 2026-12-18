@@ -65,6 +65,10 @@ def test_a_second_process_is_refused_and_the_refusal_names_the_holder(tmp_path):
         assert "another solus process already holds" in text, text
         assert str(os.getpid()) in text, (
             "the refusal does not name the holder's pid: " + text)
+        # the refusal must not cost the holder its store: it is still the
+        # writer, and it still writes
+        holder.remember("fact", "written after the second writer was refused")
+        assert holder.recall("after the second writer")
     finally:
         holder.close()
 
