@@ -863,11 +863,24 @@ _PRIVATE_FILES = ("app_token", "arc_token", ".env", "secrets.json",
 _PRIVATE_WARN = ("solus.db", "log.jsonl")
 
 
-def _mode_ok(path: str) -> bool:
+def _mode_ok(path: str) -> bool | None:
+    """True when the file's own mode keeps it private, False when it does not,
+    None when the mode could not be read at all.
+
+    A CHECK THAT COULD NOT RUN IS NOT A PASS (12-19). This returned True on
+    any OSError, on the reasoning that a missing file is not a permissions
+    problem - but OSError also covers a stat that failed for another reason (a
+    parent directory the app cannot search, a loop, a file deleted between the
+    caller's exists() and this call), and a secrets file whose mode was never
+    read was reported as private. Missing is the caller's own case (it tests
+    os.path.exists first); everything else is None, and both callers say so
+    instead of adding an "ok" line about a check that did not happen."""
     try:
         return (os.stat(path).st_mode & 0o077) == 0
-    except OSError:
+    except FileNotFoundError:
         return True            # missing is not a permissions problem
+    except OSError:
+        return None
 
 
 _APPROVAL = ("smart", "manual", "off")
@@ -1330,12 +1343,17 @@ def doctor(app, cfg_path: str = "") -> dict:
     # changing. A warning that overstates is the one people stop believing.
     for name in _PRIVATE_FILES + _PRIVATE_WARN:
         p = os.path.join(cfg.data_dir, name)
-        if os.path.exists(p) and not _mode_ok(p):
+        _mode = _mode_ok(p)
+        if os.path.exists(p) and _mode is False:
             mode = os.stat(p).st_mode & 0o777
             add(f"perm:{name}", "fail" if name in _PRIVATE_FILES else "warn",
                 f"{name} is readable by anyone who can reach this folder - its "
                 f"own mode is 0{mode:03o}, and only the folder's permissions "
                 "keep it private.", f"chmod 600 {p}")
+        elif _mode is None:
+            add(f"perm:{name}", "warn",
+                f"I could not read {name}'s mode, so I cannot say whether it "
+                "is private.", f"chmod 600 {p}")
     try:
         mode = os.stat(cfg.data_dir).st_mode & 0o777
         if mode & 0o007:
@@ -1662,11 +1680,15 @@ def repair(app, cfg_path: str = "") -> list[dict]:
         bad("perm:data_dir: " + _words(e))
     for name in _PRIVATE_FILES + _PRIVATE_WARN:
         p = os.path.join(cfg.data_dir, name)
+        _mode = _mode_ok(p)
         try:
-            if os.path.exists(p) and not _mode_ok(p):
+            if os.path.exists(p) and _mode is False:
                 mode = os.stat(p).st_mode & 0o777
                 os.chmod(p, 0o600)
                 ok(f"perm:{name}", f"chmod 600 {p} (was {mode:03o})")
+            elif _mode is None:
+                bad(f"perm:{name}",
+                    "its mode could not be read, so it was not changed")
         except OSError as e:
             bad(f"perm:{name}", e)
     # a stale lock: only when nobody holds it and its pid is gone

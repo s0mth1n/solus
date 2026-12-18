@@ -109,7 +109,11 @@ def test_an_approved_update_runs_the_installer_and_reports(tmp_path,
     assert run(app._command("/update now", {"message_id": 9})) is True
     assert marker.read_text().strip() == "--upgrade"
     assert any("Updating" in s for s in said)
-    assert any("Updated." in s for s in said)
+    # THE INSTALLER IN THIS FIXTURE MOVES NOTHING (12-19): it writes the marker
+    # and exits 0. The report may not say the box was updated when the
+    # revision it can read did not change - that sentence was the defect.
+    assert any("revision did not move" in s for s in said)
+    assert not any("Updated." in s for s in said)
 
 
 def test_without_a_token_it_does_not_ask_at_all(tmp_path, monkeypatch):

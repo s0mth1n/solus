@@ -129,7 +129,10 @@ def test_it_runs_the_installer_rather_than_pulling_by_itself(tmp_path,
     r = update.run(prefix)
     assert r["ok"] is True, r
     assert marker.read_text().strip() == "--upgrade"
-    assert "Updated." in update.summary(r, prefix)
+    # THIS INSTALLER CHANGES NOTHING, SO NOTHING WAS UPDATED (12-19). The
+    # assertion here used to be "Updated.", which is the false sentence the
+    # summary no longer prints: an exit code is not a moved revision.
+    assert "revision did not move" in update.summary(r, prefix)
 
 
 def test_a_failed_update_says_nothing_was_replaced(tmp_path, monkeypatch):

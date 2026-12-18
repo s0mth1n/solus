@@ -146,6 +146,16 @@ def report(st: dict) -> str:
     return "\n".join(lines)
 
 
+def _revision(prefix: str = "") -> str:
+    """The checkout's short HEAD, or "" when it cannot be read.
+
+    Read directly rather than through state(): state() probes the sudo rule
+    (a subprocess with a 20s timeout), and this is asked once before and once
+    after the installer runs."""
+    rc, rev = _git(prefix or prefix_of(), "rev-parse", "--short", "HEAD")
+    return rev if rc == 0 else ""
+
+
 def run(prefix: str = "", branch: str = "", timeout: float = 1800.0) -> dict:
     """Run the installer's own upgrade. Returns {ok, rc, tail, seconds}."""
     st = state(prefix)
@@ -173,17 +183,48 @@ def run(prefix: str = "", branch: str = "", timeout: float = 1800.0) -> dict:
     except (OSError, subprocess.TimeoutExpired) as e:
         out, rc = f"{type(e).__name__}: {e}", -1
     tail = "\n".join([ln for ln in out.strip().splitlines() if ln.strip()][-12:])
+    # WHAT THE BOX IS ON NOW, MEASURED (12-19). The exit code says the
+    # installer finished; it does not say the checkout moved. Reading HEAD
+    # before and after is what lets the sentence name a change it saw rather
+    # than one it assumed.
     return {"ok": rc == 0, "rc": rc, "tail": tail,
-            "seconds": round(time.time() - started, 1)}
+            "seconds": round(time.time() - started, 1),
+            "before": str(st.get("revision") or ""),
+            "after": _revision(prefix or st["prefix"])}
 
 
 def summary(result: dict, prefix: str = "") -> str:
-    """What he hears after the update ran."""
+    """What he hears after the update ran.
+
+    "UPDATED" PRINTS ONLY WHERE THE CHANGE WAS SEEN (12-19). This read the
+    revision after the run and said "Updated. Now on <that revision>", which
+    is true only if the revision moved - an installer that exits 0 with the
+    checkout where it was (nothing new to fetch, an upgrade that failed after
+    its preflight, a prefix this process cannot see) got the same sentence as
+    a real update. When the revision could not be read at all it said "the
+    new revision", which claims a version it never saw. Now the before and
+    after are compared: a moved revision says what it moved to, an unmoved one
+    says it did not move, and an unreadable one says it cannot say which
+    version is installed."""
     if result.get("ok"):
-        st = state(prefix)
-        return (f"Updated. Now on {st['revision'] or 'the new revision'}"
-                f" ({result['seconds']}s). The previous version is recorded, so "
-                "a rollback is one command if this one misbehaves.")
+        before = str(result.get("before") or "")
+        after = str(result.get("after") or "")
+        secs = result.get("seconds")
+        if not after:
+            return ("The upgrade ran and exited cleanly, but I cannot read the "
+                    "revision it left, so I will not tell you which one is "
+                    "installed. `/update` will say what is on disk.")
+        if before and before == after:
+            return ("The upgrade ran and the revision did not move: the box is "
+                    f"still on {after} ({secs}s). If you expected a new "
+                    "version, the fetch found none.")
+        if not before:
+            return (f"The upgrade ran and the box is now on {after} ({secs}s). "
+                    "I could not read the revision before it ran, so I cannot "
+                    "tell you what it replaced.")
+        return (f"Updated. Now on {after}, from {before} ({secs}s). The "
+                "previous version is recorded, so a rollback is one command "
+                "if this one misbehaves.")
     if result.get("refused"):
         return "Not updating, and nothing was changed: " + result.get("tail", "")
     return ("The update did not finish, so nothing was replaced: "

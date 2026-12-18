@@ -15,6 +15,7 @@ import json
 import os
 import socket
 import sqlite3
+import errno
 import time
 
 from . import config as config_mod
