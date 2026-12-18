@@ -44265,8 +44265,21 @@ _DAY_WORDS = "(" + _DAY_RE + ")"
 # they are about now or the past, and this path writes a date that comes back
 # later as a fact.
 _REL_DAY = r"day after tomorrow|tomorrow|next week"
+# AN EXPLICIT DAY-OF-MONTH IS A DAY HE NAMED (12-19). The phrase readers only
+# knew relative days and weekdays, so "on 18 dec" composed nothing at all and
+# "on friday 18 dec" read the weekday and threw the 18 Dec away - the row
+# said Friday 25 Dec, a confident wrong date, which is worse than no row.
+# dates.resolve already reads both spellings (its day-month branches), so the
+# phrase is widened here and the date is taken from the same resolver.
+_MONTH_RE = ("january|february|march|april|may|june|july|august|september|"
+             "october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|"
+             "sept|oct|nov|dec")
+_EXPLICIT_DAY = (r"(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:"
+                 + _MONTH_RE + r")|(?:" + _MONTH_RE + r")\s+"
+                 r"\d{1,2}(?:st|nd|rd|th)?)")
 _DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
-               + _DAY_RE + r"))")
+               + _DAY_RE + r")(?:\s+" + _EXPLICIT_DAY + r")?|"
+               + _EXPLICIT_DAY + r")")
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
     r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
@@ -44974,6 +44987,34 @@ def _day_of_phrase(phrase: str, today) -> tuple:
     words = (phrase or "").lower().split()
     if not words:
         return ("", "")
+    # AN EXPLICIT DAY-OF-MONTH WINS (12-19). "friday 18 dec" names one day
+    # twice; the weekday is a reading of it and the day-of-month is what he
+    # wrote, so the day-of-month decides and the weekday cannot move it to a
+    # different date. The label is the weekday of the date that is stored, so
+    # the row never says Friday over a day that is not one.
+    _ex = re.search(_EXPLICIT_DAY, phrase or "", re.I)
+    if _ex:
+        from . import dates as _dates
+        want = " ".join(_ex.group(0).lower().split())
+        got = [g for g in _dates.resolve(phrase, today)
+               if g[0].lower().startswith(want)]
+        if not got:
+            got = _dates.resolve(_ex.group(0), today)
+        if not got:
+            return ("", "")
+        d = got[0][1]
+        # the year he is in, not a roll-forward past a day he just named:
+        # 18 Dec said on 19 Dec is the 18th of this year, while a month
+        # that has not come round yet (3 Jan, said in December) is next
+        # year's, which is the reading dates._md already gives.
+        try:
+            from datetime import date as _date_cls
+            _same = _date_cls(today.year, d.month, d.day)
+            d = _same if d.month >= today.month else _date_cls(
+                today.year + 1, d.month, d.day)
+        except ValueError:
+            pass
+        return (d.strftime("%A").lower(), d.strftime("%-d %b %Y"))
     mod, last = (words[0], words[-1]) if len(words) > 1 else ("", words[0])
     if last in _WD_NUM:
         return (last, _next_weekday_on(last, today, mod))
