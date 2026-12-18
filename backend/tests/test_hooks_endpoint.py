@@ -12,6 +12,7 @@ import hmac
 import json
 import os
 import sys
+import time
 
 import pytest
 
@@ -19,14 +20,17 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from solus import hooks  # noqa: E402
-from solus.hook import HookServer, github_event  # noqa: E402
+from solus.hook import HookServer, github_event, sign_body  # noqa: E402
 
 SECRET = "test-secret"
 
 
-def _sig(body: bytes, secret: str = SECRET) -> str:
-    return "sha256=" + hmac.new(secret.encode(), body,
-                                hashlib.sha256).hexdigest()
+def _sig(body: bytes, secret: str = SECRET, ts=None) -> dict:
+    """The headers a sender puts on a delivery (12-18: the timestamp is inside
+    the signature, so a captured delivery cannot be re-dated)."""
+    ts = int(time.time()) if ts is None else int(ts)
+    return {"x-hook-signature": sign_body(ts, body, secret),
+            "x-hook-timestamp": str(ts)}
 
 
 async def _post(port, path, body: bytes, headers=None):
@@ -70,7 +74,7 @@ def test_a_signed_push_becomes_a_turn_on_its_named_route():
         try:
             body = _push_body()
             status, _ = await _post(srv.port, "/hook/github", body,
-                                    {"x-hook-signature": _sig(body),
+                                    {**_sig(body),
                                      "x-github-event": "push"})
             return status
         finally:
@@ -90,7 +94,7 @@ def test_a_bad_signature_is_refused_and_nothing_is_run():
         try:
             body = _push_body()
             status, _ = await _post(srv.port, "/hook/github", body,
-                                    {"x-hook-signature": _sig(body, "wrong"),
+                                    {**_sig(body, "wrong"),
                                      "x-github-event": "push"})
             return status
         finally:
@@ -107,7 +111,7 @@ def test_an_unknown_name_is_404_and_a_known_one_is_not():
         await srv.start()
         try:
             body = _push_body()
-            hdrs = {"x-hook-signature": _sig(body), "x-github-event": "push"}
+            hdrs = {**_sig(body), "x-github-event": "push"}
             unknown = (await _post(srv.port, "/hook/someone-else", body,
                                    hdrs))[0]
             plain = (await _post(srv.port, "/hook", body, hdrs))[0]
@@ -128,7 +132,7 @@ def test_a_redelivery_runs_once():
         await srv.start()
         try:
             body = _push_body()
-            hdrs = {"x-hook-signature": _sig(body), "x-github-event": "push"}
+            hdrs = {**_sig(body), "x-github-event": "push"}
             first = (await _post(srv.port, "/hook/github", body, hdrs))[0]
             again = (await _post(srv.port, "/hook/github", body, hdrs))[0]
             return first, again
@@ -183,7 +187,7 @@ def test_the_dedupe_survives_a_restart():
     async def go():
         st = Store()
         body = _push_body()
-        hdrs = {"x-hook-signature": _sig(body), "x-github-event": "push"}
+        hdrs = {**_sig(body), "x-github-event": "push"}
         first_srv = HookServer(SECRET, on_event, store=st, host="127.0.0.1",
                                port=0, path="/hook", names=("github",))
         await first_srv.start()

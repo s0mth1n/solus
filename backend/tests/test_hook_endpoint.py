@@ -10,6 +10,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import time
 
 from solus import hook as H
 from solus.store import Store
@@ -17,8 +18,16 @@ from solus.store import Store
 SECRET = "s3cret"
 
 
-def sign(body: bytes, secret: str = SECRET) -> str:
-    return "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+def sign(body: bytes, secret: str = SECRET, ts=None) -> dict:
+    """The headers a sender puts on a delivery.
+
+    Since 12-18 the timestamp is inside the signature, so a captured delivery
+    cannot be re-dated and one outside the window is refused. A sender builds
+    both headers from one number, which is why this returns the pair.
+    """
+    ts = int(time.time()) if ts is None else int(ts)
+    return {"X-Hook-Signature": H.sign_body(ts, body, secret),
+            "X-Hook-Timestamp": str(ts)}
 
 
 async def http(port, method="POST", path="/hook", body=b"", headers=None):
@@ -66,7 +75,7 @@ def test_a_bad_signature_never_consumes_the_rate_limit(tmp_path):
                 assert status == 403, status
             body = b'{"real":true}'
             status, payload = await http(
-                srv.port, body=body, headers={"X-Hook-Signature": sign(body)})
+                srv.port, body=body, headers=sign(body))
             assert status == 200, (status, payload)
             assert got == [{"real": True}], got
         finally:
@@ -82,7 +91,7 @@ def test_a_body_over_the_cap_is_refused_before_it_is_read(tmp_path):
             big = b"x" * (H.HOOK_MAX_BODY + 10)
             status, _ = await http(
                 srv.port, body=big,
-                headers={"X-Hook-Signature": sign(big)})
+                headers=sign(big))
             # 413, or a reset when the client was still writing a body we
             # refused to read: either way nothing was dispatched
             assert status in (413, 0), status
@@ -102,9 +111,9 @@ def test_the_same_signed_body_twice_is_one_delivery(tmp_path):
         try:
             body = b'{"event":"push"}'
             first, p1 = await http(
-                srv.port, body=body, headers={"X-Hook-Signature": sign(body)})
+                srv.port, body=body, headers=sign(body))
             second, p2 = await http(
-                srv.port, body=body, headers={"X-Hook-Signature": sign(body)})
+                srv.port, body=body, headers=sign(body))
             assert (first, second) == (200, 200)
             assert json.loads(p2)["status"] == "duplicate", p2
             assert json.loads(p1)["status"] == "ok", p1
@@ -131,11 +140,11 @@ def test_nothing_committed_means_503_and_the_retry_is_accepted(tmp_path):
         try:
             body = b'{"event":"push"}'
             status, _ = await http(
-                srv.port, body=body, headers={"X-Hook-Signature": sign(body)})
+                srv.port, body=body, headers=sign(body))
             assert status == 503, status
             state["refuse"] = False
             status, payload = await http(
-                srv.port, body=body, headers={"X-Hook-Signature": sign(body)})
+                srv.port, body=body, headers=sign(body))
             assert status == 200, (status, payload)
             assert json.loads(payload)["status"] == "ok", payload
             assert len(got) == 1, got
@@ -151,7 +160,7 @@ def test_a_wrong_path_or_method_is_not_a_delivery(tmp_path):
         try:
             body = b"{}"
             status, _ = await http(srv.port, path="/other", body=body,
-                                   headers={"X-Hook-Signature": sign(body)})
+                                   headers=sign(body))
             assert status == 404, status
             status, _ = await http(srv.port, method="GET", body=b"")
             assert status == 405, status
