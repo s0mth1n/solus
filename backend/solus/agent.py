@@ -23958,6 +23958,19 @@ class Solus:
                     # QUOTAS THAT ARE FINE (12-17)
                     self.trace("turn_empty_answer",
                                provider=e.provider, model=e.model)
+                    # AN EMPTY ANSWER IS NOT A REFUSAL TO WORK (12-18). He
+                    # asked for something to happen and the model came back
+                    # with nothing; telling him "nothing to show you" about a
+                    # form he asked me to fill is worse than starting the
+                    # work. A task-shaped ask falls through to delegation, and
+                    # the line is only for an ask with no work in it.
+                    _ask = (user_content if isinstance(user_content, str)
+                            else "")
+                    if _asks_for_work(_ask):
+                        self.trace("turn_empty_delegated")
+                        await self.delegate((_ask.strip()[:60] or "the ask"),
+                                            _ask, origin=reply_to)
+                        return
                     await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                     return
                 if getattr(e, "permanent", False):
@@ -40768,6 +40781,23 @@ _NO_CALL_NOTE = ("You answered without calling any tool. If this ask needs "
 # threw away the retry it had made.
 _EMPTY_ANSWER_LINE = ("The model answered nothing that time, so there is "
                       "nothing to show you.")
+
+# WHAT COUNTS AS ASKING FOR SOMETHING TO HAPPEN (12-18). Deliberately narrow:
+# a doing verb, and not a question. A question, a remark or a greeting is not
+# work, and an empty answer to one of those is the line and nothing else.
+_WORK_VERB = re.compile(
+    r"(?i)\b(fill|book|pay|send|write|make|create|find|check|fix|order|buy|"
+    r"call|schedule|research|draft|plan|build|compare|look up|set up|sort out|"
+    r"organi[sz]e|renew|cancel|file|submit|arrange|prepare|review|"
+    r"summari[sz]e|translate|do what you can)\b")
+
+
+def _asks_for_work(text: str) -> bool:
+    """Whether a message asks for something to be done, not asked about."""
+    t = str(text or "").strip()
+    if len(t) < 8 or t.endswith("?"):
+        return False
+    return bool(_WORK_VERB.search(t))
 _CUT_NOTE = ("Your last reply was cut off by the length limit. Give the "
              "complete answer again, shorter.")
 

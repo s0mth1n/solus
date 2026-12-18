@@ -1778,6 +1778,10 @@ def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path, monkeypatch):
     sent = " ".join(_texts(app)).lower()
     assert "say it again" not in sent, sent
     assert app.store.tasks(), "no job started for a real ask"
+    # AND THE NOTHING-CAME-BACK LINE IS NOT SAID (12-18): the work started,
+    # so there is something to show him - telling him the model answered
+    # nothing about a task he asked for is the silence class with words on it.
+    assert "answered nothing" not in sent, sent
 
 
 def test_next_weekday_matches_the_calendar_for_every_day():
