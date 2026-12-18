@@ -86,11 +86,20 @@ def test_only_the_newest_of_two_identical_rows_is_dropped(tmp_path):
     async def go():
         text = "Same words twice."
         older = app.store.add_message(CHAT_SESSION, "assistant", text)
-        # the dedupe refuses a second identical row within five seconds, so
-        # the older row is aged out of its window the way time would
+        # THE WINDOW IS TWO WINDOWS NOW, AND ONLY ONE OF THEM IS IN THE ROW
+        # (12-18). add_message keeps a floor in memory - the last assistant
+        # line this process wrote or tried to write, per session, on the same
+        # five-second window - so a lost row cannot turn one line into two.
+        # That floor is keyed on (session, words) with a wall-clock stamp, and
+        # aging the row's ts does not reach it: the second call below was
+        # refused, and this test failed on `newer is None` from 4eb2567b until
+        # these lines were added. Both marks are aged here, which is what sixty
+        # seconds passing would actually do to each of them.
         app.store.db.execute("UPDATE messages SET ts=ts-60 WHERE id=?",
                              (older,))
         app.store.db.commit()
+        for _k, (_c, _t) in list(getattr(app.store, "_said_mem", {}).items()):
+            app.store._said_mem[_k] = (_c, _t - 60)
         newer = app.store.add_message(CHAT_SESSION, "assistant", text)
         assert newer and newer != older, (older, newer)
 
