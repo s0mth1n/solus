@@ -872,6 +872,62 @@ _IS_WRITE = re.compile(r"(?is)^\s*(?:insert|update|delete|replace|create|drop"
                        r"|alter|vacuum|pragma\s+\w+\s*=)")
 
 
+# A DATE THE COMPOSER WROTE IS THE SAME DATE HE SAID (12-19). stated_not_stored
+# compared his words against the stored row as plain text, and the composer
+# stores "3 march" as "Wednesday 3 Mar 2027" - so a fact the store held read as
+# missing and he was told "I did not keep what you told me about 'the boiler
+# service is on 3 march'". That is the opposite lie to the one the check exists
+# for, on the sentence he actually hears: a dropped fact he can restate, but a
+# fact that is there and called lost teaches him the store cannot be trusted,
+# and he restates it into a duplicate.
+#
+# So both sides are normalised before they are compared: month names to their
+# three letters, weekdays to theirs, ordinals to their number. A value whose
+# normalised form is still not a substring is then asked of its parts, because
+# the composer also REORDERS the words around the date - "3 march" is stored as
+# "Wednesday 3 Mar 2027" - so a date is held when one row carries both its
+# number and its month. That is deliberately generous about where the parts
+# sit: the failure being replaced is a false "I did not keep it", and a real
+# miss is still a value whose number or month is in no row at all.
+_MONTH_LONG_TO_3 = {
+    "january": "jan", "february": "feb", "march": "mar", "april": "apr",
+    "may": "may", "june": "jun", "july": "jul", "august": "aug",
+    "september": "sep", "sept": "sep", "october": "oct",
+    "november": "nov", "december": "dec"}
+_WEEKDAY_LONG_TO_3 = {
+    "monday": "mon", "tuesday": "tue", "wednesday": "wed",
+    "thursday": "thu", "friday": "fri", "saturday": "sat",
+    "sunday": "sun"}
+_SHORT_MONTHS = frozenset(_MONTH_LONG_TO_3.values())
+_ORDINAL_WORD = re.compile(r"\b(\d{1,2})(?:st|nd|rd|th)\b", re.I)
+
+
+def stated_norm(value: str) -> str:
+    """One spelling for a stated value and for the row that holds it."""
+    out = _ORDINAL_WORD.sub(r"\1", str(value or "").lower())
+    for long, short in _MONTH_LONG_TO_3.items():
+        out = re.sub(r"\b%s\b" % long, short, out)
+    for long, short in _WEEKDAY_LONG_TO_3.items():
+        out = re.sub(r"\b%s\b" % long, short, out)
+    return " ".join(out.split())
+
+
+def stated_held(value: str, norm_rows: list, hay: str) -> bool:
+    """Does any live row hold this stated value, in the store's own spelling?"""
+    want = stated_norm(value)
+    if not want:
+        return True
+    if want in hay:
+        return True
+    parts = want.split()
+    months = [p for p in parts if p in _SHORT_MONTHS]
+    nums = [p for p in parts if p.isdigit()]
+    if months and nums:
+        return any(all(m in row for m in months)
+                   and all(n in row for n in nums) for row in norm_rows)
+    return False
+
+
 class StoreOrphaned(RuntimeError):
     """A write that did not reach the files other processes read.
 
@@ -4678,13 +4734,14 @@ class Store:
         if not stated:
             return {"stated": [], "missing": []}
         try:
-            rows = [str(r[0] or "").lower() for r in self.db.execute(
+            rows = [str(r[0] or "") for r in self.db.execute(
                 "SELECT text FROM memory WHERE superseded_by IS NULL"
             ).fetchall()]
         except sqlite3.OperationalError:
             rows = []
-        hay = " \n ".join(rows)
-        missing = [v for v in stated if v not in hay]
+        norm_rows = [stated_norm(r) for r in rows]
+        hay = " \n ".join(norm_rows)
+        missing = [v for v in stated if not stated_held(v, norm_rows, hay)]
         return {"stated": stated, "missing": missing}
 
     def people_audit(self, limit: int = 1000) -> dict:
