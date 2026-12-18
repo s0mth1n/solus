@@ -43,6 +43,26 @@ STORE_ACTS = frozenset({
     "file_done",
 })
 
+# what a tool call that actually READS something is called. A report that says
+# it verified or checked something is claiming one of these ran, and a run
+# with none of them in its record has nothing behind that claim (12-18).
+READ_ACTS = frozenset({
+    "read_file", "read_document", "read_receipt", "list_files",
+    "search_files", "documents", "project_map", "web_fetch", "web_search",
+    "web_research", "mail_read", "mail_search", "calendar_list",
+    "drive_read", "drive_list", "docs_read", "memory_file", "recall",
+    "history_search",
+})
+
+# the claim that a check happened: "I verified the contents", "I checked the
+# file". It is its own class because it is the one a bookkeeping line makes
+# when the step that would have done the reading was refused.
+_VERIFY = re.compile(
+    r"(?i)\b(?:i|we)(?:'ve|'d| have| had)?\b[^.!?]{0,40}?\b(?:verified|"
+    r"checked|confirmed|validated|reviewed|inspected|cross-checked)\b"
+    r"|\b(?:has|have|was|were) been\s+(?:verified|checked|confirmed|"
+    r"validated)\b")
+
 # a past-tense first person claim: "I've saved", "we built", "I sent"
 _PAST = re.compile(
     r"(?i)\b(?:i|we)(?:'ve|'d| have| had)?\b[^.!?]{0,50}?\b(?:made|created|"
@@ -91,6 +111,8 @@ _TRUTH = {
              "out."),
     "store": ("That was not saved: this run has no record of a write to the "
               "store."),
+    "verify": ("I did not check that: this run has no record of a step that "
+               "read anything."),
 }
 
 _UNCHECKED = ("That claim could not be checked against this run's record, "
@@ -114,7 +136,7 @@ def _claims_in(sentence: str) -> list:
     text = sentence.strip()
     if not text or text.endswith("?"):
         return []
-    if not (_PAST.search(text) or _STATE.search(text)):
+    if not (_PAST.search(text) or _STATE.search(text) or _VERIFY.search(text)):
         return []
     if _NEGATED.search(text):
         return []
@@ -128,6 +150,8 @@ def _claims_in(sentence: str) -> list:
         kinds.append("file")
     if _OBJECT["store"].search(probe):
         kinds.append("store")
+    if _VERIFY.search(probe):
+        kinds.append("verify")
     return kinds
 
 
@@ -173,6 +197,8 @@ def _backed(kind: str, sentence: str, acts: set, files,
         return bool(set(acts) & SEND_ACTS)
     if kind == "store":
         return bool(set(acts) & STORE_ACTS)
+    if kind == "verify":
+        return bool(set(acts) & READ_ACTS)
     return True
 
 

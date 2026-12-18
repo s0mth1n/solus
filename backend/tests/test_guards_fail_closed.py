@@ -60,7 +60,16 @@ def test_the_private_guard_fails_closed_too(tmp_path):
     assert deny is not None, "the private guard allowed a path it could not judge"
     assert "can't check" in deny, deny
     # and the ordinary case still denies, and the allowed folders still allow
-    assert tools._private_guard(ctx, str(tmp_path / "app_token"))
+    # THE RULE NAMES THE PRIVATE FILES, NOT THE FOLDER (12-18). This used to
+    # assert that any file at the data root was refused, which refused the
+    # owner's own list.txt too - a worker told "that path is the app's" never
+    # read the file it was asked for and reported a verification it had not
+    # done. What is private is named by solus/deny.py, so the assertion uses a
+    # name that is on that list and one that is not.
+    assert tools._private_guard(ctx, str(tmp_path / "secrets.json")), \
+        "the app's secrets store was readable by a worker"
+    assert tools._private_guard(ctx, str(tmp_path / "list.txt")) is None, \
+        "a plain file in the data folder was refused as if it were private"
     assert tools._private_guard(ctx, str(tmp_path / "out/w2/mine.txt")) is None
 
 
