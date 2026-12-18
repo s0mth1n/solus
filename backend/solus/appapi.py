@@ -386,8 +386,13 @@ class AppAPI:
         Every word must match (AND). Same stored, id-scrubbed text as
         /v1/history; page back by passing the page's oldest_id as before."""
         limit = max(1, min(int(limit), HISTORY_MAX))
-        match = " ".join('"' + t.replace('"', '""') + '"'
-                         for t in q.split())
+        # THE SAME HELPER AS EVERY OTHER SEARCH (main 12-19), with this one's
+        # own join kept: history search is AND, and turning it into OR would
+        # answer with more than he asked for. What the helper gives it is
+        # safety - an operator he types is a character rather than syntax, and
+        # a hyphenated code becomes a phrase instead of a NOT.
+        from . import ftsquery
+        match = ftsquery.query(q, most=0, mode="and")
         if not match:
             raise _Bad(400, "missing q")
         sql = ("SELECT h.id, h.role, h.type, h.text, h.extra, h.ts"

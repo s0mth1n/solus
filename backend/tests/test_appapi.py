@@ -1155,3 +1155,28 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
         assert "msg_id" not in last
         await api.stop()
     run(go())
+
+
+def test_history_search_treats_what_he_typed_as_text(tmp_path):
+    """History search is AND, and it stays AND (main 12-19): what the shared
+    helper gives it is safety, not a wider answer. A hyphenated code is a
+    phrase instead of a NOT, and an operator he types is a character."""
+    async def go():
+        api, _ = make(tmp_path)
+        await api.start()
+        api.emit("reply", text="the safe combination is 41-17-22")
+        # the code, typed as he types it: before the helper this was
+        # "41" NOT "17" NOT "22" and found nothing
+        d = api.search("41-17-22")
+        assert len(d["messages"]) == 1, d
+        # a word that is not there still finds nothing: AND is unchanged
+        assert api.search("41-17-22 bicycle")["messages"] == []
+        # an operator he typed does not break the query, it is a word
+        assert api.search("safe NOT combination")["messages"] == []
+        assert len(api.search("safe combination")["messages"]) == 1
+        # a quote he typed used to be passed straight into the MATCH and the
+        # query was malformed: this is the input the old builder could not
+        # survive, and it is a thing people type
+        assert len(api.search('safe "combination"')["messages"]) == 1
+        await api.stop()
+    run(go())
