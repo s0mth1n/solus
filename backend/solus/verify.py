@@ -263,6 +263,35 @@ def _truth(kind: str, sentence: str) -> str:
     return line
 
 
+def _drop_sentences(body: str, drop: set) -> str:
+    """The body with the named sentences removed, line endings kept.
+
+    The sentences come from _sentences, which splits on a blank line as well
+    as on a full stop, so one of them can span several lines. A line that is
+    wholly inside a dropped sentence goes; a line that holds a dropped
+    sentence beside others keeps its survivors, joined as the line was.
+    """
+    if not drop:
+        return body
+    inner = set()
+    for s in drop:
+        for ln in s.split("\n"):
+            if ln.strip():
+                inner.add(ln.strip())
+    out = []
+    for line in str(body or "").split("\n"):
+        if not line.strip():
+            out.append(line)
+            continue
+        if line.strip() in inner:
+            out.append("")
+            continue
+        parts = [p for p in re.split(r"(?<=[.!?])\s+", line) if p.strip()]
+        kept = [p for p in parts if p.strip() not in inner]
+        out.append(line if len(kept) == len(parts) else " ".join(kept))
+    return "\n".join(out)
+
+
 def worker_result(text: str, *, acts, files=(), data_dir: str = "",
                   recorded: bool = True, only=None) -> tuple:
     """(text, dropped_kinds, emptied) for a worker's result line.
@@ -282,7 +311,7 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
     if not body.strip() or not recorded:
         return body, [], False
     try:
-        keep, owed, dropped = [], [], []
+        keep, owed, dropped, dropped_sents = [], [], [], []
         for sentence in _sentences(body):
             kinds = _claims_in(sentence)
             bad = [k for k in kinds
@@ -292,13 +321,20 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
                 keep.append(sentence)
                 continue
             dropped.extend(bad)
+            dropped_sents.append(sentence)
             for kind in bad:
                 line = _truth(kind, sentence)
                 if line and line not in owed:
                     owed.append(line)
         if not dropped:
             return body, [], False
-        rest = " ".join(p.strip() for p in keep).strip()
+        # A CLAIM IS EDITED OUT OF THE ANSWER, NOT FLATTENED INTO IT (main
+        # 12-19). Joining the survivors with single spaces turned every
+        # newline in the worker's report into a space: a list of three
+        # colours, one per line, arrived as one sentence, and the person who
+        # asked for a list got prose. The walk is per line and the lines stay
+        # where they were; only the sentences that claimed are removed.
+        rest = _drop_sentences(body, set(dropped_sents)).strip()
         out = (rest + "\n\n" + " ".join(owed)).strip() if rest \
             else " ".join(owed)
         return out, sorted(set(dropped)), not rest
