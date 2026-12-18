@@ -4198,8 +4198,8 @@ class Solus:
         self._emit_app("usage", kind=kind, text=text)
         try:
             self._spawn(self._say(text))
-        except RuntimeError:
-            pass
+        except RuntimeError as e:
+            self.trace("line_unsaid", where="_usage_notice", what="_say", err=type(e).__name__)
 
     def _telegram_control(self, action: str) -> dict:
         """Telegram pairing from the app: list pending codes, approve a
@@ -4685,8 +4685,8 @@ class Solus:
                 if type_ in _TURN_HIST_EVENTS and h is not None:
                     kw.setdefault("msg_id", h)
                 self.appapi.emit(type_, **kw)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_emit_app", what="emit", err=type(e).__name__)
 
     # the two app events that carry model text as it lands (see _emit_app)
     _STREAMED_TEXT_EVENTS = ("delta", "reasoning")
@@ -5031,8 +5031,8 @@ class Solus:
         try:
             await self._say(f"Saved {name}. I can use it where you allowed, "
                             "and I never see the value.")
-        except Exception:              # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="app_secret_saved", what="_say", err=type(e).__name__)
 
     def approvals_pending(self) -> list:
         """The open approval cards, for an app that reconnects or restarts
@@ -5309,8 +5309,8 @@ class Solus:
                                 "I kept the file instead of deleting one I "
                                 "cannot judge. The next snapshot runs on "
                                 "schedule.")
-                        except Exception:
-                            pass
+                        except Exception as e:
+                            self.trace("line_unsaid", where="_backup_run", what="_say", err=type(e).__name__)
                     return
                 os.unlink(dst)
                 self.trace("weekly_backup_bad", file=os.path.basename(dst))
@@ -5320,8 +5320,8 @@ class Solus:
                             "The weekly backup failed its integrity check, "
                             "so I deleted it. Your live data opened fine when "
                             "I copied it; the next snapshot runs on schedule.")
-                    except Exception:
-                        pass
+                    except Exception as e:
+                        self.trace("line_unsaid", where="_backup_run", what="_say", err=type(e).__name__)
                 return
             for f in memfiles.FILES.values():
                 p = os.path.join(self.cfg.data_dir, f)
@@ -5822,8 +5822,8 @@ class Solus:
             try:
                 if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)
-            except Exception:
-                pass            # the trace still carries the story
+            except Exception as e:
+                self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
         await self._cap_blind_check()
         prev_exit = ("first" if not last else
                      "clean" if clean else "killed")
@@ -5846,8 +5846,8 @@ class Solus:
                     self.store.task_finish(int(t["id"]), "failed", _txt, [])
                     try:
                         await self._say(_txt)
-                    except Exception:
-                        pass            # a note never blocks boot
+                    except Exception as e:
+                        self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
                     continue
                 # benchmark 1: a checkpointed task is resumed from its
                 # saved tree instead of parked, with a one-line note
@@ -5857,8 +5857,8 @@ class Solus:
                     await self._say(
                         f"Picked up your '{_clip(t['title'], 60)}' task from "
                         "where it stopped.")
-                except Exception:
-                    pass            # a note never blocks the resume
+                except Exception as e:
+                    self.trace("line_unsaid", where="_boot_recovery", what="_say", err=type(e).__name__)
                 self.trace("task_resumed_at_boot", id=t["id"])
                 continue
             origin = t["origin_msg"] if "origin_msg" in t.keys() else None
@@ -5891,8 +5891,8 @@ class Solus:
                                approval={"id": cid, "status": "interrupted"})
             if open_cards:
                 self.trace("approvals_closed_at_boot", n=len(open_cards))
-        except Exception:
-            pass          # no outbox table yet: first boot
+        except Exception as e:
+            self.trace("line_unsaid", where="_boot_recovery", what="_emit_app", err=type(e).__name__)
         try:
             # an approval spent but never written: finish it, never let the
             # card's closure be the last word on it (REG-670)
@@ -6826,8 +6826,8 @@ class Solus:
             if item.get("message_id"):
                 self._react_pick(item["message_id"], reacts.QUEUED)
             self.trace("turn_queued_noted", msg=item.get("message_id"))
-        except Exception:          # noqa: BLE001 - a notice never breaks a turn
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_send_queued_notice", what="_say", err=type(e).__name__)
 
     def _cancel_pending_flushes(self) -> None:
         """Drop every scheduled merge flush.
@@ -7261,8 +7261,8 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", note)
             self._emit_app("reply", text=note)
             await self._say(note)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_reap_once", what="_emit_app,_say", err=type(e).__name__)
         return True
 
     def _missed_slots(self, r, now: float) -> int:
@@ -7542,8 +7542,8 @@ class Solus:
                                 if not same:
                                     await self._say(_schedule_fail_line(
                                         r, note))
-                            except Exception:       # noqa: BLE001
-                                pass
+                            except Exception as e:      # noqa: BLE001
+                                self.trace("line_unsaid", where="_run", what="_say", err=type(e).__name__)
                         finally:
                             self._schedule_runs.discard(sid)
                             if str(status).startswith("ok") or \
@@ -8138,8 +8138,8 @@ class Solus:
             # skipped it skipped the claim guard, the id guard and the fan-out
             # to every chat he has (main 12-16)
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_backup", what="_say", err=type(e).__name__)
 
     async def _say_boot_disk(self) -> None:
         """The one boot line about a disk that is already nearly full. Said
@@ -8150,8 +8150,8 @@ class Solus:
         self._boot_disk_line = ""
         try:
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_disk", what="_say", err=type(e).__name__)
 
     def _note_window_floor(self) -> None:
         """Measure the floor once and, when the window cannot hold it, leave
@@ -8209,8 +8209,8 @@ class Solus:
         self._boot_window_line = ""
         try:
             await self._say(line, proactive=True)
-        except Exception:       # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_say_boot_window", what="_say", err=type(e).__name__)
 
     async def _budget_loop(self) -> None:
         """Hold every store that grows to its bound (12-16). Counting is
@@ -9138,8 +9138,8 @@ class Solus:
                 self._reminder_ack_lines[mid] = _line
                 self.trace("reminder_ack_held_for_reply", mid=str(mid),
                            text=_r[:60])
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_reminder_backstop", what="_say", err=type(e).__name__)
 
     def _complete_pending_schedule(self) -> str:
         """Finish a schedule whose approval was spent but whose row was
@@ -10371,8 +10371,8 @@ class Solus:
                         else f"That piece did not go through: {str(out)[:200]}")
                 if line:
                     asyncio.ensure_future(self._say(line))
-            except Exception:          # noqa: BLE001 - never lose the trace
-                pass
+            except Exception as e:      # noqa: BLE001
+                self.trace("line_unsaid", where="done", what="_say", err=type(e).__name__)
         piece.add_done_callback(done)
 
     async def _run_handbacks(self, tid, res: dict) -> dict:
@@ -12411,8 +12411,8 @@ class Solus:
                                 "script_note:" + os.path.abspath(str(path)), "")
                             if _note:
                                 await self._say(_note, reply_to=reply_to)
-                    except Exception:        # noqa: BLE001 - never blocks a send
-                        pass
+                    except Exception as e:      # noqa: BLE001
+                        self.trace("line_unsaid", where="_deliver_files", what="_say", err=type(e).__name__)
                     sent.append(path)
                     self._record_file_sent(name, path, reply_to)
                     self.trace("deliver_step", step="attached",
@@ -12791,8 +12791,8 @@ class Solus:
                          "'retry' and I run it again.")
                 self.store.add_message(CHAT_SESSION, "assistant", _note)
                 await self._say(_note, reply_to=reply_to)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_queued_retry", what="_say", err=type(e).__name__)
 
     async def _auto_remember_call(self, text: str,
                                   one_thought: bool = False):
@@ -13546,8 +13546,8 @@ class Solus:
                 except Exception as _se:           # noqa: BLE001
                     self.trace("stated_not_stored_say_failed",
                                err=type(_se).__name__)
-        except Exception:                              # noqa: BLE001
-            pass
+        except Exception as e:      # noqa: BLE001
+            self.trace("line_unsaid", where="_memory_extract", what="_say", err=type(e).__name__)
         # the extraction returned, so the turn is written: the intake row
         # goes only now
         if intake is not None:
@@ -14476,8 +14476,8 @@ class Solus:
             try:
                 await asyncio.sleep(3)
                 await self.tg.react(message_id, "😐")
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_run", what="react", err=type(e).__name__)
         self._spawn(_run())
 
     def _decor(self, coro) -> None:
@@ -16337,8 +16337,8 @@ class Solus:
                 pass
             try:
                 await self._say(note)
-            except Exception:
-                pass
+            except Exception as e:
+                self.trace("line_unsaid", where="_safe_handle", what="_say", err=type(e).__name__)
         finally:
             turn_tasks, turn_text = self._tt()
             for i in ids:
@@ -23068,8 +23068,8 @@ class Solus:
         try:
             self.store.add_message(CHAT_SESSION, "assistant", note)
             await self._say(note, reply_to=reply_to)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_turn_dropped", what="_say", err=type(e).__name__)
         try:
             self.store.kv_set("dropped_turn", json.dumps({
                 "text": text, "photo_id": photo_id,
@@ -28387,8 +28387,8 @@ class Solus:
                 args_r = _tool_args_view(name, str(fn.get("arguments", "")))
                 self._emit_app("tool_call", name=name, ok=None, call_id=cid,
                                args=args_r[:200])
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_tool_started", what="_emit_app", err=type(e).__name__)
         return cid
 
     async def _front_tool(self, call: dict, origin: str = "model") -> str:
@@ -30108,8 +30108,8 @@ class Solus:
                 await self._say(
                     line, reply_to=self._origin(task_id, pop=False))
                 sent[task_id] = line
-        except asyncio.CancelledError:
-            pass
+        except asyncio.CancelledError as e:
+            self.trace("line_unsaid", where="_progress_nudge", what="_say", err=type(e).__name__)
 
     async def _worker(self, task_id: int, title: str, brief: str,
                       max_steps: int | None = None,
@@ -30146,8 +30146,8 @@ class Solus:
                 self.trace("task_held_memory", task=task_id, why=why[:120])
                 try:
                     await self._say(why, proactive=True)
-                except Exception:       # noqa: BLE001
-                    pass
+                except Exception as e:      # noqa: BLE001
+                    self.trace("line_unsaid", where="_worker", what="_say", err=type(e).__name__)
                 self.store.db.execute(
                     "UPDATE tasks SET status='queued' WHERE id=? AND "
                     "status='running'", (task_id,))
@@ -30162,8 +30162,8 @@ class Solus:
                     self._emit_app("queued", title=(ttl["title"] if ttl
                                    else "task")[:80],
                                    position=len(self._waiting))
-                except Exception:
-                    pass               # a notice never blocks the task
+                except Exception as e:
+                    self.trace("line_unsaid", where="_worker", what="_emit_app", err=type(e).__name__)
             async with self.semaphore:          # extras queue, never fail
                 self._waiting.discard(task_id)
                 self.memguard.note_finished("a new job")
@@ -30979,8 +30979,8 @@ class Solus:
                     try:
                         await self._milestone("web_search", t, None,
                                               task_id=tid)
-                    except Exception:   # noqa: BLE001 - a receipt is optional
-                        pass
+                    except Exception as e:      # noqa: BLE001
+                        self.trace("line_unsaid", where="_receipt_later", what="_milestone", err=type(e).__name__)
                 try:
                     _receipt = asyncio.ensure_future(_receipt_later())
                 except Exception:
@@ -32627,8 +32627,8 @@ class Solus:
                                                progress=True)
                     _say(line)
                     return progress_id
-                except Exception:
-                    pass
+                except Exception as e:
+                    self.trace("line_unsaid", where="_milestone", what="_say", err=type(e).__name__)
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 return progress_id
@@ -33143,8 +33143,8 @@ class Solus:
             if isinstance(task_id, int) and task_id > 0:
                 self._record_task_event(task_id, name, args_r, result_r,
                                         ok, fn)
-        except Exception:
-            pass
+        except Exception as e:
+            self.trace("line_unsaid", where="_trace_tool", what="_emit_app", err=type(e).__name__)
 
     # task events never keep these: press-key and phone-mcp arguments can
     # carry secrets, and typed-text/page-state results can echo what was

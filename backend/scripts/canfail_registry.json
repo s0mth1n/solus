@@ -635,5 +635,12 @@
   "find": "            if not self._kv_set(_lk, \"pending\"):\n                self.trace(\"milestone_claim_lost\", id=task_id)",
   "replace": "            self._kv_set(_lk, \"pending\")",
   "test": "tests/test_the_line_about_a_bad_morning.py::test_a_milestone_claim_that_cannot_be_written_is_named"
+ },
+ {
+  "name": "a line that could not be said is named",
+  "file": "backend/solus/agent.py",
+  "find": "        except Exception as e:      # noqa: BLE001\n            self.trace(\"line_unsaid\", where=\"app_secret_saved\", what=\"_say\", err=type(e).__name__)",
+  "replace": "        except Exception as e:      # noqa: BLE001\n            pass",
+  "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
  }
 ]
