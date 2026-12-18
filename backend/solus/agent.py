@@ -12690,6 +12690,18 @@ class Solus:
         except AllProvidersDown as e:
             if getattr(e, "kind", "") == "empty":
                 self.trace("queued_empty_answer", attempt=attempt)
+                # THE RULE IS ABOUT WHAT HE ASKED, NOT WHICH ENTRY POINT
+                # ANSWERED HIM (12-18). A parked turn whose retry came back
+                # empty is still a turn where he asked for something, so it
+                # delegates the same way and says nothing about the model.
+                # Safe here: nothing has run yet (the retry is the first
+                # attempt at the turn), so the brief is his own words rather
+                # than a stale restatement, and no part of the work is done.
+                if _asks_for_work(text):
+                    self.trace("queued_empty_delegated")
+                    await self.delegate((str(text).strip()[:60] or "the ask"),
+                                        str(text), origin=reply_to)
+                    return
                 await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                 return
             if attempt >= 10:

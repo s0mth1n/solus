@@ -1784,6 +1784,24 @@ def test_an_empty_reply_on_a_real_ask_starts_the_work(tmp_path, monkeypatch):
     assert "answered nothing" not in sent, sent
 
 
+def test_an_empty_answer_on_a_queued_retry_delegates_too(tmp_path, monkeypatch):
+    """The same rule at the other entry point (12-18): a parked turn whose
+    retry comes back empty is still a turn where he asked for something."""
+    real_sleep = asyncio.sleep
+
+    async def _brief(delay, *a, **k):
+        await real_sleep(0.002 if delay <= 30 else delay, *a, **k)
+    monkeypatch.setattr(asyncio, "sleep", _brief)
+    app, srv = make_app(tmp_path, {"front": [{"content": ""}] * 10,
+                                   "worker": [{"content": "done"}] * 4})
+    run(app._queued_retry("i need the visa form filled and a call booked",
+                          None, None))
+    srv.stop()
+    sent = " ".join(_texts(app)).lower()
+    assert app.store.tasks(), "no job started for a queued retry"
+    assert "answered nothing" not in sent, sent
+
+
 def test_next_weekday_matches_the_calendar_for_every_day():
     """Dogfood 12-09: "sunday" resolved to 14 Dec 2026, a Monday."""
     from datetime import date
