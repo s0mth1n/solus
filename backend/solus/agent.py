@@ -29082,6 +29082,17 @@ class Solus:
         ctx.enabled_toolsets = en if en is not None \
             else tools.front_default_toolsets()
         ctx.disabled_toolsets = getattr(fc, "disabled_toolsets", None)
+        # THE TURN'S GATE TRAVELS WITH THE CALL (12-18). This context is a
+        # fresh ToolContext, so run_tool's own door judged a model's call with
+        # a context that had never heard of the turn's admin gate. It only
+        # worked because the gate's absence read as open - the hole
+        # tools.admin_gate now closes - and with the default closed, our own
+        # code's calls (origin != "model": the deterministic reminder path)
+        # were refused a tool the product is built to run. The gate is about
+        # what the MODEL was given, so it is turned off for our own calls
+        # rather than left unset for them.
+        ctx.front_admin_gate = (getattr(fc, "front_admin_gate", True)
+                                if origin == "model" else False)
         if name == "web_search":
             # N3 edge (dogfood 12-09): a bare URL in the ask went to
             # web_search as the query, so the page was never really

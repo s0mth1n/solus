@@ -260,8 +260,14 @@ def test_front_default_schema_hides_the_settings_group():
     # survey #5: the front ships with every group except settings on;
     # the three admin tools stay out of the schema (~355 tokens saved
     # per front call) until a turn enables the group.
+    # THE FLAG IS SET HERE BECAUSE A REAL FRONT TURN SETS IT (12-18):
+    # agent.py's front loop turns the admin gate on for every turn, and a
+    # context that leaves it out is not a front turn - it is the case
+    # tests/test_no_config_is_not_a_wider_turn.py pins, where the gate is
+    # closed. device_status is in FRONT_ADMIN, so it is absent from a front
+    # schema and present on a context that never said what the turn may do.
     fc = SimpleNamespace(enabled_toolsets=tools.front_default_toolsets(),
-                         disabled_toolsets=None)
+                         disabled_toolsets=None, front_admin_gate=True)
     names = {t["function"]["name"]
              for t in filter_tools(tools.FRONT_TOOLS, fc)}
     assert "agent_settings" not in names
@@ -269,14 +275,25 @@ def test_front_default_schema_hides_the_settings_group():
     assert "service_set" not in names
     # the rest of the front set is untouched, and the way back is there
     assert "use_toolsets" in names
-    assert "device_status" in names        # ungrouped but always allowed
+    # device_status is ungrouped AND in FRONT_ADMIN, so the admin gate hides
+    # it. This line used to read "ungrouped but always allowed" and passed
+    # only because the context above left the gate unset (12-18): a context
+    # with no flag is not a front turn, and since 12-18 it is the CLOSED
+    # case, not the open one. use_toolsets is the ungrouped-but-allowed case
+    # and is asserted just above.
+    assert "device_status" not in names
     assert "remember" in names and "web_search" in names
     assert "delegate_task" in names and "set_reminder" in names
-    # enabling settings brings the admin tools into the schema
+    # enabling settings brings the settings tools into the schema
     fc.enabled_toolsets = tools.front_default_toolsets() | {"settings"}
     names = {t["function"]["name"]
              for t in filter_tools(tools.FRONT_TOOLS, fc)}
     assert {"agent_settings", "messaging_admin", "service_set"} <= names
+    # and enabling admin is the one switch that reopens the admin block
+    fc.enabled_toolsets = tools.front_default_toolsets() | {"admin"}
+    names = {t["function"]["name"]
+             for t in filter_tools(tools.FRONT_TOOLS, fc)}
+    assert "device_status" in names and "memory_file" in names
 
 
 def test_front_settings_blocked_until_enabled(tmp_path):
