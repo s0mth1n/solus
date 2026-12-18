@@ -353,3 +353,47 @@ def test_every_name_the_dispatcher_answers_is_declared():
     assert set(tools.FRONT_DISPATCH_NAMES) <= answered, (
         "FRONT_DISPATCH_NAMES declares a name the dispatcher does not answer: "
         f"{sorted(set(tools.FRONT_DISPATCH_NAMES) - answered)}")
+
+
+
+def test_every_declared_schema_has_something_behind_it():
+    """A DECLARED SCHEMA WITH NO BRANCH MUST NOT LAND GREEN (12-18).
+
+    The door test above checks the tools a config OFFERS, and the account
+    tools are offered only when that account is configured: the mailbox tools
+    need an imap_host, the Google ones a credential. So integration deleted the
+    three mailbox _IMPLS registrations and ran this file, the schema contract
+    and the prompt registry: all three stayed green, with three schemas the
+    model could be offered and nothing behind them.
+
+    CHOSEN FIX: read the DECLARED schemas, not the offered ones. The
+    alternative was a fixture config carrying a mailbox and a calendar account
+    so those gates are modelled - but a fixture only closes the gates it
+    happens to model, and the next account family would drift out of it the
+    same way. This enumerates the schema lists themselves, so a new family is
+    covered the day it is declared, with no edit here.
+
+    LIMIT, stated plainly: FRONT_TOOLS and WORKER_TOOLS are left out of this
+    check. Those are dispatched by name branches in the dispatcher rather than
+    through _IMPLS, and eight of their names carry no _IMPLS entry by design
+    (delegate_task, delegate_group, task_status, list_tasks, note_task,
+    stop_task, plan_update, verify); the test above reads those branches. What
+    is left uncovered here is a front or worker schema with no branch at all -
+    the door test catches that only on a turn that offers it.
+    """
+    import solus.tools as T
+
+    by_name = {n: getattr(T, n) for n in dir(T)
+               if n.endswith("_TOOLS") and isinstance(getattr(T, n), list)
+               and getattr(T, n) and isinstance(getattr(T, n)[0], dict)
+               and "function" in getattr(T, n)[0]
+               and n not in ("FRONT_TOOLS", "WORKER_TOOLS")}
+    assert "MAILBOX_TOOLS" in by_name and "GOOGLE_TOOLS" in by_name, (
+        "the schema lists moved: this check has to move with them")
+
+    declared = {t["function"]["name"] for schemas in by_name.values()
+                for t in schemas}
+    missing = sorted(n for n in declared if n not in T._IMPLS)
+    assert not missing, (
+        "declared with nothing behind it: " + ", ".join(missing)
+        + " - the model can be offered these and nothing would run")
