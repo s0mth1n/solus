@@ -57,7 +57,7 @@ from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
-from .store import StoreOrphaned
+from .store import MemoryWriteFailed, StoreOrphaned
 from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
 from .visible import strip_placeholders, scrub_ids
@@ -16531,9 +16531,14 @@ class Solus:
                        tb=traceback.format_exc()[-1500:])
             print(f"[handle] {type(e).__name__}: {e}", flush=True)
             _why = _human_error(str(e))
-            note = ("Something broke on my side. Try again?"
-                    if _why.lower().startswith("something broke")
-                    else f"Something broke on my side: {_why}. Try again?")
+            # A MEMORY WRITE THAT FAILED IS NOT "SOMETHING BROKE" (12-19):
+            # that sentence tells him nothing happened, and he cannot tell
+            # whether the fact he just stated is stored. The store says which
+            # of the two shapes it was, and the reply says that instead.
+            note = _memory_write_note(e) or (
+                "Something broke on my side. Try again?"
+                if _why.lower().startswith("something broke")
+                else f"Something broke on my side: {_why}. Try again?")
             # closure in history, not only on the wire: an unanswered
             # user row is re-acted on by the next turn
             try:
@@ -17610,6 +17615,24 @@ class Solus:
                 return m.group(1).strip()
         return ""
 
+    def _retire(self, old_id, new_id):
+        """Retire a row, and name the half-write when it cannot (12-19).
+
+        By the time the composer retires anything its new row is already
+        committed, so a supersede that raises leaves the old fact and the new
+        one both live. That is not a plain failure and must never be answered
+        as one: MemoryWriteFailed(saved=True) is what the reply reads to say
+        both are stored and ask which stands.
+        """
+        try:
+            return self.store.supersede(old_id, new_id)
+        except StoreOrphaned:
+            raise
+        except Exception as e:
+            raise MemoryWriteFailed(
+                "row %s committed, %s did not retire: %s"
+                % (new_id, old_id, str(e)[:120]), saved=True) from e
+
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
@@ -17959,7 +17982,7 @@ class Solus:
                              else f" I keep the {day.title()} one.")
                     self._day_note = (
                         f" That replaces what I had: {_dropped}.{_keep}")
-                if self.store.supersede(r["id"], new_id):
+                if self._retire(r["id"], new_id):
                     # THE DECISION IS WRITTEN DOWN (12-16): the row already
                     # names its successor and the instant it stopped being
                     # live, and none of that says WHY it went. A reader could
@@ -24266,6 +24289,11 @@ class Solus:
             if isinstance(text, str) and not photo_id:
                 try:
                     _day_line = self._day_fact(text, reply_to)
+                except MemoryWriteFailed:
+                    # THE WRITE FAILED: say that, never carry on to the model
+                    # with no fact stored (12-19). Everything else stays
+                    # swallowed here, as before.
+                    raise
                 except Exception:
                     _day_line = None
                 if not _day_line and getattr(self, "_day_qualified", False):
@@ -36185,6 +36213,26 @@ def _strip_edge_emoji(text: str) -> str:
 _RAW_ERR = re.compile(
     r"(traceback|exception|httpx|status ?\d{3}|(?<![\d,])\b[45]\d\d\b|"
     r"error:|connecterror|timeouterror|badresponse|api key)", re.I)
+
+
+def _memory_write_note(exc) -> str:
+    """What to say when the memory write itself failed (12-19).
+
+    "Something broke on my side" is the app telling him a thing happened when
+    it did not: he stated a fact, the write raised, and the sentence he reads
+    carries no answer to the only question he has - is it stored. The store
+    reports the two shapes (solus/store.py MemoryWriteFailed), so the reply
+    can be true in both: nothing landed, or the new row landed and the row it
+    replaces is still live.
+    """
+    if not isinstance(exc, MemoryWriteFailed):
+        return ""
+    if getattr(exc, "saved", False):
+        return ("I saved that, but the note it replaces is still there too, "
+                "so both read as true. Tell me which one stands and I will "
+                "drop the other.")
+    return ("That did not save - the fact is not in memory. Say it again and "
+            "I will retry it.")
 
 
 def _human_error(raw: str) -> str:

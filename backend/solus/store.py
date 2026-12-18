@@ -883,6 +883,27 @@ class StoreOrphaned(RuntimeError):
     value."""
 
 
+class MemoryWriteFailed(RuntimeError):
+    """A memory write that did not land the way it was reported.
+
+    Two shapes, and `saved` says which one the caller is looking at:
+
+    - saved=False: nothing is in memory. The row and its index entry are one
+      write, and a row whose index entry failed would be stored and
+      unfindable, so the transaction is rolled back rather than left for the
+      next commit to land.
+    - saved=True: the new row is committed and the row it replaces is still
+      live, so his old fact and his new one both read as true.
+
+    Raised instead of returning None, because None already means "deduped, or
+    a group turn, or a decision not to store" - a caller that reads it as
+    "nothing to do" is exactly how a failed write turns into "Noted"."""
+
+    def __init__(self, msg, saved=False):
+        super().__init__(msg)
+        self.saved = bool(saved)
+
+
 class _GuardedDB:
     """Thread-safe wrapper around the sqlite3 connection (idea: Hermes's
     hermes_state_loop_guard). One lock serializes all access so async
@@ -4340,10 +4361,32 @@ class Store:
              (chat_id or None), (words or None),
              1 if _standing_fact(text) else 0)
         )
-        self.db.execute(
-            "INSERT INTO memory_fts(rowid, text) VALUES (?,?)", (cur.lastrowid, text)
-        )
-        self.db.commit()
+        try:
+            self.db.execute(
+                "INSERT INTO memory_fts(rowid, text) VALUES (?,?)",
+                (cur.lastrowid, text)
+            )
+            self.db.commit()
+        except StoreOrphaned:
+            # the store cannot save at all: its own hook speaks for this,
+            # once, and wrapping it would lose that line
+            try:
+                self.db.rollback()
+            except Exception:      # noqa: BLE001 - the original stands
+                pass
+            raise
+        except Exception as e:
+            # A ROW IN ONE TABLE AND NOT THE OTHER IS A HALF-WRITE (12-19):
+            # the row without its index entry cannot be found by recall, and
+            # the open transaction would land the row on the next commit
+            # anyway. Roll it back, so "not saved" is true when it is said.
+            try:
+                self.db.rollback()
+            except Exception:      # noqa: BLE001 - the original stands
+                pass
+            raise MemoryWriteFailed(
+                "memory row did not commit: %s" % (str(e)[:120],),
+                saved=False) from e
         try:
             # dual-write: the row is the log, the vault page is the
             # readable entity (memory rebuild step 3)
@@ -4358,7 +4401,19 @@ class Store:
                                  (int(supersede_old),)).fetchone()
             if _r:
                 _old_text = str(_r["text"] or "")
-            if self.supersede(supersede_old, cur.lastrowid):
+            try:
+                _retired = self.supersede(supersede_old, cur.lastrowid)
+            except StoreOrphaned:
+                raise
+            except Exception as e:
+                # THE ROW IS ALREADY COMMITTED AND THE OLD ONE IS STILL LIVE
+                # (12-19): a supersede that raises here leaves both facts
+                # true, and the caller must not answer "Noted" over it.
+                raise MemoryWriteFailed(
+                    "row %d committed, %d did not retire: %s"
+                    % (int(cur.lastrowid), int(supersede_old),
+                       str(e)[:120]), saved=True) from e
+            if _retired:
                 # THE OTHER DOOR SAYS WHY TOO (12-16): the day path records
                 # the rule that retired a row, and this write-side dedupe
                 # retired the same rows with nothing written down - "the
