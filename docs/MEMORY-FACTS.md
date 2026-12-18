@@ -159,3 +159,27 @@ PINNED at write, using the `pinned` flag that already keeps full recency;
 everything else fades as it does today. Recency fading is right for
 conversation and wrong for a debt - "I owe sam 500 rupees" must still be there
 in March when he asks about it.
+
+## What the memory floor refuses, and why (12-19)
+
+The floor stores his sentence when the composer cannot say it whole. These are
+the shapes it deliberately refuses, each decided rather than overlooked:
+
+- **An instruction.** "move it to monday" carries a day and was stored as a
+  fact once. An instruction in memory comes back later as something he
+  claimed, which is worse than a fact that was dropped - a missing fact he can
+  restate, a stored instruction is a claim he never made. The imperative
+  openers are named in `_IMPERATIVE`.
+- **Small talk about the world.** "the weather is nice today" passed because
+  it says "today". The rule is that the when has to attach to something he
+  holds; a parser cannot tell the difference, so the world-state subjects are
+  named in `_WORLD_STATE` as a proxy, not as a general solution.
+- **A tag question.** "the rent is due on the 5th, right?" stores nothing. He
+  is checking, not telling; the answer is the model's job.
+- **A conditional instruction.** "book the tickets only if they're under
+  5000" stores nothing: the condition belongs to the task, not to memory.
+
+Measured on a 42-sentence battery through the real front door with the
+extractor answering NOTHING: eight mismatches before the first two rules, five
+after, and two of the original eight are the tag question and the conditional
+instruction above, which are correct as they stand.
