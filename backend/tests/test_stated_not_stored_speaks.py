@@ -18,10 +18,28 @@ what he said.
 
 Both halves are pinned: the phrase is what reaches him, and the phrase is the
 REDACTED one rather than the raw text.
+
+THE SCENARIO HAS TO BE A REAL LOSS (12-19). The first version of these tests
+drove the extractor with a one-sentence message and an answer of NOTHING,
+because that used to mean "the value was dropped". It does not any more: the
+self-fallback from REG-612 (agent.py, auto_remember_self_fallback) writes his
+own sentence when the extractor keeps nothing, so the fact lands, the gap is
+empty, and the product is right to say nothing. The tests then asserted on a
+sentence that the product had no reason to say. Nothing is deleted here: the
+assertions are the same, and the setup now creates the state they describe -
+two stated values where only one grounded fact is kept, so the other really is
+missing.
 """
 import asyncio
 
 from test_core import make_app, run
+
+
+# TWO STATED VALUES, ONE KEPT: the keeper must be grounded in his message, or
+# the code rejects it (the words have to come from him) and the self-fallback
+# stores the whole sentence instead.
+LOST = "the plumber comes at 6pm sunday and the boiler service is on 3 march"
+KEPT = "fact: the boiler service is on 3 march"
 
 
 def _drive(tmp_path, said, extractor_reply, app_hook=None):
@@ -39,7 +57,7 @@ def _drive(tmp_path, said, extractor_reply, app_hook=None):
 
 
 def test_a_lost_value_is_named_not_counted(tmp_path):
-    sent = _drive(tmp_path, "the plumber comes at 6pm sunday", "NOTHING")
+    sent = _drive(tmp_path, LOST, KEPT)
     blob = " ".join(sent)
     assert "did not keep what you told me about" in blob, sent
     # the phrase, so he knows what to say again - a count would not
@@ -55,7 +73,7 @@ def test_the_phrase_goes_out_through_redact_text(tmp_path):
         calls.append(str(text))
         return "[the value]"
 
-    sent = _drive(tmp_path, "the plumber comes at 6pm sunday", "NOTHING",
+    sent = _drive(tmp_path, LOST, KEPT,
                   app_hook=lambda app: setattr(app.store, "redact_text", spy))
     assert any("6pm" in c for c in calls), (
         "the phrase went out without passing through redact_text: %r" % calls)
@@ -67,6 +85,7 @@ def test_the_phrase_goes_out_through_redact_text(tmp_path):
 
 
 def test_a_landed_value_says_nothing(tmp_path):
+    """The keeper keeps what he said, so there is nothing missing to report."""
     sent = _drive(tmp_path, "the plumber comes at 6pm sunday",
                   "fact: the plumber comes at 6pm sunday")
     assert not any("did not keep" in b for b in sent), sent
