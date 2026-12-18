@@ -27069,9 +27069,20 @@ class Solus:
             if not repeat_ok and _prev is not None \
                     and _now - _prev[0] < DUPLICATE_WINDOW_S \
                     and self._went_ok(_prev[1]):
+                # A CARD IS NOT A LINE (12-18). The rule is that a call never
+                # hands back an id for a line this call did not send, and for a
+                # plain line that is the whole of it. A suppressed CARD is
+                # different in one way that matters: the earlier card did go,
+                # it is still live, and its id is the handle he needs to answer
+                # it. Answering 0 there protects nobody from a lie and takes
+                # away the only way to answer the approval, so a card answers
+                # with the earlier id and everything else answers 0.
                 self.trace("duplicate_suppressed", chars=len(str(text or "")),
                            window=DUPLICATE_WINDOW_S, ask=str(_origin),
-                           sent=False, text=str(text or "")[:60])
+                           sent=False, card=bool(kw.get("buttons")),
+                           text=str(text or "")[:60])
+                if kw.get("buttons"):
+                    return _prev[1] or 0
                 return 0
             _seen[_dk] = (_now, None)
         except Exception as e:      # noqa: BLE001 - never lose a reply

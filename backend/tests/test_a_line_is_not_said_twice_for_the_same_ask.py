@@ -145,3 +145,37 @@ def test_a_line_whose_first_attempt_was_refused_is_not_suppressed(tmp_path):
         app.tg.send = real
         srv.stop()
     assert len(app.tg.sent) == 1, app.tg.sent
+
+
+def test_a_suppressed_card_answers_with_the_earlier_id(tmp_path):
+    """A CARD IS NOT A LINE (12-18). A suppressed line answers 0 because this
+    call sent nothing. A suppressed CARD is different in one way that matters:
+    the earlier card did go, it is still live, and its id is the handle he
+    needs to answer the approval - so the guard hands that id back instead of
+    taking away the only way to answer it."""
+    app, srv, seen = _app(tmp_path)
+    buttons = [("Yes", "yes"), ("No", "no")]
+    try:
+        first = run(app._say("run the migration?", buttons=buttons))
+        second = run(app._say("run the migration?", buttons=buttons))
+    finally:
+        srv.stop()
+    assert first, "the card did not go out"
+    assert second == first, (
+        f"a suppressed card answered {second!r}, so its handle is lost and the "
+        "approval cannot be answered")
+    assert len(app.tg.sent) == 1, app.tg.sent
+
+
+def test_a_suppressed_plain_line_still_answers_nothing(tmp_path):
+    """The other direction, and the one that stops a record lying: the card
+    rule is not a licence for a plain line to hand back an id it did not
+    send."""
+    app, srv, seen = _app(tmp_path)
+    try:
+        first = run(app._say("plain line", reply_to=7))
+        second = run(app._say("plain line", reply_to=7))
+    finally:
+        srv.stop()
+    assert first
+    assert second == 0, f"a suppressed plain line answered {second!r}"
