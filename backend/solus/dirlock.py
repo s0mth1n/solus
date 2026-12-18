@@ -39,6 +39,7 @@ lock file, and the state is reported as "unlocked" so the pulse and the doctor
 can say so. Refusing to open would turn a filesystem limitation into the exact
 failure this module exists to avoid.
 """
+import errno
 import os
 import threading
 
@@ -332,8 +333,18 @@ def state(data_dir: str) -> str:
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError:
-            return "held"
+        except OSError as e:
+            # A LOCK WE COULD NOT TAKE IS NOT A LOCK SOMEONE HOLDS (12-19).
+            # Any OSError was read as "held", and "held" is how health decides
+            # the process is up - so a flock that failed for its own reason
+            # (no locks on this filesystem, a bad descriptor, an interrupt)
+            # reported a live agent on the strength of a call that never
+            # answered. Only the codes that mean another process holds it say
+            # held; anything else is "unknown", which every caller already
+            # treats as not evidence of up.
+            if e.errno in (errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK):
+                return "held"
+            return "unknown"
         fcntl.flock(fd, fcntl.LOCK_UN)
         return "free"
     finally:
