@@ -31,7 +31,7 @@ def _app(tmp_path):
     app, srv = make_app(tmp_path, {"front": [{"content": "?"}]})
     sent, edited = [], []
 
-    async def say(text, reply_to=None, buttons=None):
+    async def say(text, reply_to=None, buttons=None, **kw):
         sent.append(text)
         return 900 + len(sent)
 

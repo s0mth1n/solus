@@ -33156,7 +33156,7 @@ class Solus:
             # put the record back if the send fails so nothing is lost.
             _say(line)
             try:
-                mid = await self._say(line)
+                mid = await self._say(line, repeat_ok=True)
                 if task_id:
                     self._milestone_set(task_id, mid=str(mid))
             except Exception:
@@ -33245,7 +33245,7 @@ class Solus:
                     return progress_id
                 _say(line)          # claimed before it is sent, as above
                 try:
-                    mid = await self._say(line)
+                    mid = await self._say(line, repeat_ok=True)
                     if task_id:
                         self._milestone_set(task_id, mid=str(mid))
                     # the mid is what lets the NEXT milestone edit the line
