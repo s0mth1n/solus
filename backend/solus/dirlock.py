@@ -113,6 +113,52 @@ def _write_text(path: str, text: str) -> None:
         pass
 
 
+#: the environment the parent hands a child: the claim it already holds, so the
+#: child inherits one claim instead of being refused by a second one
+ENV_FD = "SOLUS_DIRLOCK_FD"
+ENV_DIR = "SOLUS_DIRLOCK_DIR"
+
+
+def fd_for(data_dir: str) -> int | None:
+    """The descriptor this process holds for the directory, for a child to
+    inherit. None when nothing is held (or when the filesystem cannot lock)."""
+    with _registry_lock:
+        held = _registry.get(os.path.realpath(data_dir))
+        return None if not held else held.get("fd")
+
+
+def adopt(data_dir: str, fd: int) -> dict:
+    """Take an inherited claim as this process's own.
+
+    THE WORKER IS FAMILY (main 12-19). solus/workerd.py opens a second writable
+    Store in its own process for every background task, so a claim that refuses
+    it breaks every job - and it is the process most likely to be writing while
+    the agent writes. The parent passes its descriptor instead (pass_fds), and
+    this adopts it: same open file description, same flock, so it is one claim
+    across the family and still one across everything else.
+
+    An adopted claim is never unlocked on release: flock belongs to the open
+    file description, and LOCK_UN here would release the parent's claim too.
+    Releasing closes this process's copy of the descriptor and nothing else.
+    """
+    key = os.path.realpath(data_dir)
+    token = {"data_dir": data_dir, "path": _lock_path(data_dir), "key": key,
+             "fd": fd, "exclusive": True, "unlocked": "", "refs": 0,
+             "inherited": True}
+    with _registry_lock:
+        held = _registry.get(key)
+        if held is not None:
+            held["refs"] += 1
+            token.update(fd=held.get("fd"), refs=held["refs"],
+                         inherited=held.get("inherited", False),
+                         unlocked=held.get("unlocked", ""))
+            return token
+        _registry[key] = {"fd": fd, "exclusive": True, "refs": 1,
+                          "unlocked": "", "inherited": True}
+        token["refs"] = 1
+        return token
+
+
 def claim(data_dir: str, exclusive: bool = True) -> dict:
     """Take (or reuse) the directory's claim. Returns a token for release().
 
@@ -133,6 +179,18 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
     if fcntl is None:
         token["unlocked"] = "no fcntl on this host"
         return token
+    # AN INHERITED CLAIM IS THIS PROCESS'S CLAIM (main 12-19): a worker started
+    # by the agent gets the parent's descriptor and must not take a second one.
+    _inh = os.environ.get(ENV_FD)
+    if _inh and os.environ.get(ENV_DIR) and \
+            os.path.realpath(os.environ[ENV_DIR]) == key:
+        try:
+            fd_in = int(_inh)
+            os.fstat(fd_in)          # it must be a real descriptor here
+        except (ValueError, OSError):
+            fd_in = None
+        if fd_in is not None:
+            return adopt(data_dir, fd_in)
     with _registry_lock:
         held = _registry.get(key)
         if held is not None:
@@ -223,6 +281,14 @@ def release(token: dict | None) -> None:
         _registry.pop(key, None)
         fd = held.get("fd")
         if fd is None:
+            return
+        if held.get("inherited"):
+            # closing our copy, never unlocking: the flock is the parent's and
+            # LOCK_UN here would release the whole family's claim
+            try:
+                os.close(fd)
+            except OSError:
+                pass
             return
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)

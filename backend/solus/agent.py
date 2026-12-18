@@ -31562,12 +31562,25 @@ class Solus:
                     pass
             os.setsid()   # own group: the timeout kill gets its children too
 
+        # THE WORKER IS FAMILY, NOT A SECOND WRITER (main 12-19): workerd opens
+        # its own Store, and with the directory claim in place a child that
+        # took a second one would be refused - every background job failing at
+        # start. The claim is handed over instead: same open file description,
+        # same flock, one claim across the family and still one across
+        # everything else.
+        from . import dirlock as _dl
+        _claim_fd = _dl.fd_for(self.store.data_dir)
+        _env = dict(env)
+        if _claim_fd is not None:
+            _env[_dl.ENV_FD] = str(_claim_fd)
+            _env[_dl.ENV_DIR] = self.store.data_dir
         proc = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "solus.workerd", str(task_id),
-            cwd=scratch, env=env,
+            cwd=scratch, env=_env,
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            pass_fds=((_claim_fd,) if _claim_fd is not None else ()),
             preexec_fn=_limits)
         self.trace("worker_proc_start", id=task_id, pid=proc.pid)
         try:
