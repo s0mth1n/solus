@@ -128,13 +128,27 @@ def capabilities(cfg) -> str:
         by_group.setdefault(T._toolset_of(name) or "ungrouped", []).append(name)
     for group in sorted(by_group):
         lines.append(f"- {group}: {', '.join(sorted(by_group[group]))}")
+    # THE GROUPS NAMED AS OFF ARE THE ONES THAT ARE OFF (12-18). This list was
+    # hardcoded to ("settings", "admin", "people"), and people is not off: it
+    # is in the front's default groups, and its tools are named on their own
+    # line above. So the block told the model a group was switched off while
+    # listing its tools, and the same five names cost 76 bytes twice. Computed
+    # from the default set instead, so a group that changes state cannot leave
+    # the sentence behind.
     off = []
-    for group in ("settings", "admin", "people"):
+    for group in sorted(set(T.TOOLSETS) - T.front_default_toolsets()):
         names = set(T.TOOLSETS.get(group, set()))
         if group == "admin":
             names |= set(T.FRONT_ADMIN)
-        names &= {t["function"]["name"] for t in T.FRONT_TOOLS}
         if names:
+            # THE NAMES STAY, MEASURED RATHER THAN ARGUED (12-18). Naming only
+            # the group would have saved 240 bytes of a prompt with ten to
+            # spare, and two tests here pin the names for the reason that won
+            # all day: a tool the model never reads is a tool it does not
+            # reach for - test_a_tool_that_is_off_is_described_as_off_not_
+            # invited and test_the_moved_tools_are_named_where_the_front_can_
+            # find_them exist for exactly that. So the group is named with its
+            # tools, and the ceiling pays for them instead.
             off.append(f"{group} ({', '.join(sorted(names))})")
     if off:
         lines.append("- Off until you ask with use_toolsets: "
