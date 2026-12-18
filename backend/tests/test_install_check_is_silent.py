@@ -137,17 +137,9 @@ def test_an_app_that_does_not_answer_is_a_failure_not_a_pass(tmp_path):
     (code, said), state = _run(tmp_path, answer=False, timeout=3)
     assert code == 1, said
     assert "did not finish" in said, said
-    # THE PROBE NEVER REACHES THE MODEL (12-19): on_message is the model's
-    # door, and a check is answered by the app itself now, so nothing is
-    # delivered to it - not on the first post and not on the retry.
-    assert state["sent"] == [], state
-    # EVERY ATTEMPT IS STILL ITS OWN POST (main 12-18, moved to where it can
-    # be read): the id used to be a slice of the sentence, so the second post
-    # was answered "deduped" and never reached the handler. With a minted id
-    # each attempt is a real delivery - and since on_message no longer sees
-    # checks at all, the count is read off the check's own sentence instead
-    # of off the door it used to walk through.
-    assert ("across %d post(s)" % installcheck.TRIES) in said, said
+    # ONLY THE CODE, and the two facts behind it are pinned in their own
+    # tests below (12-19). A test that reds on old code for two reasons can
+    # go green for the wrong one: each of those is shown red-first alone.
 
 
 def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
@@ -159,17 +151,31 @@ def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
         earlier="an answer to something he sent earlier")
     assert code == 1, said
     assert "did not finish" in said, said
-    # THE PROBE NEVER REACHES THE MODEL (12-19): on_message is the model's
-    # door, and a check is answered by the app itself now, so nothing is
-    # delivered to it - not on the first post and not on the retry.
-    assert state["sent"] == [], state
-    # EVERY ATTEMPT IS STILL ITS OWN POST (main 12-18, moved to where it can
-    # be read): the id used to be a slice of the sentence, so the second post
-    # was answered "deduped" and never reached the handler. With a minted id
-    # each attempt is a real delivery - and since on_message no longer sees
-    # checks at all, the count is read off the check's own sentence instead
-    # of off the door it used to walk through.
-    assert ("across %d post(s)" % installcheck.TRIES) in said, said
+    # ONLY THE CODE, and the two facts behind it are pinned in their own
+    # tests below (12-19). A test that reds on old code for two reasons can
+    # go green for the wrong one: each of those is shown red-first alone.
+def test_a_failed_check_never_reaches_the_model(tmp_path):
+    """ONE REASON: the model's door is never opened. On the old code the probe
+    was an ordinary inbound message, so this reds on sent == [] and nothing
+    else in the test could have produced that."""
+    (code, said), state = _run(tmp_path, answer=False, timeout=3)
+    # PRECONDITION, not the claim: the probe has to have got as far as posting
+    # and given up, or "nothing reached the model" is true because nothing ran.
+    # This sentence is only written after the post loop, so it proves the door
+    # was there to be walked through.
+    assert "no answer reached the record" in said, (code, said)
+    assert state["sent"] == [], (code, said, state)
+
+
+def test_a_failed_check_says_how_many_posts_it_made(tmp_path):
+    """ONE REASON: every attempt is its own post, and the failure says how
+    many. The id used to be a slice of the sentence, so the second post was
+    answered "deduped" and the check reported a replay instead of a count.
+    A check that cannot be answered has to say what it tried."""
+    (code, said), state = _run(tmp_path, answer=False, timeout=3)
+    assert ("across %d post(s)" % installcheck.TRIES) in said, (code, said)
+
+
 def _fake_cfg(tmp_path):
     """A config and an app_token for a fake app that is not appapi."""
     p = tmp_path / "fake"
