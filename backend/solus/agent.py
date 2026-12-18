@@ -44293,7 +44293,7 @@ _REL_DAY = (r"day after tomorrow|tomorrow|next week|"
 _MONTH_RE = ("january|february|march|april|may|june|july|august|september|"
              "october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|"
              "sept|oct|nov|dec")
-_EXPLICIT_DAY = (r"(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:"
+_EXPLICIT_DAY = (r"(?:the\s+)?(?:\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:"
                  + _MONTH_RE + r")|(?:" + _MONTH_RE + r")\s+"
                  r"\d{1,2}(?:st|nd|rd|th)?)")
 _DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
@@ -44305,7 +44305,7 @@ _MOVE_DAY = re.compile(
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
-    r"(?:due\s+|set\s+)?"
+    r"(?:due\s+|set\s+)?(?:at\s+\S+\s+(?:on\s+)?)?"
     + _DAY_PHRASE)
 
 # A DAY IN FRONT: "friday I'm at the dentist" is the same statement as
@@ -44325,7 +44325,11 @@ _DAY_ANY = re.compile(
 # reached (an instruction is not a fact about the world).
 _CLOCK_IN = re.compile(
     r"(?i)\b(?:at|by|around|about)\s+"
-    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.))\b")
+    # A 24-HOUR CLOCK IS A CLOCK (12-19): "the call is at 15:30 on monday"
+    # stored the day and dropped the time, because this reader only knew
+    # am/pm. A bare "at 5" is still not a clock; the colon is what makes the
+    # 24-hour form unambiguous.
+    r"(\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2})\b")
 _CLOCK_TAIL = re.compile(
     r"(?i)\s+(?:is|was|are|were)?\s*(?:at|by|around|about)\s+"
     r"\d{1,2}(?::\d{2})?\s?(?:am|pm|a\.m\.|p\.m\.)\s*$")
