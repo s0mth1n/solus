@@ -25,6 +25,8 @@ already has so voice notes work without new configuration.
 """
 from __future__ import annotations
 
+import glob
+import io
 import os
 import re
 from dataclasses import dataclass
@@ -77,6 +79,12 @@ PLAIN = {
                    "I did not hear it. Type it for me?",
     "no_speech": "That note had no words I could make out. Type it, or send "
                  "it again?",
+    # the offline engine: nothing left the box, so the note is not lost, but
+    # this host cannot hear it yet. Both reasons name the one missing piece
+    "no_local_model": "I have no voice model on this box to hear that with. "
+                      "Type it, or send it when the model is installed?",
+    "no_ffmpeg": "This box has no audio decoder, so I could not open that "
+                 "note. Type it for me?",
 }
 
 
@@ -191,7 +199,12 @@ class AsrError(Exception):
 
 @dataclass(frozen=True)
 class Asr:
-    """One resolved transcription plan: where, with which key, which model."""
+    """One resolved transcription plan: where, with which key, which model.
+
+    ``engine`` says which way the audio is read: ``http`` uploads it to an
+    OpenAI-compatible endpoint, ``local`` decodes it on this box with
+    sherpa-onnx and never touches the network (see LOCAL_* below).
+    """
     provider: str
     base_url: str
     model: str
@@ -200,9 +213,13 @@ class Asr:
     prompt: str = ""
     max_mb: int = DEFAULT_MAX_MB
     max_seconds: int = DEFAULT_MAX_SECONDS
+    engine: str = "http"
+    local_dir: str = ""
 
     @property
     def configured(self) -> bool:
+        if self.engine == "local":
+            return bool(self.local_dir)
         return bool(self.key and self.base_url and self.model)
 
     @property
@@ -249,12 +266,25 @@ def _key_for(cfg, name: str) -> str:
 
 
 def resolve(cfg) -> Asr | None:
-    """The plan for this box, or None when there is no key to transcribe with.
+    """The plan for this box, or None when it cannot transcribe at all.
 
-    Explicit ``cfg.asr`` wins. Otherwise a Groq key he already holds is used
-    with Groq's free whisper model: voice notes then work with no new
-    configuration, which is the gap the comparison named.
+    ``asr_engine`` decides the way in: ``local`` reads the note on this box,
+    ``http`` uploads it, and empty (the default) keeps the behaviour the
+    comparison named - a Groq key he already holds transcribes with Groq's
+    free whisper model, and the local engine is used only when there is no
+    key to upload with and the model is installed. So a box with a key and a
+    model still sends the note to the free endpoint, which is what reads his
+    accented Hinglish best; a box with neither is deaf and says so.
     """
+    engine = str(getattr(cfg, "asr_engine", "") or "").strip().lower()
+    if engine == "local" or (not engine and not _key_for(cfg, "groq")
+                              and not getattr(cfg, "asr", None)
+                              and local_ready(cfg)):
+        plan = _local_plan(cfg)
+        if plan is not None:
+            return plan
+        if engine == "local":
+            return None            # asked for local: never silently upload
     explicit = getattr(cfg, "asr", None)
     if explicit is not None:
         base = str(getattr(explicit, "base_url", "") or "")
@@ -349,6 +379,173 @@ def _text_of(body: bytes) -> tuple[str, str | None]:
     return text.strip(), (None if text.strip() else "empty")
 
 
+# ------------------------------------------------------------ local engine
+#
+# A note read on this box: ffmpeg decodes the ogg/opus to 16 kHz mono and
+# sherpa-onnx (Apache-2.0, k2-fsa/sherpa-onnx) runs a whisper model (the
+# weights are MIT, openai/whisper). Nothing leaves the host and no key is
+# needed, which is the point: a box with no network still hears a note.
+#
+# The footprint is why this is not the default. Measured on a 1-core box
+# (2026-12-18): whisper tiny.en int8 is 103 MB on disk, 260 MB peak RSS, and
+# 0.25 s to read 5 s of speech. On the half-core box that is about half a
+# second a note, and 260 MB is half of the 512 MB it has - so one model at a
+# time, loaded in a thread, and the free endpoint is preferred while a key
+# exists (docs/ASR-LOCAL.md).
+LOCAL_FILES = (
+    ("encoder", ("*-encoder.int8.onnx", "*-encoder.onnx")),
+    ("decoder", ("*-decoder.int8.onnx", "*-decoder.onnx")),
+    ("tokens", ("*-tokens.txt",)),
+)
+LOCAL_SAMPLE_RATE = 16000
+_LOCAL_CACHE: dict = {}
+
+
+def local_dir(cfg) -> str:
+    """Where the local model lives: asr_local_dir, else <data>/asr."""
+    set_dir = str(getattr(cfg, "asr_local_dir", "") or "").strip()
+    if set_dir:
+        return set_dir
+    data = str(getattr(cfg, "data_dir", "") or "").strip()
+    return os.path.join(data, "asr") if data else ""
+
+
+def local_files(folder: str) -> dict | None:
+    """The model's files as {field: path}, or None if any is missing."""
+    if not folder or not os.path.isdir(folder):
+        return None
+    found = {}
+    for field, patterns in LOCAL_FILES:
+        hit = ""
+        for pattern in patterns:
+            hits = sorted(glob.glob(os.path.join(folder, pattern)))
+            if hits:
+                hit = hits[0]
+                break
+        if not hit:
+            return None
+        found[field] = hit
+    return found
+
+
+def local_ready(cfg) -> bool:
+    """True when a model folder is complete and sherpa-onnx is importable."""
+    if local_files(local_dir(cfg)) is None:
+        return False
+    try:
+        import sherpa_onnx  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+def _local_plan(cfg) -> Asr | None:
+    if not local_ready(cfg):
+        return None
+    return Asr(provider="local", base_url="", model="whisper", key="",
+               language=str(getattr(cfg, "asr_language", "") or ""),
+               max_mb=int(getattr(cfg, "voice_max_mb", DEFAULT_MAX_MB)),
+               max_seconds=int(getattr(cfg, "voice_max_seconds",
+                                      DEFAULT_MAX_SECONDS)),
+               engine="local", local_dir=local_dir(cfg))
+
+
+def _recognizer(folder: str):
+    """The loaded recogniser for this folder, built once and kept.
+
+    ``language`` is empty for a multilingual model, so whisper detects the
+    language the way the cloud path does (forcing English is what mangles a
+    Hinglish note); an English-only model is told so, because it has no
+    other language to choose.
+    """
+    rec = _LOCAL_CACHE.get(folder)
+    if rec is not None:
+        return rec
+    import sherpa_onnx
+    files = local_files(folder)
+    if files is None:
+        raise RuntimeError("no voice model in " + folder)
+    english_only = any(".en-" in os.path.basename(p) for p in files.values())
+    rec = sherpa_onnx.OfflineRecognizer.from_whisper(
+        encoder=files["encoder"], decoder=files["decoder"],
+        tokens=files["tokens"],
+        language="en" if english_only else "",
+        task="transcribe", num_threads=1)
+    _LOCAL_CACHE[folder] = rec
+    return rec
+
+
+def decode_to_wav(data: bytes, rate: int = LOCAL_SAMPLE_RATE) -> bytes:
+    """Any audio -> 16 kHz mono 16-bit WAV, through ffmpeg. A Telegram voice
+    note is ogg/opus, which is why this is a decoder and not a wav reader."""
+    import shutil
+    import subprocess
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise FileNotFoundError("ffmpeg")
+    r = subprocess.run(
+        [exe, "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
+         "-ac", "1", "-ar", str(rate), "-f", "wav", "pipe:1"],
+        input=data, capture_output=True, timeout=60)
+    if r.returncode != 0 or not r.stdout:
+        raise RuntimeError("ffmpeg could not decode it: "
+                           + r.stderr.decode("utf-8", "replace")[:160])
+    return r.stdout
+
+
+def wav_samples(blob: bytes) -> list:
+    """A 16-bit mono WAV as float samples in [-1, 1]."""
+    import wave
+    with wave.open(io.BytesIO(blob), "rb") as w:
+        rate = w.getframerate()
+        width = w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    if rate != LOCAL_SAMPLE_RATE or width != 2:
+        raise RuntimeError(f"unexpected wav ({rate} Hz, {width} bytes)")
+    return [int.from_bytes(raw[i:i + 2], "little", signed=True) / 32768.0
+            for i in range(0, len(raw) - 1, 2)]
+
+
+async def local_transcribe(data: bytes, plan: Asr, trace=None) -> tuple[str, str | None]:
+    """(text, reason) from the model on this box. Never uploads anything."""
+    import asyncio
+    try:
+        wav = await asyncio.to_thread(decode_to_wav, data)
+    except FileNotFoundError:
+        _trace(trace, "asr_local_no_ffmpeg")
+        return "", "no_ffmpeg"
+    except Exception as e:
+        _trace(trace, "asr_local_decode",
+               error=f"{type(e).__name__}: {e}"[:160])
+        return "", "rejected"
+    try:
+        rec = await asyncio.to_thread(_recognizer, plan.local_dir)
+        samples = wav_samples(wav)
+    except Exception as e:
+        _trace(trace, "asr_local_model",
+               error=f"{type(e).__name__}: {e}"[:160])
+        return "", "no_local_model"
+    if not samples:
+        return "", "empty"
+
+    def _run():
+        stream = rec.create_stream()
+        stream.accept_waveform(LOCAL_SAMPLE_RATE, samples)
+        rec.decode_stream(stream)
+        return str(getattr(stream.result, "text", "") or "").strip()
+
+    try:
+        text = await asyncio.to_thread(_run)
+    except Exception as e:
+        _trace(trace, "asr_local_decode_run",
+               error=f"{type(e).__name__}: {e}"[:160])
+        return "", "read_failed"
+    if not text or looks_like_noise(text):
+        _trace(trace, "asr_local_noise", text=text[:120])
+        return "", "no_speech"
+    return text, None
+
+
 async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
                      mime: str = "", seconds: int = 0,
                      trace=None) -> tuple[str, str | None]:
@@ -361,6 +558,11 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
     import asyncio
     plan = resolve(cfg)
     if plan is None:
+        # a box asked for the local engine and has no model is not a box
+        # with no key: saying "no key" would send him looking for the wrong
+        # thing, and the model is the piece he can actually install
+        if str(getattr(cfg, "asr_engine", "") or "").lower() == "local":
+            return "", "no_local_model"
         return "", "no_key"
     size = len(data or b"")
     if not size:
@@ -375,6 +577,8 @@ async def transcribe(data: bytes, cfg, *, filename: str = "voice.ogg",
     if fmt not in ("ogg", "mp3", "m4a", "wav", "webm", "flac", "aac"):
         _trace(trace, "asr_bad_format", fmt=fmt)
         return "", "bad_format"
+    if plan.engine == "local":
+        return await local_transcribe(data, plan, trace=trace)
     headers = {"Authorization": f"Bearer {plan.key}"}
     payload = mime_for(filename, mime)
     last = "unavailable"

@@ -239,6 +239,17 @@ providers:
 #                         # Forcing 'en' turns Hindi into mangled English.
 # asr_prompt: ""          # "" = the built-in Hinglish hint, which fixed
 #                         # a mangled Hinglish transcript on a real clip
+# asr_engine: ""          # "" = a Groq/OpenAI key transcribes the note; the
+#                         # offline model is used only when there is no key and
+#                         # the model is installed. "local" reads it on this box
+#                         # always, never uploading it - weaker on his accent
+#                         # (tiny.en heard 'Cal Cham Co. Panch Bahasuresh' for a
+#                         # real Hinglish clip the cloud model got right), so it
+#                         # is the offline fallback, not the default
+# asr_local_dir: ""       # offline model folder; "" = <paths.data>/asr, which
+#                         # backend/scripts/get_asr_model.py fills (103 MB on
+#                         # disk, 260 MB peak RSS, ~0.5 s per 5 s note on half
+#                         # a core)
 # voice_max_mb: 25        # a bigger voice note is refused before it is uploaded
 # voice_max_seconds: 900  # and one longer than this
 
