@@ -41,6 +41,58 @@ The fixtures in `backend/tests/fixtures/voice` are real recordings.
 Plain English is as good as the cloud. Hinglish and Hindi are not, which is why
 the offline engine is the fallback and not the default.
 
+## The Hinglish post-pass: a measured dead end (2026-12-18)
+
+sherpa's whisper takes no prompt, so the offline path cannot be nudged the way
+the upload path is. The next idea is always the same one: leave the recogniser
+alone and post-process what it produced, rewriting the tokens a small model got
+wrong back into words a vocabulary knows. Measured, it does not work. The
+numbers are here so the next person starts from them instead of spending the
+afternoon.
+
+Scored against what `hinglish-call.ogg` actually says - "Kal shaam ko paanch
+baje Suresh ko phone karna hai, aur usko invoice bhej dena" - as word-level F1
+over the sentence (multiplicity kept), with a character-similarity figure
+beside it. Both were produced by
+`python3 backend/scripts/measure_hinglish_postpass.py`, which prints this table.
+
+| transcript | F1 | char sim |
+|---|---|---|
+| cloud `whisper-large-v3` - the bar, one recorded sample (12-16) | 0.467 | 0.863 |
+| local `tiny.en`, as it comes out | 0.077 | 0.738 |
+| + post-pass, 191-word vocabulary, near-phonetic matching | 0.214 | 0.690 |
+| + post-pass, 191-word vocabulary, exact key only | 0.214 | 0.699 |
+| + post-pass, this tree's `asr_hinglish_vocab.txt` (12 words) | 0.077 | 0.738 |
+
+Two readings of that table matter.
+
+**The vocabulary is not the problem, so a bigger list is not the fix.** The
+191-word run is deliberately generous: sixteen times the file in the tree, and
+holding most of the words the recording actually says, which is the answer
+handed to the rewriter. It would fail `tests/test_asr_hint_leak.py` if it were
+a runtime hint, and that is why its score is the honest ceiling. Even then it
+reaches 0.214 against a bar of 0.467, and it scores *below* the untouched
+transcript on character similarity, because its rewrites change words that were
+already right. With the vocabulary the tree actually ships, not one token
+changes: 0.077, the raw transcript.
+
+**What the recogniser never produced cannot be rewritten back.** "Phonakai"
+holds no recoverable "karna hai". "Beddana" is one token where the audio said
+two ("bhej dena"). The word after "Panch" is gone. A pass over the output can
+only map the tokens it was given, and the information is not in them.
+
+So the offline path stays an English path. A Hinglish note read on the box will
+be badly misheard, and the fix, if anyone wants one, is a better model - a
+multilingual whisper large enough to hear the words - rather than a better
+rewrite. The cloud endpoint is the only Hinglish route, which is why it is the
+default.
+
+One hazard outlived the experiment and is now a test: the prototype rebuilt
+each token from its letters, so "7.40pm" became "pm" and the time he has to act
+on was gone with no error and no trace. Every function that rewrites a
+transcript or a reply has to pass a token holding a digit through untouched
+(`tests/test_a_normaliser_keeps_the_numbers.py`).
+
 ## Installing the model
 
     python3 backend/scripts/get_asr_model.py            # into <data>/asr
