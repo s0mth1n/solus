@@ -2724,7 +2724,9 @@ class Store:
           assistant row, so a row that was never written cannot be read, and
           one lost write turns one line into two rows. The last assistant line
           this process wrote OR TRIED to write is kept per session, on the
-          same five-second window and the same same-words rule.
+          same five-second window, the same same-words rule AND the same
+          still-the-newest-row rule: the line it remembers must still be the
+          last thing in its session, or the same words are a second reply.
         - HIS MESSAGE IDS ARE REMEMBERED, so a guard asking "did he ask for
           this?" can still answer when his row was lost.
         - A LOST ROW IS NAMED, not silent: message_row_lost_assistant or
@@ -2732,18 +2734,18 @@ class Store:
         """
         if role == "assistant" and isinstance(content, str) and session:
             last = self._said_mem.get(session)
-            if last and last[0] == content and time.time() - last[1] < 5:
+            if (last and last[0] == content and time.time() - last[1] < 5
+                    and self._line_is_still_on_top(last[2], session)):
                 self._log_line("row_dedupe_from_memory",
                                session=str(session)[:20])
                 return None
-            self._said_mem[session] = (content, time.time())
         if role == "user" and msg_id is not None:
             try:
                 self.user_rows_mem.add(int(msg_id))
             except (TypeError, ValueError):
                 pass
         try:
-            return self._add_message_unguarded(session, role, content, msg_id)
+            rid = self._add_message_unguarded(session, role, content, msg_id)
         except StoreOrphaned as e:
             self.row_losses.append({"session": str(session)[:40],
                                     "role": str(role), "err": str(e)[:80]})
@@ -2751,7 +2753,48 @@ class Store:
             self._log_line("message_row_lost_assistant"
                            if role == "assistant"
                            else "message_row_lost_user", err=str(e)[:80])
-            return None
+            rid = None
+        if role == "assistant" and isinstance(content, str) and session:
+            # WHAT THE ATTEMPT LEFT AT THE TOP OF THE SESSION (12-18): the row
+            # it wrote, or - when the write was lost - the row that was there
+            # before it, so a repeat of a line that never landed is still
+            # collapsed by the floor.
+            self._said_mem[session] = (content, time.time(),
+                                       rid or self._top_row(session))
+        return rid
+
+    def _top_row(self, session: str) -> int:
+        """The newest message row id in a session, 0 when it has none."""
+        try:
+            row = self.db.execute(
+                "SELECT COALESCE(MAX(id), 0) AS n FROM messages"
+                " WHERE session=?", (session,)).fetchone()
+            return int(row["n"] or 0) if row else 0
+        except Exception:       # noqa: BLE001 - a dedupe never blocks
+            return 0
+
+    def _line_is_still_on_top(self, rid: int, session: str) -> bool:
+        """Is the line this process last wrote here still the newest row?
+
+        The floor's question, and the row-reading dedupe asks the same one:
+        the same words written again while they are still the last thing in
+        the session are the funnel's second write of ONE line, and the same
+        words written after a new turn are a SECOND thing he was shown.
+        Without the second half the floor collapsed the second reply and the
+        thread - and the model's next turn - lost a line he had already read
+        (12-18: a side chat of three turns held one assistant row, and a fork
+        of it carried that gap into a new thread).
+        """
+        if not rid:
+            return self._top_row(session) == 0
+        try:
+            row = self.db.execute(
+                "SELECT (SELECT COALESCE(MAX(id), 0) FROM messages m2"
+                " WHERE m2.session=m.session) AS top FROM messages m"
+                " WHERE m.id=?", (int(rid),)).fetchone()
+            return bool(row) and int(row["top"] or 0) == int(rid)
+        except Exception:       # noqa: BLE001 - a dedupe never blocks
+            return False
 
     def _add_message_unguarded(self, session: str, role: str,
                                content, msg_id: int | None = None) -> int | None:

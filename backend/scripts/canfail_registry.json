@@ -177,8 +177,8 @@
  {
   "name": "a message row that could not be saved is named, and a bare store is guarded",
   "file": "backend/solus/store.py",
-  "find": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
-  "replace": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
+  "find": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
+  "replace": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on"
  },
  {
@@ -427,6 +427,13 @@
   "test": "tests/test_core.py::test_first_line_trims"
  },
  {
+  "name": "the floor collapses a reply that came after a new turn",
+  "file": "backend/solus/store.py",
+  "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if (last and last[0] == content and time.time() - last[1] < 5\n                    and self._line_is_still_on_top(last[2], session)):\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None",
+  "replace": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if last and last[0] == content and time.time() - last[1] < 5:\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None\n            self._said_mem[session] = (content, time.time())",
+  "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_floor_does_not_collapse_a_reply_that_came_after_a_new_turn"
+ },
+ {
   "name": "the front door reads the deny list before the dispatcher",
   "file": "backend/solus/tools.py",
   "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
@@ -499,7 +506,7 @@
  {
   "name": "the row dedupe has a floor that does not need the row",
   "file": "backend/solus/store.py",
-  "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if last and last[0] == content and time.time() - last[1] < 5:\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None\n            self._said_mem[session] = (content, time.time())",
+  "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if (last and last[0] == content and time.time() - last[1] < 5\n                    and self._line_is_still_on_top(last[2], session)):\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None",
   "replace": "        if False:      # MUTATION: no floor under the dedupe\n            pass",
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
  },

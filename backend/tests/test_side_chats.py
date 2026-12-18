@@ -863,3 +863,26 @@ def test_fork_copies_first_messages_and_model_sees_them(tmp_path):
     assert big["copied"] == 6 and big["title"] == "X"
     bad = run(app.side_action("create", {"fork_from": {"id": "nope", "upto": 1}}))
     assert bad["ok"] is False and bad["status"] == 404
+
+
+def test_a_side_chat_keeps_two_identical_replies(tmp_path):
+    """Three turns whose reply is word for word the same are six rows.
+
+    The one-line-one-row guard in the store exists for the send funnel, which
+    writes a line a call site has already written. A side chat has no funnel:
+    the reply is returned over HTTP and written here once, so the guard had no
+    second write to collapse and only a line it could lose. It lost two, and
+    the fork test above then found a thread with three user lines and one
+    assistant line - the reply he had read was not in the thread and not in
+    the model's next turn (12-18).
+    """
+    app, srv = make_app(tmp_path, [{"content": "x"}])
+    _fake(app)                      # the same words every turn, on purpose
+    sid = run(app.side_action("create", {"title": "same"}))["id"]
+    for t in ("one", "two", "three"):
+        assert run(app.side_action("message", {"id": sid, "text": t}))["ok"]
+    msgs = run(app.side_action("messages", {"id": sid}))["messages"]
+    assert [m["role"] for m in msgs] == ["user", "assistant"] * 3
+    assert [m["text"] for m in msgs if m["role"] == "assistant"] == \
+        ["side reply"] * 3
+    srv.stop()
