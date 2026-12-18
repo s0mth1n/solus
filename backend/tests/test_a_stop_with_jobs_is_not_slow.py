@@ -1,0 +1,109 @@
+"""A stop with detached jobs behind it answers now, not in 3N seconds (12-18).
+
+Row 137's second half. The start window was closed earlier (a command
+overtaken by a stop kills itself); this is the window after it, and it was the
+same 30 seconds in another place: `bgjob.stop` slept the whole grace period
+after SIGTERM, and `stop_all` called it once per job in a loop. Ten detached
+jobs therefore took /stop thirty seconds to answer, and every job after the
+first kept running while the ones before it were waited on.
+
+Measured on main before this change, real processes through the real app:
+10 jobs, /stop answered at 30.02s, last process dead at 30.07s. One job:
+3.006s. After: 0.01s and 0.06s for ten, and the single-job stop returns when
+the process dies rather than when the grace expires.
+"""
+import asyncio
+import os
+import subprocess
+import time
+
+import pytest
+
+from solus import bgjob
+
+
+def _dead(pattern: str) -> int:
+    r = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return len([p for p in r.stdout.split() if p.strip()])
+
+
+def _start_jobs(tmp_path, n: int, tag: str) -> list:
+    ids = []
+    for i in range(n):
+        rec = bgjob.start(f"sleep 31 # {tag}{i}", data_dir=str(tmp_path),
+                          cwd=str(tmp_path), sandbox=False)
+        assert rec.get("id"), rec
+        ids.append(str(rec["id"]))
+    # the processes exist before the stop: the point is stopping live work
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and len(bgjob.listing(str(tmp_path))) < n:
+        time.sleep(0.02)
+    return ids
+
+
+def test_ten_jobs_stop_at_once(tmp_path):
+    tag = f"t{os.getpid()}"
+    ids = _start_jobs(tmp_path, 10, tag)
+    assert _dead(f"sleep 31 # {tag}") >= 1
+    t0 = time.monotonic()
+    stopped = bgjob.stop_many(ids, data_dir=str(tmp_path))
+    took = time.monotonic() - t0
+    assert stopped == 10, stopped
+    assert took < 1.5, f"stop_many took {took:.2f}s for ten jobs"
+    assert _dead(f"sleep 31 # {tag}") == 0
+    for jid in ids:
+        assert bgjob.status(jid, data_dir=str(tmp_path))["status"] == "stopped"
+
+
+def test_one_job_stops_when_the_process_does_not_when_the_grace_ends(tmp_path):
+    tag = f"s{os.getpid()}"
+    ids = _start_jobs(tmp_path, 1, tag)
+    t0 = time.monotonic()
+    res = bgjob.stop(ids[0], data_dir=str(tmp_path))
+    took = time.monotonic() - t0
+    assert res.get("stopped") is True, res
+    # it used to sleep the full 3s grace before even looking
+    assert took < 0.5, f"one job took {took:.2f}s to stop"
+    assert _dead(f"sleep 31 # {tag}") == 0
+
+
+def test_the_count_is_what_this_stop_stopped(tmp_path):
+    """A job that had already ended is not counted as stopped by this stop:
+    the number he reads is what this stop actually halted."""
+    import signal
+    tag = f"c{os.getpid()}"
+    ids = _start_jobs(tmp_path, 2, tag)
+    rows = bgjob._read_registry(str(tmp_path))
+    os.killpg(int(rows[ids[1]]["pid"]), signal.SIGKILL)
+    time.sleep(0.3)                       # it ended on its own before the stop
+    assert bgjob.stop_many(ids, data_dir=str(tmp_path)) == 1
+    assert _dead(f"sleep 31 # {tag}") == 0
+
+
+def test_a_stop_with_jobs_answers_the_owner_at_once(tmp_path):
+    """The product half: the sentence he reads comes back now."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__)))
+    from test_core import make_app
+
+    calls = [("start_command", {"command": f"sleep 31 # j{i}"})
+             for i in range(4)]
+    script = {"front": [{"tool_calls": calls}, {"content": "Started."}]}
+    app, srv = make_app(tmp_path, script)
+
+    async def go():
+        await app.handle({"text": "start them", "message_id": 1})
+        for _ in range(600):
+            if len(bgjob.listing(str(app.cfg.data_dir))) >= 4:
+                break
+            await asyncio.sleep(0.02)
+        t0 = asyncio.get_running_loop().time()
+        await app.handle({"text": "/stop", "message_id": 2})
+        return asyncio.get_running_loop().time() - t0
+
+    try:
+        took = asyncio.run(go())
+        assert took < 2.0, f"/stop took {took:.2f}s with four jobs"
+        assert _dead("sleep 31 # j") == 0
+    finally:
+        srv.stop()

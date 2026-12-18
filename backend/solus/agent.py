@@ -22338,14 +22338,16 @@ class Solus:
             from . import bgjob
 
             def _stop_jobs() -> int:
-                done = 0
-                for jid in jobs:
-                    try:
-                        bgjob.stop(jid, data_dir=str(self.cfg.data_dir))
-                        done += 1
-                    except Exception:  # noqa: BLE001 - one job, not the rest
-                        self.trace("stop_job_failed", id=jid[:40])
-                return done
+                # ALL OF THEM AT ONCE (12-18): one stop() per job in a loop
+                # cost three seconds each - twelve with four detached jobs -
+                # and left every job after the first running while the ones
+                # before it were waited on. One sweep, signalled together.
+                try:
+                    return int(bgjob.stop_many(jobs,
+                                               data_dir=str(self.cfg.data_dir)))
+                except Exception:      # noqa: BLE001 - never block a stop
+                    self.trace("stop_jobs_failed", err="stop_many")
+                    return 0
             try:
                 n += await asyncio.to_thread(_stop_jobs)
             except Exception:          # noqa: BLE001 - never block the stop
