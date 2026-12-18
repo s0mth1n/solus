@@ -121,7 +121,8 @@ def test_the_check_runs_on_a_copy_and_never_his_files(tmp_path):
     script.write_text("import os\n"
                       "open('notes.txt', 'w').write('clobbered')\n"
                       "print('ran')\n")
-    res = codecheck.run_check(str(script), sandbox=True)
+    res = codecheck.run_check(str(script), sandbox=True,
+                                data_dir=str(tmp_path))
     assert res["ok"] is True, res
     assert real.read_text() == "his real notes"      # the copy took the write
     assert "ran" in res["stdout"]
@@ -130,7 +131,8 @@ def test_the_check_runs_on_a_copy_and_never_his_files(tmp_path):
 def test_a_failure_is_named_not_guessed(tmp_path):
     script = tmp_path / "broken.py"
     script.write_text("raise ValueError('the sample row is missing')\n")
-    res = codecheck.run_check(str(script), sandbox=True)
+    res = codecheck.run_check(str(script), sandbox=True,
+                                data_dir=str(tmp_path))
     assert res["ok"] is False
     assert "the sample row is missing" in res["reason"]
     line = codecheck.verdict(res, attempts=2)
@@ -144,7 +146,8 @@ def test_dependencies_are_named_and_stdlib_is_not(tmp_path):
         "x.py") == ["requests"]
     script = tmp_path / "needs.py"
     script.write_text("import json\nprint(json.dumps({'a': 1}))\n")
-    res = codecheck.run_check(str(script), sandbox=True)
+    res = codecheck.run_check(str(script), sandbox=True,
+                                data_dir=str(tmp_path))
     assert res["ok"] is True
     assert "nothing beyond the standard library" in codecheck.verdict(res)
 
