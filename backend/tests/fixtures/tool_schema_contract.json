@@ -36,6 +36,17 @@
       "op": "string"
     }
   },
+  "delegate_group": {
+    "enums": {},
+    "required": [
+      "goal",
+      "tasks"
+    ],
+    "types": {
+      "goal": "string",
+      "tasks": "array"
+    }
+  },
   "delegate_task": {
     "enums": {},
     "required": [
@@ -59,6 +70,14 @@
     "types": {
       "claims": "array",
       "question": "string"
+    }
+  },
+  "fact_history": {
+    "enums": {},
+    "required": [],
+    "types": {
+      "limit": "integer",
+      "topic": "string"
     }
   },
   "forget": {

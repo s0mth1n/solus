@@ -12,6 +12,13 @@ So this pins the contract and nothing else: for every tool the front is
 offered, the required list, every enum and every property type. Descriptions
 are free to change and are deliberately not captured. A diff here means the
 schema pass changed how a tool is called, and the commit has to say why.
+
+Two entries added to the current contract are deliberate, not schema drift:
+`fact_history` lets a front turn inspect the history behind a recalled fact,
+and `delegate_group` lets a plain turn start parallel work wherever it can
+already start one task. The reasons are documented beside their schema and
+gate in `solus/tools.py`. Revisit those decisions rather than blindly copying
+live output when this fixture changes.
 """
 
 import json
