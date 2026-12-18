@@ -951,11 +951,23 @@ class AppAPI:
                     # could not ask". The payload now says which it is.
                     extra = {}
                     _status_err = f"{type(e).__name__}: {e}"[:200]
-            body = {"ok": True, "version": VERSION,
+            # A STATUS THAT CANNOT FAIL IS NOT A CHECK (12-19, the other
+            # half): ok was hardcoded True here, so a box whose control plane
+            # was dead answered "ok" and only whispered "partial" underneath -
+            # and the install check's readiness wait reads this ok, so such a
+            # box reported ready after 0.0s. The answer is derived now: the
+            # control call is the thing being asked, and a control call that
+            # raises is not a healthy box. A build with no control hook to ask
+            # (tests, embedded) keeps ok True and says so with no_status.
+            body = {"ok": not _status_err, "version": VERSION,
                     "build": buildinfo.sha(), **extra}
             if _status_err:
                 body["partial"] = True
                 body["status_error"] = _status_err
+                body["why"] = ("the control plane did not answer, so this is "
+                               "the app process only and not a working box")
+            elif self.on_control is None:
+                body["no_status"] = True
             return await self._json(writer, 200, body)
         if path == "/v1/usage" and method == "GET":
             from . import usage
