@@ -2077,6 +2077,42 @@ def _mb(n) -> int:
 #: below this much free space on the data dir, every open says so
 LOW_SPACE_MB = 256
 
+#: THE JOURNAL MODE SWITCH (main 12-19), off by default.
+#: WAL maps the wal-index from solus.db-shm, and a write to a mapped page that
+#: the filesystem cannot back is a SIGBUS rather than an error - five of those
+#: killed the agent on 12-19. A rollback journal has no wal-index and nothing
+#: mapped, so it removes that class and turns a full filesystem into a plain
+#: ENOSPC the store already handles. The cost is that readers block writers.
+#: Default WAL: this lands as a switch, and turning it on is a decision made
+#: with the numbers in hand rather than at four in the morning.
+JOURNAL_ENV = "SOLUS_JOURNAL_MODE"
+JOURNAL_MODES = ("WAL", "DELETE", "TRUNCATE", "PERSIST", "MEMORY")
+
+
+def wanted_journal_mode(data_dir: str | None = None) -> str:
+    """Which journal mode this store should be in: the env, then the kv, then
+    WAL. A value that is not a real mode is ignored rather than passed to
+    SQLite, because a typo must not decide how the database is written."""
+    raw = str(os.environ.get(JOURNAL_ENV) or "").strip().upper()
+    if raw in JOURNAL_MODES:
+        return raw
+    if data_dir:
+        try:
+            con = sqlite3.connect(
+                "file:%s?mode=ro" % os.path.join(data_dir, "solus.db"),
+                uri=True, timeout=1.0)
+            try:
+                row = con.execute(
+                    "SELECT v FROM kv WHERE k='journal_mode'").fetchone()
+            finally:
+                con.close()
+            got = str(row[0]).strip().upper() if row else ""
+            if got in JOURNAL_MODES:
+                return got
+        except sqlite3.Error:
+            pass
+    return "WAL"
+
 
 def _fs_type(path: str) -> str:
     """The filesystem type that holds `path`, from /proc/self/mountinfo.
@@ -2623,7 +2659,8 @@ class Store:
             # worker subprocesses share this file: WAL so readers never
             # block the writer, a busy timeout so a locked write retries
             # instead of erroring the job
-            raw.execute("PRAGMA journal_mode=WAL")
+            raw.execute("PRAGMA journal_mode="
+                        + wanted_journal_mode(self.data_dir))
             raw.execute("PRAGMA busy_timeout=3000")
             # THE WAL'S OWN LIMIT, SET RATHER THAN ASSUMED (main 12-17): with
             # no pragma the limit is SQLite's default of 1000 pages, which is
@@ -2699,6 +2736,17 @@ class Store:
         # created them, so a later reading has something true to compare to
         self._ids = self._identities()
 
+    def journal_mode(self) -> str:
+        """The mode this connection is actually in, lowercased by SQLite."""
+        try:
+            row = self.db.execute("PRAGMA journal_mode").fetchone()
+            return str(row[0]).lower() if row is not None else ""
+        except Exception:       # noqa: BLE001 - unknown means "not WAL"
+            return ""
+
+    def in_wal(self) -> bool:
+        return self.journal_mode() == "wal"
+
     def vacuum_enabled(self) -> bool:
         """Whether this store may rewrite itself to reclaim free pages.
 
@@ -2770,6 +2818,14 @@ class Store:
         # a reader - health, the doctor, a backup - takes no claim, so the claim
         # cannot exclude it. Asked of the system instead, and a skip is a log
         # line rather than silence.
+        if not self.in_wal():
+            # NO WAL, NO CHECKPOINT (12-19): in a rollback journal there is
+            # nothing to checkpoint and nothing mapped to cut down. The loop
+            # stays; it just has nothing to do, so the switch can be turned
+            # back without re-wiring anything.
+            out["why"] = "not in WAL mode: nothing to checkpoint"
+            out["skipped"] = True
+            return out
         if str(mode).upper() == "TRUNCATE":
             _hold = self.other_holders()
             if _hold.get("others"):
@@ -9281,7 +9337,10 @@ class Store:
 
     #: the files whose replacement orphans this connection: the database and
     #: its two sides
-    _DB_FILES = ("", "-wal", "-shm")
+    #: the database and every side a mode can create. -journal is there for
+    #: the rollback modes: the check that caught a replaced file once must not
+    #: go blind just because the side is called something else (12-19).
+    _DB_FILES = ("", "-wal", "-shm", "-journal")
 
     #: how many statements of one transaction are kept for a replay. A
     #: transaction is committed every few statements in this codebase, so this
@@ -9373,6 +9432,29 @@ class Store:
                     replaced.append(base)
             except (OSError, ValueError):
                 continue
+        # A RENAMED FILE KEEPS ITS DESCRIPTOR (12-19): the loop above matches
+        # descriptors whose TARGET still has the right name, so a file that was
+        # renamed and replaced - mv solus.db aside, copy another into its place
+        # - is invisible to it, and that is one of the two shapes the check
+        # exists to catch. So when the name-matched pass finds nothing, the
+        # descriptor is matched by identity instead: an open descriptor whose
+        # (device, inode) is the one this connection recorded, while the path
+        # now holds a different inode, is a replaced file whatever it is called.
+        if not hits and not replaced and self._ids:
+            for fd in fds:
+                try:
+                    st = os.fstat(int(fd))
+                except (OSError, ValueError):
+                    continue
+                for suf, ident in (self._ids or {}).items():
+                    if not ident or list(ident) != [st.st_dev, st.st_ino]:
+                        continue
+                    p = want + suf
+                    try:
+                        if os.stat(p).st_ino != st.st_ino:
+                            replaced.append(p)
+                    except OSError:
+                        hits.append(p)
         if not hits and not replaced:
             return {}
         return {"path": want, "targets": sorted(set(hits + replaced)),
@@ -9710,7 +9792,8 @@ class Store:
             raw = sqlite3.connect(path, check_same_thread=False)
             raw.row_factory = sqlite3.Row
             try:
-                raw.execute("PRAGMA journal_mode=WAL")
+                raw.execute("PRAGMA journal_mode="
+                            + wanted_journal_mode(self.data_dir))
                 raw.execute("PRAGMA busy_timeout=3000")
                 raw.execute(
                     f"PRAGMA wal_autocheckpoint={WAL_AUTOCHECKPOINT_PAGES}")

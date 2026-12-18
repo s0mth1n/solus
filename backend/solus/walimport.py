@@ -60,6 +60,15 @@ def _scratch_copy(data_dir: str) -> tuple:
     live = os.path.join(data_dir, "solus.db")
     copy = os.path.join(tmp, "solus.db")
     src = _live_connect(data_dir)
+    # READERS BLOCK WRITERS IN A ROLLBACK JOURNAL (main 12-19): in WAL a reader
+    # never stops the agent writing, but with the journal-mode switch on, this
+    # backup holds a shared lock for as long as it copies. The copy is of a
+    # few hundred kilobytes, and the timeout is short so that a busy agent
+    # makes this fail fast rather than stall it.
+    try:
+        src.execute("PRAGMA busy_timeout=500")
+    except sqlite3.Error:
+        pass
     try:
         dst = sqlite3.connect(copy)
         try:

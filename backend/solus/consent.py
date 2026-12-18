@@ -228,7 +228,14 @@ def _connect() -> sqlite3.Connection:
             os.chmod(_path, 0o600)
         except OSError:
             pass
-    conn.execute("PRAGMA journal_mode=WAL")
+    # THE MODE IS A SWITCH, AND IT APPLIES HERE TOO (main 12-19): the consent
+    # store is a second database on the same filesystem, so leaving it on WAL
+    # while the main store moved to a rollback journal would keep the mapped
+    # wal-index - and the SIGBUS class - alive in the one file nobody would
+    # think to look at.
+    from .store import wanted_journal_mode
+    conn.execute("PRAGMA journal_mode=" + wanted_journal_mode(
+        os.path.dirname(_path) or None))
     conn.execute("PRAGMA synchronous=FULL")
     if not _ready:
         conn.executescript(_SCHEMA)
