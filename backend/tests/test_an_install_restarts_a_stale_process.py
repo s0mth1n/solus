@@ -149,3 +149,28 @@ def test_an_install_restarts_a_box_that_cannot_be_asked(tmp_path):
     assert "the app API is off" in out, out
     assert "so it is restarted rather than assumed" in out, out
     assert "nothing changed: not restarting it" not in out, out
+
+
+def test_a_process_that_reports_unknown_is_not_this_code(tmp_path):
+    """The box's /status said build "unknown": buildinfo's git fallback is
+    refused on a root-owned checkout run as the service user, so the installer
+    asked the process, got "unknown", could not match, and restarted every
+    time. "unknown" is not the code on disk and the rule must not treat it as
+    one - the install now stamps the build so the process can answer with a
+    real sha and the no-op works again."""
+    repo, env, log = _box(tmp_path)
+    code, out = _install(env)
+    assert code == 0, out
+
+    api = _Api()
+    try:
+        _point_the_box_at(tmp_path, api)
+        api.build = "unknown"
+        log.write_text("")
+        code, out = _install(env)
+        assert code == 0, out
+        assert "restart solus" in log.read_text(), out
+        assert "unknown" in out, out
+        assert "nothing changed: not restarting it" not in out, out
+    finally:
+        api.stop()

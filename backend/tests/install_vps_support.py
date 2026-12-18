@@ -158,6 +158,15 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
             # path used to judge the whole install on. A shim that always
             # exited 0 would have made that defect untestable.
             f"sys.exit(0 if '--health' not in sys.argv or {health!r} == 'ok' else 1)\n")
+    if with_package:
+        # THE REAL BUILD LOGIC, NOT A SHIM (12-18): a case about which build the
+        # process reports has to ask the code that answers that question. The
+        # shim package has no buildinfo, and re-implementing it in a test would
+        # be a second copy of the order it reads things in.
+        import shutil as _shutil
+        _real = os.path.join(HERE, "solus", "buildinfo.py")
+        if os.path.exists(_real):
+            _shutil.copy(_real, src / "backend" / "solus" / "buildinfo.py")
     (src / "deploy" / "solus.service").write_text("UNIT\n")
     (src / "deploy" / "solus.logrotate").write_text("LOGROTATE\n")
     subprocess.run(["git", "init", "-q", "-b", "main"], cwd=src, check=True)

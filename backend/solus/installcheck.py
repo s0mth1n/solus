@@ -44,6 +44,15 @@ HOST = "127.0.0.1"
 PORT = 8787
 TIMEOUT = 60          # a turn is a model call; 60 s is generous and bounded
 POLL = 1.0
+# A CHECK THAT CRIES WOLF AFTER EVERY RESTART IS NOT A CHECK (main 12-18). The
+# install runs this seconds after a restart, and the app is still warming: it
+# failed with "no answer reached the record in 60s ... the turn did not finish"
+# on a box where the operator posted a real message minutes later and got an
+# answer in about two seconds. So the check waits for the app to say it is
+# ready before it posts, and posts at most twice, and it reports what it
+# waited for rather than only that it gave up.
+READY_S = 60.0        # how long a just-restarted app may take to report ready
+TRIES = 2             # the probe is posted at most this many times
 
 
 def probe_text() -> str:
@@ -136,44 +145,86 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
         return 3, ("the app API is not listening on %s (%s): with "
                    "services.app_api on it should be, so this is BLOCKED, "
                    "not a failed answer" % (base, type(e).__name__))
-    text = probe_text()
-    try:
-        posted = _call("/v1/message", token,
-                       {"text": text, "client_id": "installcheck-" + text[-6:]},
-                       base=base)
-    except urllib.error.HTTPError as e:
-        # the same trap one line down: a refused post is not a generic error
-        return 1, _refused(e)
-    except (urllib.error.URLError, OSError, ValueError) as e:
-        return 1, ("the app refused the message (%s: %s)"
-                   % (type(e).__name__, str(e)[:160]))
-    msg_id = posted.get("msg_id")
-    started = time.time()
-    while time.time() - started < timeout:
+    # WAIT FOR READY, BOUNDED, AND SAY HOW LONG IT TOOK (main 12-18). Health
+    # answering ok is the app saying its own store and loops are up; posting
+    # before that is what measured a warming box as a broken one. A health
+    # that never says ok is not a reason to skip the probe - the probe is the
+    # real question - so this records the wait and carries on.
+    ready_started = time.time()
+    ready_after = None
+    while time.time() - ready_started < READY_S:
         try:
-            page = _call("/v1/history?limit=10", token, base=base)
+            health = _call("/v1/health", token, base=base)
         except urllib.error.HTTPError as e:
-            # a token revoked mid-run is a refusal, not a slow answer: polling
-            # it for the whole timeout would report it as "did not finish"
             return 1, _refused(e)
         except (urllib.error.URLError, OSError, ValueError):
             sleep(POLL)
             continue
-        for m in page.get("messages") or []:
-            if int(m.get("id") or 0) <= before:
-                continue
-            # the history table's own vocabulary: an agent-authored row is
-            # role "agent" (appapi.py emit -> app_history), not "assistant"
-            if m.get("role") in ("agent", "assistant") \
-                    and (m.get("text") or "").strip():
-                return 0, ("it answered a message posted through its own "
-                           "inbound handler: msg_id %s answered by history id "
-                           "%s after %.1fs, and nothing was sent to him"
-                           % (msg_id, m.get("id"), time.time() - started))
+        if isinstance(health, dict) and health.get("ok"):
+            ready_after = time.time() - ready_started
+            break
         sleep(POLL)
-    return 1, ("the message was posted through its own handler and no answer "
-               "reached the record in %.0fs (msg_id %s): the turn did not "
-               "finish" % (timeout, msg_id))
+    ready_said = ("" if ready_after is None
+                  else " (the app reported ready after %.1fs)" % ready_after)
+
+    # POSTED AT MOST TWICE, WITH THE CLOCK REPORTED (main 12-18): a turn that
+    # was still warming when the first post went in has not failed, and the
+    # operator's own message proved the box answers. The second post is the
+    # retry; the numbers in the sentence are what makes a real failure readable
+    # instead of one more "did not finish".
+    msg_ids = []
+    all_started = time.time()
+    for attempt in range(1, TRIES + 1):
+        text = probe_text()
+        try:
+            posted = _call("/v1/message", token,
+                           {"text": text,
+                            "client_id": "installcheck-" + text[-6:]},
+                           base=base)
+        except urllib.error.HTTPError as e:
+            # the same trap one line down: a refused post is not a generic
+            # error
+            return 1, _refused(e)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            return 1, ("the app refused the message (%s: %s)"
+                       % (type(e).__name__, str(e)[:160]))
+        msg_id = posted.get("msg_id")
+        msg_ids.append(msg_id)
+        started = time.time()
+        while time.time() - started < timeout:
+            try:
+                page = _call("/v1/history?limit=10", token, base=base)
+            except urllib.error.HTTPError as e:
+                # a token revoked mid-run is a refusal, not a slow answer:
+                # polling it for the whole timeout would report it as "did not
+                # finish"
+                return 1, _refused(e)
+            except (urllib.error.URLError, OSError, ValueError):
+                sleep(POLL)
+                continue
+            for m in page.get("messages") or []:
+                if int(m.get("id") or 0) <= before:
+                    continue
+                # the history table's own vocabulary: an agent-authored row is
+                # role "agent" (appapi.py emit -> app_history), not "assistant"
+                if m.get("role") in ("agent", "assistant") \
+                        and (m.get("text") or "").strip():
+                    again = ("" if attempt == 1 else
+                             " (posted %d times: the first turn had not "
+                             "finished)" % attempt)
+                    return 0, ("it answered a message posted through its own "
+                               "inbound handler: msg_id %s answered by history "
+                               "id %s after %.1fs%s, and nothing was sent to "
+                               "him%s" % (msg_id, m.get("id"),
+                                          time.time() - all_started, again,
+                                          ready_said))
+            sleep(POLL)
+        if attempt < TRIES:
+            sleep(POLL)
+    return 1, ("no answer reached the record in %.0fs across %d post(s) "
+               "(msg_ids %s)%s: the turn did not finish"
+               % (time.time() - all_started, len(msg_ids),
+                  ", ".join(str(i) for i in msg_ids), ready_said))
 
 
 def main(cfg_path: str) -> int:
