@@ -28818,14 +28818,23 @@ class Solus:
         if claim.get("kind") in ("correction", "forget", "pin") \
                 and not _CLAIM_SAID.search(body):
             # no claim word to strip: the whole sentence was the claim
-            keep = []
-        else:
-            keep = [x for x in re.split(r"(?<=[.!?])\s+", body)
-                    if x.strip() and not _CLAIM_SAID.search(x)]
+            self.trace("claim_guard_rewrote", kind=claim.get("kind"),
+                       kept=0)
+            return line
+        # THE SAME RULE THE ACTION GUARD LEARNED (main 12-19). This branch
+        # stripped the claiming sentences and rejoined the survivors with
+        # single spaces, so a correction to one sentence flattened the answer's
+        # newlines, and an answer whose every sentence named the change was
+        # replaced by "That change did not save on my side" outright. The line
+        # is true and it is owed; it is not a substitute for the answer. Walk
+        # the lines, edit the sentences that claim, keep the rest byte for
+        # byte, and put the line at the end once.
+        _kept = [1 for x in re.split(r"(?<=[.!?])\s+|\n", body)
+                 if x.strip() and not _CLAIM_SAID.search(x)]
         self.trace("claim_guard_rewrote", kind=claim.get("kind"),
-                   kept=len(keep))
-        rest = " ".join(x.strip() for x in keep).strip()
-        return (rest + "\n\n" + line).strip() if rest else line
+                   kept=len(_kept))
+        return _answer_without_claims(
+            body, lambda part: line if _CLAIM_SAID.search(part) else "")
 
     def _time_rule(self) -> dict:
         """The owner's stored time-format rule, read before the clock line.
