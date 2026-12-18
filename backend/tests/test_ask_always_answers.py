@@ -31,6 +31,13 @@ def _texts(app):
     return [b for k, b in app.tg.sent if k == "text"]
 
 
+def _rows(app):
+    """What the composer wrote into memory: the row a vague subject must
+    never leave behind."""
+    return [r["text"] for r in app.store.db.execute(
+        "SELECT text FROM memory ORDER BY id")]
+
+
 def _park(store, tid, status="interrupted", ago=60):
     store.db.execute(
         "UPDATE tasks SET status=?, finished=? WHERE id=?",
@@ -262,6 +269,103 @@ def test_a_vague_ask_asks_what_the_thing_is(tmp_path, ask, question):
     assert texts and texts[0].startswith(question), texts
     assert app.store.tasks() == [], "no task, so nothing can scan for it"
     assert srv.requests == [], "the model is not asked to guess either"
+    assert _rows(app) == [], "and no row named after a thing he never named"
+    srv.stop()
+
+
+# THE LINE, IN THE SENTENCES THAT DREW IT (12-18). The question is not "is
+# the noun general": "the shoot", "the meeting" and "the rent" are all general
+# and all store, because each names a KIND of thing and a kind is a key he can
+# say again. The question is whether any word in the subject names a kind at
+# all. "my evening thing" is a placeholder with a clock word on it, and the
+# composer invented the name it stored for it.
+NAMED_SUBJECTS = [
+    "the shoot",                  # the composer's own sentence
+    "tablecraft shoot",           # the 12-16 decision: a move is a fact
+    "the meeting",                # REGRESSIONS 12-09: "the board meeting is
+                                  # on monday", then "the meeting is on
+                                  # tuesday" - a subject he uses, and a key
+                                  # the supersede rule is built on
+    "the meeting with the landlord",
+    "dinner with sam and priya",
+    "the dentist appointment",
+    "the rent for the flats",
+    "my flight to Delhi",
+    "the plumber is coming",
+    "evening thing for the tablecraft shoot",   # the ask decides the phrase
+]
+PLACEHOLDER_SUBJECTS = [
+    "evening thing",              # the live defect
+    "the evening thing",
+    "my thing",
+    "stuff",
+    "the usual",
+    "the other thing",            # a descriptor picks out nothing
+    "the big thing",
+]
+
+
+def test_the_line_between_a_name_and_a_placeholder():
+    """A proper name or a kind of thing is a subject the composer stores; a
+    bare placeholder with nothing else naming a thing is one it asks about.
+
+    Fails both ways: widening the placeholder set to a kind word turns the
+    named sentences into questions ("which shoot?"), and dropping the check
+    turns "the evening thing" back into a row under a name he never gave."""
+    from solus.agent import _day_subject_names_nothing
+    for subj in NAMED_SUBJECTS:
+        assert _day_subject_names_nothing(subj) is False, subj
+    for subj in PLACEHOLDER_SUBJECTS:
+        assert _day_subject_names_nothing(subj) is True, subj
+
+
+def test_a_named_day_subject_still_stores(tmp_path):
+    """The line holds on the real path, not only in the predicate: the
+    sentence the 12-16 decision was made for keeps its row and its note."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}],
+                                   "worker": []})
+    run(asyncio.wait_for(app.handle(
+        {"text": "move the tablecraft shoot to monday", "message_id": 5}), 30))
+    texts = _texts(app)
+    assert texts and texts[0].startswith("Noted - the tablecraft shoot is on")
+    assert len(_rows(app)) == 1 and "tablecraft shoot" in _rows(app)[0], \
+        _rows(app)
+    srv.stop()
+
+
+def test_a_placeholder_in_a_statement_asks_which_thing(tmp_path):
+    """The composer's commonest shape: a statement, not a move. "the evening
+    thing is on friday" asked nothing either and stored the invented name.
+
+    Fails when the guard is dropped: the reply is "Noted - the evening thing
+    is on Friday ..." and the row is written."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}],
+                                   "worker": []})
+    run(asyncio.wait_for(app.handle(
+        {"text": "the evening thing is on friday", "message_id": 5}), 30))
+    texts = _texts(app)
+    assert texts and texts[0].startswith("What is it that's on friday"), texts
+    assert _rows(app) == [], _rows(app)
+    assert srv.requests == [], "the model is not asked to guess either"
+    srv.stop()
+
+
+def test_a_placeholder_clause_does_not_swallow_the_clause_beside_it(tmp_path):
+    """Two clauses, one vague: the fact is stored and the question is asked
+    about the other one, in its own words. Neither clause may answer for
+    both - a row dropped because the sentence also asked is the silence this
+    lane exists to end, and a question naming both clauses is one he cannot
+    answer."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "?"}],
+                                   "worker": []})
+    run(asyncio.wait_for(app.handle(
+        {"text": "move my evening thing to friday, and the shoot is on "
+                 "saturday", "message_id": 5}), 30))
+    out = _texts(app)[0]
+    assert "the shoot is on Saturday" in out, out
+    assert "What is it you want moved to friday" in out, out
+    assert "shoot is on saturday?" not in out, out
+    assert _rows(app) == ["the shoot is on Saturday 19 Dec 2026"], _rows(app)
     srv.stop()
 
 

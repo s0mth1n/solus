@@ -17306,10 +17306,25 @@ class Solus:
         # clause is composed on its own, exactly as if he had sent it alone.
         _parts = _split_two_facts(text)
         if len(_parts) > 1:
-            _lines = [x for x in (self._day_fact(p_, msg_id)
-                                  for p_ in _parts) if x]
+            _lines, _ask = [], ""
+            for p_ in _parts:
+                _one = self._day_fact(p_, msg_id)
+                if _one:
+                    _lines.append(_one)
+                # a part that asks which thing still asks: one vague clause
+                # in a two-clause sentence must not be swallowed by the
+                # clause beside it that did compose
+                if self._day_ask and not _ask:
+                    _ask = self._day_ask
+            self._day_ask = _ask
             if _lines:
                 return " and ".join(_lines)
+            if _ask:
+                # every clause was answered by asking or by refusing, so the
+                # sentence is not composed again as one whole: a question
+                # built from the whole sentence would name the clause beside
+                # it too ("moved to tomorrow evening and the rent is due")
+                return None
         """A statement or move about a subject and a weekday is recorded
         in code: "<subject> is on <Day> <date>", with every earlier live
         row for the same subject on another day superseded. The date is
@@ -17318,6 +17333,7 @@ class Solus:
         q = (text or "").strip()
         self._day_note = ""
         self._day_decline = ""
+        self._day_ask = ""
         if tools.looks_secret(q):
             # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH THE NUMBER IN
             # THE ROW (PARITY C6, 12-16): "my card number 4111 1111 1111
@@ -17390,6 +17406,17 @@ class Solus:
         if re.search(r"(?i)\bremind", subject):
             # the reminder itself is a schedule, not a day fact; a move
             # that happens to mention a reminder is still a day fact
+            return None
+        if _day_subject_names_nothing(subject):
+            # ASK, DO NOT STORE AND DO NOT DROP (12-18): a subject that is a
+            # placeholder names nothing, so a row under it is a name the
+            # composer invented - and "the evening thing is on Saturday" is
+            # a row no later sentence of his can ever match or correct. The
+            # ask is the question the front door already asks for the same
+            # sentence, in his own words, and nothing is written.
+            self._day_ask = _referent_question(q)
+            self.trace("day_fact_not_stored", why="vague_subject",
+                       text=subject[:60])
             return None
         # A CONTRACTION IS STILL THE PRONOUN (12-16): the first token used to
         # be compared raw, so "I'm flying to Delhi", "we're meeting the
@@ -18785,6 +18812,18 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", _decline)
                 await self._send_and_record(_decline, reply_to=mid)
                 self.trace("secret_refused_plain")
+                return True
+            _ask = getattr(self, "_day_ask", "") or ""
+            if _ask:
+                # the subject is a placeholder: the question goes out instead
+                # of a row, and beside the row when a second clause composed
+                out = (_ask if not line else
+                       "Noted - " + line + "." + (self._day_note or "")
+                       + "\n\n" + _ask)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._send_and_record(out, reply_to=mid)
+                self.trace("move_day_vague_subject", text=out[:60])
                 return True
             _also = re.search(r"(?i)\bremind", text or "")
             if line and not _also:
@@ -23792,6 +23831,21 @@ class Solus:
                 self.store.add_message(CHAT_SESSION, "assistant", _decline)
                 await self._say(_decline, reply_to=reply_to)
                 self.trace("secret_refused_plain")
+                return
+            _day_ask = getattr(self, "_day_ask", "") or ""
+            if _day_ask:
+                # a placeholder subject asks which thing, whether or not the
+                # sentence is short enough to be answered plainly: the
+                # question is the answer, and the model is not asked to guess
+                out = (_day_ask if not _day_line else
+                       "Noted - " + _day_line + "."
+                       + (getattr(self, "_day_note", "") or "")
+                       + "\n\n" + _day_ask)
+                self.store.add_message(CHAT_SESSION, "user", text,
+                                   msg_id=reply_to)
+                self.store.add_message(CHAT_SESSION, "assistant", out)
+                await self._say(out, reply_to=reply_to)
+                self.trace("day_fact_vague_subject", text=out[:60])
                 return
             if _day_line and _pure_day_statement(text):
                 # a day statement is answered with the one line that was
@@ -42917,6 +42971,66 @@ def _names_something_else(rest: str) -> bool:
     return False
 
 
+# THE SUBJECT OF A DAY FACT IS A PLACEHOLDER, NOT A NAME (12-18).
+# "shift my evening thing to tomorrow evening" composed "the evening thing is
+# on Saturday 19 Dec 2026" and answered "Noted": the composer invented a name
+# for something he never named, and the row it wrote can never be matched to a
+# later sentence of his, because "the evening thing" is not a thing he says
+# twice.
+#
+# The line is NOT "is the noun general". Every one of these stores today and
+# must keep storing: "the shoot", "the meeting", "dinner", "the rent", "the
+# plumber", "the tablecraft shoot". They name a KIND of thing, which is what
+# the composer is for, and REGRESSIONS 12-09 is the product using "the
+# meeting" as a subject on purpose: "the board meeting is on monday" then "the
+# meeting is on tuesday" retires the board meeting only on a correction cue,
+# so a bare kind word is a key the supersede rule is built on.
+#
+# The line is the word that names no kind at all - thing, stuff, junk, one,
+# the usual - with nothing else in the subject that names one. "my evening
+# thing" is a placeholder with a clock word on it; "the tablecraft shoot" is a
+# name. A name is what makes the row answerable later, so a placeholder asks
+# which thing instead. It is the same line _names_something_else draws for
+# asks: "find the solus agent android thing" names the solus agent android,
+# and "my evening thing" names nothing.
+_PLACEHOLDER_HEAD = re.compile(
+    r"(?i)\b(?:things?|stuff|junk|ones?|usual|regular)\b")
+# the words that say how big or how old a placeholder is, not which thing it
+# is: "the other thing" and "the big thing" pick out nothing either
+_DAY_SUBJECT_QUALIFIER = _DESCRIPTOR | frozenset(
+    "big small little tiny huge weird funny only main".split())
+
+
+def _day_subject_names_nothing(subject: str) -> bool:
+    """Whether a day fact's subject is a placeholder rather than a name.
+
+    True for "evening thing", "stuff", "usual", "the other thing" - the
+    composer would have to invent the name it stores. False for "the shoot",
+    "the meeting", "the tablecraft shoot", "dinner with sam", "my flight to
+    Delhi", "the rent for the flats": any word there that is not a determiner,
+    a descriptor, a clock word or a verb is the kind of thing he is talking
+    about, and a kind is storable. "the evening thing for the tablecraft
+    shoot" names the shoot and stores, because the ask decides the phrase
+    (B-51), not the other way round."""
+    sub = re.sub(r"(?i)^(?:the|my|our|your|his|her|their|that|this|a|an)\s+",
+                 "", " ".join((subject or "").split()))
+    if not sub:
+        return True
+    m = _PLACEHOLDER_HEAD.search(sub)
+    if not m:
+        return False
+    rest = sub.replace(m.group(0), " ", 1)
+    for w in re.findall(r"[A-Za-z][A-Za-z']*", rest):
+        lw = w.lower().strip("'")
+        if lw in _REFERENT_EMPTY or lw in _REFERENT_TIME \
+                or lw in _DAY_SUBJECT_QUALIFIER:
+            continue
+        if _REFERENT_VERB.fullmatch(lw):
+            continue
+        return False        # it names a kind of its own, so it stores
+    return True
+
+
 def _missing_referent(text: str) -> str | None:
     """The phrase an ask points at without ever naming it: "my thing",
     "the usual", "tidy things up" - or a description of the kind of thing
@@ -43123,6 +43237,18 @@ def _referent_question(text: str) -> str:
     if re.search(r"(?i)\b(delete|remove)\b", low):
         return ("What should I delete? Name the file or folder and I'll "
                 "remove just that.")
+    # A STATEMENT, NOT A MOVE (12-18): "the evening thing is on friday" is
+    # the composer's commonest shape and the move question does not fit it -
+    # there is nothing to move. The day he said is his own word, and what he
+    # will get is a row, so that is what the tail promises.
+    _dm = re.search(r"(?i)\b(?:is|are|was|were)\s+(?:on\s+|next\s+|"
+                    r"this\s+)?(.+)$", t)
+    if _dm and re.search(r"(?i)\b(?:today|tonight|tomorrow|next week|"
+                         r"monday|tuesday|wednesday|thursday|friday|"
+                         r"saturday|sunday)\b", low):
+        when = " ".join(_dm.group(1).split()).rstrip(".!")
+        return (f"What is it that's on {when}? Name it and I'll note the day "
+                "against that.")
     return "What's the thing you mean? Name it and I'll do it."
 
 
