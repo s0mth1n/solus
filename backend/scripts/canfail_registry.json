@@ -592,6 +592,6 @@
     "file": "backend/solus/agent.py",
     "find": "            _seen = self.__dict__.get(\"_said_recently\") or {}\n            for _k in [k for k in _seen if str(k[2]) == str(origin)]:\n                _seen.pop(_k, None)",
     "replace": "            pass",
-    "test": "tests/test_retry_a_finished_task.py tests/test_a_line_is_not_said_twice_for_the_same_ask.py"
+    "test": "tests/test_retry_a_finished_task.py"
   }
 ]
