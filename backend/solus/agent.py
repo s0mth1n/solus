@@ -13960,7 +13960,8 @@ class Solus:
                 # had no path into memory when the extractor answered
                 # NOTHING, and nothing in the run noticed the empty
                 # store. His own sentence is grounded by definition.
-                _self_line = _self_fact_sentence(q)
+                _self_line = _self_fact_sentence(q) or \
+                    _held_fact_sentence(q)
                 if _self_line:
                     # REG-625 regression: his own sentence can hold two
                     # dated facts, and one row for both is the row that
@@ -45521,6 +45522,69 @@ def _self_fact_sentence(text: str) -> str:
             # (main 12-11: nothing hypothetical is a fact)
             continue
         if len(sent.split()) < 3 and not re.search(r"\d", sent):
+            continue
+        if tools.looks_secret(sent):
+            continue
+        return sent
+    return ""
+
+
+# A THIRD-PARTY STATEMENT HE HOLDS (12-19): "sam is coming at 6" is his
+# evening and had no path into memory when the extractor answered NOTHING;
+# "the deposit is 1.5 lakh" is his money and had none either. The floor for
+# his own first-person sentences is _self_fact_sentence; this is the same
+# floor for the sentences that name someone or something else.
+#
+# WHAT MAKES IT HIS RATHER THAN AN OPINION: it carries a WHEN, an AMOUNT or
+# a QUANTITY - a time, a day, a number, or money words. "sam is a difficult
+# person" carries none of those and is an opinion about someone else, which
+# is not a fact about his life. That is the line the product can actually
+# draw; where a sentence sits on it ambiguously, storing it is the safer
+# error, because a stored fact he can correct beats a dropped one.
+_HELD_SIGNAL = re.compile(
+    r"(?i)(\d|\b(?:am|pm|o'clock)\b|\b(?:monday|tuesday|wednesday|"
+    r"thursday|friday|saturday|sunday|today|tomorrow|tonight|"
+    r"rupees|rs|inr|lakh|lakhs|crore|crores|dollars|euros|pounds|"
+    r"thousand|hundred|half)\b)")
+
+def _held_fact_sentence(text: str) -> str:
+    """A sentence about someone or something else that carries something he
+    holds: his words, whole, when the extractor answered NOTHING.
+
+    Same floor as _self_fact_sentence, one step out. The difference is the
+    signal: his own sentence needs only the first person, while a sentence
+    naming someone else needs a WHEN, an AMOUNT or a QUANTITY to be a fact
+    about his life rather than an opinion about them. A question, a request,
+    a correction, a hypothetical and a secret are refused exactly as they are
+    there.
+    """
+    for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
+        sent = sent.strip()
+        if not sent or sent.endswith("?") or len(sent) > 200:
+            continue
+        if _SELF_CUE.match(sent):
+            continue                    # that one is the first-person floor
+        if _CORRECTION_CUE.search(sent) or _is_new_request(sent):
+            continue
+        if _HYPOTHETICAL_CUE.search(sent):
+            continue
+        # A HYPOTHETICAL IS NOT A FACT WHATEVER ITS SUBJECT (12-19): the cue
+        # above only knows the first person ("if I", "I'd"), so "if the
+        # plumber comes at 6pm sunday i'll pay him" walked into the floor and
+        # was stored. A sentence that opens with a condition is a what-if.
+        if re.match(r"(?i)\s*(?:if|when|unless|suppose|what if|imagine)\b",
+                    sent):
+            continue
+        # AND NEITHER IS A REQUEST (12-19): "remind me at 6pm sunday to call
+        # the plumber" carries a time and a number, and it is an instruction -
+        # the schedule path owns it, not memory.
+        if re.match(r"(?i)\s*(?:remind|call|text|message|email|send|book|"
+                    r"set|schedule|tell|ask|check|find|get|make|do|pick|"
+                    r"drop|order|buy|pay|cancel)\b", sent):
+            continue
+        if not _HELD_SIGNAL.search(sent):
+            continue                    # no when, no amount: an opinion
+        if len(sent.split()) < 3:
             continue
         if tools.looks_secret(sent):
             continue
