@@ -825,7 +825,13 @@ def partial_line(info: dict, piece: int = SPLIT_PIECE) -> str:
         return ""
     heard, pieces = int(info.get("heard") or 0), int(info.get("pieces") or 0)
     if heard >= pieces:
-        return ""
+        # EVERY PIECE CAME BACK IS NOT EVERY WORD (12-18): the split path
+        # recovered 50 of 62 words on the note in docs/LONG-VOICE.md, 81%, so
+        # a clean split says what happened to the note - it was read in parts
+        # and a long note can lose words - instead of claiming a whole read.
+        # Phrased as measurement, and true at 81% and above it.
+        return (f"I read that in {pieces} parts. A long note can come back "
+                "missing words, so check anything in it that matters.")
     minutes = max(1, round(heard * piece / 60))
     return (f"I heard about {minutes} of the {pieces} parts of that note - "
             f"{pieces - heard} did not come through. Send the important part "

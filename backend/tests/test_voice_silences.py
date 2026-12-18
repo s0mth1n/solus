@@ -199,3 +199,52 @@ def test_a_transport_with_no_voice_send_is_traced(tmp_path, monkeypatch):
     assert "voice_no_transport" in seen, seen[-15:]
     assert spoken == []
     srv.stop()
+
+
+def test_an_unreadable_group_sends_text(tmp_path, monkeypatch):
+    """The costly direction is speaking into a room, so a group check that
+    cannot be read is not permission to speak. A trace alone left the
+    behaviour unchanged (main, 12-18)."""
+    app, srv, spoken = _app(tmp_path, {"front": [
+        {"content": "Your flight lands at six tonight, and the hotel is "
+                    "booked."}]}, monkeypatch)
+    app.cfg.asr = types.SimpleNamespace(api_key=lambda: "k", base_url="",
+                                        model="", name="groq")
+
+    async def transcribe(b):
+        return "what time is my flight"
+
+    app._transcribe = transcribe
+    from solus import groups as _grp
+
+    def boom():
+        raise RuntimeError("the group table is unreadable")
+
+    monkeypatch.setattr(_grp, "current", boom)
+    seen = _spy(app)
+    _go(app, _voice_item(84))
+    assert "voice_group_check_failed" in seen, seen[-15:]
+    assert spoken == [], "an unreadable group must never be spoken into"
+    assert any("hotel" in t for t in _texts(app))     # the words still go
+    srv.stop()
+
+
+def test_a_split_note_says_it_was_read_in_parts(monkeypatch):
+    """Every piece coming back is not every word: the split path recovered 50
+    of 62 words on the note in docs/LONG-VOICE.md, so a clean split says it
+    was read in parts rather than claiming a whole read."""
+    async def fake_transcribe(data, cfg, **kw):
+        return "some words came back", None
+
+    monkeypatch.setattr(asr, "transcribe", fake_transcribe)
+    monkeypatch.setattr(asr, "split_ogg", lambda data, piece=0: [b"a", b"b",
+                                                                b"c"])
+    text, why, info = asyncio.run(
+        asr.transcribe_note(b"OggS" + b"x" * 5000, None, seconds=180))
+    assert text and info["split"] is True and info["heard"] == info["pieces"]
+    line = asr.partial_line(info)
+    assert "3 parts" in line and "missing words" in line
+    # and it is measurement, not apology
+    assert "sorry" not in line.lower()
+    # a short note still says nothing at all
+    assert asr.partial_line({"split": False, "pieces": 1, "heard": 1}) == ""

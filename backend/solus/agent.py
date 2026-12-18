@@ -19640,10 +19640,13 @@ class Solus:
                         self.store.group_get(int(_g["chat_id"])) or {}):
                     return False
             except Exception as e:
-                # the group check failing must not be silent: falling through
-                # here is what would speak into a room (12-18)
+                # AN UNREADABLE GROUP IS TREATED AS TEXT (12-18): the costly
+                # direction is speaking into a room, and a check that cannot be
+                # read is not permission to speak. A trace alone left the
+                # behaviour unchanged, which is a note to ourselves, not a fix.
                 self.trace("voice_group_check_failed",
                            error=f"{type(e).__name__}: {e}"[:120])
+                return False
             if not reply_to or reply_to < 0:
                 return False
             if not hasattr(self.tg, "send_voice"):
