@@ -355,3 +355,35 @@ family) is recorded only here.
 Still open, in order: consent's `identity.rs` against our `SOURCES`, then
 checkpoint's field list against troublemaker's twelve, then the two re-pins
 above.
+
+## The two leftovers, closed (12-18)
+
+### consent.py - zeroclaw `sop/approval/identity.rs`
+
+Not applicable, and now for a stated reason. `identity.rs` maps a
+transport-derived principal to the approver *groups* it belongs to, so the
+broker can enforce a policy's required-group membership and quorum, with a
+config-backed resolver and source-qualified member entries (`http:<subject>`,
+`agent:<alias>`, `channel:<key>:<sender>`). Solus has one owner: there is
+exactly one principal who may approve, so a group list and a quorum have
+nothing to describe. The part that does carry is the derivation rule, and the
+port states it: the principal comes from the resolved transport, never from a
+client-supplied body. **Not applicable; the rule is taken.**
+
+### checkpoint.py - the field list
+
+The field list is **not** troublemaker's, and `PROVENANCE.md` said it was. Their
+`StructuredHandoff` is a narrative handoff for a fresh context: goal,
+constraints, completed, inProgress, nextSteps, decisions, provenance,
+uncertainties, superseded, toolReceipts, routing. Ours is a message tree for
+resuming the same task: version, task_id, step, written_at, messages, and
+`inflight`. What is genuinely theirs is the reader that returns null rather than
+a half-parsed object, and the idea of a bound per field. Corrected in
+`PROVENANCE.md` in this branch, which is the kind of thing this audit exists to
+catch: the citation was wider than the port.
+
+## Closed
+
+Every port this document names is now either diffed against a fetched upstream,
+or named as undiffable with the reason (leakguard and phone: the cited file is
+gone). Nothing is left in the "still open" list.
