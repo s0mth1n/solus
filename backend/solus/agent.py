@@ -5071,10 +5071,13 @@ class Solus:
                 pseq = 0
         pseq += 1
         self._phone_ap_seq = pseq
-        try:
-            self.store.kv_set("phone_ap_seq", str(pseq))
-        except Exception:
-            pass
+        # THE COUNTER IS PERSISTED, THE MEMORY COPY IS THE FLOOR (12-18).
+        # The in-memory sequence is what keeps two approvals in one second
+        # apart within this process; the stored one is what keeps a restart
+        # from reusing a key a pending approval still holds. A lost write
+        # costs a collision after a restart, so it is named rather than
+        # swallowed - and the memory copy still bounds it here.
+        self._kv_set("phone_ap_seq", str(pseq))
         key = -pseq
         ev = asyncio.Event()
         card = {"id": f"ap-{key}", "summary": summary[:300], "risk": level,
