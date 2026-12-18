@@ -3484,6 +3484,9 @@ def test_a_flight_ask_with_no_city_is_asked_again_and_builds_nothing(tmp_path):
     assert "still need the city" in second[-1].lower(), second
     assert not app.store.tasks(), app.store.tasks()
     assert not [k for k, _v in app.tg.sent if k == "doc"]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 def test_our_own_sentence_is_never_filed_as_his_fact(tmp_path):

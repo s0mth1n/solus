@@ -4721,6 +4721,9 @@ def test_thin_research_answer_bounces_once(tmp_path):
     assert "example.com" in res
     assert any("Final check" in str(r.get("messages", []))
                for r in srv.requests)
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -4741,6 +4744,9 @@ def test_undated_source_survives_one_bounce_and_delivers(tmp_path):
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",
                                (row["id"],)).fetchone()["result"]
     assert "Pixel 8a" in res
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
