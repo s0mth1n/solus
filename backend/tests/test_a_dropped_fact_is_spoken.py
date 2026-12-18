@@ -4,7 +4,8 @@ The path a stated fact takes: his message -> _memory_extract (spawned after
 the turn) -> _auto_remember, where the extractor stores what it keeps ->
 store.stated_not_stored(text, msg_id) compares the numbers and dates he stated
 against what the store now holds -> and, when something is missing, an audit
-row, a trace, and one line to him that names a COUNT and never the values.
+row, a trace, and one line to him that names the phrase he used (12-18: a
+count told him something was lost and gave him nothing to do about it).
 
 Where it used to stop, twice over:
 - the report called gap_note/gap_fields as methods on the store when they are
@@ -15,8 +16,10 @@ Where it used to stop, twice over:
   _memory_extract and this reds; the helper tests in test_stated_not_stored.py
   stay green, which is exactly how the loss was invisible before.
 
-The values never reach the line: the same rule that keeps a card number out of
-the audit row applies to a reply, which would put it in his history again.
+The phrase is his own words, so nothing new is disclosed, and it still goes
+through Store.redact_text on the way out: a line is written to the messages
+table as well as sent, which is the same reason the audit row carries no
+values.
 """
 import asyncio
 

@@ -1,9 +1,9 @@
 [
   {
-    "name": "/new says its line five times (the store dedupes the history)",
+    "name": "/new says its line five times (five distinct copies beat the dedupe)",
     "file": "backend/solus/agent.py",
-    "find": "            self._boundary()\n            await self._say(\"New topic. It is the same chat, and \"\n                               \"everything before it is still remembered.\")",
-    "replace": "            self._boundary()\n            for _ in range(5):\n                await self._say(\"New topic. It is the same chat, and \"\n                                \"everything before it is still remembered.\")",
+    "find": "        if cmd == \"/new\":\n            self._boundary()\n            await self._say(\"New topic. It is the same chat, and \"\n                               \"everything before it is still remembered.\")\n            return True",
+    "replace": "        if cmd == \"/new\":\n            self._boundary()\n            for _i in range(5):\n                await self._say(\"New topic. It is the same chat, and \"\n                                \"everything before it is still remembered.\"\n                                \" %d\" % _i)\n            return True",
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
@@ -72,8 +72,8 @@
   {
     "name": "a command that starts during a stop runs anyway",
     "file": "backend/solus/shellrun.py",
-    "find": "    if _STOP_GEN != _gen:",
-    "replace": "    if False:  # the stop cannot see a command that was still starting",
+    "find": "    if _STOP_GEN != _gen or (\n            _scope and _SCOPE_GEN.get(_scope, 0) != _scope_gen):",
+    "replace": "    if False:",
     "test": "tests/test_stop_covers_the_start_window.py::test_a_command_overtaken_by_a_stop_kills_itself"
   },
   {
@@ -747,5 +747,82 @@
     "find": "pytest-xdist\npytest-timeout",
     "replace": "pytest-xdist",
     "test": "tests/test_gate_env.py::test_gate_plugin_flags_are_declared_and_importable"
+  },
+  {
+    "name": "a stated value that did not land is recorded and only counted",
+    "file": "backend/solus/agent.py",
+    "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "replace": "                    if False:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "test": "tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_named_not_counted"
+  },
+  {
+    "name": "the dropped value goes back to him unredacted",
+    "file": "backend/solus/agent.py",
+    "find": "                        _phrase = (self.store.redact_text(_phrase)\n                                   if _phrase else \"\")",
+    "replace": "                        _phrase = _phrase",
+    "test": "tests/test_stated_not_stored_speaks.py::test_the_phrase_goes_out_through_redact_text"
+  },
+  {
+    "name": "a fact from the web is stored as confirmed",
+    "file": "backend/solus/store.py",
+    "find": "        if trust in (\"web\", \"peer\") or source == \"whatsapp_import\":\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "replace": "        if False:\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "test": "tests/test_memory_trust.py::test_trust_tags_and_web_never_confirmed"
+  },
+  {
+    "name": "two values for one thing are served as two facts",
+    "file": "backend/solus/store.py",
+    "find": "        _conf = self._conflicts(rows)",
+    "replace": "        _conf = {}",
+    "test": "tests/test_recall_conflict.py::test_two_values_for_one_thing_come_back_as_one"
+  },
+  {
+    "name": "a report with nothing to attach says nothing about a document",
+    "file": "backend/solus/agent.py",
+    "find": "                    if (_substantive and not _pdfdrops and not _reads_as_failure",
+    "replace": "                    if (False and _substantive and not _pdfdrops and not _reads_as_failure",
+    "test": "tests/test_delivery_note.py::test_a_report_with_nothing_to_attach_says_so_in_its_own_words"
+  },
+  {
+    "name": "a retry after a doubt goes out with no marker",
+    "file": "backend/solus/telegram.py",
+    "find": "                    body[key] = f\"{cls.DUP_MARK}\\n{body[key]}\"",
+    "replace": "                    body[key] = body[key]",
+    "test": "tests/test_a_redelivery_that_may_duplicate_is_marked.py::test_a_retry_after_a_doubt_carries_the_marker"
+  },
+  {
+    "name": "memory_pin is no longer offered to the front",
+    "file": "backend/solus/tools.py",
+    "find": "               \"memory_list\", \"memory_pin\",",
+    "replace": "               \"memory_list\",",
+    "test": "tests/test_memory_surface.py::test_pin_is_a_tool_and_review_is_a_command"
+  },
+  {
+    "name": "a recall answer is not capped",
+    "file": "backend/solus/store.py",
+    "find": "        cap = limit or self.RECALL_LINES",
+    "replace": "        cap = limit or 10 ** 6",
+    "test": "tests/test_recall_cap.py::test_a_long_answer_is_capped_and_says_how_many_are_left"
+  },
+  {
+    "name": "a fact said in an earlier year is not told with its year",
+    "file": "backend/solus/decay.py",
+    "find": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who} in {month} {when.tm_year}\"",
+    "replace": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who}\"",
+    "test": "tests/test_memory_age.py::test_a_price_is_marked_with_when_he_said_it"
+  },
+  {
+    "name": "recency is a flat bonus again, so a fresh mention beats the answer",
+    "file": "backend/solus/store.py",
+    "find": "            scored.append((0.5 * rel + 0.3 * rec * rel + 0.2 * tw, -i, r))",
+    "replace": "            scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))",
+    "test": "tests/test_recall_best_match.py::test_the_row_that_answers_the_question_is_served_first"
+  },
+  {
+    "name": "a long answer is sent as its first part only",
+    "file": "backend/solus/telegram.py",
+    "find": "    return _shape_split(text, limit)",
+    "replace": "    return _shape_split(text, limit)[:1]",
+    "test": "tests/test_delivery_never_loses.py::test_a_long_answer_arrives_whole"
   }
 ]

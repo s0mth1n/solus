@@ -7,17 +7,27 @@ but a dropped fact is exactly the thing he would not know to look for, and a
 memory that quietly loses a date is the silence defect in the one place he
 trusts most.
 
-The line names a COUNT, never the values: the same rule that keeps a card
-number out of the audit row applies to a reply that would put it in his
-history a second time.
+THE LINE NAMES THE PHRASE, NOT A COUNT (main 12-18, and this file was written
+to the older rule until 12-19). A count told him something was lost and gave
+him nothing to do about it; his own words back tell him what to say again. The
+value is his, already in his own chat, so nothing new is disclosed - but it
+still goes through Store.redact_text on the way out, because a line is written
+to the messages table too, which is the same reason the audit row carries no
+values. A count is the fallback for a value the phrase finder cannot place in
+what he said.
+
+Both halves are pinned: the phrase is what reaches him, and the phrase is the
+REDACTED one rather than the raw text.
 """
 import asyncio
 
 from test_core import make_app, run
 
 
-def _drive(tmp_path, said, extractor_reply):
+def _drive(tmp_path, said, extractor_reply, app_hook=None):
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    if app_hook is not None:
+        app_hook(app)
 
     async def extractor(text, one_thought=False):
         return {"content": extractor_reply}
@@ -28,15 +38,35 @@ def _drive(tmp_path, said, extractor_reply):
     return [b for k, b in app.tg.sent if k == "text"]
 
 
-def test_a_lost_value_is_said_out_loud(tmp_path):
+def test_a_lost_value_is_named_not_counted(tmp_path):
     sent = _drive(tmp_path, "the plumber comes at 6pm sunday", "NOTHING")
     blob = " ".join(sent)
-    assert "did not make it into memory" in blob, sent
-    # the value itself is not echoed back into a second row
-    assert "6pm" not in blob, blob
+    assert "did not keep what you told me about" in blob, sent
+    # the phrase, so he knows what to say again - a count would not
+    assert "6pm" in blob, sent
+
+
+def test_the_phrase_goes_out_through_redact_text(tmp_path):
+    """The value is his, but the line is stored as well as sent: what reaches
+    the messages table is the redacted text, not what he typed."""
+    calls = []
+
+    def spy(text):
+        calls.append(str(text))
+        return "[the value]"
+
+    sent = _drive(tmp_path, "the plumber comes at 6pm sunday", "NOTHING",
+                  app_hook=lambda app: setattr(app.store, "redact_text", spy))
+    assert any("6pm" in c for c in calls), (
+        "the phrase went out without passing through redact_text: %r" % calls)
+    blob = " ".join(sent)
+    assert "[the value]" in blob, sent
+    assert "6pm" not in blob, (
+        "the raw value reached him although redact_text had replaced it: %r"
+        % blob)
 
 
 def test_a_landed_value_says_nothing(tmp_path):
     sent = _drive(tmp_path, "the plumber comes at 6pm sunday",
                   "fact: the plumber comes at 6pm sunday")
-    assert not any("did not make it into memory" in b for b in sent), sent
+    assert not any("did not keep" in b for b in sent), sent
