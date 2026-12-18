@@ -14,6 +14,20 @@
   "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_checkpoint_from_an_older_build_is_refused_not_resumed"
  },
  {
+  "name": "a blocked report whose reply route refuses is said anyway",
+  "file": "backend/solus/agent.py",
+  "find": "                if not self._went_ok(_went):\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
+  "replace": "                if False:\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
+  "test": "tests/test_a_blocked_report_is_never_silent.py::test_a_blocked_report_survives_a_reply_route_that_refuses"
+ },
+ {
+  "name": "a blocked report with no words left is still said",
+  "file": "backend/solus/agent.py",
+  "find": "                if not str(line or \"\").strip():\n                    line = self._blocked_words(tid)\n                    self.trace(\"blocked_report_had_no_words\", id=tid)",
+  "replace": "                if False:\n                    line = self._blocked_words(tid)\n                    self.trace(\"blocked_report_had_no_words\", id=tid)",
+  "test": "tests/test_a_blocked_report_is_never_silent.py::test_a_report_that_is_only_its_status_line_is_still_said"
+ },
+ {
   "name": "a card never expires",
   "file": "backend/solus/agent.py",
   "find": "        if not exp or time.time() < exp:\n            return \"\"",
@@ -68,6 +82,20 @@
   "find": "        p.context = WINDOW",
   "replace": "        p.context = 0  # mutation: no window",
   "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
+ },
+ {
+  "name": "a delegated turn streams the model text to the app as it lands",
+  "file": "backend/solus/agent.py",
+  "find": "                if getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
+  "replace": "                if False and getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
+  "test": "tests/test_stream_text_display.py::test_a_delegated_turn_streams_no_partial_text_to_the_app"
+ },
+ {
+  "name": "a denied tool is refused even with its group on",
+  "file": "backend/solus/tools.py",
+  "find": "    if deny_reason(name) is not None:      # the owner's list, before any\n        return False                        # group or pin can speak",
+  "replace": "    if False:                              # the owner's list, before any\n        return False                        # group or pin can speak",
+  "test": "tests/test_tool_policy_deny.py::test_a_denied_tool_is_refused_with_every_group_on"
  },
  {
   "name": "a failed delivery takes the start line with it",
@@ -315,6 +343,13 @@
   "test": "tests/test_core.py::test_first_line_trims"
  },
  {
+  "name": "the front door reads the deny list before the dispatcher",
+  "file": "backend/solus/tools.py",
+  "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
+  "replace": "    if False:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
+  "test": "tests/test_tool_policy_deny.py::test_the_front_door_refuses_a_name_it_answers_itself"
+ },
+ {
   "name": "the inflight field is not held to the tree it describes",
   "file": "backend/solus/checkpoint.py",
   "find": "    if declared != actual:",
@@ -453,26 +488,5 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
- },
- {
-  "name": "a delegated turn streams the model text to the app as it lands",
-  "file": "backend/solus/agent.py",
-  "find": "                if getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
-  "replace": "                if False and getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
-  "test": "tests/test_stream_text_display.py::test_a_delegated_turn_streams_no_partial_text_to_the_app"
- },
- {
-  "name": "a denied tool is refused even with its group on",
-  "file": "backend/solus/tools.py",
-  "find": "    if deny_reason(name) is not None:      # the owner's list, before any\n        return False                        # group or pin can speak",
-  "replace": "    if False:                              # the owner's list, before any\n        return False                        # group or pin can speak",
-  "test": "tests/test_tool_policy_deny.py::test_a_denied_tool_is_refused_with_every_group_on"
- },
- {
-  "name": "the front door reads the deny list before the dispatcher",
-  "file": "backend/solus/tools.py",
-  "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
-  "replace": "    if False:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
-  "test": "tests/test_tool_policy_deny.py::test_the_front_door_refuses_a_name_it_answers_itself"
  }
 ]

@@ -317,8 +317,13 @@ class FakeTG:
             if skip_chat is not None and int(cid) == int(skip_chat):
                 continue
             try:
-                await self.send(text, chat_id=cid)
-                n += 1
+                went = await self.send(text, chat_id=cid)
+                # A CHANNEL THAT REFUSED IS NOT A CHANNEL THAT TOOK IT
+                # (12-18): the real transport counts the sends that went, so
+                # a fake that counted attempts made "every route refused"
+                # look like a delivery and hid a blocked report going silent.
+                if went or not getattr(self, "has_message_ids", True):
+                    n += 1
             except Exception as e:      # noqa: BLE001 - one chat never blocks
                 if trace is not None:
                     trace("proactive_send_failed", chat=cid,
