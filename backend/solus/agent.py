@@ -17656,6 +17656,16 @@ class Solus:
         subject = re.sub(r"(?i)\s+(?:is|was|are|will be|scheduled|set|"
                          r"moved|pushed|now)$", "",
                          " ".join(m.group(1).split())).strip(" .,'")
+        # THE WORD BETWEEN THE COPULA AND THE DAY IS HIS (12-19): "the rent
+        # is due in two weeks" composed "the rent is on Saturday 2 Jan 2027",
+        # dropping what the day is for. It goes back on the subject, the way
+        # "the shoot is set for friday" keeps "set", so the row does not lose
+        # a qualifier he said.
+        _tl = re.search(r"(?i)\b(?:is|are|was|were)\s+(due|set)\s+",
+                        m.group(0))
+        if _tl and _tl.group(1).lower() not in subject.lower().split():
+            subject = f"{subject} {_tl.group(1).lower()}"
+
         # the correction cue is not part of the subject: "actually the
         # tablecraft shoot" is "the tablecraft shoot" (REG-6, dogfood
         # 12-09: two contradictory live rows because the cue changed the key)
@@ -17769,6 +17779,13 @@ class Solus:
             else:
                 line = (f"{_art}{subject} {'are' if _plural else 'is'} on "
                         f"{day.title()} {when}{_at}")
+        # "the rent due is on Saturday" is not a sentence he wrote: the word
+        # kept above is his, so it goes back where it belongs in the line
+        # rather than sitting inside the subject's noun phrase.
+        line = re.sub(r"(?i)\bdue\s+(is|are|was|were)\s+on\b",
+                      r"\1 due on", line)
+        line = re.sub(r"(?i)\bset\s+(is|are|was|were)\s+on\b",
+                      r"\1 set for", line)
         _hedged = bool(_HEDGE.search(q))
         new_id = self.store.remember(
             "fact", line, source="chat", log_action=True,
@@ -44264,7 +44281,9 @@ _DAY_WORDS = "(" + _DAY_RE + ")"
 # wins. "today", "tonight" and "yesterday" are deliberately not read here:
 # they are about now or the past, and this path writes a date that comes back
 # later as a fact.
-_REL_DAY = r"day after tomorrow|tomorrow|next week"
+_REL_DAY = (r"day after tomorrow|tomorrow|next week|"
+            r"in\s+(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|"
+            r"ten|twelve|fourteen)\s+(?:day|week|month)s?")
 # AN EXPLICIT DAY-OF-MONTH IS A DAY HE NAMED (12-19). The phrase readers only
 # knew relative days and weekdays, so "on 18 dec" composed nothing at all and
 # "on friday 18 dec" read the weekday and threw the 18 Dec away - the row
@@ -44286,6 +44305,7 @@ _MOVE_DAY = re.compile(
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
+    r"(?:due\s+|set\s+)?"
     + _DAY_PHRASE)
 
 # A DAY IN FRONT: "friday I'm at the dentist" is the same statement as

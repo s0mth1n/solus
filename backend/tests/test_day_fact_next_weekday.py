@@ -188,3 +188,25 @@ def test_a_weekday_that_disagrees_does_not_move_the_explicit_day():
             assert day.strftime("%A").lower() in text.lower(), text
 
     asyncio.run(go())
+
+
+def test_a_duration_he_gave_is_stored_as_the_date_it_lands_on():
+    """12-19: "the rent is due in two weeks" stored nothing at all.
+
+    The composer's phrase list knew weekdays, "tomorrow" and "next week", so a
+    duration had no path - while solus/dates.py had read "in N weeks" all
+    along. The row now carries the date it falls on, and the word he used
+    ("due") stays in the sentence rather than being dropped for the day.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the rent is due in two weeks")
+            after = _today()
+            day, text = _stored_date(d)
+            want = datetime.timedelta(days=14)
+            assert day in (before + want, after + want), text
+            assert "due" in text, text
+
+    asyncio.run(go())
