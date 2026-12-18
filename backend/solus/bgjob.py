@@ -153,6 +153,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     _st = shellrun.sandbox_state()
     _proven = _st.get("state") == "passed"
     argv = []
+    _confined = False
     if sandbox and _proven:
         from . import landlock as _landlock
         try:
@@ -163,13 +164,27 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # no exit file was ever written, and status() read a missing file
             # as gone/lost for every job that ended. The log file looked fine
             # because the parent captures stdout into it.
-            argv = shellrun.bwrap_argv(wrapped, cwd, shell, net,
-                                       data_dir=data_dir, extra_rw=[logs])
+            _bwrap = shellrun.bwrap_argv(wrapped, cwd, shell, net,
+                                         data_dir=data_dir, extra_rw=[logs])
         except _landlock.UnsafeWorkspace as e:
             # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
             # bwrap binds whatever it is handed, and a job outlives the turn,
             # so the sentence is the whole answer here.
             return {"refused": str(e)}
+        if _bwrap:
+            # A JOB GETS THE SAME PREFIX A COMMAND GETS (main 12-18). The unit
+            # carries CAP_SETUID and CAP_SETGID so the shell can change to the
+            # shell user, and bwrap refuses to start when the process that
+            # execs it holds capabilities ("bwrap: Unexpected capabilities but
+            # not setuid, old file caps config?"). A command in a turn is
+            # launched through shellrun._exec_prefix and works; a job built its
+            # argv here and exec'd bwrap itself, so on the live box every job
+            # died on its first line while the in-turn shell ran fine. Same
+            # prefix, same reason: use the caps for the uid change, clear them,
+            # then exec bwrap - so the job also runs as the shell user rather
+            # than keeping the identity that holds the keys.
+            argv = shellrun._exec_prefix(shellrun.shell_identity()) + _bwrap
+            _confined = True
     if not argv:
         argv = [shell, "-c", wrapped]
     env = shellrun.scrub_env()
@@ -182,7 +197,6 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # all when it was false, so a job that ran with my own access read exactly
     # like one that did not. The state is asked once, here, because the box can
     # change between the job and the question about it.
-    _confined = bool(argv and argv[0].endswith("bwrap"))
     _raw = str(_st.get("reason") or "")
     _why = "" if _confined else (
         "off" if not sandbox else (_raw or shellrun.sandbox_kind()
