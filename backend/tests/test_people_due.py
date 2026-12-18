@@ -114,16 +114,22 @@ def test_the_brief_carries_what_is_due_with_the_last_contact(tmp_path):
 
 def test_the_tool_sets_a_follow_up_from_the_day_he_named(tmp_path):
     app, srv = _app(tmp_path)
-    said = "remind me to ask Suresh about the deposit on friday"
+    # A TEST THAT FAILS ON A CALENDAR DAY IS A TEST THAT GETS IGNORED (12-18):
+    # "friday" resolved to today whenever this ran on a Friday, so the follow-up
+    # was due and the "not due yet" assertion below was false - a red that said
+    # nothing about the product. Name tomorrow, whatever day this runs on.
+    _today = datetime.date.today()
+    _named = (_today + datetime.timedelta(days=1)).strftime("%A").lower()
+    said = f"remind me to ask Suresh about the deposit on {_named}"
     got = _tool(app, _said=said, op="followup", name="Suresh",
-                text="ask about the deposit", due="friday")
+                text="ask about the deposit", due=_named)
     assert got.startswith("Follow-up set: Suresh"), got
     assert "ask about the deposit" in got
     now = time.time()
     today = datetime.date.today()
-    ahead = [d for _, d in dates.resolve("friday", today) if d >= today]
+    ahead = [d for _, d in dates.resolve(_named, today) if d > today]
     day = sorted(ahead)[0]
-    assert people.due(app.store, now) == []        # not today, unless today
+    assert people.due(app.store, now) == []        # not today, whatever today is
     rows = people.due(app.store, now + 7 * DAY)    # ... is the day he named
     assert len(rows) == 1
     assert time.strftime("%a %d %b", time.localtime(rows[0]["due"])) == \
