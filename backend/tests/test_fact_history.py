@@ -137,9 +137,11 @@ def test_a_front_turn_can_read_the_chain(tmp_path):
 
     fact_history was in FRONT_ADMIN from 12-17 to 12-18 as a byte move (596
     bytes off the front schema), not because reading a fact's history is an
-    administrative act: a worker may call it, it is not in FRONT_TOOLS so the
-    block saved nothing, and the refusal it produced promised a use_toolsets
-    hop that could not put it back in a schema it was never in.
+    administrative act: a worker may call it, and once it was off FRONT_TOOLS
+    the block saved nothing - the refusal it produced promised a use_toolsets
+    hop that could not put it back in a schema it was never in. It is on the
+    front schema now, and the line it costs is argued in
+    tests/test_prompt_registry.py.
     """
     from solus import tools
     app, srv = _app(tmp_path)
@@ -148,6 +150,11 @@ def test_a_front_turn_can_read_the_chain(tmp_path):
     c.enabled_toolsets = tools.front_default_toolsets()
     try:
         assert tools.tool_offered("fact_history", c) is True
+        offered = {t["function"]["name"]
+                   for t in tools.filter_tools(tools.FRONT_TOOLS, c)}
+        assert "fact_history" in offered, (
+            "the front can call it by name but will never think of a tool it "
+            "is not shown; that was the state this fixes")
         assert tools.tool_offered("memory_file", c) is False
     finally:
         srv.stop()
