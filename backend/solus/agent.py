@@ -4475,9 +4475,7 @@ class Solus:
             # heard "Picking that back up" and then nothing, forever. The
             # memory for this ask is dropped where the retry is accepted, so
             # the new run's line is a line that has not been said.
-            _seen = self.__dict__.get("_said_recently") or {}
-            for _k in [k for k in _seen if str(k[2]) == str(origin)]:
-                _seen.pop(_k, None)
+            self._dup_forget(origin)
             self._task_msg[tid] = origin    # the retry answers the same message
             # a retry says it is running again before the worker's first
             # step. Its first start already sent the one ack, so this line
@@ -26906,6 +26904,30 @@ class Solus:
         # marked as made, so a second reply cannot offer it again
         self._read_more = dict(note, offered=True)
         return (said.rstrip() + " " + line).lstrip()
+
+    # THE DUPLICATE KEY'S SHAPE, NAMED ONCE (12-18): (channel, text, origin).
+    # The funnel writes it and _dup_forget reads it, so a key that grows a
+    # prefix element breaks here, at the one place that names a position,
+    # rather than leaving a pop that silently matches nothing for ever.
+    _DUP_KEY_ORIGIN = 2
+
+    def _dup_forget(self, origin) -> int:
+        """Forget what the funnel remembers for one origin.
+
+        A retry is a new request for the same message, so the line the first
+        run delivered must not stand as "already said" for the second. Returns
+        how many entries went, which is what makes a silent no-match visible
+        in the trace instead of being a guard that quietly stopped working."""
+        _seen = self.__dict__.get("_said_recently") or {}
+        _gone = [k for k in _seen
+                 if len(k) > self._DUP_KEY_ORIGIN
+                 and str(k[self._DUP_KEY_ORIGIN]) == str(origin)]
+        for _k in _gone:
+            _seen.pop(_k, None)
+        if not _gone:
+            self.trace("dup_forget_nothing", origin=str(origin)[:40],
+                       keys=len(_seen))
+        return len(_gone)
 
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, **kw):

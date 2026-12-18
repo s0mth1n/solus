@@ -115,7 +115,17 @@ def test_a_retry_clears_its_own_ask_and_leaves_the_others_alone(tmp_path):
         keys = list(app._said_recently)
         # the line the first run delivered is not held any more: the retry may
         # say it again. The retry's own ack is a different line and may stand.
-        assert ("", "the same line", "7") not in keys, keys
-        assert ("", "another line", "9") in keys, keys
+        # Read the origin by the guard's own name for its position rather than
+        # by index here: the key's shape is the guard's to change, and a test
+        # that pins the tuple length fails the day it grows - which is the
+        # failure mode this whole file exists to catch.
+        pos = app._DUP_KEY_ORIGIN
+
+        def _has(text, origin):
+            return [k for k in keys
+                    if k[1] == text and str(k[pos]) == origin]
+
+        assert not _has("the same line", "7"), keys
+        assert _has("another line", "9"), keys
     finally:
         srv.stop()
