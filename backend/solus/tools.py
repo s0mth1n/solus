@@ -1824,11 +1824,43 @@ def front_call_allowed(name: str, schema_names, ctx) -> bool:
         # BEFORE the dispatcher branch: delegate_task is answered without a
         # schema, so a deny below this line would never be read for it.
         return False
+    if name in FRONT_ADMIN and admin_gate(ctx):
+        # AN ADMIN ACTION IS NOT EXEMPT BECAUSE IT IS DISPATCHABLE (12-18).
+        # delegate_group is in FRONT_DISPATCH_NAMES because the front's own
+        # dispatcher answers it, and that branch returned before the gate was
+        # ever read - so the schema kept the tool out and the door ran it: a
+        # second opinion overruling a decision it could not see, the same
+        # fault as a guard keyed by the text of an ask.
+        return False
     if name in FRONT_DISPATCH_NAMES:
         return True
     if name.startswith(FRONT_FAMILIES):
         return schema_names is None or name in schema_names
     return tool_offered(name, ctx)
+
+
+def admin_gate(ctx) -> bool:
+    """Whether the admin block is CLOSED on this context (12-18).
+
+    THE DEFAULT IS CLOSED, because its absence was a hole. The gate was read
+    as `getattr(ctx, "front_admin_gate", False)`, so a context that never set
+    the flag - a context built with no config to read it from - was the
+    widest one: all thirteen FRONT_ADMIN tools offered on a turn that had
+    said nothing about what it may do. A rule whose input is missing has one
+    safe direction. Closed costs a use_toolsets call; open costs an admin
+    action nobody granted.
+
+    A worker is the exception, and it is named rather than inferred: two
+    worker tools (device_status, fact_history) are in FRONT_ADMIN, and the
+    admin gate was never about workers - it is the front's byte budget. Read
+    the other way, a worker's own catalog would lose both.
+    """
+    if getattr(ctx, "is_worker", False):
+        return False
+    if not getattr(ctx, "front_admin_gate", True):
+        return False
+    en = getattr(ctx, "enabled_toolsets", None)
+    return en is None or "admin" not in en
 
 
 def tool_offered(name: str, ctx) -> bool:
@@ -1848,10 +1880,7 @@ def tool_offered(name: str, ctx) -> bool:
     if not tool_allowed(name, ctx):
         return False
     shell_off = not getattr(getattr(ctx, "cfg", None), "shell_enabled", True)
-    en = getattr(ctx, "enabled_toolsets", None)
-    gate = getattr(ctx, "front_admin_gate", False) \
-        and (en is None or "admin" not in en)
-    if gate and name in FRONT_ADMIN:
+    if admin_gate(ctx) and name in FRONT_ADMIN:
         return False
     if getattr(ctx, "no_screen", False) and name in SCREEN_OFF:
         return False
@@ -1867,9 +1896,7 @@ def tool_offered(name: str, ctx) -> bool:
 def _not_offered(name: str, ctx) -> str:
     """The refusal for a tool this turn was never given. It names the reason,
     and the way forward only where there is one."""
-    en = getattr(ctx, "enabled_toolsets", None)
-    if getattr(ctx, "front_admin_gate", False) and name in FRONT_ADMIN \
-            and (en is None or "admin" not in en):
+    if admin_gate(ctx) and name in FRONT_ADMIN:
         return (f"error: {name} is not one of the tools this turn was given, "
                 "so nothing ran. It is an admin tool: turn it on with "
                 "use_toolsets (enable admin) and call it in the same turn.")
