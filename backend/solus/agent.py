@@ -17585,6 +17585,31 @@ class Solus:
             return True
         return bool(cls._SUBJECT_TAIL_BAD.search(sub))
 
+    def _last_day_subject(self) -> str:
+        """The subject of the newest live row this composer wrote.
+
+        Used to bind "it" in "move it to monday" (12-19). Only rows in the
+        composer's own shape count - "<subject> is on <Day> <d MMM YYYY>" -
+        so a verbatim fact or a time-only row cannot be mistaken for the
+        thing he wants moved."""
+        try:
+            rows = self.store.db.execute(
+                "SELECT text FROM memory WHERE superseded_by IS NULL "
+                "ORDER BY id DESC LIMIT 40").fetchall()
+        except Exception:                              # noqa: BLE001
+            return ""
+        for r in rows:
+            try:
+                t = str(r["text"] or "")
+            except (KeyError, IndexError, TypeError):
+                continue
+            m = re.match(
+                r"(?i)^(.+?)\s+is\s+on\s+[A-Za-z]+\s+\d{1,2}\s+"
+                r"[A-Za-z]{3}\s+\d{4}", t)
+            if m:
+                return m.group(1).strip()
+        return ""
+
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
@@ -17711,7 +17736,26 @@ class Solus:
         _clk = _clock_in(_clause_around(q, m.start(2)))
         _at = f" at {_clk}" if _clk else ""
         if not subject or subject.lower() in ("it", "that", "this", "thing"):
-            return None
+            # "MOVE IT TO MONDAY" (12-19): the pronoun is the thing he said
+            # one turn ago, and dropping the sentence lost the change. A move
+            # with no subject is bound to the most recent live dated fact -
+            # the only reading that is unambiguous in a conversation this
+            # short - and when there is nothing to bind to, it ASKS instead of
+            # vanishing, which is the rule the vague-subject path already
+            # follows.
+            _mv = _MOVE_DAY.search(q)
+            if _mv:
+                _bound = self._last_day_subject()
+                if _bound:
+                    subject = _bound
+                    self.trace("day_fact_pronoun_bound", text=q[:60],
+                               subject=_bound[:40])
+                else:
+                    self._day_ask = _referent_question(q)
+                    self.trace("day_fact_pronoun_asks", text=q[:60])
+                    return None
+            else:
+                return None
         if re.search(r"(?i)\bremind", subject):
             # the reminder itself is a schedule, not a day fact; a move
             # that happens to mention a reminder is still a day fact
@@ -17880,6 +17924,12 @@ class Solus:
                 same = bool(new_key) and all(
                     w in words for w in new_key.split())
                 short = False
+                # BOUND ON EVERY PATH (12-19). This was assigned only in the
+                # branch above, so a row that took this one left it unbound
+                # and the next line raised UnboundLocalError - which surfaced
+                # as "Something broke on my side" and left BOTH rows live the
+                # first time a bound pronoun reached this loop.
+                _cue_same = False
             if not (same or short or _cue_same):
                 continue
             if _DAY_ANY.search(low) or _DATE_ANY.search(low):
@@ -44366,7 +44416,12 @@ _DAY_PHRASE = (r"(" + _REL_DAY + r"|(?:(?:next|this|coming)\s+)?(?:"
                + _EXPLICIT_DAY + r")")
 _MOVE_DAY = re.compile(
     r"(?i)\b(?:move|push|shift|reschedule|change|put|make)\s+(?:the\s+|my\s+)?"
-    r"([a-z0-9][\w' -]{2,40}?)\s+(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
+    # A PRONOUN IS A SUBJECT HERE (12-19): "move it to monday" is the shape he
+    # uses most, and "it" is two characters, so the three-character subject
+    # group never matched and the sentence never reached the composer at all.
+    # The pronoun is bound later, or asked about.
+    r"((?:it|that|this|them)|[a-z0-9][\w' -]{2,40}?)\s+"
+    r"(?:to|for|until|till|on)\s+" + _DAY_PHRASE)
 _DAY_STATEMENT = re.compile(
     r"(?i)\b(?:the\s+|my\s+)?([a-z0-9][\w' -]{2,40}?)\s+(?:is|are|was|"
     r"were|scheduled for|set for|moved to|pushed to|now on|happens on|on)\s+"
