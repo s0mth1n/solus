@@ -132,7 +132,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     and the path rules; this function only decides HOW it runs.
     """
     import subprocess
-    jid = f"{int(time.time())}-{os.getpid()}-{abs(hash(command)) % 100000}"
+    jid = new_id(command)
     token = MARKER + jid
     logs = _log_dir(data_dir)
     log_path = os.path.join(logs, f"{jid}.log")
@@ -618,7 +618,25 @@ def _ago(ts) -> str:
     return f"{dates.dur(secs)} ago"
 
 
-_SAFE_ID = re.compile(r"^[0-9]+-[0-9]+-[0-9]+$")
+# AN ID A CARD SCRUB CANNOT MANGLE (12-18). The old shape was three digit
+# groups, 10-5-5, and the card scrub matches any 13-19 digit run with single
+# spaces or hyphens between them - so about one id in ten came back to him as
+# "started #[redacted]-80428", and command_status then answered "give the id
+# of a background command". Measured on main 4eb2567b: 4 of 40 ids mangled.
+# The k keeps every digit group under thirteen, so no run of digits in an id
+# can be read as a card whatever the clock or the pid. The scrubber itself is
+# untouched: a card in every format it caught before is still caught, which
+# tests/test_a_job_id_cannot_be_read_as_a_card.py pins.
+def new_id(command: str, at: int | None = None,
+           pid: int | None = None) -> str:
+    when = int(time.time()) if at is None else int(at)
+    who = os.getpid() if pid is None else int(pid)
+    return f"{when}-k{who}-{abs(hash(command)) % 100000}"
+
+
+# ids started before 12-18 have no k. They are still in the registry on disk
+# after an upgrade and have to stay addressable.
+_SAFE_ID = re.compile(r"^[0-9]+-k?[0-9]+-[0-9]+$")
 
 
 def is_id(value: str) -> bool:
