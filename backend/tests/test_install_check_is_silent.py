@@ -43,6 +43,11 @@ def _api(tmp_path, answer=True):
 
     api = appapi.AppAPI(store, str(tmp_path), on_message=on_message,
                         token=tok, port=0)
+    if not answer:
+        # AN APP THAT DOES NOT ANSWER, modelled where the answer is written:
+        # a check is answered by the app itself since 12-18, so "does not
+        # answer" is the app recording nothing, not the model being silent.
+        api.emit = lambda *a, **k: 0
     return api, state
 
 
@@ -89,23 +94,52 @@ def _run(tmp_path, answer=True, timeout=10, earlier=None, token_on_disk=None):
 
 
 def test_it_proves_an_answer_through_the_apps_own_handler(tmp_path):
+    """THE PROBE NEVER REACHES THE MODEL (main 12-18). It used to arrive as an
+    ordinary inbound message: the model answered a sentence designed to be
+    answered in one line, with no tool call behind it, and the exchange sat in
+    his record. The app answers a check itself now, so on_message is never
+    called and the check still proves the box answers."""
     (code, said), state = _run(tmp_path)
     assert code == 0, said
-    assert len(state["sent"]) == 1, state
-    assert state["sent"][0].startswith("install check "), state
+    assert state["sent"] == [], state
     assert "nothing was sent to him" in said, said
+    # and his record carries no message from the probe
+    rows = _history(tmp_path)
+    assert not [r for r in rows if r[0] == "user"], rows
+    # AND NO TASK WAS CREATED FOR IT (12-19, live): on the deployed box a
+    # check that passed at 3.8s was a worker's sentence, not the box
+    # answering - the probe became task 37 and was stored done. A check that
+    # never reaches the model cannot become a task, and this is that claim
+    # measured rather than argued.
+    assert _tasks(tmp_path) == [], _tasks(tmp_path)
+    # and that query can see a task when one exists - otherwise the line
+    # above is an empty list from a query that could never have answered
+    assert _tasks(tmp_path, insert="a worker task") == [(1, "a worker task")]
+
+
+def _tasks(tmp_path, insert=None):
+    st = Store(str(tmp_path))
+    if insert:
+        st.db.execute("INSERT INTO tasks (title, brief, status, created) "
+                      "VALUES (?, ?, ?, ?)",
+                      (insert, insert, "done", "2026-12-19T00:00:00"))
+    return [tuple(r) for r in st.db.execute(
+        "SELECT id, title FROM tasks ORDER BY id").fetchall()]
+
+
+def _history(tmp_path):
+    st = Store(str(tmp_path))
+    return [tuple(r) for r in st.db.execute(
+        "SELECT role, type, text FROM app_history ORDER BY id").fetchall()]
 
 
 def test_an_app_that_does_not_answer_is_a_failure_not_a_pass(tmp_path):
     (code, said), state = _run(tmp_path, answer=False, timeout=3)
     assert code == 1, said
     assert "did not finish" in said, said
-    # EVERY ATTEMPT IS ITS OWN POST (main 12-18): the id used to be a
-    # slice of the sentence, so the second post was answered "deduped"
-    # and never reached the handler - the bug these two tests were
-    # quietly pinning. With a fresh id per run, each attempt is a real
-    # delivery, and the check says how many it made.
-    assert len(state["sent"]) == installcheck.TRIES, state
+    # ONLY THE CODE, and the two facts behind it are pinned in their own
+    # tests below (12-19). A test that reds on old code for two reasons can
+    # go green for the wrong one: each of those is shown red-first alone.
 
 
 def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
@@ -117,12 +151,31 @@ def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
         earlier="an answer to something he sent earlier")
     assert code == 1, said
     assert "did not finish" in said, said
-    # EVERY ATTEMPT IS ITS OWN POST (main 12-18): the id used to be a
-    # slice of the sentence, so the second post was answered "deduped"
-    # and never reached the handler - the bug these two tests were
-    # quietly pinning. With a fresh id per run, each attempt is a real
-    # delivery, and the check says how many it made.
-    assert len(state["sent"]) == installcheck.TRIES, state
+    # ONLY THE CODE, and the two facts behind it are pinned in their own
+    # tests below (12-19). A test that reds on old code for two reasons can
+    # go green for the wrong one: each of those is shown red-first alone.
+def test_a_failed_check_never_reaches_the_model(tmp_path):
+    """ONE REASON: the model's door is never opened. On the old code the probe
+    was an ordinary inbound message, so this reds on sent == [] and nothing
+    else in the test could have produced that."""
+    (code, said), state = _run(tmp_path, answer=False, timeout=3)
+    # PRECONDITION, not the claim: the probe has to have got as far as posting
+    # and given up, or "nothing reached the model" is true because nothing ran.
+    # This sentence is only written after the post loop, so it proves the door
+    # was there to be walked through.
+    assert "no answer reached the record" in said, (code, said)
+    assert state["sent"] == [], (code, said, state)
+
+
+def test_a_failed_check_says_how_many_posts_it_made(tmp_path):
+    """ONE REASON: every attempt is its own post, and the failure says how
+    many. The id used to be a slice of the sentence, so the second post was
+    answered "deduped" and the check reported a replay instead of a count.
+    A check that cannot be answered has to say what it tried."""
+    (code, said), state = _run(tmp_path, answer=False, timeout=3)
+    assert ("across %d post(s)" % installcheck.TRIES) in said, (code, said)
+
+
 def _fake_cfg(tmp_path):
     """A config and an app_token for a fake app that is not appapi."""
     p = tmp_path / "fake"

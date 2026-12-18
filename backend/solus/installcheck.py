@@ -199,7 +199,21 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
         client_id = probe_client_id()
         try:
             posted = _call("/v1/message", token,
-                           {"text": text, "client_id": client_id},
+                           {"text": text, "client_id": client_id,
+                            # A CHECK IS NOT A MESSAGE FROM HIM (main 12-18):
+                            # without this the probe arrived as an ordinary
+                            # inbound message, the model answered a sentence
+                            # it was never meant to see, and his conversation
+                            # carried the exchange. The app answers a check
+                            # itself and says so in its own feed.
+                            #
+                            # THE CLIENT ID STAYS main's (12-19): this branch
+                            # was first cut when the id was sliced out of the
+                            # sentence, which made every run reuse one id and
+                            # is the replay that 577dd4f7 replaced with a
+                            # minted one. Re-cut rather than resolved, so the
+                            # landed fix is not reverted by this side.
+                            "check": True},
                            base=base)
         except urllib.error.HTTPError as e:
             # the same trap one line down: a refused post is not a generic
