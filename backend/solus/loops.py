@@ -110,6 +110,12 @@ LOOPS = {
                 "changes",
         "stale_s": 1800, "period_cfg": "selfmon_minutes",
         "wrapped": True, "optional": True},
+    "poller_watch": {
+        "label": "the poller's watchdog",
+        "does": "asks, every minute, whether the poller is still completing "
+                "round trips, and tells him once if it is not",
+        # a minute apart and deaf at 150s: 300s of quiet is a stuck check
+        "stale_s": 300, "period_s": 60, "wrapped": True, "optional": True},
     "budget": {
         "label": "the store budget",
         "does": "holds every store that grows to its bound",

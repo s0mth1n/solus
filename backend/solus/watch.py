@@ -44,6 +44,23 @@ DISK_WARN_MB = 200          # below this it soon will not
 PROVIDERS_DOWN_MIN = 30     # minutes every provider may be unusable first
 REPEAT_AFTER_S = 6 * 3600   # the same signal is not re-said inside this
 POLL_STALE_S = 300          # a telegram long poll this old is not polling
+# A DEAF POLLER IS A DEFECT, NOT A SLOW ONE (12-18). The poll client caps its
+# own round trip at 45s and then backs off, so a poll older than this is a poll
+# that is not completing at all. The number matches health.POLL_DEAF_S on
+# purpose: health says the box is not ok at this age, and this is the thing
+# that tells him. Checked on its own faster loop (agent._poller_watch_loop),
+# because the full health pass is ten minutes apart and ten minutes of silence
+# is exactly what went unnoticed tonight.
+POLL_DEAF_S = 150
+
+# HIS WORDS, NOT THE DIAGNOSTIC (12-18). He cannot act on "the bot has not
+# polled for 20m"; he can act on being told he is not being heard. The
+# diagnostic stays in the trace and in /status, where a reader who wants it
+# looks.
+POLLER_WORDS = ("I've stopped receiving your messages. The connection to "
+                "Telegram isn't completing, so anything you send me now may "
+                "not arrive. I'll tell you when it's back.")
+POLLER_BACK = "Messages are reaching me again."
 
 # the one thing to do, per signal
 FIX = {
@@ -198,6 +215,24 @@ class Watcher:
                         f"the bot has not polled for {int(age / 60)}m"}
             return {"ok": False, "detail": "no channel is enabled"}
 
+        def _poller_sig():
+            # THE CHANNEL THAT ACTUALLY CARRIES HIS MESSAGES (12-18). The
+            # channel signal above answers about the app api when it is on,
+            # which on his box it is - so a deaf Telegram poller was invisible
+            # to this watcher entirely, and health's ok false had no reader.
+            if not getattr(self.cfg, "telegram_enabled", False):
+                return {"ok": True, "suppressed": True,
+                        "detail": "telegram is off"}
+            stopped = str(self.store.kv_get("poll_stopped", "") or "")
+            age = _poll_age(self.store)
+            if stopped:
+                return {"ok": False,
+                        "detail": "the poller gave up: " + stopped[:120]}
+            if age is None:
+                return {"ok": False, "detail": "the bot has never polled"}
+            return {"ok": age <= POLL_DEAF_S,
+                    "detail": ("the poll round trip is %.0fs old" % age)}
+
         def _disk_sig():
             # the threshold is his (disk_warn_percent), the breakdown and the
             # advice come from diskguard, and a check that cannot measure is
@@ -224,6 +259,10 @@ class Watcher:
         self._safe(out, "process", "serve", _process)
         self._safe(out, "store", "serve", _store_sig)
         self._safe(out, "channel", "serve", _channel_sig)
+        # THE POLLER IS ITS OWN SIGNAL (12-18): the channel above answers about
+        # the app api when it is on, and a deaf Telegram poller is a different
+        # fault with a different reader.
+        self._safe(out, "poller", "serve", _poller_sig)
         self._safe(out, "disk", "degraded", _disk_sig)
         def _memory_sig():
             # the box's own limit, not a guess: a paused box says so once,
@@ -317,6 +356,9 @@ class Watcher:
             return default
 
     def _line(self, name: str, sig: dict, *, recovered: bool) -> str:
+        if name == "poller":
+            # what he is told, and nothing else: the detail is for /status
+            return POLLER_BACK if recovered else POLLER_WORDS
         if recovered:
             return f"solus: {sig['detail']}. Nothing to do."
         fix = FIX.get(name, "")
@@ -334,13 +376,20 @@ class Watcher:
             head = head.rstrip(".") + "; also " + "; ".join(rest) + "."
         await self.send(head)
 
-    async def tick(self) -> str:
+    async def tick(self, only: tuple[str, ...] | None = None) -> str:
         """One pass. Returns what it did: baseline | unchanged | watching |
-        sent | held | sent_pending | error."""
+        sent | held | sent_pending | error.
+
+        `only` narrows the pass to those signals, so the fast poller loop can
+        ask its one question without also opening the store, the disk and the
+        provider list every minute.
+        """
         try:
             sigs = self.signals()
         except Exception as e:      # noqa: BLE001
             return "error"
+        if only:
+            sigs = {k: v for k, v in sigs.items() if k in only}
         state = self._load(KV_STATE, {})
         confirm = self._load(KV_CONFIRM, {})
         if not state:
@@ -350,6 +399,15 @@ class Watcher:
             state = {n: ("ok" if s["ok"] else "bad")
                      for n, s in sigs.items() if not s.get("suppressed")}
             self.store.kv_set(KV_STATE, json.dumps(state))
+            # A FAULT THAT PREDATES THE FIRST PASS IS STILL A FAULT (12-18):
+            # a box that boots deaf recorded "bad" here and said nothing until
+            # it changed, so the one case that matters most was silent. The
+            # signals that mean "cannot serve" speak now.
+            early = [self._line(n, sigs[n], recovered=False)
+                     for n, s in state.items()
+                     if s == "bad" and n in SERVE + ("poller",)]
+            if early:
+                await self._say(early[:1])
             return "baseline"
         pending = self._load(KV_PENDING, [])
         sent = self._load(KV_SENT, {})
@@ -358,6 +416,7 @@ class Watcher:
         quiet = self._quiet_now(now)
 
         to_send: list[tuple[str, str]] = []
+        recovered: set[str] = set()
         changed = False
         for name, sig in sigs.items():
             if sig.get("suppressed"):
@@ -388,6 +447,14 @@ class Watcher:
                 to_send.append((name, line))
             elif have == "bad":
                 to_send.append((name, self._line(name, sig, recovered=True)))
+                # A RECOVERY ENDS THE EPISODE, SO THE NEXT ONE IS NEW (12-18):
+                # REPEAT_AFTER_S exists so one bad episode is not re-said every
+                # tick. It must not also silence the next episode - he was told
+                # "messages are reaching me again" and then went deaf in
+                # silence. Clearing the stamp on recovery keeps the dedupe
+                # inside an episode and drops it between episodes.
+                sent.pop("line:" + name, None)
+                recovered.add(name)
             sent[name] = now
 
         # quiet hours end: the held lines go out, once, oldest first
@@ -402,7 +469,9 @@ class Watcher:
         deduped: list[str] = []
         for name, line in sorted(to_send,
                                  key=lambda x: x[0] not in SERVE):
-            if "Nothing to do" not in line:
+            # a recovery is not deduped and does not start a window: it ends
+            # one (see `recovered` above)
+            if "Nothing to do" not in line and name not in recovered:
                 stamp = sent.get("line:" + name, 0)
                 if now - float(stamp or 0) < REPEAT_AFTER_S:
                     continue
