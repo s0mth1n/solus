@@ -113,7 +113,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 6 | NullClaw | nullclaw/nullclaw | Zig agent, sandboxes, 30 channels, ranked memory | read (code) | <!--claim: row_6 | test=tests/test_a_keep_that_was_a_steer.py::test_a_bare_keep_on_a_running_task_is_a_steer --> |
 | 7 | NanoClaw | qwibitai/nanoclaw | Container-per-agent assistant, credential gateway | read (compaction rules, circuit breaker, recurrence; group A) | <!--claim: row_7 | test=tests/test_stop_is_a_real_stop.py::test_stop_ends_a_running_worker_and_counts_it --> |
 | 8 | IronClaw | nearai/ironclaw | Rust agent with WASM tools, leak detection | read (memory recall prompt, compaction contracts; group A) | mid-rewrite <!--claim: row_8 | test=tests/test_slash_commands.py::test_a_long_chat_is_compressed_and_the_numbers_are_said --> |
-| 9 | Moltis | moltis-org/moltis | Rust multi-channel agent with sandbox, connectors | read (compaction, memory writer; group A) plus crate-level skim |  |
+| 9 | Moltis | moltis-org/moltis | Rust multi-channel agent with sandbox, connectors | read (compaction, memory writer; group A) plus crate-level skim | <!--claim: row_9 | test=tests/test_reply_speaks_to_him.py::test_a_reply_that_calls_him_the_user_speaks_to_him_instead --> |
 | 10 | mika | wangzan101/Mika | Android-native phone agent (Kotlin) | read (code, via group C) | Apache-2.0 |
 | 11 | Agent Zero | agent0ai/agent-zero | Docker agent, subordinates, plugins | read (code, group B) |  |
 | 12 | AstrBot | AstrBotDevs/AstrBot | Multi-platform chatbot framework with agent mode | skim |  |
