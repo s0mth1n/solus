@@ -37,6 +37,13 @@ class _NoFts:
     def __getattr__(self, name):
         return getattr(self._real, name)
 
+    def __enter__(self):
+        self._real.__enter__()
+        return self
+
+    def __exit__(self, *a):
+        return self._real.__exit__(*a)
+
     def execute(self, sql, *a):
         if "INSERT INTO memory_fts" in sql:
             raise RuntimeError("database is locked")
@@ -64,11 +71,12 @@ def test_a_row_that_cannot_be_indexed_lands_nowhere():
     asyncio.run(go())
 
 
-def test_a_new_row_whose_old_row_did_not_retire_says_both_are_live():
-    """THE SHAPE THAT BIT HIM (12-19). The composer retires the row it
-    replaces after its own row is committed, so a raise there leaves two
-    facts that both read as true. He is told that, and asked which stands -
-    he is not told "something broke" over a store holding both."""
+def test_a_failed_retire_takes_the_new_row_with_it():
+    """THE SHAPE INTEGRATION FOUND (12-19). The composer inserts its row and
+    then retires the rows that row replaces, with a read and a decision in
+    between. One transaction holds the pair, so a retire that raises takes the
+    new row with it: he is told the fact is not in memory, and the store holds
+    the one fact it held before - never two that both read as true."""
     async def go():
         async with Door({"front": [{"content": "Got it."}],
                          "worker": []}) as d:
@@ -81,9 +89,83 @@ def test_a_new_row_whose_old_row_did_not_retire_says_both_are_live():
             d.app.store.supersede = refuse
             await d.say("the shoot is on monday")
             said = (d.last() or "")
-            assert "both read as true" in said, said
+            assert "not in memory" in said, said
             assert "Something broke" not in said, said
             rows = _live(d)
-            assert len(rows) == 2, rows
+            assert len(rows) == 1, rows
+            assert "friday" in rows[0].lower(), rows
+
+    asyncio.run(go())
+
+
+def test_a_candidate_that_moved_is_not_retired():
+    """THE DECISION IS MADE BEFORE AN AWAIT (12-19). A transaction cannot be
+    held across a model call, so the light-model path decides optimistically
+    and re-checks at write time: a row that is no longer the text the model
+    was shown is left alone. Retiring it would delete a fact nobody decided
+    about, quietly."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday")
+            live = d.rows("SELECT id, text FROM memory WHERE superseded_by "
+                          "IS NULL")
+            assert len(live) == 1, live
+            old = live[0]
+            new_id = d.app.store.remember(
+                "fact", "the shoot is on Monday 21 Dec 2026", source="chat")
+            kept = d.app._retire_decided(
+                {"id": old["id"], "text": "the shoot is on thursday"},
+                new_id)
+            assert kept is False, "a row the model never saw was retired"
+            rows = _live(d)
+            assert any("friday" in t.lower() for t in rows), rows
+
+    asyncio.run(go())
+
+
+def test_a_derived_index_that_fails_does_not_report_a_stored_fact_as_lost():
+    """THE OPPOSITE LIE (12-19). The row is committed, then the vault index
+    and the vector index are written. A raise from either used to reach the
+    reply, so he was told the fact was not in memory while it sat in the
+    store - which teaches him not to trust a store that is working. The
+    indexes are derived: traced, never raised."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            def refuse(kind, *a, **kw):
+                if kind == "memory":        # the message write is not ours
+                    raise RuntimeError("fts is gone")
+
+            d.app.store.vault_fts_add = refuse
+            d.app.store._vec_add = lambda mid, text: refuse("memory")
+            d.app.store.action_log = refuse
+            await d.say("the shoot is on friday")
+            said = (d.last() or "")
+            assert "not in memory" not in said, said
+            assert "Something broke" not in said, said
+            assert len(_live(d)) == 1, _live(d)
+
+    asyncio.run(go())
+
+
+def test_a_delete_commits_when_its_index_delete_fails():
+    """A delete whose index delete raised left the transaction open, and the
+    next commit landed the delete with the index entry still there: search
+    returned a fact that was gone. The delete is the write; the index is
+    derived."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the shoot is on friday")
+            mid = d.rows("SELECT id FROM memory WHERE superseded_by IS NULL"
+                         )[0]["id"]
+
+            def refuse(*a, **kw):
+                raise RuntimeError("fts is gone")
+
+            d.app.store.vault_fts_del = refuse
+            assert d.app.store.memory_delete(mid) is True
+            assert _live(d) == [], _live(d)
 
     asyncio.run(go())

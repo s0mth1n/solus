@@ -13117,7 +13117,7 @@ class Solus:
                 hit = next((c for c in cands
                             if _value_swap(nk, _value_words(c["text"]))),
                            None)
-                if hit and self.store.supersede(hit["id"], new_id):
+                if hit and self._retire_decided(hit, new_id):
                     self.trace("supersede_correction", old=hit["id"],
                                new=new_id)
                     return
@@ -13146,7 +13146,7 @@ class Solus:
                 self.trace("supersede_answer_unparsed", new=new_id,
                            answer=body[:60], cands=len(cands))
             for i in indices:
-                if self.store.supersede(cands[i - 1]["id"], new_id):
+                if self._retire_decided(cands[i - 1], new_id):
                     corrected = True
                     self.trace("supersede_auto",
                                old=cands[i - 1]["id"], new=new_id,
@@ -13158,6 +13158,11 @@ class Solus:
                                                f"correct: {fact[:60]}")
                 except Exception:
                     pass
+        except MemoryWriteFailed as e:
+            # the row is written and its retire did not happen: he hears
+            # which half he is holding (12-19)
+            self._store_line(_memory_write_note(e))
+            self.trace("supersede_check_error", error=str(e)[:120])
         except Exception as e:
             self.trace("supersede_check_error", error=str(e)[:120])
 
@@ -13237,7 +13242,7 @@ class Solus:
                     (new_v.lower(), r["id"])).fetchone()
                 new_id = row2["id"] if row2 else None
             if new_id:
-                retired = bool(self.store.supersede(r["id"], new_id))
+                retired = bool(self._retire(r["id"], new_id))
                 if not retired and self.store.retired_into(r["id"], new_id):
                     # ALREADY RETIRED IS NOT REFUSED (main 12-17).
                     # Store.remember runs its own write-time supersede check,
@@ -13324,12 +13329,16 @@ class Solus:
             _old_best = _best[4]
             self.trace("correction_pick", row=_best[1], score=_best[0],
                        of=len(_cands))
-            new_id = self.store.remember(
-                _best[2], _best[3], source="chat", log_action=False,
-                source_message_id=msg_id)
-            if not new_id:
-                return False
-            retired = bool(self.store.supersede(_best[1], new_id))
+            # ONE WRITE (12-19): the corrected row and the retire of the row
+            # it replaces land together or not at all, so a failure cannot
+            # leave the wrong row live beside the corrected one.
+            with self.store.memory_txn():
+                new_id = self.store.remember(
+                    _best[2], _best[3], source="chat", log_action=False,
+                    source_message_id=msg_id)
+                if not new_id:
+                    return False
+                retired = bool(self._retire(_best[1], new_id))
             if retired:
                 _day_audit(self.store, "day_fact_replaced_swap", _best[1],
                            new_id, _old_best, _best[3])
@@ -13418,12 +13427,14 @@ class Solus:
             # one-day branch above already recomputes the date through
             # _swap_date; this branch did the word swap alone.
             fixed = self._swap_date(fixed, new_day, q)
-            new_id = self.store.remember(r["kind"], fixed, source="chat",
-                                         log_action=False,
-                                         source_message_id=msg_id)
-            if not new_id:
-                continue
-            retired = bool(self.store.supersede(r["id"], new_id))
+            # ONE WRITE (12-19): see the picked-row swap above.
+            with self.store.memory_txn():
+                new_id = self.store.remember(r["kind"], fixed, source="chat",
+                                             log_action=False,
+                                             source_message_id=msg_id)
+                if not new_id:
+                    continue
+                retired = bool(self._retire(r["id"], new_id))
             if retired:
                 _day_audit(self.store, "day_fact_replaced_swap", r["id"],
                            new_id, r["text"], fixed)
@@ -13456,7 +13467,7 @@ class Solus:
                             and any(re.search(r"(?i)\b" + d + r"\b",
                                               r2["text"])
                                     for d in _WD_NUM if d != new_day):
-                        if self.store.supersede(r2["id"], new_id):
+                        if self._retire(r2["id"], new_id):
                             _day_audit(self.store, "day_fact_replaced_swap",
                                        r2["id"], new_id, r2["text"], text)
                             self._corr_applied = True
@@ -13526,6 +13537,9 @@ class Solus:
             self._corr_had_target = None
             try:
                 out["changed"] = bool(await self._correction_swap(q, msg_id))
+            except MemoryWriteFailed as e:
+                self._store_line(_memory_write_note(e))
+                self.trace("memory_prestep_failed", err=str(e)[:200])
             except Exception as e:
                 self.trace("memory_prestep_failed", err=str(e)[:200])
             if not out["changed"]:
@@ -17761,6 +17775,37 @@ class Solus:
                 "row %s committed, %s did not retire: %s"
                 % (new_id, old_id, str(e)[:120]), saved=True) from e
 
+    def _retire_decided(self, cand, new_id) -> bool:
+        """Retire a candidate the model decided about, re-checked at write
+        time (12-19).
+
+        THE DECISION IS MADE BEFORE AN AWAIT, AND A TRANSACTION MUST NEVER BE
+        HELD ACROSS ONE. A transaction held over a model call is a database
+        lock held for the length of that call, with every other write in the
+        process waiting behind it. So the decision is optimistic and the write
+        re-checks it: retire only a row that is still live and still the text
+        the model was shown. A row that moved is left alone and named in the
+        trace, because retiring one the model never saw deletes a fact nobody
+        decided about.
+        """
+        try:
+            with self.store.db:     # the re-check and the retire, one lock
+                row = self.store.db.execute(
+                    "SELECT text, superseded_by FROM memory WHERE id=?",
+                    (int(cand["id"]),)).fetchone()
+                if not row or row["superseded_by"] is not None:
+                    self.trace("supersede_candidate_moved", id=cand["id"],
+                               why="not live")
+                    return False
+                if (row["text"] or "") != (cand["text"] or ""):
+                    self.trace("supersede_candidate_moved", id=cand["id"],
+                               why="text changed")
+                    return False
+                return bool(self._retire(cand["id"], new_id))
+        except MemoryWriteFailed as e:
+            self._store_line(_memory_write_note(e))
+            return False
+
     def _day_fact(self, text: str, msg_id=None):
         text = _strip_imperative(text)
         # REG-625 regression: two dated facts in one sentence were composed
@@ -18006,129 +18051,133 @@ class Solus:
         line = re.sub(r"(?i)\bset\s+(is|are|was|were)\s+on\b",
                       r"\1 set for", line)
         _hedged = bool(_HEDGE.search(q))
-        new_id = self.store.remember(
-            "fact", line, source="chat", log_action=True,
-            source_message_id=msg_id,
-            status="tentative" if _hedged else "confirmed")
-        if not new_id:
-            return line
-        new_key = _subj_key(subject)
-        # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
-        # "no wait" or "actually", so "no, my flight is to Delhi" carried no
-        # cue at all and the row it corrects stayed live beside it. Only at
-        # the start of the sentence, and only here, where the message has
-        # already been read as a day statement.
-        cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
-                   or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
-                   or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
-        rows = self.store.db.execute(
-            "SELECT id, text FROM memory WHERE superseded_by IS NULL"
-            " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
-        for r in rows:
-            body = r["text"] or ""
-            low = body.lower()
-            old_key = _row_subject_key(body)
-            if old_key:
-                # the same subject only: "the meeting" never retires
-                # "the board meeting". A shortened subject retires it
-                # only when he said so ("move", "instead of", "actually").
-                same = old_key == new_key
-                _new_w = set(new_key.split())
-                _old_w = set(old_key.split())
-                # a cue replaces a row whether the new subject is the
-                # shorter one ("move the board meeting") or the fuller
-                # one ("dinner with sam and priya ..., not friday"):
-                # both are him correcting the row he had, and only a cue
-                # opens it (main 12-16)
-                short = bool(cue) and old_key != new_key and \
-                    (_new_w < _old_w or _old_w < _new_w)
-                # THE SAME THING WITH A DIFFERENT VALUE (12-16): "my flight
-                # is to Goa" then "no, my flight is to Delhi" are keys
-                # "flight goa" and "flight delhi" - neither equal nor a subset
-                # - so the correction path never opened and both rows stayed
-                # live. Same head noun, and the same preposition carrying the
-                # part that changed: the destination moved, the thing did not.
-                #
-                # A HEAD MATCH IS NOT ENOUGH ON ITS OWN (gate 7, 12-16):
-                # "my interview is with Acme" and "my interview prep" share
-                # their head and are two different things, and so are "the
-                # parcel is for Ravi" and "the parcel pickup". Those pairs
-                # differ by losing the preposition, so requiring the same
-                # preposition on both sides is what tells a changed value from
-                # a changed thing. His sister's flight keys to "sister's
-                # flight delhi", so it fails on the head and stays its row.
-                # THE AMBIGUOUS CASE MERGES ON PURPOSE (main 12-16). "the
-                # parcel is for Ravi" then "no, the parcel is for Meera" is
-                # as likely a correction of the same parcel as a second one,
-                # and a bare "no," is the ordinary way he says which. It
-                # merges, and the reply names the row it replaced, so if he
-                # meant a second parcel he sees the sentence that says what
-                # went and can say so. The alternative - keeping both - is a
-                # wrong date he trusts, which is the worse of the two.
-                _cue_same = (bool(cue) and not same and not short
-                             and len(new_key.split()) >= 2
-                             and len(old_key.split()) >= 2
-                             and new_key.split()[0] == old_key.split()[0]
-                             and _same_value_slot(subject, body))
-            else:
-                words = set(re.findall(r"[a-z0-9]+", low))
-                same = bool(new_key) and all(
-                    w in words for w in new_key.split())
-                short = False
-                # BOUND ON EVERY PATH (12-19). This was assigned only in the
-                # branch above, so a row that took this one left it unbound
-                # and the next line raised UnboundLocalError - which surfaced
-                # as "Something broke on my side" and left BOTH rows live the
-                # first time a bound pronoun reached this loop.
-                _cue_same = False
-            if not (same or short or _cue_same):
-                continue
-            if _DAY_ANY.search(low) or _DATE_ANY.search(low):
-                if same and cue and not self._day_note:
-                    # a correction is announced: "I had Monday 14 Dec,
-                    # now Sunday 13 Dec" (IC-C3, dogfood 12-09)
-                    _old = re.search(
-                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
-                        r"saturday|sunday)\s+(\d{1,2}\s+[a-z]{3}\s+\d{4})",
-                        body)
-                    if _old:
+        # ONE TRANSACTION: the row and every retire that belongs to it land
+        # together or not at all (12-19). A raise between them used to leave
+        # the new fact beside the old one, both reading as true.
+        with self.store.memory_txn():
+            new_id = self.store.remember(
+                "fact", line, source="chat", log_action=True,
+                source_message_id=msg_id,
+                status="tentative" if _hedged else "confirmed")
+            if not new_id:
+                return line
+            new_key = _subj_key(subject)
+            # A BARE "no," IN FRONT IS A CORRECTION (12-16): the cue list needs
+            # "no wait" or "actually", so "no, my flight is to Delhi" carried no
+            # cue at all and the row it corrects stayed live beside it. Only at
+            # the start of the sentence, and only here, where the message has
+            # already been read as a day statement.
+            cue = bool(_CORR_CLAIM.search(q) or _CORRECTION_CUE.search(q)
+                       or _MOVE_DAY.search(q) or _CORR_TAIL.search(q)
+                       or re.match(r"(?i)^(?:no|nope|nah)\b[\s,.]", q))
+            rows = self.store.db.execute(
+                "SELECT id, text FROM memory WHERE superseded_by IS NULL"
+                " AND id != ? ORDER BY id DESC LIMIT 200", (new_id,)).fetchall()
+            for r in rows:
+                body = r["text"] or ""
+                low = body.lower()
+                old_key = _row_subject_key(body)
+                if old_key:
+                    # the same subject only: "the meeting" never retires
+                    # "the board meeting". A shortened subject retires it
+                    # only when he said so ("move", "instead of", "actually").
+                    same = old_key == new_key
+                    _new_w = set(new_key.split())
+                    _old_w = set(old_key.split())
+                    # a cue replaces a row whether the new subject is the
+                    # shorter one ("move the board meeting") or the fuller
+                    # one ("dinner with sam and priya ..., not friday"):
+                    # both are him correcting the row he had, and only a cue
+                    # opens it (main 12-16)
+                    short = bool(cue) and old_key != new_key and \
+                        (_new_w < _old_w or _old_w < _new_w)
+                    # THE SAME THING WITH A DIFFERENT VALUE (12-16): "my flight
+                    # is to Goa" then "no, my flight is to Delhi" are keys
+                    # "flight goa" and "flight delhi" - neither equal nor a subset
+                    # - so the correction path never opened and both rows stayed
+                    # live. Same head noun, and the same preposition carrying the
+                    # part that changed: the destination moved, the thing did not.
+                    #
+                    # A HEAD MATCH IS NOT ENOUGH ON ITS OWN (gate 7, 12-16):
+                    # "my interview is with Acme" and "my interview prep" share
+                    # their head and are two different things, and so are "the
+                    # parcel is for Ravi" and "the parcel pickup". Those pairs
+                    # differ by losing the preposition, so requiring the same
+                    # preposition on both sides is what tells a changed value from
+                    # a changed thing. His sister's flight keys to "sister's
+                    # flight delhi", so it fails on the head and stays its row.
+                    # THE AMBIGUOUS CASE MERGES ON PURPOSE (main 12-16). "the
+                    # parcel is for Ravi" then "no, the parcel is for Meera" is
+                    # as likely a correction of the same parcel as a second one,
+                    # and a bare "no," is the ordinary way he says which. It
+                    # merges, and the reply names the row it replaced, so if he
+                    # meant a second parcel he sees the sentence that says what
+                    # went and can say so. The alternative - keeping both - is a
+                    # wrong date he trusts, which is the worse of the two.
+                    _cue_same = (bool(cue) and not same and not short
+                                 and len(new_key.split()) >= 2
+                                 and len(old_key.split()) >= 2
+                                 and new_key.split()[0] == old_key.split()[0]
+                                 and _same_value_slot(subject, body))
+                else:
+                    words = set(re.findall(r"[a-z0-9]+", low))
+                    same = bool(new_key) and all(
+                        w in words for w in new_key.split())
+                    short = False
+                    # BOUND ON EVERY PATH (12-19). This was assigned only in the
+                    # branch above, so a row that took this one left it unbound
+                    # and the next line raised UnboundLocalError - which surfaced
+                    # as "Something broke on my side" and left BOTH rows live the
+                    # first time a bound pronoun reached this loop.
+                    _cue_same = False
+                if not (same or short or _cue_same):
+                    continue
+                if _DAY_ANY.search(low) or _DATE_ANY.search(low):
+                    if same and cue and not self._day_note:
+                        # a correction is announced: "I had Monday 14 Dec,
+                        # now Sunday 13 Dec" (IC-C3, dogfood 12-09)
+                        _old = re.search(
+                            r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                            r"saturday|sunday)\s+(\d{1,2}\s+[a-z]{3}\s+\d{4})",
+                            body)
+                        if _old:
+                            self._day_note = (
+                                f" I had {_old.group(1).title()} {_old.group(2)}, "
+                                f"now {day.title()} {when}.")
+                    if (short or _cue_same) and not self._day_note:
+                        # he named a different subject: say which row went,
+                        # or a silent deletion looks like nothing happened
+                        _dropped = body.strip().rstrip(" .")
+                        # "I keep the Friday one" is only true when the days
+                        # differ: on a same-day correction both rows were Friday
+                        # and the clause claimed a choice that was never made
+                        # (gate 7, 12-16)
+                        _od = re.search(
+                            r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
+                            r"saturday|sunday)\b", body)
+                        _keep = ("" if (_od and _od.group(1).lower() == day)
+                                 else f" I keep the {day.title()} one.")
                         self._day_note = (
-                            f" I had {_old.group(1).title()} {_old.group(2)}, "
-                            f"now {day.title()} {when}.")
-                if (short or _cue_same) and not self._day_note:
-                    # he named a different subject: say which row went,
-                    # or a silent deletion looks like nothing happened
-                    _dropped = body.strip().rstrip(" .")
-                    # "I keep the Friday one" is only true when the days
-                    # differ: on a same-day correction both rows were Friday
-                    # and the clause claimed a choice that was never made
-                    # (gate 7, 12-16)
-                    _od = re.search(
-                        r"(?i)\b(monday|tuesday|wednesday|thursday|friday|"
-                        r"saturday|sunday)\b", body)
-                    _keep = ("" if (_od and _od.group(1).lower() == day)
-                             else f" I keep the {day.title()} one.")
-                    self._day_note = (
-                        f" That replaces what I had: {_dropped}.{_keep}")
-                if self._retire(r["id"], new_id):
-                    # THE DECISION IS WRITTEN DOWN (12-16): the row already
-                    # names its successor and the instant it stopped being
-                    # live, and none of that says WHY it went. A reader could
-                    # not tell the deliberate ambiguous merge from a wrong
-                    # one without re-deriving the rule from the two sentences.
-                    # The action is the rule's name - the same shape as the
-                    # store's own loose_row_dropped_agrees and
-                    # date_conflict_asks - and the texts are scrubbed through
-                    # the same redaction memory text gets, because an audit
-                    # row is a new place a card number could otherwise live.
-                    if same:
-                        _rule = "day_fact_replaced_same"
-                    elif short:
-                        _rule = "day_fact_replaced_subset"
-                    else:
-                        _rule = "day_fact_replaced_value_slot"
-                    _day_audit(self.store, _rule, r["id"], new_id, body, line)
-                self.trace("day_fact_supersede", old=r["id"], new=new_id)
+                            f" That replaces what I had: {_dropped}.{_keep}")
+                    if self._retire(r["id"], new_id):
+                        # THE DECISION IS WRITTEN DOWN (12-16): the row already
+                        # names its successor and the instant it stopped being
+                        # live, and none of that says WHY it went. A reader could
+                        # not tell the deliberate ambiguous merge from a wrong
+                        # one without re-deriving the rule from the two sentences.
+                        # The action is the rule's name - the same shape as the
+                        # store's own loose_row_dropped_agrees and
+                        # date_conflict_asks - and the texts are scrubbed through
+                        # the same redaction memory text gets, because an audit
+                        # row is a new place a card number could otherwise live.
+                        if same:
+                            _rule = "day_fact_replaced_same"
+                        elif short:
+                            _rule = "day_fact_replaced_subset"
+                        else:
+                            _rule = "day_fact_replaced_value_slot"
+                        _day_audit(self.store, _rule, r["id"], new_id, body, line)
+                    self.trace("day_fact_supersede", old=r["id"], new=new_id)
         if cue and not self._day_note:
             # WHICH OF THE TWO IT USED (12-16): a cue with nothing behind it
             # is a new row, and saying so is what stops "Noted" reading like
@@ -23482,6 +23531,10 @@ class Solus:
                     # retires the old row exactly as a bare move does
                     try:
                         self._day_fact(text, reply_to)
+                    except MemoryWriteFailed as e:
+                        # the delegation still runs, so he must hear that
+                        # the move half of his sentence did not save
+                        self._store_line(_memory_write_note(e))
                     except Exception:
                         pass
                 for it in items[:8]:
@@ -24513,6 +24566,10 @@ class Solus:
                 # a value that was never stored (dogfood run9-ic8)
                 try:
                     await self._correction_swap(text, reply_to)
+                except MemoryWriteFailed as e:
+                    # the swap's row and its retire are one write: when it
+                    # fails he hears which half he is holding (12-19)
+                    self._store_line(_memory_write_note(e))
                 except Exception:
                     pass
             # the memory step for this message already started in the turn
