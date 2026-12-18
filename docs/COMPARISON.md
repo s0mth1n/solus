@@ -150,7 +150,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 43 | Mobilerun | droidrun/mobilerun | Phone agent with tolerant tool-call parser | read (partial) |  |
 | 44 | Pinky | DIYgod/pinky | Go phone agent with app-category policy | skim + headers |  |
 | 45 | Operit | AAswordman/Operit | Large Android agent app | skim |  |
-| 46 | AppAgent | TencentQQGYLab/AppAgent | Phone GUI agent with exploration notes | skim | <!--claim: row_46 | test=tests/test_hooks_endpoint.py::test_a_signed_push_becomes_a_turn_on_its_named_route --> |
+| 46 | AppAgent | TencentQQGYLab/AppAgent | Phone GUI agent with exploration notes | skim | <!--claim: row_46 | test=tests/test_hooks_endpoint.py::test_a_signed_push_becomes_a_turn_on_its_named_route --> MARKER SCOPE (12-18): the marker below holds the hook's NAME RESOLUTION - the turn carries the name it arrived on. It does not hold the default mapper table in solus/hooks.py: the test builds its own HookServer with its own mappers, so emptying that default leaves the test green. The default wiring is unpinned. |
 | 47 | MobileAgent | X-PLUG/MobileAgent | Research phone agent stacks | skim |  |
 | 48 | PhoneClaw | rohanarun/phoneclaw | Monolithic Android agent | skim |  |
 | 49 | Sage-core, Jarvis (frhd), Khoj, Octop, TomoriBot, Synthetic_Heart, smooth-agent | various | Companion, Discord, server or Hermes-style forks | skim | dropped as gateway or multi-user |
@@ -254,6 +254,8 @@ Name guesses: 'nod' = n8n-io/nod; 'openmausbot' = milind-soni/OpenMausBot; 'Hatc
 ## Matrix
 
 Verdict is Solus against the best other agent named in the third column. 'Instinct' column is observable behaviour only. Fit is the weight described above.
+
+WHAT A CLAIM MARKER MEANS, AND WHAT IT DOES NOT (12-18). A marker means a check exists and reds when the thing it names is removed - nothing more. It does not mean the row's whole claim is held. Three rows in one night had a marker citing a real, mutating check that held only part of what the row said: row 6 holds the routing above the steer judge, not the judge itself; row 10 holds the untrusted wrapper in one marker and stable-blocks-first in a second; row 46 holds the hook's name resolution, not the default mapper table in hooks.py. Each marker was true about the check it named and silent about the rest. So where a row's claim splits, the row says which half each marker covers, and where a half is unpinned - where someone could break the product and see no red - the row says that too, because this table is the only place the hole is visible. A marker that cannot red anything is not a marker: `missing=` asserts the text is absent and fails the day it appears, and `unverified=` counts as no pass.
 
 
 ### A. Conversation core
