@@ -158,6 +158,14 @@ def test_ordinary_work_is_still_not_carded():
         assert _tier(cmd) in (risk.LOW, risk.MEDIUM), (cmd, _tier(cmd))
 
 
+def test_a_command_that_prints_the_environment_is_not_called_read_only():
+    """`env` and `printenv` print whatever the environment holds, and the
+    environment holds provider keys. The table pins them at "not LOW" and the
+    gate must not claim them as known-safe either."""
+    for cmd in ("env", "printenv", "ps aux"):
+        assert shellgate.decide(cmd, workspace=WS).rule != "known-safe", cmd
+
+
 def test_a_broken_gate_asks_instead_of_running(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("gate is broken")

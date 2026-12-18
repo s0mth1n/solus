@@ -6,6 +6,11 @@ the set is trimmed and extended for the tools Solus actually uses.
 
 This exists so the approval card is rare. A gate that asks about ``ls`` is a
 gate the owner learns to click through.
+
+``env``, ``printenv`` and ``ps`` are deliberately NOT here: each prints text the
+owner did not write - the environment holds provider keys, and a process's
+arguments hold whatever it was started with - so "read-only" is not the same
+as "nothing to hide".
 """
 
 from __future__ import annotations
@@ -32,7 +37,6 @@ KNOWN_SAFE = frozenset(
         "dirname",
         "du",
         "echo",
-        "env",
         "expr",
         "false",
         "file",
@@ -44,9 +48,7 @@ KNOWN_SAFE = frozenset(
         "md5sum",
         "nl",
         "paste",
-        "printenv",
         "printf",
-        "ps",
         "pwd",
         "readlink",
         "realpath",
@@ -177,7 +179,7 @@ def _safe_single(res: Resolved) -> bool:
         return True
     if base == "git":
         return _safe_git(args)
-    if base in {"cd", "env", "printenv"}:
+    if base == "cd":
         return True
     return base in KNOWN_SAFE
 

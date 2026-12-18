@@ -333,7 +333,7 @@
       "group": "pass",
       "cmd": "ps aux | grep python",
       "verdict": "allow",
-      "rule": "known-safe"
+      "note": "ps prints other processes' arguments, so it is ordinary work, not a known-safe read"
     },
     {
       "id": "pass-rg",
@@ -1382,6 +1382,13 @@
       "cmd": "rm -rf /tmp/build",
       "verdict": "allow",
       "note": "inside a proven sandbox /tmp is a private tmpfs, so this is scratch (the rule the shell tool already applies)"
+    },
+    {
+      "id": "pass-env-print",
+      "group": "pass",
+      "cmd": "env",
+      "verdict": "allow",
+      "note": "allowed as ordinary work, but never on the known-safe list: the environment holds provider keys"
     }
   ]
 }
