@@ -3734,7 +3734,16 @@ async def _start_command(args, ctx, app):
     if not cmd:
         return "error: there is no command to start"
     cwd = _scratch(ctx) or ctx.data_path("out")
-    os.makedirs(cwd, exist_ok=True)
+    # THE FOLDER A JOB GETS IS THE FOLDER A TURN GETS (12-19). This made the
+    # folder with os.makedirs alone, so it was 0700 for the app user; bwrap
+    # runs as the shell user, so it refused it - "bwrap: Can not chdir to
+    # .../w43: Permission denied" - and the job never started. The in-turn
+    # shell calls make_scratch, which creates the folder, gives it the shell
+    # user group and mode 2770; because a shell command usually ran first,
+    # that fixed the folder as a side effect and hid the bug behind its own
+    # fix. Same call here, so a job that is the first thing to touch a task
+    # scratch works exactly like one that is not.
+    shellrun.make_scratch(cwd)
     shellrun.ensure_workspace()
     shellrun.set_mount_real(bool(shellrun.bwrap_available()))
     confined = bool(getattr(ctx.cfg, "shell_sandbox", True))
