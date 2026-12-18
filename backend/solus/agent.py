@@ -5475,10 +5475,13 @@ class Solus:
         except (TypeError, ValueError):
             stamps = []
         stamps = [t for t in stamps if now - t < 86400] + [now]
-        try:
-            self.store.kv_set("restart_ts", json.dumps(stamps[-50:]))
-        except Exception:       # noqa: BLE001
-            pass
+        # THE COUNT IN THE LINE COMES FROM HERE (12-18). A lost write does
+        # not lose the line, it makes the line say "the first time" when it
+        # is the fifth - a false statement about his own box, in the one
+        # message he reads on a bad morning. So the write answers and a lost
+        # one is named; the line still goes out with what it has.
+        if not self._kv_set("restart_ts", json.dumps(stamps[-50:])):
+            self.trace("restart_history_lost")
         hour = [t for t in stamps if now - t < 3600]
         # one line per quarter hour: a crash loop is worth one explanation,
         # not twelve, and the streak count is inside the line when it is
@@ -5507,7 +5510,11 @@ class Solus:
             _went = await self._say(text, proactive=True)
             if self._went_ok(_went):
                 self.store.add_message(CHAT_SESSION, "assistant", text)
-                self.store.kv_set("restart_said_ts", str(now))
+                # ABSENT MEANS SPEAK (12-18): a lost stamp explains the
+                # restart again on the next boot within the quarter hour,
+                # which is a duplicate rather than a silence about why his
+                # box went down.
+                self._kv_set("restart_said_ts", str(now))
                 self._restart_explained = True
                 self.trace("restart_explained", in_hour=len(hour),
                            cause=cause)
@@ -5563,7 +5570,11 @@ class Solus:
         # again by the watcher, on its own evidence.
         try:
             for _name in loopsmod.LOOPS:
-                self.store.kv_set(f"loop_stuck:{_name}", "")
+                # A CLEAR THAT CANNOT BE WRITTEN LEAVES THE LOOP READING
+                # STUCK (12-18): the next pass reports the same recovery
+                # again. Named, not swallowed.
+                if not self._kv_set(f"loop_stuck:{_name}", ""):
+                    self.trace("loop_stuck_clear_lost", name=str(_name)[:20])
         except Exception:       # noqa: BLE001
             pass
         # TURNS A RESTART CUT IN HALF (main 12-16). An answered one is closed

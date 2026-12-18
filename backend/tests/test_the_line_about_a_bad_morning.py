@@ -1,0 +1,75 @@
+"""The line he reads on a bad morning must not misstate his own box.
+
+_say_why_it_restarted counts the restarts in the last day and puts the streak
+in the line: "the first time" and "five times" are different mornings. The
+count comes from a kv write, and a lost one does not lose the line - it makes
+the line say the wrong thing about his box. That is the one message he reads
+when something has gone wrong, so the write answers and a lost one is named.
+
+The suppression stamp is the other half, and it falls the other way: a lost
+stamp explains the restart again on the next boot, which is a duplicate rather
+than silence about why the box went down.
+"""
+import time
+
+from solus.store import StoreOrphaned
+from test_core import make_app, run
+
+
+def test_a_lost_restart_history_is_named(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key == "restart_ts":
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        run(app._say_why_it_restarted("killed", time.time() - 30))
+        assert "restart_history_lost" in traced, traced
+    finally:
+        srv.stop()
+
+
+def test_the_restart_line_still_goes_out_when_the_history_was_lost(tmp_path):
+    """The line is what he needs; a lost count makes it vaguer, not absent."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key == "restart_ts":
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        run(app._say_why_it_restarted("killed", time.time() - 30))
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert said, "the restart was explained to nobody"
+    finally:
+        srv.stop()
+
+
+def test_a_stuck_loop_clear_that_cannot_be_written_is_named(tmp_path):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key.startswith("loop_stuck:"):
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        assert app._kv_set("loop_stuck:alive", "") is False
+        assert "kv_write_lost" in traced, traced
+    finally:
+        srv.stop()

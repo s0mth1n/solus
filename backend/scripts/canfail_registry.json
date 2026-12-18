@@ -607,5 +607,12 @@
   "find": "                if not self._kv_set(f\"empty_bounce:{tid}\", \"1\"):",
   "replace": "                if False:      # MUTATION: the bounce flag is ignored",
   "test": "tests/test_a_silence_flag_that_cannot_be_written.py::test_a_bounce_that_cannot_be_recorded_does_not_start_a_second_run"
+ },
+ {
+  "name": "a lost restart history is named",
+  "file": "backend/solus/agent.py",
+  "find": "        if not self._kv_set(\"restart_ts\", json.dumps(stamps[-50:])):",
+  "replace": "        if False:      # MUTATION: the history write is ignored",
+  "test": "tests/test_the_line_about_a_bad_morning.py::test_a_lost_restart_history_is_named"
  }
 ]
