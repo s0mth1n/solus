@@ -978,9 +978,24 @@ if [ "$DRY" != "1" ]; then
       printf '  the remote could not be asked about %s (%s)\n' \
         "$BRANCH" "${REMOTE_SAID:-no answer}"
     elif [ -n "$_ls_out" ]; then
-      printf '  %s is a branch on the remote, not a commit: deploying the branch\n' \
-        "$BRANCH"
-      REF_SHA=""
+      # A BRANCH IS RESOLVED TO A COMMIT ONCE, HERE (12-19). Deploying the
+      # branch meant the install fetched origin/$BRANCH again later and took
+      # whatever was there by then, so a deploy that ran while main moved
+      # installed a tree nobody asked for and still exited 0 with the
+      # difference as a printed line. The answer this command already holds
+      # is the pin: resolve it once, and the pinned path below fetches,
+      # verifies that exact commit and dies if it is not the tree that lands.
+      _resolved=$(printf '%s\n' "$_ls_out" | awk 'NR==1{print $1}')
+      if [ -n "$_resolved" ]; then
+        REF_SHA="$_resolved"
+        printf '  %s is a branch on the remote: resolved to the commit %s now,\n' \
+          "$BRANCH" "$(printf '%s' "$REF_SHA" | cut -c1-12)"
+        printf '  so what lands is this commit and not whatever the branch is by then\n'
+      else
+        printf '  %s is a branch on the remote, not a commit: deploying the branch\n' \
+          "$BRANCH"
+        REF_SHA=""
+      fi
     fi
     rm -f "$_ls_err"
   fi
