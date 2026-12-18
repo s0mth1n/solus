@@ -25,6 +25,7 @@ import math
 import os
 import re
 import time
+from . import ftsquery
 
 DIM = 256                 # the local embedder's width
 TABLE = "document_vectors"
@@ -628,7 +629,7 @@ def search_all(store, query: str, k: int = 8, sources=None,
     words = [w for w in re.findall(r"\w+", query or "") if len(w) > 1]
     if not words:
         return []
-    fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+    fts_q = ftsquery.join(words)
     wanted = tuple(sources or RECALL_SOURCES)
     per_source = per_source or max(3, int(k))
     fused: dict = {}

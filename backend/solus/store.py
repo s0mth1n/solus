@@ -7,6 +7,7 @@ run on the event loop thread).
 
 from __future__ import annotations
 
+from . import ftsquery
 from .words import words
 
 
@@ -4688,7 +4689,7 @@ class Store:
                  if len(w) > 2][:6]
         if not words:
             return []
-        fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        fts_q = ftsquery.join(words)
         try:
             return [dict(r) for r in self.db.execute(
                 "SELECT source, ref, text, bm25(vault_fts) AS rank FROM "
@@ -5066,7 +5067,7 @@ class Store:
                  if len(w) > 2 and w.lower() not in self._QUERY_STOP][:6]
         if not words:
             return []
-        fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in words)
+        fts_q = ftsquery.join(words)
         try:
             # A RELATIVE FLOOR, NOT JUST THE TOP FIVE (COMPARISON row 16's
             # open item). The window was the five best rows whatever their
@@ -5589,7 +5590,12 @@ class Store:
         Superseded facts never come back. Each line carries its date."""
         limit = limit or self.RECALL_LIMIT
         now = time.time() if now is None else now
-        words = [w for w in re.findall(r"\w+", query) if len(w) > 2]
+        # WHAT HE TYPED IS TEXT (12-19): one tokenizer for every query, so a
+        # hyphen, an OR, a quote or an asterisk in his words is a character and
+        # not FTS5 syntax, and a two-digit code is a word rather than noise.
+        # Measured before this: recall("41-17-22") and recall("41 17 22") both
+        # returned nothing while the fact was in the table.
+        words = ftsquery.terms(query)
         # every discriminating word, not the first six (main 12-13): filler
         # is dropped by what it MEANS, not by where it sits. A question made
         # only of filler still searches, on its first six words.
@@ -5632,7 +5638,7 @@ class Store:
             # find 'works at Crux' (dogfood T1), which the unstemmed
             # memory_fts misses; memory rows only - messages and pages
             # never enter recall through content matching
-            fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in searched)
+            fts_q = ftsquery.join(searched)
             try:
                 rows = self.db.execute(
                     "SELECT m.id, m.text, m.status, m.ts, m.trust, "
@@ -6550,7 +6556,7 @@ class Store:
             subject = [w for w in ka[:-1] if w not in _CUE_WORDS][:6]
             if not subject:
                 continue
-            fts_q = " OR ".join('"%s"' % w.replace('"', "") for w in subject)
+            fts_q = ftsquery.join(subject)
             try:
                 cand = self.db.execute(
                     "SELECT m.id, m.text, m.status, m.ts, m.trust FROM "
@@ -7367,10 +7373,12 @@ class Store:
             params.append(before)
         where = ("WHERE " + " AND ".join(cond)) if cond else ""
         if query:
-            words = [w for w in re.findall(r"\w+", query) if len(w) > 2][:6]
+            # WHAT HE TYPED IS TEXT (12-19): the shared tokenizer, so a hyphen,
+            # an OR, a quote or an asterisk in his words is a character and not
+            # FTS5 syntax, and a two-digit code is a word rather than noise.
+            words = ftsquery.terms(query, most=6)
             if words:
-                fts_q = " OR ".join(
-                    '"%s"' % w.replace('"', "") for w in words)
+                fts_q = ftsquery.join(words)
                 fts_where = ("WHERE memory_fts MATCH ?" +
                              (" AND " + " AND ".join(cond) if cond else ""))
                 try:
