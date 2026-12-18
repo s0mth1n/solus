@@ -40,18 +40,16 @@ def acquire_lock(data_dir: str):
     corrupts state and double-answers. Where fcntl is missing the lock is
     skipped (embedded hosts run one agent per app anyway)."""
     os.makedirs(data_dir, exist_ok=True)
+    # ONE OWNER, ONE MESSAGE (main 12-19): the Store claims the directory now,
+    # so this calls the same helper instead of taking a second flock of its
+    # own. The claim is held for the life of the process by the same registry
+    # the Store uses, so the Store's own claim inside this process reuses this
+    # descriptor rather than conflicting with it.
+    from . import dirlock
     try:
-        import fcntl
-    except ImportError:
-        return None
-    fd = os.open(os.path.join(data_dir, "solus.lock"),
-                 os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        raise SystemExit("another solus process already holds "
-                         f"{data_dir}/solus.lock; refusing to start")
-    return fd
+        return dirlock.claim(data_dir, exclusive=True)
+    except dirlock.StoreBusy as e:
+        raise SystemExit(str(e)) from None
 
 
 def _shell_unusable(kind: str, why: str) -> str:

@@ -447,6 +447,14 @@ def _store(data_dir: str) -> dict:
         return {"ok": False,
                 "error": "the database file is there but this user cannot "
                          "read it: " + path}
+    from . import dirlock
+    # A READ IS NOT A WRITER (main 12-19): health takes a shared claim, which
+    # a running service's exclusive claim does not refuse. A backup reading a
+    # live WAL and the doctor looking at a live box both keep working.
+    try:
+        _shared = dirlock.claim(data_dir, exclusive=False)
+    except dirlock.StoreBusy:
+        _shared = None
     try:
         con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=2.0)
         try:
@@ -456,9 +464,13 @@ def _store(data_dir: str) -> dict:
     except sqlite3.Error as e:
         # what sqlite said, not what kind of object raised: this string
         # reaches /status and the doctor's line (12-17)
+        dirlock.release(_shared)
+        _shared = None
         from .words import words
         return {"ok": False, "writable": False,
                 "error": "the database would not open: " + words(e)}
+    dirlock.release(_shared)
+    _shared = None
     # NEVER WRITE TO A STORE AN AGENT IS HOLDING (main 12-17): this probe used
     # to insert and delete a row on its own read-write connection against the
     # LIVE store. A read-write connection that closes can make SQLite run its
@@ -471,8 +483,10 @@ def _store(data_dir: str) -> dict:
     # are reaching the file. A store that reads and will not write is still
     # caught - by this probe when the box is down, and by the pulse when it is
     # up.
+    _dir = dirlock.state(data_dir)
     if lock_state(data_dir) == "held":
-        return {"ok": True, "writable": None, "path": path, "error": ""}
+        return {"ok": True, "writable": None, "path": path, "error": "",
+                "dir_lock": _dir}
     try:
         con = sqlite3.connect(path, timeout=2.0)
         try:
@@ -707,6 +721,17 @@ def health(cfg_path: str, probe_telegram: bool = True) -> dict:
             "restarts. Restart it. Its -wal and -shm were removed by name "
             "while it was running, and "
             + _who_removed(pulse.get("holders") or {}, pid_now))
+    if str(store.get("dir_lock") or "").startswith("unlocked"):
+        # A STORE THAT CANNOT LOCK MUST STILL RUN, AND MUST STILL SAY SO
+        # (main 12-19): this is the filesystem, not a second process, and the
+        # danger is that nobody ever learns the one-writer rule is not being
+        # enforced here.
+        problems.append(
+            "the store is running without its directory lock ("
+            + str(store.get("dir_lock")).split(" ", 1)[-1]
+            + "), so a second process could open the same database and replace "
+            "its write-ahead log. The data is fine; the one-writer rule is not "
+            "being enforced on this filesystem.")
     if orphans["unrecorded"]:
         # AN ORPHAN THAT WAS KEPT AND NEVER ANNOUNCED (12-19): the file is the
         # recoverable half, the silence is not. Said here because health is

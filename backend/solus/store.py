@@ -2201,7 +2201,27 @@ class Store:
         #: connection opened them; a path whose inode is not this one is not
         #: the file this connection is writing to
         self._ids = None
+        # THE CLAIM EVERY WRITER HAS TO PASS (main 12-19): a second writable
+        # Store in another process is refused here, naming the holder, because
+        # a lock only binds the code that takes it and the only code taking it
+        # used to be `solus` itself. Released in close(), and by the kernel if
+        # this process dies. A filesystem without flock opens unlocked and says
+        # so rather than refusing - see solus/dirlock.py.
+        from . import dirlock
+        self._dir_lock = dirlock.claim(data_dir, exclusive=True)
+        #: set when this store could not claim the directory: the filesystem
+        #: has no flock. It runs anyway and the fact is in the kv, where the
+        #: pulse and the doctor read it (main 12-19)
+        self.dir_unlocked = self._dir_lock.get("unlocked") or ""
         path = os.path.join(data_dir, "solus.db")
+        if self.dir_unlocked:
+            # AFTER the open, because the kv is the database. A store that
+            # cannot lock must still work AND must still be findable as
+            # unlocked by whoever looks next.
+            try:
+                self.kv_set("store_dir_unlocked", self.dir_unlocked)
+            except Exception:      # noqa: BLE001 - never stops a boot
+                pass
         try:
             self._open(path)
         except sqlite3.DatabaseError as e:
@@ -11158,3 +11178,11 @@ class Store:
 
     def close(self) -> None:
         self.db.close()
+        # the claim is dropped last, so nothing can take the directory while
+        # this connection is still writing to it
+        try:
+            from . import dirlock
+            dirlock.release(getattr(self, "_dir_lock", None))
+        except Exception:      # noqa: BLE001 - a close never raises
+            pass
+        self._dir_lock = None

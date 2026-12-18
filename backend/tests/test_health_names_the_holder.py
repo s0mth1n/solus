@@ -58,10 +58,13 @@ def _box(tmp_path):
         if p.exists():
             p.unlink()
     (data / "solus.pid").write_text(str(os.getpid()))
-    lock = data / "solus.lock"
-    lock.write_text("")
-    fd = os.open(lock, os.O_RDWR)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    # THE LOCK IS THE STORE'S NOW (12-19): it claims data/solus.lock when it
+    # opens, so this fixture does not take a second flock of the same file -
+    # two descriptors in one process conflict by design, and the claim that
+    # matters is already held by the Store above.
+    # a harmless descriptor for the tests that close what the fixture
+    # hands back: the claim itself is the Store's
+    fd = os.open(os.devnull, os.O_RDONLY)
     return str(cfg), str(data), fd, st
 
 
