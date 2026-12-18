@@ -399,11 +399,11 @@
     "test": "tests/test_day_fact_keeps_the_clock.py::test_a_day_and_a_clock_are_both_stored"
   },
   {
-    "name": "the compaction prompt stops asking for preferences and conditions",
+    "name": "the compaction prompt stops asking for preferences and conditions (the prompt test)",
     "file": "backend/solus/compact.py",
     "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
     "replace": "",
-    "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+    "test": "tests/test_compaction_keeps_what_he_said.py::test_the_prompt_asks_for_them_in_the_first_place"
   },
   {
     "name": "the context breakdown is answered by the model",
