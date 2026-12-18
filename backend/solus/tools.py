@@ -1922,7 +1922,18 @@ def tool_offered(name: str, ctx) -> bool:
 
 def _not_offered(name: str, ctx) -> str:
     """The refusal for a tool this turn was never given. It names the reason,
-    and the way forward only where there is one."""
+    and the way forward only where there is one.
+
+    A REFUSAL MAY ONLY PROMISE A STEP THAT CAN WORK (12-18). Three times in
+    one day a message sent a model down a path that could not arrive: the
+    request_secret note in FRONT_ADMIN records the first (the refusal said
+    "use_toolsets" and no group carried the tool); fact_history's admin
+    sentence promised a hop that could not put a tool back into a schema it
+    had never been in; and a shell group line named a group that did not carry
+    the tool it was offered for (reported from another lane, not reproduced
+    here). The rule for this function and every sentence like it: if the way
+    forward cannot work, do not name it - say what is true and stop. A wrong
+    pointer is worse than none, because it costs a step and then fails."""
     if admin_gate(ctx) and name in FRONT_ADMIN:
         return (f"error: {name} is not one of the tools this turn was given, "
                 "so nothing ran. It is an admin tool: turn it on with "
