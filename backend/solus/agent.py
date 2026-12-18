@@ -1758,7 +1758,7 @@ class Solus:
             else "telegram"
         self._channel = ch
         try:
-            self.store.kv_set("last_channel", ch)
+            self._kv_set("last_channel", ch)
         except Exception:          # noqa: BLE001 - routing never blocks a turn
             pass
 
@@ -1935,7 +1935,7 @@ class Solus:
                              "dropped": int(state.get("dropped") or 0),
                              "overflow": len(payload)}
                     payload = json.dumps(state)
-            self.store.kv_set("loops_state", payload)
+            self._kv_set("loops_state", payload)
         except Exception as e:  # noqa: BLE001 - the health line never breaks a loop
             try:
                 self.trace("loops_state_unsaved", err=type(e).__name__)
@@ -2216,7 +2216,11 @@ class Solus:
             pass
         try:
             _rollup.flush(self.store)
-            self.store.kv_set("clean_exit", "1")
+            # A LOST CLEAN-EXIT MARKER MAKES THE NEXT BOOT CALL IT A CRASH
+            # (12-18): the line he reads on a bad morning would say the box
+            # went down when it was a deploy. Named, not swallowed.
+            if not self._kv_set("clean_exit", "1"):
+                self.trace("clean_exit_marker_lost")
             self.trace("shutdown")
         except Exception:
             pass
@@ -2412,7 +2416,7 @@ class Solus:
         # write - so the downtime line still gets the previous process's last
         # pulse, and nothing after this point can mistake it for this one's.
         try:
-            self.store.kv_set("alive_ts", str(time.time()))
+            self._kv_set("alive_ts", str(time.time()))
         except Exception as e:      # noqa: BLE001 - a pulse never stops a boot
             self.trace("alive_ts_reset_failed", err=type(e).__name__)
         self._loop = asyncio.get_running_loop()
@@ -2901,7 +2905,7 @@ class Solus:
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
             try:
-                self.store.kv_set("alive_ts", str(time.time()))
+                self._kv_set("alive_ts", str(time.time()))
             except Exception as e:      # noqa: BLE001 - the loop must keep going
                 # NOT A PASS (main 12-17): a loop whose only output is a write
                 # that fails was indistinguishable from a loop that was working,
@@ -4138,7 +4142,7 @@ class Solus:
                     sorted(_usage.blind_providers(self.cfg)))
             if (self.store.kv_get("cap_blind_warned") or "") == key:
                 return
-            self.store.kv_set("cap_blind_warned", key)
+            self._kv_set("cap_blind_warned", key)
             if text:
                 self.trace("cap_blind_warning", key=key[:120])
                 self._emit_app("usage", kind="cap_blind", text=text)
@@ -15239,7 +15243,7 @@ class Solus:
             # each evicted entry's name and arrival time is kept, and a miss
             # can be matched to it (main 12-10)
             try:
-                self.store.kv_set("inbound_evicted",
+                self._kv_set("inbound_evicted",
                                   str(self._inbound_evicted() + dropped))
                 log = self._inbound_evicted_log()
                 for g in gone_rows:
@@ -15247,7 +15251,7 @@ class Solus:
                         log.append({"name": str(g.get("name") or "")[:80],
                                     "ts": float(g.get("ts") or 0),
                                     "evicted_at": time.time()})
-                self.store.kv_set("inbound_evicted_log",
+                self._kv_set("inbound_evicted_log",
                                   json.dumps(log[-100:]))
                 for g in gone_rows:
                     if isinstance(g, dict):
@@ -15258,7 +15262,7 @@ class Solus:
             except Exception:
                 pass
         try:
-            self.store.kv_set("inbound_files", json.dumps(keep))
+            self._kv_set("inbound_files", json.dumps(keep))
         except Exception:
             pass
 
@@ -31872,7 +31876,7 @@ class Solus:
                 _rb = set(getattr(ctx, "read_paths", ()) or ()) & set(
                     getattr(ctx, "written_paths", ()) or ())
                 if _rb:
-                    self.store.kv_set(f"task_readback:{task_id}", "1")
+                    self._kv_set(f"task_readback:{task_id}", "1")
             except Exception:
                 pass
             cur = self.store.task_get(task_id)
@@ -31909,7 +31913,7 @@ class Solus:
                     declared=_declared,
                     text_is_stop_line=bool(locals().get("force_reason")),
                     failed=_failed)
-                self.store.kv_set(f"task_outcome:{task_id}", json.dumps(
+                self._kv_set(f"task_outcome:{task_id}", json.dumps(
                     {"state": status, "stop_reason": _stop_reason,
                      "partial": _partial, "failed_tools": _failed}))
                 # DONE AND ONE STEP DID NOT RUN IS NOT A WHOLE TRUTH
@@ -32644,7 +32648,7 @@ class Solus:
                 sent.pop(key, None)
                 try:
                     self.store.kv_del(kv_key) if hasattr(self.store, "kv_del") \
-                        else self.store.kv_set(kv_key, "")
+                        else self._kv_set(kv_key, "")
                 except Exception:
                     pass
                 raise
@@ -32682,10 +32686,11 @@ class Solus:
                     return int(_seen_mid)
                 except (TypeError, ValueError):
                     return progress_id
-            try:
-                self.store.kv_set(_lk, "pending")
-            except Exception:          # noqa: BLE001
-                pass
+            # THE CLAIM IS WHAT STOPS TWO PROGRESS LINES FOR ONE STEP
+            # (12-18). Lost, both callers speak; it is a duplicate line and
+            # not a false one, so the loss is named and the line goes out.
+            if not self._kv_set(_lk, "pending"):
+                self.trace("milestone_claim_lost", id=task_id)
             if _last_line() == line:
                 self.trace("milestone_deduped", id=task_id)
                 # the line already exists, so a later milestone edits THAT
@@ -32728,10 +32733,10 @@ class Solus:
                     mid = await self._say(line)
                     if task_id:
                         self._milestone_set(task_id, mid=str(mid))
-                    try:
-                        self.store.kv_set(_lk, str(mid))
-                    except Exception:      # noqa: BLE001
-                        pass
+                    # the mid is what lets the NEXT milestone edit the line
+                    # he already has instead of sending a second one
+                    if not self._kv_set(_lk, str(mid)):
+                        self.trace("milestone_mid_lost", id=task_id)
                 except Exception:
                     sent.pop(key, None)
                     self._milestone_clear(key)

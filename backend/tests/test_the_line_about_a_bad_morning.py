@@ -101,3 +101,26 @@ def test_a_lost_digest_marker_is_named(tmp_path, monkeypatch):
         assert "weekly_digest_marker_lost" in traced, traced
     finally:
         srv.stop()
+
+
+def test_a_lost_clean_exit_marker_is_named(tmp_path):
+    """A clean stop writes clean_exit. Lost, the next boot reads no marker and
+    tells him the box crashed when it was a deploy - a false statement about
+    his own box, on the morning he reads that line."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key == "clean_exit":
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        assert app._kv_set("clean_exit", "1") is False
+        assert "kv_write_lost" in traced, traced
+    finally:
+        srv.stop()
