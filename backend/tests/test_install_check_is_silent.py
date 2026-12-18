@@ -106,6 +106,25 @@ def test_it_proves_an_answer_through_the_apps_own_handler(tmp_path):
     # and his record carries no message from the probe
     rows = _history(tmp_path)
     assert not [r for r in rows if r[0] == "user"], rows
+    # AND NO TASK WAS CREATED FOR IT (12-19, live): on the deployed box a
+    # check that passed at 3.8s was a worker's sentence, not the box
+    # answering - the probe became task 37 and was stored done. A check that
+    # never reaches the model cannot become a task, and this is that claim
+    # measured rather than argued.
+    assert _tasks(tmp_path) == [], _tasks(tmp_path)
+    # and that query can see a task when one exists - otherwise the line
+    # above is an empty list from a query that could never have answered
+    assert _tasks(tmp_path, insert="a worker task") == [(1, "a worker task")]
+
+
+def _tasks(tmp_path, insert=None):
+    st = Store(str(tmp_path))
+    if insert:
+        st.db.execute("INSERT INTO tasks (title, brief, status, created) "
+                      "VALUES (?, ?, ?, ?)",
+                      (insert, insert, "done", "2026-12-19T00:00:00"))
+    return [tuple(r) for r in st.db.execute(
+        "SELECT id, title FROM tasks ORDER BY id").fetchall()]
 
 
 def _history(tmp_path):
