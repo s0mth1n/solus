@@ -42,7 +42,14 @@ def _drive(tmp_path, said, extractor_reply):
 
 
 def test_a_dropped_time_is_logged(tmp_path):
-    drops, seen = _drive(tmp_path, "the plumber comes at 6pm sunday", "NOTHING")
+    # THE SENTENCE THIS USED IS NOW STORED (12-19): "the plumber comes at
+    # 6pm sunday" is exactly the shape the third-party floor was added for -
+    # a when and a thing, in his evening - so it no longer drops and this
+    # ledger has nothing to report. A hypothetical still drops, which is what
+    # the ledger is for.
+    drops, seen = _drive(tmp_path,
+                         "if the plumber comes at 6pm sunday i'll pay him",
+                         "NOTHING")
     assert drops, [e for e, _ in seen]
     assert "6pm" in str(drops[0]).lower(), drops
 

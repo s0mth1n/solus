@@ -75,3 +75,28 @@ def test_a_month_with_no_day_is_not_turned_into_a_value():
     from solus.store import _date_values
     assert _date_values(["trip", "goa", "december"]) == set()
     assert _date_values(["expires", "22", "december"]) == {"22", "december"}
+
+
+def test_a_debt_restated_with_a_new_amount_replaces_the_old_one():
+    """12-19: "I owe sam 500 rupees" then "700 rupees" left BOTH live.
+
+    No List A noun is in that sentence, so the number stayed in the subject
+    and the second statement was a new fact. A currency word follows the
+    number and is the value's own unit, which is what makes it a value.
+    """
+    st, rows, live = _write("I owe sam 500 rupees", "I owe sam 700 rupees")
+    assert (rows, live) == (2, ["I owe sam 700 rupees"]), live
+
+
+def test_a_ticket_number_is_not_an_amount():
+    """The negative that matters more: an identifier merged into a value
+    retires a real fact, so two tickets must stay two."""
+    _, _, live = _write("the ticket 137", "the ticket 138")
+    assert len(live) == 2, live
+
+
+def test_an_order_number_that_looks_like_money_stays_two():
+    """A number with no unit word is still part of the subject, however much
+    it looks like an amount."""
+    _, _, live = _write("order 500", "order 700")
+    assert len(live) == 2, live

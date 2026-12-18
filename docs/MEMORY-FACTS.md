@@ -72,6 +72,27 @@ is present at all, and the code's other guards (`_value_tokens`,
 `_id_numbers`) use it to ask the reverse question - which numbers label an
 item rather than state a value.
 
+## A unit that follows the number (12-19)
+
+List A is nouns that sit BEFORE the number ("the rent is 40000"), and the
+adjacency argument above is about those nouns. A currency or a unit is a
+different thing: it belongs to the value and follows it - "I owe sam 500
+rupees". No List A noun is anywhere in that sentence, so the number was read
+as part of the subject and the restatement "I owe sam 700 rupees" landed as a
+second live fact about his money: the exact wrong-number class this document
+exists to prevent.
+
+The rule now: a plain number whose NEXT token is a currency or unit word
+(`_AMOUNT_WORDS`: rupees, rs, inr, lakh, crore, dollars, euros, pounds, and
+their codes) is a value, whatever the subject says. It is not the adjacency
+test the section above rejects, because a unit is not naming the thing - it
+is the value's own unit, and it can only follow.
+
+The negatives matter more than the positive here: "the ticket 137" then
+"138" is still two tickets, and "order 500" then "order 700" is still two
+orders, because neither carries a unit and a number with no unit stays in
+the subject.
+
 ## The cases the lists do not cover
 
 Both are real, and the default above is what happens today.
@@ -107,3 +128,34 @@ difference there ("is now", "actually" and "no wait" all leave two rows).
 That route needs a model configured. Without one the two rows stand and the
 answer still names the newer value as the current one, which is what
 test_number_subject.py pins.
+
+## How recall ranks, and what that means for a fact with no date
+
+Written down because nobody decided it out loud (12-19), and the next person
+should not have to discover it by being surprised.
+
+`store._rank_recall` scores every live row on three things: **relevance**
+0.5 (the row's bm25 as a share of the best candidate in that query),
+**recency** 0.3 (a 30-day half-life on the row's `ts`), and **trust** 0.2
+(owner / agent / web). Superseded rows never come back at all.
+
+What follows from that, and is a product decision even though it was never
+written as one:
+
+- **Nothing expires.** `valid_to` exists on the table and nothing sets it
+  from a date in the text. A dated fact that has passed - "the dentist is on
+  Sunday 20 Dec 2026" - stays live and stays findable afterwards.
+- **Nothing is exempt from fading.** A fact with no date at all is not
+  treated differently from a dated one: "I owe sam 500 rupees" never goes
+  stale, but its recency term halves every month, so after a few months a
+  fresher row with a weaker match will outrank it. That is the wrong shape
+  for a standing fact and it is the current behaviour, not a design.
+- **`pinned` is the only lever.** A pinned row keeps full recency
+  (`RECALL_PIN_FULL_RECENCY`), and nothing pins a row on write today.
+
+**Decided 12-19:** an undated standing fact does not expire and is not left
+to fade. A fact whose text carries money, a quantity or an obligation is
+PINNED at write, using the `pinned` flag that already keeps full recency;
+everything else fades as it does today. Recency fading is right for
+conversation and wrong for a debt - "I owe sam 500 rupees" must still be there
+in March when he asks about it.

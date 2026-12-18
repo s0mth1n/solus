@@ -188,3 +188,61 @@ def test_a_weekday_that_disagrees_does_not_move_the_explicit_day():
             assert day.strftime("%A").lower() in text.lower(), text
 
     asyncio.run(go())
+
+
+def test_a_duration_he_gave_is_stored_as_the_date_it_lands_on():
+    """12-19: "the rent is due in two weeks" stored nothing at all.
+
+    The composer's phrase list knew weekdays, "tomorrow" and "next week", so a
+    duration had no path - while solus/dates.py had read "in N weeks" all
+    along. The row now carries the date it falls on, and the word he used
+    ("due") stays in the sentence rather than being dropped for the day.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            before = _today()
+            await d.say("the rent is due in two weeks")
+            after = _today()
+            day, text = _stored_date(d)
+            want = datetime.timedelta(days=14)
+            assert day in (before + want, after + want), text
+            assert "due" in text, text
+
+    asyncio.run(go())
+
+
+def test_a_day_written_with_the_article_is_stored():
+    """12-19: "the flight is on the 3rd of january" stored nothing.
+
+    The day phrase had to start at the number, so the "the" in front of it
+    meant the statement never matched - the resolver read "3rd of january"
+    perfectly well. An explicit day with the article is the same day.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the flight is on the 3rd of january")
+            day, text = _stored_date(d)
+            assert (day.day, day.month) == (3, 1), text
+
+    asyncio.run(go())
+
+
+def test_a_24_hour_clock_beside_the_day_survives():
+    """12-19: "the call is at 15:30 on monday" stored nothing.
+
+    Two causes, both fixed: the statement reader wanted the day right after
+    the copula, and the clock reader only knew am/pm - so the day was
+    invisible and the time was unreadable. The row now carries both, because
+    a day without the hour is the half-truth this whole audit is about.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the call is at 15:30 on monday")
+            day, text = _stored_date(d)
+            assert day.weekday() == 0, text
+            assert "15:30" in text, text
+
+    asyncio.run(go())
