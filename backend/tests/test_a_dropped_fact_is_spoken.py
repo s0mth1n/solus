@@ -42,14 +42,42 @@ def _drive(tmp_path):
     return app, sent
 
 
-def test_a_stated_value_that_never_landed_is_said_out_loud(tmp_path):
+def test_a_stated_value_that_never_landed_is_named_back_to_him(tmp_path):
     app, sent = _drive(tmp_path)
-    said = [t for t in sent if "did not make it into memory" in t]
+    said = [t for t in sent if "did not keep" in t]
     assert len(said) == 1, sent
     line = said[0]
-    # it names a count, never the values
-    assert "2 things" in line, line
-    assert "6pm" not in line and "sunday" not in line.lower(), line
+    # it names the thing in his own words, so he knows what to repeat
+    assert "6pm" in line, line
+    assert "say it again" in line.lower(), line
+    # and the count is gone: a count told him something was lost and gave
+    # him nothing to do about it
+    assert "did not make it into memory" not in line, line
+
+
+def test_a_card_number_in_the_named_phrase_never_reaches_the_line(tmp_path):
+    """The phrase is his own words, and it still goes through the redactor:
+    a line is written to the messages table as well as sent, which is the
+    same reason the audit row carries no values."""
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+                                   "memory": [{"content":
+                                               "fact: my sister is called Meera"
+                                               }] * 4,
+                                   "quick": [{"content": "ok"}] * 4})
+    sent = []
+    orig = app.tg.send
+
+    async def send(t, *a, **k):
+        sent.append(str(t))
+        return await orig(t, *a, **k)
+    app.tg.send = send
+    asyncio.run(app._memory_extract(
+        "my card is 4111 1111 1111 1111 and my sister is called Meera", 1,
+        False))
+    srv.stop()
+    said = [t for t in sent if "did not keep" in t]
+    assert said, sent
+    assert "4111" not in said[0], said[0]
 
 
 def test_the_audit_row_is_written_beside_it(tmp_path):
