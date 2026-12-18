@@ -2109,7 +2109,7 @@ def test_an_invented_contact_detail_is_reported_not_cut(tmp_path):
     """His rule (12-09, main 12-17): his delivered file is not edited behind
     his back. An invented phone and address are named in the delivery and the
     file goes out exactly as the worker wrote it - he decides."""
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    app, srv = make_app(tmp_path, {})   # no front lane: this test calls the delivery path
     app._ledger_keep = {1: [{"text": "the page listed no phone", "place": ""}]}
     bad = tmp_path / "out" / "roundup.md"
     bad.parent.mkdir(parents=True, exist_ok=True)
@@ -2325,8 +2325,7 @@ def test_a_compound_move_still_lets_the_reminder_through(tmp_path):
     from solus import agent as ag
     d = tmp_path / "compound2"
     d.mkdir(parents=True, exist_ok=True)
-    app, srv = make_app(d, {"front": [{"content": "ok"}] * 8,
-                           "memory": [{"content": "NOTHING"}] * 8})
+    app, srv = make_app(d, {"memory": [{"content": "NOTHING"}] * 8})
     app.cfg.timezone = "Asia/Calcutta"
     today = _freeze_today(app)          # frozen before the first turn (REG-707)
     monday = _next_day_from(today, 0)
@@ -2418,7 +2417,7 @@ def test_a_question_about_a_stored_day_is_answered_from_memory(tmp_path):
 
 
 def test_a_route_or_fare_with_no_origin_is_never_quoted(tmp_path):
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4})
+    app, srv = make_app(tmp_path, {})   # no front lane: this test calls the helper
     invented = ("Air India NY-DEL at USD 1,489. IndiGo BLR-DEL is cheaper. "
                 "Kuwait Airways DEL-LHR also shows up.")
     out = app._back_flight_origin(invented, "what day is the delhi flight")
