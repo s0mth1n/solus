@@ -572,5 +572,19 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "a verification claim with no read in the record is replaced",
+  "file": "backend/solus/verify.py",
+  "find": "    if _VERIFY.search(probe):\n        kinds.append(\"verify\")",
+  "replace": "    if False:      # MUTATION: no verify claim\n        kinds.append(\"verify\")",
+  "test": "tests/test_an_answer_cannot_claim_a_check_it_did_not_do.py::test_a_verification_claim_with_no_read_is_replaced"
+ },
+ {
+  "name": "a worker may read a plain file in the data folder, not just its scratch",
+  "file": "backend/solus/tools.py",
+  "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return None",
+  "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
+  "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
  }
 ]

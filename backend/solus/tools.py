@@ -3268,13 +3268,20 @@ def _private_guard(ctx, path: str) -> str | None:
         return _unjudgeable("that path")      # cannot tell: deny, do not allow
     if c_root != root:
         return None
-    for allow in (os.path.abspath(scr), os.path.abspath(ctx.data_path("out"))):
-        if _commonpath(allow, full) == allow:
-            return None
-        # an allow-list entry that cannot be compared is not an allow
-    return ("denied: that path is inside the app's own data folder. A "
-            "worker may read its own scratch folder and the shared output "
-            "folder, and nothing else there.")
+    # NOT THE WHOLE FOLDER (12-18). This used to refuse everything under data
+    # except a worker's scratch and out/, which refused the owner's own files
+    # too: a worker asked to read list.txt from the data folder was told the
+    # path was the app's, the step never ran, and its report said "I verified
+    # the contents" over a step that had been refused. The rule that already
+    # exists for paths - solus/deny.py - names what is actually private: the
+    # secrets store and its key, the config, the log, the databases, the
+    # backups, the pairing file and the stop flag. The incident this guard
+    # came from (12-11) was the credential file, which is on that list.
+    from . import deny as _deny
+    hit = _deny.refuse(full, getattr(ctx, "cfg", None))
+    if hit:
+        return hit
+    return None
 
 
 def _scratch_guard(ctx, path: str) -> str | None:
