@@ -62,11 +62,17 @@ def test_a_module_that_imports_wasi_does_not_link(tmp_path):
     got = wasm.run_module(str(mod), "", [], data_dir=str(data))
     assert "error" in got, got
     said = got["error"].lower()
-    # the LINK is what has to fail, and it has to fail on THIS import: a host
-    # that hands the module a callable wasi object links it, the module then
-    # has no export to call, and this goes red on the different message
+    # IT FAILS ON THIS IMPORT, AND SINCE ROW 57 IT FAILS EARLIER (12-18). The
+    # module used to be refused by the linker ("not an object or function"),
+    # which proved it did not link but said nothing about what the host
+    # granted. The host now reads the module's import section first and
+    # refuses a name it cannot grant, so the message names the import and the
+    # module never runs at all. Both refusals are the same property; this one
+    # is the stronger, and the old wording is still accepted so the test says
+    # what it is about rather than which message it expects.
     assert "wasi_snapshot_preview1" in said, got
-    assert ("not an object or function" in said
+    assert ("does not grant" in said
+            or "not an object or function" in said
             or "requires a callable" in said), got
 
 
