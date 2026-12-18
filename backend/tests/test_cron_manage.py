@@ -919,3 +919,17 @@ def test_recurring_late_within_grace_fires_marked_late(tmp_path):
     # fired: next_due slid forward a full period, not skipped
     assert row["next_due"] > now + 3500 - 300
     srv.stop()
+
+
+def test_deleting_a_job_that_was_already_gone_does_not_say_deleted(
+        tmp_path, monkeypatch):
+    """The sentence reads the record (12-19): the row count says whether
+    anything was deleted."""
+    st = Store(str(tmp_path))
+    ctx = ctx_for(st, tmp_path)
+    sid = st.schedule_add(3600, time.time() + 3600, "job")
+    monkeypatch.setattr(st, "schedule_delete", lambda s: False)
+    out = run(run_tool("manage_schedule",
+                       {"schedule_id": sid, "action": "delete"}, ctx))
+    assert "already gone" in out and not out.startswith("deleted"), out
+    assert "will not fire again" in out, out

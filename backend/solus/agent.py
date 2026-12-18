@@ -1519,6 +1519,58 @@ class PromptDoesNotFit(Exception):
                 "bigger-window model and ask again.")
 
 
+_LEAD_FILLER = re.compile(
+    r"(?i)^\s*(?:hmm+|hey|bro|ok(?:ay)?|so|and|but|also|btw|actually|wait)"
+    r"[\s,]+")
+
+
+def _turn_is_a_question(text: str) -> bool:
+    """True when the message asks rather than states.
+
+    The same question shapes the extraction gate uses, tested after a lead-in
+    is taken off: a message that opens with "hmm," or "bro," is still the
+    question its next word makes it, and the gap check may not report a
+    question as a statement it lost (12-19).
+    """
+    t = _LEAD_FILLER.sub("", str(text or "").strip())
+    return bool(_QUESTION.match(t)) or t.rstrip().endswith("?")
+
+
+def _orphan_line(items: list) -> str:
+    """One sentence for the pieces that have no ending recorded (12-19).
+
+    Two kinds of piece reach here and they are owed different words: one was
+    waiting on a card he may or may not have tapped (the tap may have landed,
+    so "it went through" and "it did not" are both unproven), and one was
+    still running with nothing irreversible behind it (there is no result, and
+    there may never be). The record says which kind each was, so the line does
+    not pick one cause for all of them.
+    """
+    n = len(items)
+    cards = sum(1 for it in items if it[2])       # (id, tool, on_a_card)
+    plain = n - cards
+    if cards and not plain:
+        if n == 1:
+            return ("One thing has no ending recorded: it was waiting for "
+                    "your tap before the restart, so I can't tell whether it "
+                    "went through.")
+        return (f"{n} things have no ending recorded: they were waiting for "
+                "your tap before the restart, so I can't tell whether they "
+                "went through.")
+    if plain and not cards:
+        if n == 1:
+            return ("One thing has no ending recorded: the last I saw it was "
+                    "still running, so I have no result from it. Ask me to do "
+                    "it again.")
+        return (f"{n} things have no ending recorded: the last I saw them they "
+                "were still running, so I have no result from them. Ask me to "
+                "do them again.")
+    return (f"{n} things have no ending recorded: {cards} were waiting for "
+            "your tap before the restart, so I can't tell whether they went "
+            f"through, and {plain} were still running, so I have no result "
+            "from them.")
+
+
 class Solus:
     def _awaiters(self) -> set:
         a = getattr(self, "_approval_awaiters", None)
@@ -10579,11 +10631,16 @@ class Solus:
                     continue
                 ev, key = e.get("event"), (e.get("id"), e.get("tool"))
                 if ev == "handback_waiting":
-                    waited[key] = e.get("ts")
+                    # WHICH KIND OF PIECE IT WAS IS PART OF THE RECORD (12-19):
+                    # a send waiting on a tap and a slow search are two
+                    # different answers, and the boot line needs to know which
+                    # one it is looking at.
+                    waited[key] = (e.get("ts"), bool(e.get("card")))
                 elif ev in ("handback_done", "handback_failed",
                             "handback_cancelled"):
                     ended.add(key)
-        return [(k[0], k[1], ts) for k, ts in waited.items() if k not in ended]
+        return [(k[0], k[1], ts, card)
+                for k, (ts, card) in waited.items() if k not in ended]
 
     async def _say_handback_orphans(self) -> None:
         """One line, once per orphan: a thing that did not happen must not be
@@ -10594,7 +10651,7 @@ class Solus:
             self.trace("handback_orphan_scan_failed", err=type(e).__name__)
             return
         fresh, keys = [], []
-        for tid, tool, ts in orphans:
+        for tid, tool, ts, card in orphans:
             # A LOG LINE IS DATA, NOT A GUARANTEE (12-17): a valid JSON line
             # with a non-numeric ts raised ValueError here and took the boot
             # down, which is worse than the thing this scan reports.
@@ -10608,7 +10665,7 @@ class Solus:
                     continue
             except Exception:          # noqa: BLE001 - an unreadable mark
                 pass                       # means say it, never skip it
-            fresh.append((tid, tool))
+            fresh.append((tid, tool, card))
             keys.append(key)
         if not fresh:
             return
@@ -10619,14 +10676,11 @@ class Solus:
         # completion whose line was lost in the crash reads exactly like one
         # that never happened, and "so it never went through" told him the
         # second when it might be the first.
-        if len(fresh) == 1:
-            line = ("One thing has no ending recorded: it was waiting for "
-                    "your tap before the restart, so I can't tell whether it "
-                    "went through.")
-        else:
-            line = (f"{len(fresh)} things have no ending recorded: they were "
-                    "waiting for your tap before the restart, so I can't tell "
-                    "whether they went through.")
+        # THE CAUSE IS READ, NOT ASSUMED (12-19). This said "waiting for
+        # your tap" for every orphan, including a piece that never showed him
+        # a card: a slow search was announced as a card he had not answered.
+        # The record carries which kind it was, so the line says that kind.
+        line = _orphan_line(fresh)
         # SAY FIRST, THEN MARK (12-17): marking inside the loop meant a death
         # between the mark and the line left the next boot silent about an
         # orphan it had already recorded as said - the same silent loss this
@@ -10649,7 +10703,7 @@ class Solus:
                 self.store.kv_set(key, "1")
             except Exception:          # noqa: BLE001
                 pass
-        for tid, tool in fresh:
+        for tid, tool, _card in fresh:
             self.trace("handback_orphan_said", id=tid, tool=tool)
 
     def _track_piece(self, piece, tid, name: str) -> None:
@@ -10757,10 +10811,17 @@ class Solus:
                 # only a piece actually blocked on a card says tap: a slow
                 # search has no card, and pointing him at one that does not
                 # exist is a lie the hand-back cannot afford
+                # A PROMISE MAY NOT OUTLIVE THE PROCESS THAT MADE IT (12-19):
+                # the late result lands through a done-callback in this
+                # process, so a restart loses it. The sentence says what
+                # happens on both paths instead of promising a report a
+                # restart can never deliver - the boot line then says the
+                # result is unknown.
                 said.append(("That piece is waiting on your tap: the card "
                              "is above.") if _on_card else
                             ("That piece is still running: I will tell you "
-                             "how it went."))
+                             "how it went, and if I restart before it "
+                             "finishes I will tell you that instead."))
                 continue
             except Exception as e:     # noqa: BLE001 - a failed piece is said
                 out = f"error: {type(e).__name__}: {e}"
@@ -13920,7 +13981,12 @@ class Solus:
             gap = ({"stated": [], "missing": []}
                    if isinstance(text, str) and _schedule_imperative(text)
                    else self.store.stated_not_stored(text, msg_id))
-            if gap["missing"]:
+            # A QUESTION STATES NOTHING (12-19): the extraction's question gate is
+            # anchored at the first word, so a lead-in ("hmm, what did I") walked
+            # past it and the gap check told him he had told us something and we
+            # had dropped it. Both guards hold: the schedule row answers for
+            # itself, and a question is not a statement that was lost.
+            if gap["missing"] and not _turn_is_a_question(text):
                 # THE ONE EVENT THAT REFUSES A VALUE MUST NOT WRITE IT DOWN
                 # (main 12-16): this said which numbers and dates went
                 # missing, and one of them was two four-digit groups of a card

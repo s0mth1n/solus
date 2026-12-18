@@ -269,6 +269,10 @@ def test_a_slow_piece_with_no_card_says_so_and_then_reports(tmp_path):
         srv.stop()
     assert "still running" in out.get("text", ""), out
     assert "waiting on your tap" not in out.get("text", ""), out
+    # A PROMISE MAY NOT OUTLIVE THE PROCESS THAT MADE IT (12-19): the late
+    # result lands through a callback in this process, so the sentence says
+    # what happens if a restart gets there first.
+    assert "if I restart before it finishes" in out.get("text", ""), out
     assert any("History: 3 matches" in t for t in said), said
     assert ran, "the piece never ran"
 
@@ -397,3 +401,22 @@ def test_a_worker_tool_the_front_does_not_have_still_hands_back(tmp_path):
             if e == "handback_done" and f.get("tool") == "need_access"]
     assert done, [e for e, _f in events]
     assert not [e for e, _f in events if e == "handback_admin_refused"]
+
+
+def test_a_slow_piece_is_not_announced_as_a_tap_he_never_gave(tmp_path):
+    """The boot line names the cause the record carries (12-19).
+
+    A piece that was waiting on a card and one that was merely slow are two
+    different answers. The line said "waiting for your tap" for both, so a
+    slow search was reported at boot as a card he had not answered.
+    """
+    from solus.agent import _orphan_line
+    assert "your tap" not in _orphan_line([(4, "history_search", False)])
+    assert "no result from it" in _orphan_line([(4, "history_search", False)])
+    # the card case keeps the answer it cannot give: the tap may have landed
+    assert "can't tell whether it went through" in _orphan_line(
+        [(4, "send_person", True)])
+    mixed = _orphan_line([(4, "send_person", True),
+                          (5, "history_search", False)])
+    assert "1 were waiting for your tap" in mixed and "1 were still running" \
+        in mixed, mixed

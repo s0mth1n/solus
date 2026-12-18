@@ -156,3 +156,19 @@ def test_a_line_with_a_bad_ts_does_not_crash_the_boot(tmp_path):
     finally:
         srv.stop()
     assert len(said) == 1, said
+
+
+def test_a_slow_piece_at_boot_is_not_called_a_tap(tmp_path):
+    """The record says the piece had no card (12-19): a slow search announced
+    at boot as "waiting for your tap" named a cause nothing measured."""
+    app, srv, said = _app(tmp_path)
+    _write(app, {"ts": 10.0, "event": "handback_waiting", "id": 4,
+                 "tool": "history_search", "card": False})
+    try:
+        asyncio.run(app._say_handback_orphans())
+    finally:
+        srv.stop()
+    assert len(said) == 1, said
+    assert "no ending recorded" in said[0], said
+    assert "your tap" not in said[0], said
+    assert "no result from it" in said[0], said

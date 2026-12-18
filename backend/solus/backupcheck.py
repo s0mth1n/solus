@@ -239,7 +239,14 @@ def line(r: dict, stale_days: int = STALE_DAYS) -> str:
                 f"{r['size_mb']} MB")
     if r["ok"]:
         rows = r["rows"]
-        return (f"{head}, restores cleanly (schema {rows.get('schema')}, "
+        # NOTHING WAS RESTORED, SO THE LINE DOES NOT SAY IT WAS (12-19).
+        # "restores cleanly" was a claim about a restore that never ran: the
+        # snapshot is opened read-only and its own integrity check is asked.
+        # A schema newer than this build, or memory files that did not come
+        # with it, would still fail a real restore. The sentence now names the
+        # check that was actually made; a restore proof is separate work.
+        return (f"{head}, opens and passes its own integrity check "
+                f"(schema {rows.get('schema')}, "
                 f"{rows.get('messages', 0)} messages, "
                 f"{rows.get('memory', 0)} facts, "
                 f"{r['memory_files']} memory files); {r['count']} kept.")

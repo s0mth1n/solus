@@ -344,4 +344,38 @@ def test_a_send_whose_read_back_fails_is_not_called_verified(
     monkeypatch.setattr(gmail.gauth, "call", Boom({"id": "m9"}))
     out = run(gmail.mail_send({"to": "a@b.com", "subject": "s",
                                "body": "b"}, Ctx()))
-    assert "reading it back failed" in out and "check Sent" in out
+    # THE SENTENCE'S OWN CLAUSE NOW STARTS AFTER A FULL STOP (12-19): it leads
+    # with what Gmail did, not with "sent".
+    assert "Reading it back failed" in out and "check Sent" in out
+    assert not out.startswith("sent to"), out
+
+
+def test_a_send_the_provider_did_not_confirm_does_not_lead_with_sent(rec):
+    """The result word waits for the check (12-19).
+
+    This line used to start "sent to ana@example.com" and then append a
+    verdict saying it could not confirm the message went. Gmail accepted the
+    request; Sent does not have it.
+    """
+    rec([{"id": "sent-1"}, {"id": "sent-1", "labels": ["DRAFT"]}])
+    out = run(gmail.mail_send({"to": "ana@example.com", "subject": "Hi",
+                               "body": "hello"}, Ctx()))
+    assert not out.startswith("sent to"), out
+    assert out.startswith("Gmail accepted the request for ana@example.com"), out
+    assert "cannot confirm it went" in out and "not in Sent" in out, out
+
+
+def test_a_send_with_no_message_id_does_not_lead_with_sent(rec):
+    rec([{"id": ""}, {"id": ""}])
+    out = run(gmail.mail_send({"to": "ana@example.com", "subject": "Hi",
+                               "body": "hello"}, Ctx()))
+    assert not out.startswith("sent to"), out
+    assert "cannot confirm it went" in out and "no message id" in out, out
+
+
+def test_a_send_that_is_in_sent_still_says_sent(rec):
+    rec([{"id": "sent-1"}, {"id": "sent-1", "labels": ["SENT"]}])
+    out = run(gmail.mail_send({"to": "ana@example.com", "subject": "Hi",
+                               "body": "hello"}, Ctx()))
+    assert out.startswith("sent to ana@example.com"), out
+    assert "Verified: it is in Sent" in out, out

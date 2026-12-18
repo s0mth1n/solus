@@ -89,3 +89,24 @@ def test_a_landed_value_says_nothing(tmp_path):
     sent = _drive(tmp_path, "the plumber comes at 6pm sunday",
                   "fact: the plumber comes at 6pm sunday")
     assert not any("did not keep" in b for b in sent), sent
+
+
+def test_a_question_is_not_a_statement_that_was_lost(tmp_path):
+    """He asked what he had for dinner and was told he had told us and it was
+    dropped (12-19).
+
+    The extraction's question gate is anchored at the first word, so a lead-in
+    walked past it and the gap check ran on a question: "I did not keep what
+    you told me about 'What did I have for dinner on 14'. Say it again and I
+    will."
+    """
+    from solus.agent import _turn_is_a_question
+    assert _turn_is_a_question("What did I have for dinner on 14 March 2024")
+    assert _turn_is_a_question("hmm, what did I have for dinner on 14 March")
+    assert _turn_is_a_question("dinner on 14 March 2024?")
+    assert not _turn_is_a_question("dinner on 14 March 2024 was pasta")
+    sent = _drive(tmp_path, "hmm, what did I have for dinner on 14 March 2024",
+                  "NOTHING")
+    blob = " ".join(sent)
+    assert "did not keep what you told me" not in blob, sent
+    assert "did not make it into memory" not in blob, sent

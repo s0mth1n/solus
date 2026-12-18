@@ -2844,9 +2844,17 @@ def _remember(args, ctx, app):
         if not text:
             return "error: remember needs something to keep"
         _g = _grp.current() or {}
-        _grp.remember(ctx.store, text, source="group",
-                      from_id=_g.get("from_id"),
-                      from_name=_g.get("from_name") or "")
+        # THE WRITE'S OWN ANSWER, NOT THE BRANCH THAT DECIDED TO MAKE IT
+        # (12-19). groups.remember returns 0 when there is no current group,
+        # and the current group is read again inside it: a turn that left the
+        # group between these two calls got "Noted for this group only" about
+        # a note nothing had kept.
+        _kept = _grp.remember(ctx.store, text, source="group",
+                              from_id=_g.get("from_id"),
+                              from_name=_g.get("from_name") or "")
+        if not _kept:
+            return ("error: nothing was kept - this group's memory did not "
+                    "take the note. Tell him plainly that it was not saved.")
         return (f"Noted for this group only: {text[:120]}. It stays with "
                 "this group and never reaches his private memory.")
     # a question is a retrieval request, never a note: "who do I call
@@ -12348,10 +12356,16 @@ async def _manage_schedule(args, ctx, app):
         return (f"resumed {_sched_name(after, getattr(ctx.cfg, 'timezone', None))}; it fires at the time it "
                 "already had, not a shifted one.")
     if action == "done":
-        ctx.store.schedule_mark_done(sid)
+        # A SENTENCE ABOUT WHAT HAPPENED READS THE ANSWER (12-19): the row
+        # count is what says the row was there to mark.
+        if not ctx.store.schedule_mark_done(sid):
+            return (f"{name} was already gone, so there was nothing to mark "
+                    "done. It will not fire again.")
         return (f"marked {name} done; it will not fire again. It is still "
                 "in the list, so delete it if you want it gone.")
-    ctx.store.schedule_delete(sid)
+    if not ctx.store.schedule_delete(sid):
+        return (f"{name} was already gone, so nothing was deleted. It will "
+                "not fire again.")
     return f"deleted {name}; it will not fire again."
 
 

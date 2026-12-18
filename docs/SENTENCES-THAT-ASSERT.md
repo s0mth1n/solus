@@ -134,39 +134,42 @@ rather than silently changing nothing.
 Proof: `tests/test_a_mode_that_could_not_be_read_is_not_private.py`, 2 tests,
 both fail when reverted.
 
-## Deliberately not fixed
+## Ruled on by the owner, and fixed
 
-Each of these is the same family, and each needs a decision this lane should
-not make alone.
+These five were listed as "not mine to decide". The owner ruled on each on
+12-19 and they are fixed here.
 
-- **`mail_send` prints its result word before the verification**
-  (`solus/gmail.py`, `mail_send`/`_verify_sent`). `sent to <to>: "<subject>"
-  (message id ?)` prints, and the verdict - "Google returned no message id, so
-  I cannot confirm it went" - is appended after it. The rule says the result
-  word belongs inside the branch that knows; the live harm is small because the
-  qualifier is in the same breath, and changing it re-cuts two tests that
-  assert `out.startswith("sent to")`. A product decision about which sentence
-  leads.
-- **`backupcheck.line` says "restores cleanly"** for a snapshot that was opened
-  read-only and passed `PRAGMA integrity_check`. Nothing was restored: a schema
-  newer than this build, or missing memory files, would still fail a real
-  restore. The module's own definition of the check is the decision to make
-  ("opens and passes its integrity check" is the measurable claim).
-- **A group note says "Noted for this group only"** when `groups.remember`
-  returned 0 (`tools._remember`). The 0 only happens if the current group
-  vanished between the two calls, so the fix is cheap and the state is a race.
-- **`manage_schedule` says "deleted <name>"** without reading
-  `store.schedule_delete`'s row count. The sentence that follows - "it will not
-  fire again" - stays true when the row was already gone, so only the word
-  "deleted" can be wrong.
-- **"That piece is still running: I will tell you how it went"**
-  (`_run_handbacks`) is a promise kept by a done-callback in this process.
-  A restart loses it; `_handback_orphans` covers the pieces it knows about, and
-  deciding whether a promise may outlive the process is a product call.
-- **`health`'s `up`** is still `lock == "held" or _alive(pid)`. Two signals for
-  one fact is deliberate (the 12-17 box had the process up with the lock
-  unreadable); the defect fixed here was the third state being folded into
-  "held".
+- **`mail_send` led with "sent to" before its own verdict.** The line now
+  leads with what is known - `Gmail accepted the request for <to> ("<subject>",
+  message id <id>), but I cannot confirm it went.` - and `sent to ...` prints
+  only in the branch where Sent has the message. The draft path still leads
+  with "draft saved" and appends what the read-back found; it is the same
+  shape and the same decision, left for the next pass because this one named
+  the send.
+- **`backupcheck.line` said "restores cleanly"** for a snapshot opened
+  read-only that passed `PRAGMA integrity_check`. It says `opens and passes
+  its own integrity check` now. A real restore proof is separate work.
+- **A promise may not outlive the process that made it.** The hand-back line
+  is now `That piece is still running: I will tell you how it went, and if I
+  restart before it finishes I will tell you that instead.` The boot line that
+  keeps that promise had a second defect of the same family: it said "waiting
+  for your tap" for every orphan, including a slow search that never showed
+  him a card. `_orphan_line` reads the card flag the record carries: a card
+  piece keeps "I can't tell whether it went through" (the tap may have
+  landed), a piece with no card says the last it saw was still running and
+  there is no result, and a mixed set says both.
+- **`manage_schedule` said "deleted <name>"** without reading the row count;
+  it says the job was already gone when nothing was deleted, and the same for
+  "marked done".
+- **A group note said "Noted for this group only"** when `groups.remember`
+  returned 0; the tool reports that nothing was kept and says so plainly.
+
+Proofs, each by reverting the source hunk alone: gmail 2 tests red,
+backupcheck 2, agent.py 3, tools.py 2; restored, all pass. The tests that
+pinned the old sentences were re-baselined rather than worked around:
+`test_backupcheck.py` (twice), `test_gmail_tools.py`'s read-back case, and
+`test_a_refused_line_writes_no_row.py`'s orphan stub (a 4-tuple, because the
+card is part of the record now).
 
 ## Re-running the proofs
 
@@ -174,7 +177,10 @@ not make alone.
     python3 -m pytest -q tests/test_a_replacement_that_did_not_land_is_not_said.py \
         tests/test_the_update_says_what_it_saw.py \
         tests/test_the_lock_state_is_measured_not_assumed.py \
-        tests/test_a_mode_that_could_not_be_read_is_not_private.py
+        tests/test_a_mode_that_could_not_be_read_is_not_private.py \
+        tests/test_handback.py tests/test_handback_boot.py \
+        tests/test_gmail_tools.py tests/test_backupcheck.py \
+        tests/test_cron_manage.py tests/test_groups.py
 
 For each fix: revert the source hunk alone (`git checkout -- backend/solus/<module>.py`)
 and the named file goes red; restore it and the file passes. That is the same

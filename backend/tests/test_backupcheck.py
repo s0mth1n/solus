@@ -79,7 +79,10 @@ def test_a_real_snapshot_restores_and_says_what_is_in_it(tmp_path):
     assert r["age_days"] >= 0.9
     line = B.line(r)
     assert line.startswith("backup: newest solus-")
-    assert "restores cleanly" in line
+    # NOTHING WAS RESTORED, SO THE LINE DOES NOT SAY IT WAS (12-19): the
+    # snapshot is opened read-only and its own integrity check is asked.
+    assert "opens and passes its own integrity check" in line
+    assert "restores" not in line
     assert "5 messages" in line and "facts" in line
     assert "\n" not in line
 
@@ -175,7 +178,8 @@ def test_a_copy_taken_before_a_migration_is_a_restore_point(tmp_path):
     line = B.line(r)
     assert "pre-migration copy" in line, line
     assert "tasks.ack_sent" in line, line
-    assert "restores cleanly" in line, line
+    assert "opens and passes its own integrity check" in line, line
+    assert "restores" not in line, line
     assert "none has been taken yet" not in line, line
 
 

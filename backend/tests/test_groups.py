@@ -197,3 +197,28 @@ def test_an_autonomous_message_never_lands_in_a_group(tmp_path):
     tg.chat_id = 4242                     # his own DM
     _run(tg.poll())
     assert tg.chat_id == 4242             # not the group
+
+
+def test_a_group_note_that_was_not_kept_does_not_say_noted(tmp_path,
+                                                           monkeypatch):
+    """The write's answer, not the branch that decided to make it (12-19).
+
+    groups.remember returns 0 when the current group is gone by the time it
+    looks - the current group is read again inside it. The tool said "Noted
+    for this group only" about a note nothing had kept.
+    """
+    app, srv = _app(tmp_path)
+    groups.enable(app.store, CHAT, title="Badminton", triggers=[FRIEND])
+    ctx = tools.ToolContext(app.cfg, app.store)
+    monkeypatch.setattr(groups, "remember", lambda *a, **k: 0)
+    tok = groups.set_current(CHAT, owner=True)
+    try:
+        got = _run(tools.run_tool("remember", {"kind": "fact",
+                                               "text": "court 3 is ours on "
+                                                       "sundays"}, ctx, app))
+    finally:
+        groups.reset(tok)
+        srv.stop()
+    assert got.startswith("error:"), got
+    assert "not saved" in got, got
+    assert "Noted" not in got, got

@@ -455,24 +455,28 @@ async def _draft_is_there(did: str) -> str:
     return " Drafts does not list it, so check before relying on it."
 
 
-async def _verify_sent(mid: str) -> str:
-    """The send is verified, not assumed: a message id is what Google
-    accepted, and Sent is where it has to be for him to trust it."""
+async def _verify_sent(mid: str) -> tuple:
+    """(confirmed, the sentence) for a send Gmail accepted.
+
+    The send is verified, not assumed: a message id is what Google accepted,
+    and Sent is where it has to be for him to trust it. The flag is what the
+    caller's own sentence is built from, so "sent" can print only where the
+    check found it (12-19)."""
     if not mid:
-        return (" Google returned no message id, so I cannot confirm it went; "
-                "check Sent before sending again.")
+        return False, (" It returned no message id, so check Sent before "
+                       "sending again.")
     try:
         got = await gauth.call("GET", f"{API}/messages/{mid}",
                                params={"format": "minimal"})
     except gauth.GoogleError as e:
-        return (f" Google accepted it (id {mid}) but reading it back failed "
-                f"({e.msg}); check Sent before sending again.")
+        return False, (f" Reading it back failed ({e.msg}); check Sent "
+                       "before sending again.")
     labels = got.get("labels") or []
     if "SENT" in labels:
-        return f" Verified: it is in Sent (id {mid})."
-    return (f" Google accepted it (id {mid}) but it is not in Sent (labels: "
-            f"{', '.join(labels) or 'none'}), so check Gmail before sending "
-            "again.")
+        return True, f" Verified: it is in Sent (id {mid})."
+    return False, (f" It is not in Sent (labels: "
+                   f"{', '.join(labels) or 'none'}), so check Gmail before "
+                   "sending again.")
 
 
 async def mail_send(args, ctx, app=None) -> str:
@@ -486,15 +490,25 @@ async def mail_send(args, ctx, app=None) -> str:
                                json={"id": draft_id})
         mid = got.get("id", "")
         return (f"sent the saved draft (draft {draft_id}, message id "
-                f"{mid or '?'})." + await _verify_sent(mid))
+                f"{mid or '?'})." + (await _verify_sent(mid))[1])
     raw, to, subject, thread_id = await _compose(args, ctx)
     body: dict = {"raw": raw}
     if thread_id:
         body["threadId"] = thread_id
     got = await gauth.call("POST", f"{API}/messages/send", json=body)
     mid = got.get("id", "")
-    return (f'sent to {to}: "{subject}" (message id {mid or "?"}).'
-            + await _verify_sent(mid))
+    # THE RESULT WORD WAITS FOR THE CHECK (12-19). This said "sent to <to>"
+    # first and then appended the verdict, so the one word he reads as the
+    # answer was printed on a call whose own next sentence said it could not
+    # confirm the message went. Now the lead is what is known - Gmail accepted
+    # the request, with the id when it gave one - and "sent" prints only in
+    # the branch where Sent has it.
+    confirmed, verdict = await _verify_sent(mid)
+    if confirmed:
+        return (f'sent to {to}: "{subject}" (message id {mid}).' + verdict)
+    return (f'Gmail accepted the request for {to} ("{subject}"'
+            + (f", message id {mid}" if mid else "")
+            + "), but I cannot confirm it went." + verdict)
 
 
 # ---------- setup / status ----------

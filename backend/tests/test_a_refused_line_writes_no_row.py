@@ -126,7 +126,9 @@ def test_a_queued_retry_line_that_lands_writes_exactly_one_row(tmp_path):
 def _orphans(tmp_path, refuse):
     app, srv = make_app(tmp_path, {"front": [{"content": "unused"}] * 3,
                                    "worker": [{"content": "done"}]})
-    app._handback_orphans = lambda: [(1, "send_person", 100)]
+    # (id, tool, ts, on_a_card): the card is part of the record now, because
+    # the boot line says which kind of piece it was (12-19)
+    app._handback_orphans = lambda: [(1, "send_person", 100, True)]
     if refuse:
         _refuse(app, "no ending recorded")
     try:
