@@ -28504,7 +28504,22 @@ class Solus:
         rows = self._job_rows()
         ids = [a or b for a, b in _JOB_ID.findall(sentence or "")]
         if ids:
-            return all(i in rows for i in ids)
+            if all(i in rows for i in ids):
+                return True
+            # AN ID CAN NAME A TASK (live 12-19): "Task 3 looks stuck." is a
+            # heartbeat line about a delegated task, and reading only the job
+            # registry turned it into "No background job was started". A task
+            # row is the record for a task id, exactly as a registry row is
+            # for a job id.
+            try:
+                for i in ids:
+                    if not self.store.db.execute(
+                            "SELECT 1 FROM tasks WHERE id=?",
+                            (int(i),)).fetchone():
+                        return False
+                return True
+            except Exception:
+                return False
         if since:
             # A JOB STARTED DURING THIS TURN IS THE BACKING (live 12-19). The
             # act is not the evidence: a worker's start_command is in the
@@ -28516,6 +28531,20 @@ class Solus:
                         return True
                 except (TypeError, ValueError):
                     continue
+            # A TASK IS NOT A BACKGROUND COMMAND (live 12-19): a delegated
+            # task is a row in this store, not a job in bgjob's registry, and
+            # "started a task" while the worker runs is TRUE. Reading only the
+            # job registry dropped that acknowledgement and put "No background
+            # job was started" in its place - the same false sentence, arrived
+            # at from the other side.
+            try:
+                _t = self.store.db.execute(
+                    "SELECT 1 FROM tasks WHERE created>=? LIMIT 1",
+                    (float(since),)).fetchone()
+                if _t:
+                    return True
+            except Exception:
+                pass
         # NO ID IS NOT A FREE PASS (live 12-18). This returned True whenever
         # ANY job existed, so "Working on this in the background: sleep now.
         # I'll send you the result when it's done." was backed by a row that
