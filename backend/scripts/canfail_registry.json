@@ -642,5 +642,12 @@
   "find": "        except Exception as e:      # noqa: BLE001\n            self.trace(\"line_unsaid\", where=\"app_secret_saved\", what=\"_say\", err=type(e).__name__)",
   "replace": "        except Exception as e:      # noqa: BLE001\n            pass",
   "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
+ },
+ {
+  "name": "no silent handler around a send",
+  "file": "backend/solus/tools.py",
+  "find": "    except Exception as e:      # noqa: BLE001 - the file is written either way\n        # the app panel not hearing about it is not a reason to fail the\n        # write, but it is a reason to leave a mark (12-18)\n        if app is not None and hasattr(app, \"trace\"):\n            app.trace(\"line_unsaid\", where=\"tools.memory_file\",\n                      what=\"_emit_app\", err=type(e).__name__)",
+  "replace": "    except Exception:\n        pass",
+  "test": "tests/test_no_silent_handler_around_a_send.py::test_no_handler_swallows_a_failed_send"
  }
 ]
