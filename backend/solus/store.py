@@ -5830,14 +5830,21 @@ class Store:
                 ids.append(int(r["id"]))
             except (KeyError, IndexError, TypeError, ValueError):
                 continue
-        if not ids:
+        if not ids or getattr(self, "db", None) is None:
+            # A CALLER WITH NO DATABASE IS NOT AN ERROR (main 12-19). This was
+            # written from _pinned_ids and left out the one line that made its
+            # twin safe: the arithmetic tests build a Store with __new__ and
+            # hand it rows, and the standing read raised AttributeError through
+            # twelve nodes while the pinned read returned an empty set. The
+            # attribute was never renamed; the second copy of the guard simply
+            # forgot the case the first one had learned.
             return set()
         q = ",".join("?" for _ in ids)
         try:
             return {int(x[0]) for x in self.db.execute(
                 f"SELECT id FROM memory WHERE standing=1 AND id IN ({q})",
                 ids).fetchall()}
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             return set()
 
     def _pinned_ids(self, rows: list) -> set:
