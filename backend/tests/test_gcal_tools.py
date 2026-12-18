@@ -322,3 +322,70 @@ def test_a_change_that_cannot_be_read_back_is_not_called_verified(
         {"action": "create", "summary": "Dentist",
          "start": "2026-12-17T15:00", "end": "2026-12-17T16:00"}, Ctx()))
     assert "reading it back failed" in out and "check the calendar" in out
+
+
+# ---- free/busy: who is free when -------------------------------------------
+
+def _fb(calendars):
+    return {"kind": "calendar#freeBusy", "calendars": calendars}
+
+
+def test_freebusy_says_everybody_is_free(rec):
+    r = rec([_fb({"primary": {"busy": []},
+                  "a@example.com": {"busy": []}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00",
+         "calendars": ["primary", "a@example.com"]}, Ctx()))
+    assert "everybody is free in the window (1h)" in out, out
+    assert "primary: free for the whole window" in out, out
+    body = r.calls[0]["json"]
+    assert r.calls[0]["method"] == "POST"
+    assert body["timeMin"].startswith("2026-12-17T15:00")
+    assert [i["id"] for i in body["items"]] == ["primary", "a@example.com"]
+    assert body["timeZone"] == "Asia/Calcutta"
+
+
+def test_freebusy_names_who_is_busy_and_when(rec):
+    rec([_fb({"primary": {"busy": []},
+              "b@example.com": {"busy": [
+                  {"start": "2026-12-17T15:15:00+05:30",
+                   "end": "2026-12-17T15:45:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00",
+         "calendars": "primary,b@example.com"}, Ctx()))
+    assert "not everybody is free: b@example.com" in out, out
+    assert "1 busy block, 30m of 1h" in out, out
+    assert "Thu 15:15-Thu 15:45" in out, out
+    assert "primary: free for the whole window" in out, out
+
+
+def test_a_block_that_starts_before_the_window_still_counts(rec):
+    """A meeting that began at 14:30 and runs to 15:20 makes him busy at 15:00,
+    and the API clips it to the window. The line has to say that instead of
+    printing a 15:00 start that never happened."""
+    rec([_fb({"primary": {"busy": [
+        {"start": "2026-12-17T14:30:00+05:30",
+         "end": "2026-12-17T15:20:00+05:30"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00"},
+        Ctx()))
+    assert "from before the window to Thu 15:20" in out, out
+    assert "Thu 15:00-Thu 15:20" not in out, out
+    assert "busy" in out, out
+
+
+def test_a_calendar_that_cannot_be_read_is_not_a_yes(rec):
+    rec([_fb({"primary": {"busy": []},
+              "c@example.com": {"errors": [{"reason": "notFound",
+                                            "domain": "global"}]}})])
+    out = run(gcal.calendar_freebusy(
+        {"time_min": "2026-12-17T15:00", "time_max": "2026-12-17T16:00",
+         "calendars": ["primary", "c@example.com"]}, Ctx()))
+    assert "not everybody could be checked" in out, out
+    assert "c@example.com: could not be read (notFound)" in out, out
+
+
+def test_freebusy_needs_a_window():
+    with pytest.raises(gcal.CalError) as e:
+        run(gcal.calendar_freebusy({"time_min": "2026-12-17T15:00"}, Ctx()))
+    assert "time_min and time_max" in str(e.value), str(e.value)

@@ -1253,6 +1253,17 @@ MAIL_TOOLS = [
 ]
 
 CAL_TOOLS = [
+    _fn("calendar_freebusy",
+        "Who is free when. Give a window as time_min/time_max (2026-12-17 or "
+        "2026-12-17T15:00, his own zone unless timezone says otherwise) and "
+        "the calendars to check (default primary; email addresses work for "
+        "people who shared their calendar). Returns the busy blocks in the "
+        "window per calendar and whether everybody is free.",
+        {"time_min": {"type": "string"},
+         "time_max": {"type": "string"},
+         "calendars": {"type": "array", "items": {"type": "string"}},
+         "timezone": {"type": "string"}},
+        []),
     _fn("calendar_list",
         "What is on his Google Calendar. Give a window as time_min/time_max "
         "(2026-12-17 or 2026-12-17T09:00; a bare time is his own zone) and "
@@ -1411,7 +1422,8 @@ GOOGLE_TOOLS = (MAIL_TOOLS + CAL_TOOLS + DRIVE_TOOLS + DOCS_TOOLS
 _GOOGLE_TIMEOUT_KIND = {
     "mail_search": "read", "mail_read": "read", "mail_list": "read",
     "mail_draft": "draft", "mail_send": "send",
-    "calendar_list": "read", "calendar_manage": "write",
+    "calendar_list": "read", "calendar_freebusy": "read",
+    "calendar_manage": "write",
     "drive_search": "read", "drive_read": "read", "drive_list": "read",
     "docs_read": "read", "docs_structure": "read", "docs_create": "write",
     "sheet_create": "create", "drive_upload": "create",
@@ -1503,7 +1515,7 @@ TOOLSETS = {
     # his mail and calendar (solus/gmail.py, solus/gcal.py): reads are free,
     # a send or an event write is shown to him on a card first
     "mail": {"mail_search", "mail_read", "mail_send", "mail_draft"},
-    "calendar": {"calendar_list", "calendar_manage"},
+    "calendar": {"calendar_list", "calendar_freebusy", "calendar_manage"},
     # his Google Drive and Docs, reads only (solus/gdrive.py, gdocs.py)
     "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
     "sheets": {"sheet_create", "sheet_read", "sheet_update"},
@@ -8636,6 +8648,8 @@ TOOL_SEARCH_HINTS = {
     "calendar_manage": "add, move or cancel a calendar event, appointment, "
                        "meeting",
     "calendar_list": "what is on my calendar, my schedule, my diary",
+    "calendar_freebusy": "is everyone free, when is everybody free, "
+                         "availability, free busy, who is busy",
     "drive_search": "find a file in my drive, search my google drive",
     "spreadsheet": "make a spreadsheet, an excel file, a table of numbers",
     "slides": "make a presentation, a slide deck, slides",
@@ -12846,7 +12860,7 @@ def _google_impl(module: str, name: str):
 
 for _mail_name in ("mail_search", "mail_read", "mail_send", "mail_draft"):
     _IMPLS[_mail_name] = _google_impl("gmail", _mail_name)
-for _cal_name in ("calendar_list", "calendar_manage"):
+for _cal_name in ("calendar_list", "calendar_freebusy", "calendar_manage"):
     _IMPLS[_cal_name] = _google_impl("gcal", _cal_name)
 for _drive_name in ("drive_search", "drive_read", "drive_list"):
     _IMPLS[_drive_name] = _google_impl("gdrive", _drive_name)

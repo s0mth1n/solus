@@ -82,7 +82,7 @@ def test_every_tool_has_a_schema_a_group_and_an_impl():
     # one Google surface, four rows: mail, calendar, Drive and Docs
     names = {t["function"]["name"] for t in tools.google_tools()}
     assert names == {"mail_search", "mail_read", "mail_send", "mail_draft",
-                     "calendar_list", "calendar_manage",
+                     "calendar_list", "calendar_freebusy", "calendar_manage",
                      "drive_search", "drive_read", "drive_list",
                      "docs_read", "docs_structure", "docs_create",
                      "google_connect",
