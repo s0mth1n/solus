@@ -1372,6 +1372,25 @@ def doctor(app, cfg_path: str = "") -> dict:
                 f"timezone {tz[:40]!r} is not an IANA zone, so times fall "
                 "back to the host's zone.",
                 "Set timezone to a zone name like Asia/Kolkata.")
+    # THE SHELL GATE, WHEN ITS PARSER IS NOT THERE (12-19). risk.py catches
+    # the ImportError and lets the older tiers stand, which is right - a box
+    # must not refuse to start because a parser is missing - and it was
+    # invisible: on a machine where the tree-sitter wheels did not install,
+    # the product ran with the weaker gate and said nothing about it. A gate
+    # that is silently absent is the failure the rest of this work removed,
+    # so it is a fact about the box, reported where the other facts about the
+    # box are: not a warning on every turn and not a sentence in chat.
+    try:
+        from . import shellgate          # noqa: F401 - the import IS the test
+        add("shell_gate", "ok", "The shell gate reads commands with the "
+            "shell's own grammar.")
+    except Exception as e:                # noqa: BLE001 - a report, not a raise
+        add("shell_gate", "warn",
+            "The shell gate is degraded: its parser cannot be imported ("
+            + _words(e) + "), so commands are read by the older tiers only, "
+            "which catch less.",
+            "Install it: pip install tree-sitter tree-sitter-bash, then "
+            "restart.")
     levels = [c["level"] for c in checks]
     return {"ok": "fail" not in levels,
             "summary": {"fail": levels.count("fail"),
