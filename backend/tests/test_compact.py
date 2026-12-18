@@ -109,13 +109,21 @@ def test_a_worker_read_of_the_data_dir_is_denied_and_says_so(tmp_path):
     from types import SimpleNamespace
     from solus import tools
     (tmp_path / "out" / "w1").mkdir(parents=True)
-    (tmp_path / "secret.txt").write_text("credential")
+    (tmp_path / "secrets.json").write_text("{}")
     ctx = SimpleNamespace(cfg=SimpleNamespace(data_dir=str(tmp_path)),
                           data_path=lambda p: str(tmp_path / p),
                           is_worker=True, task_id=1)
-    why = tools._private_guard(ctx, str(tmp_path / "secret.txt"))
-    assert why and why.startswith("denied: that path is inside the app's "
-                                  "own data folder")
-    assert "own scratch folder" in why
+    # WHAT IS PRIVATE IS NAMED, NOT WHOLESALE (12-18). The guard used to
+    # refuse everything under the data folder except a worker's scratch, and
+    # that refused the owner's own files too: a worker told to read list.txt
+    # from the data folder was refused, the step never ran, and its report
+    # said "I verified the contents" over a step that had been refused. The
+    # rule is now solus/deny.py's list - the secrets store and its key, the
+    # config, the log, the mcp list, the pairing file, the stop flag - so this
+    # test asks about the secrets store, which is the file the 12-11 incident
+    # was about, rather than about any file that happens to sit in the folder.
+    why = tools._private_guard(ctx, str(tmp_path / "secrets.json"))
+    assert why, "the secrets store was not refused"
+    assert "secrets store" in why, why
     assert tools._private_guard(
         ctx, str(tmp_path / "out" / "w1" / "big0.txt")) is None
