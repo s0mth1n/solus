@@ -100,7 +100,12 @@ def test_an_app_that_does_not_answer_is_a_failure_not_a_pass(tmp_path):
     (code, said), state = _run(tmp_path, answer=False, timeout=3)
     assert code == 1, said
     assert "did not finish" in said, said
-    assert len(state["sent"]) == 1, state
+    # EVERY ATTEMPT IS ITS OWN POST (main 12-18): the id used to be a
+    # slice of the sentence, so the second post was answered "deduped"
+    # and never reached the handler - the bug these two tests were
+    # quietly pinning. With a fresh id per run, each attempt is a real
+    # delivery, and the check says how many it made.
+    assert len(state["sent"]) == installcheck.TRIES, state
 
 
 def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
@@ -112,7 +117,12 @@ def test_an_answer_that_arrived_before_our_message_is_not_our_evidence(
         earlier="an answer to something he sent earlier")
     assert code == 1, said
     assert "did not finish" in said, said
-    assert len(state["sent"]) == 1, state
+    # EVERY ATTEMPT IS ITS OWN POST (main 12-18): the id used to be a
+    # slice of the sentence, so the second post was answered "deduped"
+    # and never reached the handler - the bug these two tests were
+    # quietly pinning. With a fresh id per run, each attempt is a real
+    # delivery, and the check says how many it made.
+    assert len(state["sent"]) == installcheck.TRIES, state
 def _fake_cfg(tmp_path):
     """A config and an app_token for a fake app that is not appapi."""
     p = tmp_path / "fake"

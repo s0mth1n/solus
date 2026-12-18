@@ -739,6 +739,38 @@ def can_drop_to_shell_user(uid: int) -> bool:
     return os.geteuid() == 0 or _has_caps(_CAP_SETUID, _CAP_SETGID)
 
 
+def service_holds_caps(pid_file: str) -> bool | None:
+    """Do the caps a drop needs exist in the RUNNING SERVICE?
+
+    THE QUESTION BELONGS TO THE PROCESS THAT RUNS COMMANDS (main 12-18). The
+    doctor is its own process, started without the unit's AmbientCapabilities,
+    so asking it "can you drop to the shell user?" answers about the checker,
+    not about the agent: on his box it printed BAD shell all day while the
+    service held both caps and the in-turn shell was running commands as the
+    shell user. None means it could not be read - a stale pid, no /proc, or a
+    process that is not the agent - and the caller must then say only what it
+    knows.
+    """
+    try:
+        with open(pid_file, encoding="utf-8") as f:
+            pid = int((f.read() or "").strip())
+    except (OSError, ValueError):
+        return None
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            if b"solus" not in f.read():
+                return None
+        with open(f"/proc/{pid}/status", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("CapEff:"):
+                    eff = int(line.split()[1], 16)
+                    return all(eff & (1 << n)
+                               for n in (_CAP_SETUID, _CAP_SETGID))
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
 def shell_identity(data_dir: str = "", cfg_path: str = "") -> dict:
     """Who a shell command runs as, and whether that identity reaches the
     things it must not: the config, the env file and the data dir.
