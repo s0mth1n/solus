@@ -6357,6 +6357,15 @@ def test_embed_app_only_round_trip_over_http(tmp_path):
     from solus import embed
     from solus.appapi import load_token
     srv = MockLLMServer([{"content": "hello from the app"}])
+    # A RUN LEFT BY AN EARLIER TEST IS NOT THIS TEST'S (12-19): embed keeps
+    # ONE run in module state, so in a long sweep a predecessor that started
+    # one and did not finish stopping made this test's start() answer with
+    # that run's status - its own port never came up and the failure said
+    # "app api never came up", which reads like a product fault and was an
+    # instrument one. The test owns the process state it needs.
+    if embed.status()["running"]:
+        embed.stop()
+    assert not embed.status()["running"], embed.status()
     s = socket.socket()
     s.bind(("127.0.0.1", 0))
     port = s.getsockname()[1]
@@ -23539,4 +23548,37 @@ def test_the_ack_promise_cannot_outlive_the_ack(tmp_path):
         assert str(app.store.kv_get(f"ack_pending:{tid}") or "") == "", \
             "the promise outlived the ack"
     finally:
+        srv.stop()
+
+
+def test_start_with_another_config_says_which_run_is_live(tmp_path):
+    """A start() that did not start (12-19).
+
+    embed keeps one run in module state, and start() returned the live run's
+    status whenever anything was running - so a caller asking for config B
+    was handed A's status and told "running", with nothing in the answer to
+    say its config was never started. The same config stays idempotent (the
+    app calls start twice on its own); a different one is named as an error.
+    Stopping the live run and starting another from inside start() is a
+    restart this function does not own, which is why it says so instead.
+    """
+    import socket
+    from solus import embed
+    srv = MockLLMServer([{"content": "hi"}])
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    if embed.status()["running"]:
+        embed.stop()
+    st = embed.start(_app_only_cfg(tmp_path / "a", srv.url, port))
+    assert st["running"] and not st["error"], st
+    try:
+        st2 = embed.start(_app_only_cfg(tmp_path / "b", srv.url, port))
+        assert st2["running"] and st2["error"], st2
+        assert "already running" in st2["error"], st2
+    finally:
+        embed.stop()
         srv.stop()
