@@ -10,6 +10,17 @@ The module runs under node inside the same sandbox a shell command gets
 (shellrun.run, bwrap, no network), so a module is confined twice: once by the
 wasm boundary and once by the box. A box with no runtime says so by name rather
 than failing as if the module were broken.
+
+WHAT A MODULE DECLARES IT MAY TOUCH (row 57, 12-18). A module's import section
+is its own declaration: every name it can reach is in there, and nothing else
+exists for it. The host reads that section before it runs anything and grants
+exactly the imports it recognises - `env.log` and nothing else - so a module
+that imports a filesystem, a socket or a clock is refused by name instead of
+being handed the one import the host has and quietly failing somewhere else.
+This is the shape the peer uses (Moltis, crates/tools/src/wasm_tool_runner.rs:
+the component's own interface decides whether it is a pure tool or an http
+tool, and the capability is chosen at construction, not granted ambiently),
+without inventing a manifest file: the artifact is the manifest.
 """
 import json
 import os
@@ -19,13 +30,81 @@ import tempfile
 
 MAX_MODULE_BYTES = 4 * 1024 * 1024
 
+# THE WHOLE OF WHAT THIS HOST CAN HAND A MODULE. One log line, nothing else:
+# no filesystem, no network, no clock, no randomness. A name that is not in
+# here is refused rather than silently missing at instantiation.
+HOST_IMPORTS = {("env", "log")}
+
+
+def _uleb(blob: bytes, i: int) -> tuple[int, int]:
+    """One unsigned LEB128, and where it ends."""
+    shift = 0
+    value = 0
+    while True:
+        if i >= len(blob):
+            raise ValueError("the module ends inside a length")
+        byte = blob[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return value, i
+        shift += 7
+
+
+def imports(blob: bytes) -> list:
+    """Every import the module declares, as (module, field) pairs.
+
+    The import section (id 2) is a vector of imports; each is a module name,
+    a field name, a kind byte, and a kind-specific tail this parser does not
+    need - it stops at the names, which is exactly what the host decides on.
+    """
+    if len(blob) < 8 or blob[:4] != b"\x00asm":
+        raise ValueError("not a WebAssembly module")
+    i = 8
+    out = []
+    while i < len(blob):
+        section = blob[i]
+        i += 1
+        size, i = _uleb(blob, i)
+        end = min(i + size, len(blob))
+        if section == 2:
+            count, i = _uleb(blob, i)
+            for _ in range(count):
+                names = []
+                for _k in range(2):
+                    length, i = _uleb(blob, i)
+                    names.append(blob[i:i + length].decode("utf-8", "replace"))
+                    i += length
+                out.append(tuple(names))
+                i += 1                      # the kind byte
+                if i < end:
+                    _idx, i = _uleb(blob, i)   # the type index
+        i = end
+    return out
+
+
+def refused(needs) -> list:
+    """The declared imports this host cannot grant, by name."""
+    return sorted(f"{m}.{f}" for m, f in needs if (m, f) not in HOST_IMPORTS)
+
 HOST_JS = r"""
 const fs = require('fs');
 const src = fs.readFileSync(process.argv[2]);
 const want = process.argv[3] || '';
 const argJson = process.argv[4] || '[]';
+const granted = JSON.parse(process.argv[5] || '[]');
 let out = [];
-const imports = { env: { log: (x) => { out.push(String(x)); } } };
+// THE IMPORTS ARE THE GRANT, NOT A GUESS: the host hands over exactly the
+// names the module declared and this host recognises. A module that declares
+// nothing gets an empty object, so "no filesystem, no network" is a fact
+// about the object it was given rather than a promise about the sandbox.
+const imports = {};
+for (const name of granted) {
+  const dot = name.indexOf('.');
+  const mod = name.slice(0, dot), field = name.slice(dot + 1);
+  imports[mod] = imports[mod] || {};
+  imports[mod][field] = (x) => { out.push(String(x)); };
+}
 WebAssembly.instantiate(src, imports).then(({ instance }) => {
   const name = want || ['run', 'main', '_start'].find(
     (n) => typeof instance.exports[n] === 'function');
@@ -69,6 +148,18 @@ def run_module(module_path: str, export: str = "", args=None,
         return {"error": f"no module at {path}"}
     if os.path.getsize(path) > MAX_MODULE_BYTES:
         return {"error": "that module is larger than 4 MB"}
+    try:
+        with open(path, "rb") as f:
+            declared = imports(f.read())
+    except (OSError, ValueError) as e:
+        return {"error": f"that file is not a wasm module: {e}"}
+    denied = refused(declared)
+    if denied:
+        return {"error": "the module declares " + ", ".join(denied)
+                         + ", which this host does not grant (it grants: "
+                         + ", ".join(f"{m}.{f}" for m, f in sorted(HOST_IMPORTS))
+                         + ")"}
+    granted = [f"{m}.{f}" for m, f in declared]
     exe = runtime()
     if not exe:
         return {"error": "this box has no WebAssembly runtime (node is not "
@@ -87,7 +178,7 @@ def run_module(module_path: str, export: str = "", args=None,
             # and parsed as nothing (found by running it, not by reading it)
             cmd = " ".join(shlex.quote(str(x)) for x in (
                 exe, host, module, export or "",
-                json.dumps(list(args or []))))
+                json.dumps(list(args or [])), json.dumps(granted)))
             rc, note = shellrun.run(cmd, here, timeout, out, sandbox=True,
                                     net=False, data_dir=data_dir)
             out.seek(0)

@@ -9705,6 +9705,9 @@ def _wasm_tool(args, ctx, app):
 
     A module cannot reach the filesystem or the network on its own, and the
     host hands it nothing but a log line, so what it returns is all it can do.
+    Its import section is what it declares it may touch: the host reads that
+    before it runs anything, grants env.log and refuses any other name by name
+    (row 57), so a module that wanted a socket is refused rather than run.
     It runs inside the same sandbox a shell command gets, which is the second
     boundary: the wasm one and the box's.
     """
