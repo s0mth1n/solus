@@ -23,8 +23,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from solus import bgjob, prompts, tools  # noqa: E402
 from test_core import make_app, run  # noqa: E402
 
-LINE_OFF = "enable the shell group with use_toolsets"
-LINE_ON = "Shell is on; if absent, enable the shell group"
+# THE LINE CHANGED ON 12-18 (5909fa67, and 2a36de10 rewrote around it): it used
+# to name "enable the shell group with use_toolsets" as the way back, and that
+# move cannot work from the front - the front's schema comes from a fixed list
+# of 52 names rather than from the groups, so enabling the group cannot put a
+# shell tool into a list it was never drawn from. The way back that does work is
+# delegate_task, so that is what the line names now. These constants follow the
+# line; the test below still pins that enabling the group puts the launcher in
+# reach for a caller that CAN see it, which is the half that was ever true.
+LINE_OFF = "a command or a background-job ask cannot run"
+LINE_ON = "A command or background-job ask is a delegate_task"
 
 
 def _cfg(shell_on: bool):
@@ -42,6 +50,8 @@ def test_the_block_says_the_shell_is_off_and_the_way_back():
     assert LINE_ON in on
     # the off-sentence itself, not the phrase both lines share
     assert "Shell is off" not in on
+    # and it no longer promises the move that cannot work from the front
+    assert "enable the shell group with use_toolsets" not in off
 
 
 def test_the_on_line_names_the_way_back_when_the_group_is_off(tmp_path):
@@ -53,8 +63,8 @@ def test_the_on_line_names_the_way_back_when_the_group_is_off(tmp_path):
     because nothing told it that was the move. So the on-line names the way
     back too, and it is true either way."""
     on = prompts.capabilities(_cfg(True))
-    assert "enable the shell group with use_toolsets" in on
-    assert "use_toolsets" in on
+    assert "delegate_task" in on
+    assert "enable the shell group with use_toolsets" not in on
 
 
 def test_enabling_the_group_is_what_makes_the_launcher_reachable(tmp_path):
