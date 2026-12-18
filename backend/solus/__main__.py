@@ -21,6 +21,7 @@ import json
 import os
 import signal
 import sys
+import time
 
 from . import config as config_mod
 from . import privatefs
@@ -541,6 +542,73 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--import-orphans" in sys.argv:
+        # read the parked WALs and put back the facts the live store never got.
+        # DRY RUN UNLESS TOLD OTHERWISE (12-19): this touches memory he believes
+        # is stored, so the default prints what it would do and writes nothing.
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        _write = "--write" in sys.argv
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"import-orphans: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        from . import walimport
+        from .store import Store
+        try:
+            store = Store(cfg.data_dir)
+        except Exception as e:      # noqa: BLE001
+            # a live agent holds the dir, or the store will not open: say which
+            print(f"import-orphans: cannot open the store: "
+                  f"{type(e).__name__}: {str(e)[:200]}")
+            sys.exit(3)
+        try:
+            got = walimport.import_all(store, cfg.data_dir, dry_run=not _write)
+        finally:
+            store.close()
+        print(json.dumps(got, indent=2, sort_keys=True))
+        sys.exit(0)
+    if "--stop" in sys.argv:
+        # a stop that waits for the claim instead of guessing (main 12-19)
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        _secs = 30.0
+        for i, a in enumerate(sys.argv):
+            if a == "--timeout" and i + 1 < len(sys.argv):
+                try:
+                    _secs = float(sys.argv[i + 1])
+                except ValueError:
+                    pass
+        try:
+            cfg = config_mod.load(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"stop: config: {type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        from . import dirlock
+        pid = None
+        try:
+            with open(os.path.join(cfg.data_dir, "solus.pid")) as fh:
+                pid = int((fh.read() or "0").strip() or 0)
+        except (OSError, ValueError):
+            pid = None
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+                print(f"stop: asked pid {pid} to stop")
+            except OSError as e:
+                print(f"stop: pid {pid} could not be signalled: {e}")
+        else:
+            print("stop: no pid file, waiting for the data dir to go quiet")
+        t0 = time.time()
+        while time.time() - t0 < _secs:
+            if dirlock.state(cfg.data_dir) != "held":
+                print(f"stop: the data dir is free after "
+                      f"{time.time() - t0:.1f}s")
+                sys.exit(0)
+            time.sleep(0.2)
+        print(f"stop: the agent still holds {cfg.data_dir} after {_secs:.0f}s"
+              + (f" (pid {pid})" if pid else "")
+              + "; it did not stop. Nothing was killed.")
+        sys.exit(1)
     if "--migrate" in sys.argv:
         # bring the data dir's schema up to this build, now, and say what
         # happened. The install runs this after the code changes and before

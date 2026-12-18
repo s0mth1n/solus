@@ -1,0 +1,165 @@
+"""Import the facts sitting in a parked WAL, without ever touching the live file.
+
+WHY THIS EXISTS. When a process finds its -wal deleted or replaced under it, it
+copies the bytes into data/orphans/ and reconnects. Those bytes are the only
+copy of what it committed and nobody else saw, and until now they were kept and
+never read: memory he believes is stored, sitting in a file.
+
+THE DANGEROUS PART, MEASURED RATHER THAN ASSUMED (12-19). A parked WAL dropped
+next to a database that has since moved on does not error - SQLite accepts it
+and silently rolls the database back to the WAL's point in time. Measured: a
+copy went from 31 rows to 1, no warning. So:
+
+  NOTHING HERE EVER WRITES A WAL NEXT TO THE LIVE DATABASE.
+
+The parked WAL is replayed into a scratch copy of the live database, in a
+temporary directory. The copy is migrated so its schema matches this build,
+read, and thrown away. Only rows the live store does not already have are
+inserted, each with its provenance, so a second run of the same file imports
+nothing and an empty diff writes nothing at all.
+
+WHAT IT DOES NOT DO: it does not repair, merge or reconcile. A row is either
+already in the live store (by its text, which is the whole fact) or it is
+inserted. Anything it cannot read is reported, not guessed.
+"""
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+import time
+
+#: the columns a memory row carries that are worth carrying over
+_MEM_COLS = ("kind", "status", "text", "ts", "source", "trust",
+             "source_message_id", "turn_seq", "chat_id")
+
+
+def _read_rows(db_path: str, data_dir: str = "") -> list:
+    """Every memory row in the scratch copy, after the migrations have run."""
+    from . import migrations
+    con = sqlite3.connect(db_path)
+    try:
+        try:
+            # the copy may be older than this build; bring it up so the
+            # columns read below exist. A copy that cannot migrate is still
+            # read as it is, because the memory columns predate every
+            # migration this store has.
+            migrations.apply(con, db_path, os.path.dirname(db_path) or ".", "")
+        except Exception:        # noqa: BLE001 - an older copy still reads
+            pass
+        con.row_factory = sqlite3.Row
+        return [dict(r) for r in con.execute(
+            "SELECT " + ", ".join(_MEM_COLS) + " FROM memory").fetchall()]
+    finally:
+        con.close()
+
+
+def _scratch_copy(data_dir: str) -> tuple:
+    """A throwaway directory holding the live database, copied consistently."""
+    tmp = tempfile.mkdtemp(prefix="solus-walimport-")
+    live = os.path.join(data_dir, "solus.db")
+    copy = os.path.join(tmp, "solus.db")
+    src = sqlite3.connect("file:%s?mode=ro" % live, uri=True)
+    try:
+        dst = sqlite3.connect(copy)
+        try:
+            src.backup(dst)
+        finally:
+            dst.close()
+    finally:
+        src.close()
+    return tmp, copy
+
+
+def _live_texts(store) -> set:
+    return {r["text"] for r in store.db.execute(
+        "SELECT text FROM memory").fetchall()}
+
+
+def import_one(store, wal_path: str, dry_run: bool = True) -> dict:
+    """Replay one parked WAL into a scratch copy and import what is missing."""
+    out = {"file": os.path.basename(wal_path), "bytes": 0, "rows_in_wal": 0,
+           "missing": 0, "imported": 0, "skipped": 0, "dry_run": dry_run,
+           "error": ""}
+    try:
+        out["bytes"] = os.path.getsize(wal_path)
+    except OSError as e:
+        out["error"] = "unreadable: %s: %s" % (type(e).__name__, e)
+        return out
+    if not out["bytes"]:
+        out["error"] = "empty file: nothing to import"
+        return out
+    try:
+        with open(wal_path, "rb") as fh:
+            magic = fh.read(4)
+    except OSError as e:
+        out["error"] = "unreadable: %s: %s" % (type(e).__name__, e)
+        return out
+    if magic not in (b"\x37\x7f\x06\x82", b"\x37\x7f\x06\x83"):
+        # SQLite IGNORES a WAL it does not recognise, so a wrong file would
+        # otherwise come back as "no rows found" - a clean-looking nothing.
+        out["error"] = ("not a SQLite WAL (header %r): nothing was read"
+                        % magic)
+        return out
+    tmp, copy = _scratch_copy(store.data_dir)
+    try:
+        # THE ONLY PLACE A PARKED WAL IS PUT NEXT TO A DATABASE, and the
+        # database is a copy that is deleted below whatever happens.
+        shutil.copy(wal_path, copy + "-wal")
+        rows = _read_rows(copy, tmp)
+    except sqlite3.Error as e:
+        out["error"] = "the copy would not read: %s: %s" % (type(e).__name__, e)
+        return out
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    out["rows_in_wal"] = len(rows)
+    live = _live_texts(store)
+    fresh = [r for r in rows if (r.get("text") or "") not in live]
+    out["missing"] = len(fresh)
+    out["skipped"] = len(rows) - len(fresh)
+    if dry_run or not fresh:
+        return out
+    for r in fresh:
+        # THROUGH THE STORE'S OWN PATH, NOT A RAW INSERT (12-19): the index is
+        # kept by whatever mechanism the build has - hand-written statements on
+        # some branches, triggers on others - and only remember() is correct on
+        # both. A raw insert here would be findable by id and invisible to
+        # search, which is the defect the index work exists to remove.
+        mid = store.remember(r.get("kind") or "fact", r.get("text") or "",
+                             source="imported:" + out["file"],
+                             trust=r.get("trust") or "owner",
+                             source_message_id=r.get("source_message_id"))
+        if not mid:
+            out["skipped"] += 1
+            continue
+        # the original time and chat, so the fact does not claim to be said
+        # today, and the provenance row keeps its source
+        store.db.execute(
+            "UPDATE memory SET ts=?, turn_seq=?, chat_id=?, source=?"
+            " WHERE id=?",
+            (r.get("ts") or time.time(), r.get("turn_seq") or 0,
+             r.get("chat_id"), "imported:" + out["file"], mid))
+        out["imported"] += 1
+    store.db.commit()
+    _rec = {k: out[k] for k in ("file", "bytes", "rows_in_wal", "missing",
+                                "imported", "skipped")}
+    _rec["at"] = time.time()
+    store.kv_set("memory_import_last", json.dumps(_rec, sort_keys=True))
+    return out
+
+
+def import_all(store, data_dir: str = "", dry_run: bool = True) -> dict:
+    """Every parked WAL under data/orphans/, oldest first."""
+    d = os.path.join(data_dir or store.data_dir, "orphans")
+    try:
+        names = sorted(n for n in os.listdir(d)
+                       if not n.endswith((".json", ".part")))
+    except OSError:
+        return {"files": [], "imported": 0, "missing": 0, "dry_run": dry_run}
+    out = {"files": [], "imported": 0, "missing": 0, "dry_run": dry_run}
+    for name in names:
+        got = import_one(store, os.path.join(d, name), dry_run=dry_run)
+        out["files"].append(got)
+        out["imported"] += got["imported"]
+        out["missing"] += got["missing"]
+    return out
