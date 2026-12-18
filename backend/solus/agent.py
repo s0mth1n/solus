@@ -2822,7 +2822,14 @@ class Solus:
                 self.trace("store_orphan_check_failed", err=type(e).__name__)
                 _orph = {}
             if _orph:
-                self.trace("store_orphaned", targets=_orph.get("targets"))
+                # THE WITNESS AND THE RECONNECT ARE DIFFERENT LINES (12-18):
+                # this one says the loop looked and found the fault; the
+                # store's own store_orphaned says it found it and is about to
+                # reconnect, and always carries why/deleted/replaced. They
+                # shared a name, and establishing which producer wrote four
+                # lines on the box cost a round of investigation.
+                self.trace("store_orphan_seen", by="alive",
+                           targets=_orph.get("targets"))
                 _res = self.store.reopen("its files were replaced under it")
                 self.trace("store_reopened", ok=bool(_res.get("ok")),
                            err=str(_res.get("err") or "")[:120])
@@ -5724,15 +5731,19 @@ class Solus:
             # which backup came back (or that none could) and where the
             # damaged file is kept
             snap = getattr(self.store, "restored_backup", None)
+            # WHAT HE NEEDS, NOT WHAT THE LOG NEEDS (main 12-18): the paths go
+            # in log.jsonl where the operator looks. He needs to know his
+            # memory was moved aside and whether it still works, so the line
+            # says that and nothing about the filesystem.
             if snap:
                 date = snap[len("solus-"):-len(".db")]
-                text = (f"The database was damaged, so I restored the "
-                        f"backup from {date}. ")
+                text = (f"My database was damaged. I restored the backup from "
+                        f"{date}, so my memory is back to that point. ")
             else:
-                text = ("The database was damaged and no backup could be "
-                        "used, so I started clean. ")
-            text += (f"The damaged file is kept at "
-                     f"{self.store.recovered_from}.")
+                text = ("My database was damaged and no backup could be used, "
+                        "so I started with an empty memory. ")
+            text += ("What was damaged is still on the box if you want it "
+                     "looked at.")
             try:
                 if await self._say(text):
                     self.store.add_message(CHAT_SESSION, "assistant", text)

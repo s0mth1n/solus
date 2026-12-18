@@ -168,3 +168,179 @@ def test_a_healthy_store_is_never_reconnected(tmp_path):
     assert _read(tmp_path, "k49") == "49"
     events = [e.get("event") for e in _log(tmp_path)]
     assert "store_orphaned" not in events, events
+
+
+def test_a_detection_with_an_empty_wal_is_still_recorded(tmp_path):
+    """THE CASE NOBODY HAD PINNED (12-18).
+
+    A checkpoint leaves the WAL at zero bytes, so a detection can have nothing
+    to keep. The incident still happened and still has to be written down: on
+    the live box there were four detections, no orphans directory and no
+    record at all, and from the outside it was impossible to say whether the
+    store had decided there was nothing to say. No directory is correct here.
+    No record is not.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    st.wal_checkpoint("TRUNCATE")
+    wal = os.path.join(str(tmp_path), "solus.db-wal")
+    assert os.path.getsize(wal) == 0, "the fixture left frames in the WAL"
+
+    _unlink_sides(tmp_path)
+    assert st.orphaned(), "the fixture did not orphan the store"
+    res = st.reopen("its files were replaced under it")
+
+    assert res["ok"], res
+    # THE RECORD FIRST: it is the thing that was missing on the box, and it is
+    # what this test exists for
+    events = [e.get("event") for e in _log(tmp_path)]
+    assert "store_orphan_recorded" in events, (
+        "a detection with nothing to keep left no line: %r" % (events,))
+    rec = _read(tmp_path, "store_orphan_last")
+    assert rec, "a detection with an empty WAL left no record of itself"
+    # and the directory is the one thing that may legitimately be absent
+    assert (res.get("kept") or {}).get("bytes") == 0, res
+    assert not os.path.isdir(os.path.join(str(tmp_path), "orphans")), (
+        "a directory was created for a WAL that held nothing")
+    got = json.loads(rec)
+    assert got.get("reopened") is True, got
+    assert (got.get("kept") or {}).get("bytes") == 0, got
+    assert any(t.endswith("-wal") for t in got.get("targets") or []), got
+
+
+def test_a_reunlink_inside_the_record_cannot_nest_the_reconnect(tmp_path,
+                                                              monkeypatch):
+    """The loop's path calls reopen() directly, so the incident was written
+    with no recovery in flight. A re-unlink inside that write sent the commit
+    back through the settle path and into another reopen: one nesting per
+    re-unlink, which is unreachable at the box's 25 minute rhythm and
+    reachable by anything unlinking in a tight loop.
+    """
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    calls = []
+    real_reopen = Store.reopen
+
+    def counting(self, why=""):
+        calls.append(why)
+        return real_reopen(self, why)
+
+    monkeypatch.setattr(Store, "reopen", counting)
+    real_log = Store._log_line
+    fired = {"done": False}
+
+    def log(self, event, **fields):
+        if event == "store_reopened" and not fired["done"]:
+            fired["done"] = True
+            _unlink_sides(tmp_path)      # the files go again, mid-record
+        return real_log(self, event, **fields)
+
+    monkeypatch.setattr(Store, "_log_line", log)
+    _unlink_sides(tmp_path)
+    res = st.reopen("its files were replaced under it")
+
+    assert res["ok"], res
+    assert len(calls) == 1, (
+        "a re-unlink inside the incident record nested the reconnect: %d "
+        "reconnects for one detection" % len(calls))
+    # and the store heals on the next write rather than staying dead
+    st.kv_set("marker", "after")
+    assert _read(tmp_path, "marker") == "after"
+
+
+def test_a_reconnect_that_fails_leaves_the_store_able_to_try_again(tmp_path,
+                                                                  monkeypatch):
+    """A failed reconnect must not turn the fault into a dead end.
+
+    _reopen used to close the old handle and only then connect. When the
+    connect failed, the store was left pointing at a closed connection: every
+    later write raised "Cannot operate on a closed database", the settle path
+    never ran again, and nothing retried the reconnect until a restart. Now the
+    new handle is opened first, so a failure leaves the old one in place and
+    the next write finds the orphan and tries again.
+    """
+    import pytest
+    import solus.store as sm
+
+    st = Store(str(tmp_path))
+    st.kv_set("marker", "before")
+    _unlink_sides(tmp_path)
+
+    real = sm.sqlite3.connect
+    calls = {"n": 0}
+
+    def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise sqlite3.OperationalError("unable to open database file")
+        return real(*a, **k)
+
+    monkeypatch.setattr(sm.sqlite3, "connect", flaky)
+    with pytest.raises(sm.StoreOrphaned):
+        st.kv_set("marker", "during")       # the write that cannot reconnect
+    monkeypatch.setattr(sm.sqlite3, "connect", real)
+
+    st.kv_set("marker", "after")            # must reconnect, not hit a closed
+    assert _read(tmp_path, "marker") == "after"   # handle
+
+
+def test_taking_a_corrupt_store_aside_is_written_down(tmp_path):
+    """The one path in the app that removes the -wal and -shm by name.
+
+    It moves the database and both sides to *.corrupt-<stamp> before it starts
+    clean, and it used to leave no line in log.jsonl: the only trace was the
+    boot sentence to him. That made it impossible to rule in or out from the
+    journal, which is where anyone investigating this fault looks first.
+    """
+    (tmp_path / "solus.db").write_bytes(b"this is not a database\n" * 200)
+    st = Store(str(tmp_path))
+    try:
+        events = _log(tmp_path)
+        line = [e for e in events
+                if e.get("event") == "store_corruption_set_aside"]
+        assert line, (
+            "the store set a database aside and left no line saying so: %r"
+            % ([e.get("event") for e in events],))
+        got = line[0]
+        # WHAT A PERSON NEEDS AT 3AM: which file, moved where, why it thought
+        # it was corrupt, what came back, and whether anything was lost
+        assert got.get("aside"), got
+        assert [m for m in got.get("moved") or [] if m.endswith("solus.db")], \
+            got
+        assert got.get("why"), got
+        assert got.get("reopened_with"), got
+        left = [p.name for p in tmp_path.iterdir() if ".corrupt-" in p.name]
+        assert left, "no copy of the damaged file was left beside the store"
+        assert st.recovered_from, st.recovered_from
+    finally:
+        st.close()
+
+
+def test_a_store_it_cannot_check_is_not_taken_aside(tmp_path, monkeypatch):
+    """A check that cannot look is not a check that found something.
+
+    The branch asked "does sqlite complain", and every complaint that was not
+    "ok" counted as corruption: a disk I/O error on the way to the integrity
+    check renamed a store aside and replaced it with an empty one. Now that
+    answer is "unknown", and unknown refuses to touch the data.
+    """
+    import pytest
+    import solus.store as sm
+
+    (tmp_path / "solus.db").write_bytes(b"this is not a database\n" * 200)
+    real = sm.sqlite3.connect
+
+    def io_error(*a, **k):
+        raise sm.sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(sm.sqlite3, "connect", io_error)
+    with pytest.raises(Exception):
+        Store(str(tmp_path))
+    monkeypatch.setattr(sm.sqlite3, "connect", real)
+
+    assert (tmp_path / "solus.db").exists(), (
+        "the store was renamed aside on a check it could not make")
+    left = [p.name for p in tmp_path.iterdir() if ".corrupt-" in p.name]
+    assert not left, (
+        "a store that could not be checked was moved aside as if it were "
+        "corrupt: %r" % (left,))

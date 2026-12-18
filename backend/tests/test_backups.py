@@ -196,8 +196,13 @@ def test_boot_tells_the_owner_which_backup_came_back(tmp_path):
         assert app2.store.restored_backup == "solus-20261201-030000.db"
         run(app2._boot_recovery())
         said = [b for k, b in app2.tg.sent if k == "text"]
-        assert any("20261201-030000" in t and ".corrupt-" in t
-                   for t in said)
+        # THE PATH IS THE LOG'S, NOT HIS (main 12-18): he is told which
+        # backup came back and that what was damaged is still there; the
+        # filesystem path lives in store_corruption_set_aside in log.jsonl.
+        assert any("20261201-030000" in t and "still on the box" in t
+                   for t in said), said
+        assert not any(".corrupt-" in t for t in said), (
+            "his line carries a filesystem path: %r" % (said,))
     finally:
         srv2.stop()
 

@@ -896,6 +896,7 @@ class _GuardedDB:
         return getattr(self._raw, name)
 
     def execute(self, sql, *args):
+        self._store._reconnect_if_owed()
         if self._store.loop_guard and _in_event_loop():
             self._store.loop_warnings.append(
                 " ".join(str(sql).split())[:80])
@@ -915,6 +916,7 @@ class _GuardedDB:
         return cur
 
     def executemany(self, sql, *args):
+        self._store._reconnect_if_owed()
         if self._store.loop_guard and _in_event_loop():
             self._store.loop_warnings.append(
                 " ".join(str(sql).split())[:80])
@@ -922,6 +924,7 @@ class _GuardedDB:
             return self._raw.executemany(sql, *args)
 
     def commit(self):
+        self._store._reconnect_if_owed()
         with self._lock:
             try:
                 out = self._raw.commit()
@@ -2044,6 +2047,9 @@ class Store:
         self._pending = []
         self._pending_overflow = False
         self._recovering = False
+        #: set when a reconnect failed: the handle is closed and the next use
+        #: of the connection has to reconnect before it can do anything
+        self._reconnect_needed = False
         #: the (device, inode) of the database and its two sides as this
         #: connection opened them; a path whose inode is not this one is not
         #: the file this connection is writing to
@@ -2065,9 +2071,16 @@ class Store:
             # answer to a schema problem, so the question asked here is the
             # file's own integrity check and nothing else - a schema error
             # goes on to the migration path, which can name the column.
-            _why = self._corrupt_file(path)
-            if str(_why).strip().lower() in ("", "ok"):
-                self._log_line("store_open_not_corruption", err=str(e)[:160])
+            # THREE ANSWERS, NOT TWO (main 12-18). This asked "does sqlite
+            # complain", and a complaint is not a verdict: "disk I/O error",
+            # "unable to open database file" and "database is locked" are all
+            # complaints about a file that may be perfectly good. Only
+            # corruption may rename his data aside, and a check that cannot
+            # reach the file is its own answer - it refuses.
+            _verdict, _why = self._corrupt_verdict(path)
+            if _verdict != "corrupt":
+                self._log_line("store_open_not_corruption", verdict=_verdict,
+                               err=str(e)[:160], why=str(_why)[:200])
                 raise
             stamp = time.strftime("%Y%m%d-%H%M%S")
             try:
@@ -2075,14 +2088,33 @@ class Store:
             except Exception:
                 pass
             aside = f"{path}.corrupt-{stamp}"
+            moved = []
             for suf in ("", "-wal", "-shm"):
                 if os.path.exists(path + suf):
                     os.replace(path + suf, aside + suf)
+                    moved.append(path + suf)
             self.recovered_from = aside
             # survey 15: a damaged store is not a clean start while a
             # weekly snapshot survives - bring back the newest good one
             self.restored_backup = self._restore_backup(path)
             self._open(path)
+            # IT MUST SAY SO IN THE JOURNAL, NOT ONLY IN A BOOT LINE (12-18).
+            # This is the one place in the app that moves the database and its
+            # two sides out from under a running install, and it used to leave
+            # no line here at all: the journal could neither confirm nor rule
+            # out that it had run, and establishing that on the box took a
+            # reading of event fields. A path that replaces his store has to be
+            # the loudest thing in the log.
+            _with = self.restored_backup or "an empty store"
+            try:
+                if self.db.execute("SELECT 1 FROM kv LIMIT 1").fetchone():
+                    _with = self.restored_backup or "the same file, reopened"
+            except sqlite3.Error:
+                _with = "a store that will not answer"
+            self._log_line("store_corruption_set_aside", aside=aside,
+                           moved=moved, verdict="corrupt",
+                           why=str(_why)[:200], err=str(e)[:160],
+                           reopened_with=_with)
         self._migrate()
         # semantic recall lane (B3): sqlite-vec present + the local
         # MiniLM model loadable. Both optional; FTS stays the fallback
@@ -2285,6 +2317,52 @@ class Store:
                 f.write(_json.dumps(body)[:1400] + "\n")
         except OSError:
             pass
+
+    #: what sqlite says about a file that is damaged rather than merely
+    #: unreachable. Integrity check reports corruption in these words; anything
+    #: else that goes wrong on the way to the check is not a verdict about the
+    #: data.
+    _CORRUPT_WORDS = ("malformed", "not a database", "in the database",
+                      "*** ", "integrity_check", "file is encrypted")
+
+    @classmethod
+    def _corrupt_verdict(cls, path: str) -> tuple:
+        """Three answers about a file the store could not open.
+
+        "ok"      sqlite read it and found nothing wrong
+        "corrupt" sqlite read it and said it is damaged: the only answer that
+                  may move his data aside
+        "unknown" the check could not be made - no permission, no disk, no
+                  file - and the caller must refuse to touch anything
+
+        The middle answer used to be every answer that was not "ok" (12-17),
+        and then a permission error renamed a healthy store aside. A check that
+        cannot look is not a check that found something.
+        """
+        try:
+            with open(path, "rb") as fh:
+                fh.read(16)
+        except PermissionError:
+            return ("unknown", "this account may not read the file")
+        except OSError as e:
+            return ("unknown", f"{type(e).__name__}: {e}"[:160])
+        try:
+            con = sqlite3.connect(f"file:{path}?mode=ro", uri=True,
+                                  timeout=2.0)
+            try:
+                row = con.execute("PRAGMA integrity_check").fetchone()
+            finally:
+                con.close()
+        except sqlite3.Error as e:
+            msg = str(e) or "it will not open"
+            low = msg.lower()
+            if any(w in low for w in cls._CORRUPT_WORDS):
+                return ("corrupt", msg)
+            return ("unknown", msg)
+        said = str((row[0] if row else "") or "")
+        if said.strip().lower() in ("", "ok"):
+            return ("ok", said)
+        return ("corrupt", said)
 
     @staticmethod
     def _corrupt_file(path: str) -> str:
@@ -8751,6 +8829,20 @@ class Store:
         self._pending_overflow = False
         self._write_touched = False
 
+    def _reconnect_if_owed(self) -> None:
+        """Reconnect first, when the last attempt failed and left a closed
+        handle behind. Raises StoreOrphaned if it cannot: the caller must not
+        go on to write into a handle that is not there."""
+        if not getattr(self, "_reconnect_needed", False):
+            return
+        res = self.reopen("the reconnect after a failed one")
+        if not res.get("ok"):
+            err = StoreOrphaned(
+                "the store could not be reconnected: "
+                + (res.get("err") or "the reopen failed"))
+            self._write_failed(err)
+            raise err
+
     def _settle(self) -> None:
         """A commit is not done until the data is in the file others read.
 
@@ -8918,6 +9010,23 @@ class Store:
             pass
 
     def reopen(self, why: str = "") -> dict:
+        """Reconnect, with the recovery flag held for the whole of it.
+
+        THE FLAG IS WHAT STOPS THE NESTING (12-18). The loop's path calls this
+        directly, so the incident was written with no recovery in flight; a
+        re-unlink inside that write sent the commit back through the settle
+        path and into another reopen, one nesting per re-unlink. Unreachable at
+        the box's 25 minute rhythm, reachable by anything that unlinks in a
+        tight loop, and this box has found two tight loops tonight.
+        """
+        was = getattr(self, "_recovering", False)
+        self._recovering = True
+        try:
+            return self._reopen(why)
+        finally:
+            self._recovering = was
+
+    def _reopen(self, why: str = "") -> dict:
         """Close this connection and open the files that are actually there.
 
         The old handle is on an inode nobody else can see, so its writes are
@@ -8945,8 +9054,12 @@ class Store:
         old = getattr(self, "db", None)
         try:
             if old is not None:
-                # closed, not committed: a commit here would go into the
-                # inode that is already lost, and the bytes are kept above
+                # closed BEFORE the new connection, and it has to be in this
+                # order: two connections to the same database file with
+                # different WALs is the state that produces "disk I/O error"
+                # on the new one (measured here 12-18). What a failed connect
+                # must not do is leave this store pointing at a closed handle
+                # with nothing to retry - that is `_reconnect_needed`, below.
                 old.close()
         except Exception:           # noqa: BLE001
             pass
@@ -8967,6 +9080,13 @@ class Store:
             # the old handle is left in place: a broken store is better than
             # no store, and the caller has the error to say out loud
             out["err"] = f"{type(e).__name__}: {e}"[:160]
+        # A FAILED RECONNECT IS AN OWED RECONNECT, NOT A DEAD END (12-18):
+        # the old handle is closed by now, so self.db points at a closed
+        # connection. Without this flag every later write raised "Cannot
+        # operate on a closed database", the settle path never ran again, and
+        # nothing retried until a restart. The flag makes the next use of the
+        # connection try again first.
+        self._reconnect_needed = not out["ok"]
         self._log_line("store_reopened", ok=out["ok"], why=out["why"],
                        kept_bytes=(out["kept"] or {}).get("bytes") or 0,
                        **({"err": out["err"]} if out.get("err") else {}))
