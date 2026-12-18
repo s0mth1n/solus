@@ -169,7 +169,7 @@ def test_the_chat_command_and_the_tool_render_the_same_answer(tmp_path):
     from test_core import make_app
     from solus import docindex, tools
 
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:
         p = os.path.join(str(tmp_path), "lease.txt")
         with open(p, "w", encoding="utf-8") as f:
@@ -226,7 +226,7 @@ def test_the_tool_path_goes_through_the_one_seam(tmp_path):
     from test_core import make_app
     from solus import docanswer, index
 
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:
         # the sentinel carries the claim's own words, so grounding can score
         # it: the point is which half answered, not what it found
@@ -263,7 +263,7 @@ def test_with_nothing_configured_retrieve_is_the_word_index(tmp_path):
     from test_core import make_app
     from solus import docindex, index
 
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 2})
+    app, srv = make_app(tmp_path, {})   # no front lane: these exercise the tool
     try:
         p = os.path.join(str(tmp_path), "lease.txt")
         with open(p, "w", encoding="utf-8") as f:

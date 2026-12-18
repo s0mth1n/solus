@@ -34,7 +34,7 @@ def test_pin_is_a_tool_and_review_is_a_command():
 
 def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -55,7 +55,7 @@ def test_a_fact_pinned_from_chat_is_kept_in_every_prompt(tmp_path):
 
 def test_unpinning_lets_it_expire_again(tmp_path):
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -72,7 +72,7 @@ def test_unpinning_lets_it_expire_again(tmp_path):
 
 def test_the_review_lists_pinned_first_and_says_which_are_kept(tmp_path):
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -96,7 +96,7 @@ def test_a_pinned_fact_goes_when_he_says_forget(tmp_path):
     """A pin he cannot revoke is a fact he cannot get rid of: when his own
     words ask for it, the pin does not protect the fact."""
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -122,7 +122,7 @@ def test_a_pin_survives_a_forget_the_owner_never_asked_for(tmp_path):
     calls forget on its own, or a brief that says to forget, does not remove
     what he asked to keep. It asks him instead."""
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -186,7 +186,7 @@ def test_pinned_false_as_a_string_releases_instead_of_pinning(tmp_path):
     """bool("false") is True: a model sending the string pinned a fact it
     meant to release."""
     from solus import tools
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -209,7 +209,7 @@ def test_the_memory_command_answers_in_chat(tmp_path):
     import asyncio
     from tests.test_core import make_app
     from tests.test_file_delivery import _capture_text
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:
@@ -235,7 +235,7 @@ def test_the_command_and_the_tool_render_the_same_bytes(tmp_path):
     import asyncio
     from tests.test_core import make_app
     from tests.test_file_delivery import _capture_text
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test calls the tool directly
                                    "memory": [{"content": "NOTHING"}] * 2,
                                    "quick": [{"content": "ok"}] * 2})
     try:

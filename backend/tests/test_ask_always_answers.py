@@ -557,12 +557,10 @@ def test_r1_text_answer_is_the_result_when_no_document_was_built(tmp_path):
 
     Fails when the fallback's raw "does the ask contain the word pdf" test is
     reverted: "not a pdf" carries the word, so the answer is thrown away."""
-    script = {"front": [
-        {"tool_calls": [("delegate_task",
-                         {"title": "Free LLM providers comparison",
-                          "brief": "compare free LLM providers, in text, "
-                                   "not a pdf"})]},
-        {"content": "On it."}],
+    # no front lane: this test drives the worker's answer through _run_ask,
+    # which builds the task directly - the scripted delegate step was never
+    # entered
+    script = {
         # no web_search in this script: the test is about a text answer
         # being the result when no document is built, and a live search that
         # comes back weak (this box has no usable network) trips the

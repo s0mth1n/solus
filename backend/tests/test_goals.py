@@ -659,7 +659,7 @@ def test_a_goal_wrapping_up_in_his_night_is_held_not_sent(tmp_path):
     from test_core import make_app
     from solus import quiet as quiet_mod
 
-    app, srv = make_app(tmp_path, {"front": [{"content": "x"}] * 2,
+    app, srv = make_app(tmp_path, {   # no front lane: this test drives the goals window,
                                   "worker": [{"content": "done"}] * 2})
     app.goals.quiet_start, app.goals.quiet_end = 0, 0     # goals: window open
     app.cfg.quiet_start, app.cfg.quiet_end = 23, 7        # app: his night
