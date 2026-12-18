@@ -19,6 +19,20 @@ the words around the date.
 Two directions, because only one of them is the fix and the other is the guard:
 a value the store holds says nothing, and a value it does not hold still
 speaks.
+
+THE TRADE, CHOSEN RATHER THAN MISSED (12-19). A value whose normalised form is
+not a substring is accepted when ONE ROW carries both its number and its month,
+which is the row the composer built for that date: "3 march" is not satisfied
+by a row holding "3 april" and another holding "5 march", because neither row
+carries both parts. The parts are not required to sit next to each other,
+because the composer puts a day name and a year around them.
+
+What would make it tight is matching with the composer's own date grammar
+instead of a substring test. That is a bigger change than the failure it would
+prevent, and the failure being prevented - telling him a date the store holds
+was lost - is the one that teaches him a working store cannot be trusted. So
+this is a deliberate direction, and the next person should change it with the
+grammar rather than by loosening the test.
 """
 import asyncio
 
