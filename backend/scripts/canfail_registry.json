@@ -555,7 +555,7 @@
  {
   "name": "a lost message row does not make his own ask disappear",
   "file": "backend/solus/agent.py",
-  "find": "        try:\n            return int(origin) in getattr(self, \"_user_rows_mem\", ())\n        except (TypeError, ValueError):\n            return False",
+  "find": "        try:\n            return int(origin) in getattr(self.store, \"user_rows_mem\", ())\n        except (TypeError, ValueError):\n            return False",
   "replace": "        return False        # MUTATION: the memory of his ids is not read",
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_report_still_counts_as_owed_when_his_row_was_lost"
  },
