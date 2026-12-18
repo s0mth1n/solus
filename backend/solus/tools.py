@@ -1187,6 +1187,17 @@ REDUCED_NOTE = ("Runs unattended with reduced tools: no shell, phone, "
 REDUCED_BLOCKED = {"shell", "execute_code", "remember", "forget",
                    "memory_update", "skill_save", "skill_manage"}
 
+# fact_history IS A FRONT TOOL (12-18). It was taken off the front schema on
+# 12-17 as a byte move and left in FRONT_ADMIN, which saved nothing (it was
+# not in FRONT_TOOLS any more) and refused the name with a hop that could not
+# bring it back. The byte argument was never an authority argument: "what did
+# I say before about the shoot" is a thing he asks in chat. It costs 400 bytes
+# here, and the schema has the headroom (14022 -> 14422 against a 15000 line).
+# Appended by name from its one definition in WORKER_TOOLS so the two lists
+# cannot drift apart.
+FRONT_TOOLS.append(next(t for t in WORKER_TOOLS
+                        if t["function"]["name"] == "fact_history"))
+
 
 _DELEGATE_TASK = next(t for t in FRONT_TOOLS
                       if t["function"]["name"] == "delegate_task")
@@ -1621,17 +1632,16 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                # found once the ceiling assertion above it stopped failing
                # first. One use_toolsets call reaches it (prompts.py rule 19).
                "memory_update",
-               # fact_history LEFT this block on 12-18, and the reason is
-               # worth keeping: it was put here on 12-17 as a byte move (596
+               # fact_history LEFT this block on 12-18 and is now in
+               # FRONT_TOOLS. It was put here on 12-17 as a byte move (596
                # bytes off a 14368-byte front schema), and a byte move is not
-               # a decision about authority. Two things say so. A worker may
-               # call it (it is in WORKER_TOOLS), so reading the chain of what
-               # a fact used to say is not a privileged act; and it is not in
-               # FRONT_TOOLS, so being in this block saved the schema nothing
-               # at all - the only thing it did was refuse the name, with a
-               # sentence promising a use_toolsets hop that cannot put a tool
-               # back into a schema it was never in. "What did I say before
-               # about the shoot" is an ordinary chat question.
+               # a decision about authority: a worker may call it, so reading
+               # the chain of what a fact used to say is not a privileged act,
+               # and once it was off FRONT_TOOLS this block saved the schema
+               # nothing - its only effect was a refusal promising a
+               # use_toolsets hop that cannot put a tool back into a schema it
+               # was never in. Do not re-add it here for bytes; if the schema
+               # line is the problem, argue about the line.
                "list_schedules", "device_status",
                # off the front block since 12-16 to hold it under the
                # 5000-byte budget: the fan-out tool. It stays one
@@ -1912,7 +1922,18 @@ def tool_offered(name: str, ctx) -> bool:
 
 def _not_offered(name: str, ctx) -> str:
     """The refusal for a tool this turn was never given. It names the reason,
-    and the way forward only where there is one."""
+    and the way forward only where there is one.
+
+    A REFUSAL MAY ONLY PROMISE A STEP THAT CAN WORK (12-18). Three times in
+    one day a message sent a model down a path that could not arrive: the
+    request_secret note in FRONT_ADMIN records the first (the refusal said
+    "use_toolsets" and no group carried the tool); fact_history's admin
+    sentence promised a hop that could not put a tool back into a schema it
+    had never been in; and a shell group line named a group that did not carry
+    the tool it was offered for (reported from another lane, not reproduced
+    here). The rule for this function and every sentence like it: if the way
+    forward cannot work, do not name it - say what is true and stop. A wrong
+    pointer is worse than none, because it costs a step and then fails."""
     if admin_gate(ctx) and name in FRONT_ADMIN:
         return (f"error: {name} is not one of the tools this turn was given, "
                 "so nothing ran. It is an admin tool: turn it on with "

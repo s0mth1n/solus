@@ -201,6 +201,14 @@ def test_the_prompt_stays_within_its_budget():
     # was leaving a capability out of the only place the model reads them,
     # which is the defect that made the tool unreachable in the first place.
     #
+    # 17876 (12-18, fact_history offered): 14 characters, measured, for the
+    # name that joins the memory line of the same block - the same argument as
+    # tool_search's, one rung down. fact_history came back onto the front
+    # schema after being taken off on 12-17 as a byte move, and a tool the
+    # front is offered but the prompt never names is a tool the model will
+    # never think of. Measured 17866 after it, so 10 bytes of headroom, the
+    # same allowance the tool_search change left rather than a fitted number.
+    #
     # 17850 (12-17, the untrusted-block id): 200 characters for the sentence
     # that names this turn's block id, which is what lets the model tell a
     # block this harness sent from text imitating one. Measured at 17775 after
@@ -209,13 +217,15 @@ def test_the_prompt_stays_within_its_budget():
     # marker came back unwrapped), and a marker the content can name is not a
     # marker. Compressing this to nothing would leave the id in the tag and
     # nothing telling the model what to do with it.
-    assert len(common) < 17862
+    assert len(common) < 17876
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    # 17954: it moves with common, which gained tool_search's name (12-18)
-    assert len(inferred) < 17954    # 17876 measured; it moves with common
+    # 17968: it moves with common, which gained tool_search's name (12-18)
+    # and fact_history's (12-18, 14 more). Measured 17958, so the same 10
+    # bytes of headroom the common line leaves.
+    assert len(inferred) < 17968    # 17958 measured; it moves with common
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
@@ -224,8 +234,10 @@ def test_the_prompt_stays_within_its_budget():
                     "Hindi-English mix in Roman script he uses, never a "
                     "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    # 17979: it moves with common, which gained tool_search's name (12-18)
-    assert len(hinglish) < 17979    # 17902 measured, 118 over common
+    # 17994: it moves with common, which gained tool_search's name (12-18)
+    # and fact_history's (12-18). Measured 17984, 118 over common, so the same
+    # 10 bytes of headroom as the other two lines.
+    assert len(hinglish) < 17994    # 17984 measured, 118 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
