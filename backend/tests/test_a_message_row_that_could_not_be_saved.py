@@ -1,23 +1,41 @@
-"""A message row the store could not save is traced, and the turn goes on.
+"""A message row the store could not save is named, and the turn goes on.
 
 211 call sites write rows: 203 in agent.py and 8 across goals, telegram and
-threads. Converting them one by one is 211 chances to forget one, so the
-wrapper is installed once on the store object at startup and covers all of
-them. A lost row is traced as message_row_lost - the store's own hook already
-says the cannot-save line, and this adds the fact, not a second voice.
+threads - and six modules build their own Store (__main__ at three places,
+boxreport, budget, embed, index), so a guard assigned onto the app's store
+object would leave every one of those unwrapped. The guard lives in Store
+itself, and the test below builds a bare Store the way those modules do to
+prove it.
 """
-from solus.store import StoreOrphaned
+import os
+
+from solus.store import Store, StoreOrphaned
 from test_core import make_app
 
 
-def test_the_wrapper_covers_every_caller(tmp_path):
-    app, srv = make_app(tmp_path, {"front": [], "worker": []})
-    try:
-        assert getattr(app.store.add_message, "_solus_wrapped", False), \
-            "the store's add_message was not wrapped"
-        assert app._add_message_real is not None
-    finally:
-        srv.stop()
+def _lost_rows(path):
+    """What the store's own log says about lost rows."""
+    p = os.path.join(str(path), "log.jsonl")
+    if not os.path.exists(p):
+        return []
+    with open(p, encoding="utf-8") as f:
+        return list(f)
+
+
+def test_a_bare_store_is_guarded_like_the_apps(tmp_path):
+    """The six modules that build their own Store get the same guard: this is
+    the coverage the old test could not see."""
+    st = Store(str(tmp_path))
+    assert getattr(st, "_said_mem", None) == {}
+    assert st.user_rows_mem == set()
+
+    def refuse(*a, **kw):
+        raise StoreOrphaned("the write did not land")
+
+    st._add_message_unguarded = refuse
+    assert st.add_message("chat", "assistant", "an answer") is None
+    assert _lost_rows(tmp_path), "a bare store lost a row in silence"
+    assert st.row_losses and st.row_losses[-1]["role"] == "assistant"
 
 
 def test_a_healthy_row_is_written_and_returned(tmp_path):
@@ -32,20 +50,18 @@ def test_a_healthy_row_is_written_and_returned(tmp_path):
         srv.stop()
 
 
-def test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on(tmp_path):
+def test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on(tmp_path):
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
-        traced = []
-        real = app.trace
-        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
-
         def refuse(*a, **kw):
             raise StoreOrphaned("the write did not land")
 
-        app._add_message_real = refuse
+        app.store._add_message_unguarded = refuse
         out = app.store.add_message("chat", "assistant", "the answer")
         assert out is None, "a lost row was returned as if it had an id"
-        assert "message_row_lost" in traced, traced
+        assert "message_row_lost_assistant" in "".join(_lost_rows(tmp_path))
+        app.store.add_message("chat", "user", "his words")
+        assert "message_row_lost_user" in "".join(_lost_rows(tmp_path))
     finally:
         srv.stop()
 
@@ -53,29 +69,23 @@ def test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on(tmp_path):
 def test_the_dedupe_has_a_floor_that_does_not_need_the_row(tmp_path):
     """The store's dedupe reads the newest assistant row, so a row that was
     never written cannot be read - and the same line becomes two rows the
-    moment one write is lost. The memory floor is what stops that: the second
-    identical line is suppressed even though there is no row to compare with."""
+    moment one write is lost. The floor is what stops that."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
-        traced = []
-        real = app.trace
-        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
-
         def refuse(*a, **kw):
             raise StoreOrphaned("the write did not land")
 
-        app._add_message_real = refuse
+        app.store._add_message_unguarded = refuse
         app.store.add_message("chat", "assistant", "the same answer")
         app.store.add_message("chat", "assistant", "the same answer")
-        assert traced.count("message_row_lost") == 1, traced
-        assert "row_dedupe_from_memory" in traced, traced
+        log = "".join(_lost_rows(tmp_path))
+        assert log.count("message_row_lost_assistant") == 1, log
+        assert "row_dedupe_from_memory" in log, log
     finally:
         srv.stop()
 
 
 def test_the_floor_does_not_swallow_two_different_lines(tmp_path):
-    """The floor is a duplicate check, not a mute button: a different line in
-    the same session still goes."""
     app, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
         app.store.add_message("chat", "assistant", "first answer")
@@ -83,5 +93,27 @@ def test_the_floor_does_not_swallow_two_different_lines(tmp_path):
         rows = [r["content"] for r in app.store.db.execute(
             "SELECT content FROM messages WHERE role='assistant'").fetchall()]
         assert rows == ["first answer", "second answer"], rows
+    finally:
+        srv.stop()
+
+
+def test_a_report_still_counts_as_owed_when_his_row_was_lost(tmp_path):
+    """A guard that reads a row to decide whether he asked for something must
+    not turn a lost row into 'nobody asked': that is the difference between a
+    report being set aside with one line and in silence."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        mid = app.store.add_message("chat", "user", "outline the archive",
+                                    msg_id=4242)
+        assert mid
+        row = {"id": 9, "title": "t", "status": "blocked", "result": "x",
+               "origin_msg": 4242}
+        assert app._delivery_owed_to_him(row) is True
+        app.store.db.execute("DELETE FROM messages WHERE id=?", (mid,))
+        app.store.db.commit()
+        assert app.store.db.execute(
+            "SELECT 1 FROM messages WHERE id=?", (mid,)).fetchone() is None
+        assert app._delivery_owed_to_him(row) is True, \
+            "a lost row made his own ask disappear"
     finally:
         srv.stop()

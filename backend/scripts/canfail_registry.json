@@ -168,6 +168,20 @@
   "test": "tests/test_compaction_keeps_his_words.py::test_a_condition_in_the_final_clause_survives_the_elision"
  },
  {
+  "name": "a lost message row does not make his own ask disappear",
+  "file": "backend/solus/agent.py",
+  "find": "        try:\n            return int(origin) in getattr(self.store, \"user_rows_mem\", ())\n        except (TypeError, ValueError):\n            return False",
+  "replace": "        return False        # MUTATION: the memory of his ids is not read",
+  "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_report_still_counts_as_owed_when_his_row_was_lost"
+ },
+ {
+  "name": "a message row that could not be saved is named, and a bare store is guarded",
+  "file": "backend/solus/store.py",
+  "find": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
+  "replace": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
+  "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on"
+ },
+ {
   "name": "a message row that could not be saved is traced, and every caller is covered",
   "file": "backend/solus/agent.py",
   "find": "        # and one wrapper for the rows themselves (12-18)\n        self._wrap_add_message()",
@@ -484,9 +498,9 @@
  },
  {
   "name": "the row dedupe has a floor that does not need the row",
-  "file": "backend/solus/agent.py",
-  "find": "            if role == \"assistant\" and isinstance(content, str) and session:\n                last = self._last_said_mem.get(session)\n                if (last and last[0] == content\n                        and time.time() - last[1] < 5):\n                    self.trace(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                    return None\n                self._last_said_mem[session] = (content, time.time())",
-  "replace": "            if False:      # MUTATION: no floor under the dedupe\n                pass",
+  "file": "backend/solus/store.py",
+  "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if last and last[0] == content and time.time() - last[1] < 5:\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None\n            self._said_mem[session] = (content, time.time())",
+  "replace": "        if False:      # MUTATION: no floor under the dedupe\n            pass",
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
  },
  {
