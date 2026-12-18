@@ -323,6 +323,115 @@ solus_py() {
   if [ -x "$PREFIX/venv/bin/python" ]; then echo "$PREFIX/venv/bin/python"
   else echo python3; fi
 }
+
+#: the build the RUNNING process reports, and what asking it returned
+#: (see the capture below). RUNNING_ASK: 0 answered, 3 could not be asked,
+#: 4 the box's config turns the app API off so it cannot be asked at all.
+RUNNING_BUILD=""
+RUNNING_ASK=0
+
+disk_sha() {
+  git -C "$PREFIX" rev-parse HEAD 2>/dev/null || true
+}
+
+# IS THE PROCESS RUNNING THE CODE ON DISK? (main 12-18). The question a no-op
+# has to answer, and the one the files cannot answer about themselves. The app
+# API's /v1/health carries the build the running process loaded, so it is asked
+# of the process and compared with the commit on disk, by prefix: buildinfo
+# reports an abbreviated sha and the length of that abbreviation is git's
+# choice, not ours.
+running_is_disk() {
+  [ -n "$RUNNING_BUILD" ] || return 1
+  _disk=$(disk_sha)
+  [ -n "$_disk" ] || return 1
+  case "$_disk" in
+    "$RUNNING_BUILD"*) return 0 ;;
+  esac
+  return 1
+}
+
+# IS A RESTART OWED FOR THE BUILD? Only when the process was asked and its
+# answer is not the code on disk. A box that turns the app API off (exit 4)
+# cannot be asked by design, so restarting it would interrupt a working agent
+# and still not answer the question: the files are the only evidence there is
+# and the run says so. Exit 3 is the opposite fact - the API is on and does not
+# answer - and that box is restarted, because the files cannot vouch for the
+# process.
+#: services.app_api as the box's config states it (true/false/empty)
+config_says_app_api() {
+  awk '/^[[:space:]]*app_api:/{print $2; exit}' "$ETC/config.yaml" 2>/dev/null \
+    || true
+}
+
+config_says_app_port() {
+  _p=$(awk '/^[[:space:]]*app_port:/{print $2; exit}' \
+    "$ETC/config.yaml" 2>/dev/null || true)
+  printf '%s' "${_p:-8787}"
+}
+
+# THE RUNNING PROCESS'S BUILD, ASKED OVER ITS OWN API (main 12-18).
+#
+# Not through `-m solus --running-build`: that would import the code on disk,
+# and on the deploy that first carries this change the disk code is the version
+# that has never heard of the flag - its __main__ falls through to starting the
+# agent, which is a second process on one data dir in the middle of an install.
+# The ask therefore imports nothing: it reads the port and the bearer token and
+# GETs /v1/health, which the running process answers out of its own buildinfo.
+#
+# Exit: 0 with the build on stdout; 3 when the API is on and nothing answered
+# (a fault, and the caller restarts); 4 when the config turns the app API off,
+# so the process cannot be asked by design.
+running_build_asked() {
+  if [ "$(config_says_app_api)" != "true" ]; then
+    return 4
+  fi
+  _rb_tok=$(cat "$DATADIR/app_token" 2>/dev/null || true)
+  [ -n "$_rb_tok" ] || return 3
+  _rb_out=$(python3 - "$(config_says_app_port)" "$_rb_tok" 2>/dev/null <<'RBASK'
+import json, sys, urllib.request
+port, tok = sys.argv[1], sys.argv[2]
+req = urllib.request.Request(
+    "http://127.0.0.1:%s/v1/health" % port,
+    headers={"Authorization": "Bearer " + tok})
+with urllib.request.urlopen(req, timeout=5) as r:
+    print(json.loads(r.read().decode("utf-8", "replace") or "{}")
+          .get("build") or "")
+RBASK
+  ) || return 3
+  [ -n "$_rb_out" ] || return 3
+  printf '%s' "$_rb_out"
+}
+
+must_restart_for_build() {
+  # 3: the API is on and nothing answered. That box is restarted, because the
+  # files cannot vouch for the process and something is wrong with the route.
+  [ "${RUNNING_ASK:-0}" = "3" ] && return 0
+  # ANY OTHER NON-ZERO: the question could not be put - the app API is off in
+  # the config, or the package cannot be imported yet (a box mid-install). No
+  # restart answers that, so the files stay the evidence.
+  [ "${RUNNING_ASK:-0}" = "0" ] || return 1
+  running_is_disk && return 1
+  return 0
+}
+
+# Says why a restart is happening when the reason is the process rather than
+# the files, and says nothing when the code is what is running. A green result
+# over a stale process is the failure this exists to stop.
+why_restart() {
+  [ "${CODE_CURRENT:-0}" = "1" ] || return 0
+  must_restart_for_build || return 0
+  _disk=$(disk_sha)
+  if [ -n "$RUNNING_BUILD" ]; then
+    printf '  the code on disk is %s but the running process reports %s,\n' \
+      "${_disk:0:12}" "$RUNNING_BUILD"
+    printf '  so it is restarted: a process that is not running this code is a\n'
+    printf '  stale process behind a green result\n'
+  else
+    printf '  the code on disk is %s, and the running process could not be asked\n' \
+      "${_disk:0:12}"
+    printf '  which build it is running, so it is restarted rather than trusted\n'
+  fi
+}
 CURRENT_STEP=""
 CURRENT_WHAT=""
 step() {
@@ -856,6 +965,29 @@ if [ "$DRY" != "1" ]; then
     rm -f "$_ls_err"
   fi
 
+  # WHAT IS RUNNING IS NOT WHAT IS ON DISK (main 12-18). The deploy wrapper
+  # checked out 804f7907, the install compared that code with itself, concluded
+  # nothing had changed and left the old process on e2e8a82d running while
+  # printing success; only infra reading the running sha from health caught it.
+  # So the build is asked of the process, here, before anything below can move
+  # the code out from under it.
+  RUNNING_ASK=0
+  RUNNING_BUILD=$(running_build_asked) || RUNNING_ASK=$?
+  if [ "$RUNNING_ASK" != "0" ] && [ "$RUNNING_ASK" != "3" ]; then
+    # UNASKABLE IS NOT A FAULT AND NOT A PROOF (main 12-18): services.app_api
+    # is off, or there is no package to import yet, so there is no route to the
+    # process and a restart would not create one. Say that the files are all
+    # this run could check, rather than let a no-op look like a proof.
+    if [ "$RUNNING_ASK" = "4" ]; then
+      printf '  the app API is off in %s, so the running process cannot be asked\n' \
+        "$ETC/config.yaml"
+    else
+      printf '  the running process could not be asked which build it is running\n'
+      printf '  (--running-build exited %s)\n' "$RUNNING_ASK"
+    fi
+    printf '  which build it is running: the files are all this run can check\n'
+  fi
+
   if [ -d "$PREFIX/.git" ]; then
     # BEFORE ANY GIT COMMAND THAT WRITES THE INDEX (main 12-17): a checkout killed
     # mid-write leaves .git/index.lock behind, and every later git command in that
@@ -947,7 +1079,16 @@ if [ "$DRY" != "1" ]; then
       if [ "${SOLUS_NO_SYSTEMD:-0}" = "1" ]; then
         printf '  rehearsal: systemd is not called here\n'
       elif systemctl is-active --quiet solus 2>/dev/null; then
-        printf '  and the service is running\n'
+        if ! must_restart_for_build; then
+          printf '  and the service is running this code\n'
+        else
+          # running, and not on this code: say which, rather than let the
+          # restart below arrive as a surprise under "the service is running"
+          printf '  and the service is running, but it reports %s and not %s\n' \
+            "${RUNNING_BUILD:-no build it could name}" "$(disk_sha | cut -c1-12)"
+          printf '  so it is restarted below: the files being right is not the\n'
+          printf '  process being right\n'
+        fi
       else
         printf '  but the service is NOT running: starting it\n'
         set -a; . "$ETC/solus.env"; set +a
@@ -1626,11 +1767,12 @@ if [ "${SOLUS_TEST_FAST:-0}" = "1" ]; then
   UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
   ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
   if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
-     && [ "$ENV_BEFORE" = "$ENV_AFTER" ]; then
-    # the same rule the real path uses: nothing written differs, so a re-run
-    # is a no-op rather than a restart of a working agent
+     && [ "$ENV_BEFORE" = "$ENV_AFTER" ] && ! must_restart_for_build; then
+    # the same rule the real path uses: nothing written differs AND the process
+    # is on this code, so a re-run is a no-op rather than a restart
     printf '  nothing changed: not restarting it\n'
   else
+    why_restart
     run systemctl restart solus
   fi
   record_migration_backup
@@ -1658,14 +1800,15 @@ T0=$(date +%s)
 UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
 ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
 if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
-   && [ "$ENV_BEFORE" = "$ENV_AFTER" ] \
+   && [ "$ENV_BEFORE" = "$ENV_AFTER" ] && ! must_restart_for_build \
    && systemctl is-active --quiet solus 2>/dev/null; then
   # NOTHING CHANGED AND IT IS RUNNING: the install is a no-op, and a restart
   # would be a real interruption to a working agent for no gain. The box was
   # still checked - preflight above, health below - so "no-op" means proven,
   # not skipped.
-  printf '  nothing changed and the service is running: not restarting it\n'
+  printf '  nothing changed and the service is running this code: not restarting it\n'
 else
+why_restart
 systemctl restart solus
 fi
 printf '  started; waiting for the long poll (it gives up after two minutes of\n'
