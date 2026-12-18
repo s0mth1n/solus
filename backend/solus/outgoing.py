@@ -376,6 +376,46 @@ register("untrusted_tags", _untrusted_tags, kinds=("text", "caption"),
 register("ids", _ids, kinds=("text", "caption"))
 register("date_conflict", _date_conflict, kinds=("text",))
 register("claim", _claim, kinds=("text", "card", "caption"))
+def _run_claims(text: str, ctx) -> str:
+    """A sentence about what this run did is checked against the run.
+
+    The worker's result line has been checked since 12-18 (solus/verify.py,
+    called from _verified_result). The front's own sentences were not: "I've
+    emailed Ana", "it is in the file", "I checked it" went out as written,
+    because the only caller of the checker was the delivery path for a task.
+    This is the same checker, not a second one - same four kinds, same
+    correction sentences - reading the front's record for the message this
+    turn answers.
+
+    A record that cannot be read leaves the words alone: a broken lookup is
+    not a verdict about the model."""
+    app = getattr(ctx, "app", None)
+    if app is None or not str(text or "").strip():
+        return text
+    if getattr(app, "_delivering_result", False):
+        # a worker's result line: _verified_result already checked it against
+        # the task's own rows, and this record knows nothing about those
+        return text
+    try:
+        from . import verify as _vf
+        if not _vf.claims(text):
+            return text
+        acts, recorded = app._front_acts(getattr(ctx, "reply_to", None))
+        if not recorded:
+            return text
+        out, dropped, _emptied = _vf.worker_result(
+            text, acts=acts, files=(), only=("send", "store", "verify"),
+            data_dir=getattr(app.cfg, "data_dir", ""), recorded=True)
+        if dropped:
+            app.trace("front_claim_corrected", kinds=",".join(dropped))
+        return out
+    except Exception as e:      # noqa: BLE001 - never lose a reply to this
+        app.trace("front_claim_check_failed", err=type(e).__name__)
+        return text
+
+
+register("run_claims", _run_claims, kinds=("text", "card", "caption"),
+         before="score")
 register("score", _score, kinds=("text", "card", "caption"))
 register("display", _display, kinds=("text", "caption"))
 

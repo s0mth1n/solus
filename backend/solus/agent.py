@@ -9501,6 +9501,29 @@ class Solus:
                                     + "</app-instruction>"})
         notes.clear()
 
+    def _front_acts(self, mid) -> tuple:
+        """(the tool names this TURN's record shows as having succeeded,
+        whether that record could be read at all).
+
+        The same shape as _worker_acts, for the other half of the product: a
+        worker's result line is checked against its task's rows, and the
+        front's own sentences are checked against the rows written for the
+        message the turn answers. An unreadable record returns False, and the
+        caller leaves the words alone - a broken lookup is not a verdict."""
+        acts: set = set()
+        if mid is None:
+            return acts, False
+        try:
+            rows = self.store.db.execute(
+                "SELECT action, ok FROM audit WHERE actor='front' AND"
+                " detail=?", (f"msg={int(mid)}",)).fetchall()
+        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict
+            return acts, False
+        for r in rows:
+            if r["ok"]:
+                acts.add(str(r["action"]))
+        return acts, True
+
     def _worker_acts(self, task_id) -> tuple:
         """(the tool names this run's audit rows record as having succeeded,
         whether that record could be read at all).
@@ -9638,11 +9661,18 @@ class Solus:
                 self.store.kv_set(f"delivery_sending:{tid}", str(time.time()))
             except Exception:      # noqa: BLE001 - a claim we cannot write
                 pass
+        # A WORKER'S RESULT IS ALREADY CHECKED (12-18). _deliver_body runs
+        # _verified_result, which checks the worker's words against the TASK's
+        # own rows before anything sends them. The front's run-claim guard
+        # must not check them again against the FRONT's record, which knows
+        # nothing about what the worker did and would drop a true sentence.
+        self._delivering_result = True
         try:
             await self._deliver_body(res)
         except BaseException:
             # the claim stays: the line may have gone, and a second copy is
             # worse than a result he can ask for again
+            self._delivering_result = False
             raise
         else:
             if tid:
@@ -9650,6 +9680,7 @@ class Solus:
                     self.store.kv_del(f"delivery_sending:{tid}")
                 except Exception:      # noqa: BLE001
                     pass
+            self._delivering_result = False
 
     async def _deliver_body(self, res: dict) -> None:
         # the row is the record of what he has been told: a second
@@ -29093,6 +29124,21 @@ class Solus:
         finally:
             if ctx.network_ok:
                 ctx.network_ok = False
+        # WHAT THIS TURN DID, IN THE ONE TABLE THAT OUTLIVES IT (12-18).
+        # The front restates a tool result in its own words and nothing read
+        # that sentence against the run: the claim checker existed and was
+        # called only for a worker's result line. This row is the record the
+        # check reads, keyed to the message the turn answers.
+        try:
+            _okc = not str(out or "").startswith(
+                ("error", "refused", "denied", "not scheduled",
+                 "superseded", "not searched"))
+            self.store.audit_add(
+                "front", str(name)[:60],
+                f"msg={getattr(self, '_current_msg_id', None)}", ok=_okc)
+        except Exception as e:      # noqa: BLE001 - a record never blocks a call
+            self.trace("front_act_unrecorded", tool=str(name)[:40],
+                       err=type(e).__name__)
         if not str(out or "").startswith(
                 ("error", "refused", "denied", "not scheduled",
                  "superseded", "not searched")):

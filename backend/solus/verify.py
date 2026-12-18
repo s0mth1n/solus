@@ -212,7 +212,7 @@ def _truth(kind: str, sentence: str) -> str:
 
 
 def worker_result(text: str, *, acts, files=(), data_dir: str = "",
-                  recorded: bool = True) -> tuple:
+                  recorded: bool = True, only=None) -> tuple:
     """(text, dropped_kinds, emptied) for a worker's result line.
 
     `acts` are the tool names the run's audit rows record as having
@@ -220,6 +220,11 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
     record could be read at all. With no readable record there is nothing to
     check, so the words are left exactly as the worker wrote them - a broken
     lookup is not a verdict about the worker.
+
+    `only` limits the check to those claim kinds. The front's own sentences
+    are checked with it: a file claim needs the run's file list, which the
+    front's record does not carry, and a kind a caller cannot back is a kind
+    it must not judge.
     """
     body = str(text or "")
     if not body.strip() or not recorded:
@@ -229,7 +234,8 @@ def worker_result(text: str, *, acts, files=(), data_dir: str = "",
         for sentence in _sentences(body):
             kinds = _claims_in(sentence)
             bad = [k for k in kinds
-                   if not _backed(k, sentence, acts, files, data_dir)]
+                   if (only is None or k in only)
+                   and not _backed(k, sentence, acts, files, data_dir)]
             if not bad:
                 keep.append(sentence)
                 continue
