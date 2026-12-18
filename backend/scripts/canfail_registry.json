@@ -586,5 +586,19 @@
   "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return None",
   "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
   "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
+ },
+ {
+  "name": "a silence flag that cannot be written does not speak",
+  "file": "backend/solus/agent.py",
+  "find": "                if not self._kv_set(f\"silence_told:{tid}\", \"1\"):",
+  "replace": "                if False:      # MUTATION: the flag is ignored",
+  "test": "tests/test_a_silence_flag_that_cannot_be_written.py::test_a_flag_that_cannot_be_written_does_not_speak"
+ },
+ {
+  "name": "an ack claim that cannot be written does not speak",
+  "file": "backend/solus/agent.py",
+  "find": "        if not self._kv_set(f\"ack_sending:{task_id}\", str(_now_c)):",
+  "replace": "        if False:      # MUTATION: the claim is ignored",
+  "test": "tests/test_a_silence_flag_that_cannot_be_written.py::test_an_ack_claim_that_cannot_be_written_does_not_speak"
  }
 ]

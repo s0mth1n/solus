@@ -2498,13 +2498,36 @@ class Solus:
                 if self.store.kv_get(f"silence_told:{tid}"):
                     self._mark_delivered(tid)
                     continue
-                self.store.kv_set(f"silence_told:{tid}", "1")
+                # A "TOLD" FLAG NOBODY CAN RECORD IS NOT A REASON TO RISK
+                # SAYING IT TWICE (12-18). This flag is the only thing that
+                # stops the next pass speaking for the same task, so a lost
+                # write here used to be a duplicate he would hear and could
+                # not explain. The pass says nothing and the row keeps its
+                # place in the queue instead.
                 if row["status"] == "running":
                     # nothing is stepping this row any more: park it before
-                    # deciding whether to resume or report it
-                    self.store.task_finish(tid, "interrupted",
-                                           "interrupted mid-run", [])
+                    # deciding whether to resume or report it. THE PARK COMES
+                    # FIRST (12-18): if it cannot be written the row still
+                    # reads running, and speaking for it would tell him a task
+                    # was interrupted when it may have finished - so this pass
+                    # says nothing and the next one parks it again.
+                    try:
+                        self.store.task_finish(tid, "interrupted",
+                                               "interrupted mid-run", [])
+                    except StoreOrphaned as e:
+                        self.trace("silence_park_lost", id=tid,
+                                   err=str(e)[:60])
+                        continue
                     self.trace("silence_orphan", id=tid)
+                # A "TOLD" FLAG NOBODY CAN RECORD IS NOT A REASON TO RISK
+                # SAYING IT TWICE (12-18). This flag is the only thing that
+                # stops the next pass speaking for the same task, so a lost
+                # write here used to be a duplicate he would hear and could
+                # not explain. The pass says nothing and the row keeps its
+                # place in the queue instead.
+                if not self._kv_set(f"silence_told:{tid}", "1"):
+                    self.trace("silence_flag_unwritable", id=tid)
+                    continue
                 title = (row["title"] or "that task").strip()
                 if row["status"] == "done":
                     # a done row whose message never went out: the delivery
@@ -9766,8 +9789,14 @@ class Solus:
                 self._note_answered(origin0)
                 # the record the next worker's result is judged against
                 verdict = "ok" if res.get("ok") and delivered_ok is not False else "fail"
-                self.store.kv_set(f"ask_delivered:{origin0}",
-                                  f"{res.get('task_id')}:{verdict}")
+                # ANSWERS, SO A LOST ONE IS TRACED (12-18). This flag is what
+                # makes a SECOND worker's result fold into the answer already
+                # given instead of being spoken as a second message for one
+                # ask. Absent reads as "nothing delivered yet", which speaks -
+                # a duplicate rather than silence about an answer he may never
+                # have had.
+                self._kv_set(f"ask_delivered:{origin0}",
+                             f"{res.get('task_id')}:{verdict}")
         finally:
             try:
                 self._close_turn_if_done(
@@ -32265,10 +32294,14 @@ class Solus:
         if _claim and _now_c - _claim < ACK_CLAIM_S:
             self.trace("task_ack_in_flight", id=task_id)
             return False
-        try:
-            self.store.kv_set(f"ack_sending:{task_id}", str(_now_c))
-        except Exception:      # noqa: BLE001 - the ack still goes out
-            pass
+        if not self._kv_set(f"ack_sending:{task_id}", str(_now_c)):
+            # A CLAIM NOBODY CAN RECORD IS NOT A REASON TO RISK A SECOND ACK
+            # (12-18). The claim is what stops the sweep and the delegating
+            # turn both speaking the start line for one task; with the write
+            # lost, the next caller reads no claim and speaks again. This
+            # caller says nothing and the sweep tries on its next pass.
+            self.trace("ack_claim_unwritable", id=task_id)
+            return False
         if self._ack_dropped(task_id):
             # the answer is in hand: an ack now would be the second message
             self.trace("task_ack_skipped_answer_first", id=task_id)
