@@ -72,20 +72,46 @@ def test_a_dead_poller_is_restarted_and_he_is_told_twice(tmp_path,
 def test_a_poller_that_keeps_dying_stops_and_says_what_to_check(
         tmp_path, monkeypatch):
     app, srv = _app(tmp_path, monkeypatch)
+    traces = []
+    real = app.trace
+    app.trace = lambda ev, **kw: (traces.append(ev), real(ev, **kw))[1]
 
     async def dead():
         raise RuntimeError("token rejected")
 
     app.tg.poll = dead
     try:
-        run(asyncio.wait_for(app._poll_supervisor(), timeout=5))
+        # A GIVE-UP NO LONGER RETURNS (12-18): it re-arms on POLL_REARM_S and
+        # keeps trying, so waiting for the supervisor itself to finish times
+        # out. It is held as a task, the give-up is waited for, and it is
+        # cancelled - patching POLL_REARM_S down would test a constant
+        # instead of the supervisor.
+        async def go():
+            sup = asyncio.create_task(app._poll_supervisor())
+            for _ in range(600):
+                if "poll_gave_up" in traces:
+                    break
+                await asyncio.sleep(0.01)
+            sup.cancel()
+            try:
+                await sup
+            except asyncio.CancelledError:
+                pass
+
+        run(go())
         said = _said(app)
         died = [t for t in said if "poller stopped" in t]
-        stopped = [t for t in said if "stopped restarting it" in t]
+        # THE GIVE-UP LINE IS NOT "I stopped restarting it" ANY MORE (12-18):
+        # it re-arms on a timer, so the line says it is still trying and how
+        # often. The old expectation named a behaviour the product no longer
+        # has; the assertions below are the ones that still hold it to account.
+        stopped = [t for t in said if "times in a row" in t]
         assert len(died) == 1, said
         assert len(stopped) == 1, said
         assert "token rejected" in stopped[0]
         assert "bot token" in stopped[0] and "network" in stopped[0]
+        assert "still trying" in stopped[0], stopped[0]
+        assert str(int(type(app).POLL_REARM_S)) + "s" in stopped[0], stopped[0]
         assert app.store.kv_get("poll_stopped")
         assert app.store.kv_get("poll_fail_streak") == str(
             type(app).POLL_MAX_FAILS)
@@ -157,8 +183,17 @@ def test_the_other_loops_keep_running_while_the_poller_is_down(tmp_path,
         async def go():
             sup = asyncio.create_task(app._poll_supervisor())
             sib = asyncio.create_task(other())
-            await asyncio.sleep(0.2)
-            alive = not sib.done()
+            # WAIT FOR THE GIVE-UP, NOT FOR A FIXED 0.2 s (12-18): the fixed
+            # sleep read poll_stopped before the poller had given up on a busy
+            # box, so the assertion at the end failed for the box's load and
+            # not for the behaviour. The sibling is watched the whole time.
+            alive = True
+            for _ in range(400):
+                if app.store.kv_get("poll_stopped"):
+                    break
+                alive = alive and not sib.done()
+                await asyncio.sleep(0.01)
+            alive = alive and not sib.done()
             sup.cancel()
             sib.cancel()
             return alive
