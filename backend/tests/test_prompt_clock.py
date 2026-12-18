@@ -97,7 +97,11 @@ def test_a_time_in_another_zone_is_computed_not_recalled(tmp_path):
     cfg = make_cfg(tmp_path, [])
     app = _App()
     app.cfg = cfg
+    # device_status is in FRONT_ADMIN (a worker's own catalog is the
+    # exception, and this is not a worker): the admin block is closed by
+    # default since 12-18, so the turn has to open it to reach the tool.
     ctx = tools.ToolContext(cfg, Store(str(tmp_path)))
+    ctx.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
     out = run(tools.run_tool("device_status", {"zone": "America/New_York"},
                              ctx, app=app))
     assert "in America/New_York:" in out, out

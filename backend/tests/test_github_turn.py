@@ -6,9 +6,8 @@ end to end over the socket with a GitHub-shaped body (12-16).
 """
 
 import asyncio
-import hashlib
-import hmac
 import json
+import time
 
 from solus import hook as H
 from solus.store import Store
@@ -24,14 +23,24 @@ PUSH = {
 }
 
 
-def sign(body: bytes) -> str:
-    return "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+def sign(body: bytes, ts: int | None = None) -> tuple:
+    """The header pair a real sender puts on a delivery (12-18).
+
+    The signature covers the timestamp AND the body (hook.signed_bytes), so a
+    captured delivery cannot be re-dated. This helper signed the body alone
+    until 12-19, which is exactly what the replay guard refuses - the three
+    reds here were one stale helper, not three events. Both halves go through
+    the product's own signer rather than a second HMAC in the test."""
+    ts = int(time.time()) if ts is None else int(ts)
+    return H.sign_body(ts, body, SECRET), str(ts)
 
 
 async def post(port, body, event="push"):
+    sig, ts = sign(body)
     r, w = await asyncio.open_connection("127.0.0.1", port)
     head = (f"POST /hook HTTP/1.1\r\nHost: x\r\nContent-Length: {len(body)}\r\n"
-            f"X-Hook-Signature: {sign(body)}\r\nX-GitHub-Event: {event}\r\n"
+            f"X-Hook-Signature: {sig}\r\nX-Hook-Timestamp: {ts}\r\n"
+            f"X-GitHub-Event: {event}\r\n"
             f"Connection: close\r\n\r\n")
     w.write(head.encode() + body)
     await w.drain()

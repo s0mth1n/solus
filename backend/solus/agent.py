@@ -3198,11 +3198,12 @@ class Solus:
 
         - the write is tried and the answer is returned, so a caller can say
           what happened;
-        - a lost mark is traced as lost and answered False, so nothing
-          downstream reports it as saved. The sweep repeating the words is
-          already stopped by the one-ask-one-message rule (ask_said), which is
-          where that decision lives; a second guard here changed no test when
-          it was removed, so there is one rule rather than two;
+        - a lost mark is traced as lost, answered False, and the id is kept
+          in this process's lost set so nothing downstream reports it as
+          saved. The one-ask-one-message rule does NOT cover the sweep: that
+          rule is keyed on the ask he sent, and the sweep speaks proactively
+          with no ask to match, so a second copy went out and the guard this
+          note used to say was unnecessary is the one _deliver_body reads;
         - the store's own hook still says the cannot-save line: this adds no
           second voice, it stops the first one being contradicted."""
         try:
@@ -3212,7 +3213,9 @@ class Solus:
             self.store.task_mark_delivered(tid, *args, **kw)
         except StoreOrphaned as e:
             self.trace("delivered_mark_lost", id=tid, err=str(e)[:80])
+            self.__dict__.setdefault("_mark_lost", set()).add(tid)
             return False
+        self.__dict__.get("_mark_lost", set()).discard(tid)
         return True
 
     def _store_write_recovered(self) -> None:
@@ -3695,6 +3698,11 @@ class Solus:
         ("/compress", "/compress", "Compress this chat's history now", True),
         ("/context", "/context [all]",
          "What the next turn carries, measured here", False),
+        # /ctx is the same handler (agent._command: cmd in ("/context",
+        # "/ctx")) and it was the one handled name the catalog did not carry,
+        # so /help could not tell anyone it exists
+        # (test_hermes_core.py::test_command_catalog_covers_every_handled_command).
+        ("/ctx", "/ctx", "Same as /context", False),
         ("/goal", "/goal [text] | /goal stop <id>", "Standing goals",
          True),
         ("/memory-log", "/memory-log", "Memory change history", False),
@@ -9768,6 +9776,23 @@ class Solus:
             if _row_done is not None and _row_done["delivered"]:
                 self.trace("deliver_already_done", id=_tid_done)
                 return
+        # SAID IN THIS PROCESS, ONLY THE RECORD LOST (12-19). The mark is the
+        # record that he was told; when the store refused it, the row still
+        # reads undelivered and the sweep speaks the same report a second
+        # time. The removed guard's note said the one-ask-one-message rule
+        # already stopped this - it does not: that rule is keyed on the ask he
+        # sent, and the sweep speaks proactively with no ask to match, so the
+        # second copy went out (test_a_lost_write_is_not_reported_as_saved.py
+        # ::test_the_sweep_does_not_say_it_again_when_only_the_mark_was_lost).
+        # The retry is the mark, never the words.
+        if _tid_done and _tid_done in self.__dict__.get("_mark_lost", ()):
+            try:
+                self._mark_delivered(_tid_done)
+            except Exception as e:      # noqa: BLE001 - the words stay unsaid
+                self.trace("deliver_mark_retry_failed", id=_tid_done,
+                           err=type(e).__name__)
+            self.trace("deliver_mark_retried", id=_tid_done)
+            return
         # A CLAIM IS CHECKED BEFORE IT GOES OUT (12-16, worker-verify): a
         # worker's word is not the record. Everything it says it made, sent
         # or stored is matched against this run's own audit rows and files
@@ -28324,10 +28349,20 @@ class Solus:
         _sched_turn = (isinstance(user_content, str)
                        and bool(_SCHED_CUE.search(user_content)
                                 or _TIME_IMPERATIVE.search(user_content)))
-        if (_added_only or _sched_turn) and "delegate_task" in _now_names:
+        # BOTH DELEGATE NAMES GO (12-19). The rule above says "delegation off
+        # it", and only delegate_task was ever removed: delegate_group was an
+        # admin tool when this was written, so it was on no schema to remove,
+        # and when it left FRONT_ADMIN on 12-18 it came back onto a phone or
+        # schedule turn through a hole the rule had never had to cover. A
+        # fan-out to three workers is the same harm as one - no worker is
+        # offered the phone, google or mcp tools - so the rule names the class
+        # of act, not one tool.
+        _no_delegate = {"delegate_task", "delegate_group"} & _now_names
+        if (_added_only or _sched_turn) and _no_delegate:
             base_front_tools = [t for t in base_front_tools
-                                if t["function"]["name"] != "delegate_task"]
+                                if t["function"]["name"] not in _no_delegate]
             self.trace("front_only_turn_no_delegate",
+                       gone=sorted(_no_delegate),
                        added=sorted(_added_only)[:6], sched=_sched_turn)
         # A LIGHT TURN HAS NO TOOLS, SO A TURN THAT NEEDS ONE MUST NOT BE
         # LIGHT (12-17). _effort_tier decides light by length, and a light

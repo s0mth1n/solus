@@ -124,6 +124,12 @@ def test_undo_from_chat_asks_the_owner(tmp_path):
     entry = skillledger.list_entries(d, 1)[0]
     app, srv = make_app(tmp_path, [{"content": "x"}])
     ctx = tools.ToolContext(app.cfg, app.store)
+    # skills_admin is behind the admin switch (12-18): the switch reveals
+    # FRONT_ADMIN, and the gate is closed by default. These tests are about
+    # the ledger's refusals, not about the switch, so the turn they build is
+    # a front turn with the admin block open - the only kind that can reach
+    # the tool at all.
+    ctx.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
     asked = []
 
     async def refuse(summary, action_key="", **kw):
@@ -155,6 +161,12 @@ def test_undo_without_a_card_is_refused(tmp_path):
     now = _body(_skill(d))
     app, srv = make_app(tmp_path, [{"content": "x"}])
     ctx = tools.ToolContext(app.cfg, app.store)
+    # skills_admin is behind the admin switch (12-18): the switch reveals
+    # FRONT_ADMIN, and the gate is closed by default. These tests are about
+    # the ledger's refusals, not about the switch, so the turn they build is
+    # a front turn with the admin block open - the only kind that can reach
+    # the tool at all.
+    ctx.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
     out = run(tools.run_tool("skills_admin", {"action": "rollback",
                                              "entry": entry["id"]}, ctx, app=None))
     assert out.startswith("error") and "card" in out, out
@@ -168,6 +180,12 @@ def test_history_lists_what_changed(tmp_path):
     curator.edit(d, "pdf-fill", body="1. open\n2. fill\n3. save\n")
     app, srv = make_app(tmp_path, [{"content": "x"}])
     ctx = tools.ToolContext(app.cfg, app.store)
+    # skills_admin is behind the admin switch (12-18): the switch reveals
+    # FRONT_ADMIN, and the gate is closed by default. These tests are about
+    # the ledger's refusals, not about the switch, so the turn they build is
+    # a front turn with the admin block open - the only kind that can reach
+    # the tool at all.
+    ctx.enabled_toolsets = set(tools.front_default_toolsets()) | {"admin"}
     out = run(tools.run_tool("skills_admin", {"action": "history"}, ctx, app=app))
     assert "edit" in out and "pdf-fill" in out and "create" in out, out
     srv.stop()

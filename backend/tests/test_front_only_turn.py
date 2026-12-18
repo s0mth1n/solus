@@ -163,6 +163,11 @@ def test_a_phone_ask_does_not_delegate(tmp_path):
     names = _offered(tmp_path, "send a text to Suresh that I am running late",
                      {"phone_enabled": True})
     assert "delegate_task" not in names, names
+    # and neither does the fan-out (12-19): delegate_group was an admin tool
+    # when this rule was written, so it was on no schema to remove, and it
+    # came back onto a phone turn when it left FRONT_ADMIN on 12-18. A
+    # fan-out to three workers is the same harm as one.
+    assert "delegate_group" not in names, names
 
 
 def test_a_plain_work_ask_still_delegates(tmp_path):
