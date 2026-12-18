@@ -734,14 +734,23 @@ def poller_state(app) -> dict:
     except (TypeError, ValueError):
         deaths = 0
     last_ok = float(getattr(app, "_poll_last_ok", 0) or 0)
+    _state = "stopped" if stopped else ("restarting" if deaths else "up")
     return {"enabled": bool(getattr(getattr(app, "cfg", None),
                                     "telegram_enabled", False)),
-            "state": "stopped" if stopped else
-                     ("restarting" if deaths else "up"),
+            "state": _state,
             "deaths": deaths,
-            "last_error": str(kv("poll_last_error") or ""),
+            # AN UP POLLER CARRIES NO STALE PLAN (12-18). Measured on the box
+            # after the poll fix: {"state": "up", "enabled": true, "deaths": 0,
+            # "last_ok_s_ago": 25} - correct - sitting beside "next_try_s": 120
+            # and "last_error": "no getUpdates round-trip for 440s", both left
+            # over from the incident. Nothing acted on them, and a reader was
+            # told two different things by one object. A poller that is up has
+            # no next try and no current error.
+            "last_error": ("" if _state == "up"
+                           else str(kv("poll_last_error") or "")),
             "last_ok_s_ago": int(time.time() - last_ok) if last_ok else None,
-            "next_try_s": int(kv("poll_backoff", "0") or 0)}
+            "next_try_s": (0 if _state == "up"
+                           else int(kv("poll_backoff", "0") or 0))}
 
 
 def poller_line(state: dict) -> str:
