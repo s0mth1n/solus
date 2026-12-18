@@ -168,7 +168,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 | 61 | LispClaw | cl-03/LispClaw | Gateway clone | README only | nothing portable |
 | 62 | Pincer, Moxxy | pincerhq/pincer, moxxy-ai/moxxy | Platform/framework-like | README / one file read | scope-flagged, not compared |
 | 63 | Leon, BabyAGI, Rowboat | leon-ai/leon, yoheinakajima/babyagi, rowboatlabs/rowboat | Assistant platform, task script, workflow app | tree only |  |
-| 64 | Hatchi | ahmedheakl/hatchi-ai | 133-line DB dashboard stub, not an agent | read | note only; no agent to compare |
+| 64 | Hatchi | ahmedheakl/hatchi-ai | 133-line DB dashboard stub, not an agent | read | note only; no agent to compare ABSENCE MARKER (12-18): the claim is that this is NOT built, so the marker asserts the absence of the text that would appear if it were - `def mcp_server` in solus/appapi.py, which is where it would have to live. The check fails the day it appears, which is the point: a row that says 'not built' has to go red when someone builds it. <!--claim: row_64 | missing=backend/solus/appapi.py::def mcp_server --> |
 | 65 | Eliza | elizaOS/eliza | Plugin framework with runnable agents | skim | kept as a bot-like agent per scope; not assessed row by row |
 
 Excluded as not bots: Open WebUI, LibreChat, AnythingLLM, Jan (chat UIs); Mem0, Honcho, Cognee, Graphiti, MemOS, supermemory, memU (memory libraries); LangGraph, CrewAI, smolagents, MetaGPT, SuperAGI (frameworks without a bot).
