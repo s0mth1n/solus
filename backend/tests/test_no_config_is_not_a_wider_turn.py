@@ -2,10 +2,10 @@
 
 The admin gate was read as `getattr(ctx, "front_admin_gate", False)`, so the
 flag's absence meant OPEN: a context built with no config at all - the turn
-that knows least about what it may do - was offered all thirteen FRONT_ADMIN
-tools. The default is now closed. The worker carve-out that makes the closed
-default safe is pinned here too, because two worker tools (device_status,
-fact_history) are in FRONT_ADMIN and a worker's catalog must keep them.
+that knows least about what it may do - was offered every FRONT_ADMIN tool.
+The default is now closed. The worker carve-out that makes the closed default
+safe is pinned here too, because device_status is a worker tool that sits in
+FRONT_ADMIN for the front's byte budget and a worker's catalog must keep it.
 
 The size assertion is the same hole counted in bytes: with the gate open the
 schema measured 20586 bytes and 47 tools against 14467 and 35 on a closed
@@ -22,9 +22,9 @@ from types import SimpleNamespace
 
 from solus import tools
 
-#: FRONT_ADMIN names a front schema can carry at all. fact_history is in the
-#: block and not in FRONT_TOOLS (it is a worker tool), so it can never appear
-#: on a front turn however the gate reads.
+#: FRONT_ADMIN names a front schema can carry at all. A name in the block and
+#: not in FRONT_TOOLS can never appear on a front turn however the gate reads;
+#: fact_history was the last such name and left the block on 12-18.
 ON_THE_FRONT = frozenset(tools.FRONT_ADMIN
                          & {t["function"]["name"] for t in tools.FRONT_TOOLS})
 
@@ -95,14 +95,14 @@ def test_the_flag_on_is_the_same_thing_as_the_default():
 
 
 def test_a_worker_keeps_its_own_admin_tools():
-    """The carve-out the closed default needs. device_status and fact_history
-    are worker tools that happen to sit in FRONT_ADMIN for the front's byte
-    budget; a worker's catalog must not lose them because its context never
-    carried a front's flag."""
+    """The carve-out the closed default needs. device_status is a worker tool
+    that happens to sit in FRONT_ADMIN for the front's byte budget; a worker's
+    catalog must not lose it because its context never carried a front's
+    flag."""
     c = bare(enabled_toolsets=None, is_worker=True)
     worker = {t["function"]["name"]
               for t in tools.filter_tools(tools.worker_catalog(c, []), c)}
-    for keep in ("device_status", "fact_history"):
+    for keep in ("device_status",):
         assert keep in worker, (
             f"{keep} is a worker tool; the admin gate is the front's budget "
             "and must not reach a worker's catalog")
