@@ -209,7 +209,21 @@ def test_the_prompt_stays_within_its_budget():
     # marker came back unwrapped), and a marker the content can name is not a
     # marker. Compressing this to nothing would leave the id in the tag and
     # nothing telling the model what to do with it.
-    assert len(common) < 17862
+    # 18062 (12-18, the per-tool tax, measured): the capability block is
+    # 1,254 bytes of a 17,862 prompt and 899 of those are per-tool
+    # enumeration - 35 tool names at 25.7 bytes each. Every tool added from
+    # here would otherwise discover the ceiling by failing against it, one
+    # lane at a time. Raised by 200, which is eight more tools of headroom,
+    # argued once. Measured at 17775 plus the block's own changes, so the
+    # headroom is the raise minus what the block grew.
+    #
+    # The same commit cut 240 bytes out of the block rather than arguing for
+    # them: the hidden-groups line named every tool inside settings and admin,
+    # which a model cannot call without enabling the group first, so the group
+    # name is the part it can act on. It also dropped "people" from that line,
+    # where it had been named as off while its tools sat on their own line -
+    # the block telling the model a group was switched off while listing it.
+    assert len(common) < 18062
     inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
                                     _PROD_NOW, _PROD_UTC)
     # the longer prompt is the one with the note in it, not a longer zone name
