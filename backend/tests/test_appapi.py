@@ -1089,8 +1089,14 @@ def test_turn_events_carry_ms_timestamps_and_turn_ms():
         # it can emit anything, so a fake without it failed on an
         # AttributeError instead of on the events it is about
         _origin_key=Solus._origin_key,
+        cfg=SimpleNamespace(_loaded_from=""),
         trace=lambda *a, **kw: None,
         store=SimpleNamespace(open_tasks_of=lambda o: []))
+    # the config-generation boundary _turn now opens on (row 104), the real
+    # methods rather than stubs: a fake without them failed on AttributeError
+    # instead of on the events this test is about
+    fake._generation_open = lambda item: Solus._generation_open(fake, item)
+    fake._generation_close = lambda: Solus._generation_close(fake)
 
     async def go():
         await Solus._turn(fake, {"text": "hi"})
@@ -1123,6 +1129,10 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
         # _end_turn's first call is the origin key; a fake without it
         # failed on AttributeError, not on the msg_id it is about
         fake._origin_key = A.Solus._origin_key
+        # the config-generation boundary, the real methods (row 104)
+        fake._generation_open = lambda item: A.Solus._generation_open(fake, item)
+        fake._generation_close = lambda: A.Solus._generation_close(fake)
+        fake.cfg = SimpleNamespace(_loaded_from="")
         fake.trace = lambda *a, **kw: None
 
         async def inner(item):

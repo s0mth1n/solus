@@ -44,18 +44,41 @@ def _drive(tmp_path, text):
 
 
 def test_the_trace_names_the_tools_the_model_was_given(tmp_path):
-    events = _drive(tmp_path, "set a daily reminder at 12:30 am to check the box")
+    """A turn that reaches the model: the trace line carries the list.
+
+    The prompt is not a plain reminder ask any more (12-17). A reminder whose
+    time the product can resolve from his own words is set without asking the
+    model, so that turn has no llm_turn line and cannot show what was offered
+    (test_a_reminder_is_set_without_asking_the_model pins that). Moving one
+    still reaches the model, and it is a scheduled turn, so the front-only
+    rule holds on the same line - which is what this test was written for."""
+    events = _drive(tmp_path, "move my 5pm reminder to 6pm")
     turns = [f for e, f in events if e == "llm_turn"]
     assert turns, [e for e, _f in events]
     turn = turns[0]
-    assert "set_reminder" in (turn.get("offered") or []), turn.get("offered")
     names = turn.get("offered") or []
-    assert turn.get("offered_n") == 30, turn.get("offered_n")
-    assert len(names) == 30, (len(names), turn["offered_n"])
+    assert "set_reminder" in names, names
+    # the count is the list's own length, not a number the suite has to be
+    # edited to keep up with: the 30 this test first asserted went stale the
+    # moment a tool was added, and a red meaning "a tool was added" is not a
+    # red about the trace
+    assert turn.get("offered_n") == len(names), (turn.get("offered_n"), len(names))
+    assert len(names) >= 20, len(names)
     # the front-only rule still holds on the same line, so one log line
     # answers both questions: what was offered, and whether the turn could
     # hand its ask away
-    assert "delegate_task" not in (turn.get("offered") or []), turn
+    assert "delegate_task" not in names, names
+
+
+def test_a_reminder_is_set_without_asking_the_model(tmp_path):
+    """The other half of the same line, and the reason the test above cannot
+    use a reminder: the product resolves the time from his words and calls
+    set_reminder itself, so no tool list is ever offered on that turn. The
+    trace says which path answered it."""
+    events = _drive(tmp_path, "set a daily reminder at 12:30 am to check the box")
+    assert not [f for e, f in events if e == "llm_turn"], [e for e, _f in events]
+    assert [f for e, f in events if e == "deterministic_reminder"], \
+        [e for e, _f in events]
 
 
 def test_the_trace_keeps_both_ends_of_a_long_tool_list():
