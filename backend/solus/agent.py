@@ -2668,13 +2668,25 @@ class Solus:
                     row["id"], text,
                     "the pass that spoke for it did not come back")
                 continue
-            self.store.kv_set(f"delivery_sending:{row['id']}", str(now))
+            if not self._kv_set(f"delivery_sending:{row['id']}", str(now)):
+                # THE CLAIM IS WHAT STOPS A SECOND COPY after a pass dies
+                # inside the send. Unwritable, this pass does not speak: a
+                # claim nobody can record is not a reason to risk saying the
+                # same report twice. It does not count against the delivery's
+                # bound either - a store fault is not the delivery failing,
+                # and the store's own line has already told him about it.
+                self.trace("delivery_claim_unwritable", id=row["id"])
+                continue
             self.trace("delivery_sweep", id=row["id"],
                        status=row["status"])
             try:
                 await self._deliver(_r)
                 spoke += 1
-                self.store.kv_del(f"delivery_sending:{row['id']}")
+                try:
+                    self.store.kv_del(f"delivery_sending:{row['id']}")
+                except Exception as e:      # noqa: BLE001 - the row is said
+                    self.trace("delivery_claim_unreleased", id=row["id"],
+                               err=type(e).__name__)
             except Exception as e:  # noqa: BLE001
                 # the claim stays: the line may have gone, and a second copy
                 # is worse than a result he can ask for again
@@ -2938,6 +2950,30 @@ class Solus:
     #: retries inside a pass, and the sweep runs every 20 s) and small
     #: enough that the loop cannot outlive the fault it is stuck on.
     DELIVERY_MAX_ATTEMPTS = 5
+
+    def _kv_set(self, key: str, value: str) -> bool:
+        """Write a flag and answer whether it landed.
+
+        A FLAG THAT CANNOT BE WRITTEN IS NOT A FLAG (12-18). kv_set raises
+        StoreOrphaned when the store cannot make the write durable, and every
+        caller of it here used to swallow that: the row was simply absent
+        afterwards, and an absent flag reads as "this never happened". For
+        delivery_sending that means a second copy of a report that may already
+        have gone out; for ask_said it means a failure is said again after the
+        ask was answered. So the write answers, and a lost one is traced
+        rather than dropped.
+
+        THE READING SIDE, said once because it is a decision: absent and false
+        are different things and this product treats absent as "no record",
+        never as "already said". A missing ask_said makes the product speak
+        (a duplicate it can apologise for) instead of staying silent about
+        something it may never have said - the error that costs him."""
+        try:
+            self.store.kv_set(key, value)
+            return True
+        except Exception as e:      # noqa: BLE001 - the answer is the return
+            self.trace("kv_write_lost", key=key[:40], err=type(e).__name__)
+            return False
 
     def _delivery_attempt(self, tid) -> int:
         """Count one pass for this delivery, in memory and in the store.
@@ -11128,14 +11164,14 @@ class Solus:
             _said = bool(_spoke or _mid)
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
-            try:
-                import json as _json
-                self.store.kv_set(
-                    f"ask_said:{origin}", _json.dumps(
-                        {"tid": tid, "mid": _mid, "text": line,
-                         "figs": _doc_numbers(line)}))
-            except Exception:
-                pass
+            import json as _json
+            # ANSWERS, SO A LOST ONE IS TRACED: absent reads as "not said"
+            # below, which speaks again rather than staying silent about
+            # something he may never have been told (see _kv_set).
+            self._kv_set(
+                f"ask_said:{origin}", _json.dumps(
+                    {"tid": tid, "mid": _mid, "text": line,
+                     "figs": _doc_numbers(line)}))
             self.trace("deliver_step", id=tid, step="sent",
                        len=len(line or ""))
         if files and _line_held:

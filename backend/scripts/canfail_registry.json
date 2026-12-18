@@ -516,5 +516,19 @@
   "find": "                if self._replyable_origin(origin):\n                    _went = await self._say(line, reply_to=origin)\n                else:",
   "replace": "                if True:\n                    _went = await self._say(line, reply_to=origin)\n                else:",
   "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_report_whose_origin_cannot_be_replied_to_still_reaches_him"
+ },
+ {
+  "name": "a delivery claim that cannot be written does not speak",
+  "file": "backend/solus/agent.py",
+  "find": "            if not self._kv_set(f\"delivery_sending:{row['id']}\", str(now)):",
+  "replace": "            if not (self._kv_set(f\"delivery_sending:{row['id']}\", str(now)) or True):",
+  "test": "tests/test_a_flag_that_cannot_be_written.py::test_a_claim_that_cannot_be_written_does_not_speak_or_use_up_a_pass"
+ },
+ {
+  "name": "an ask_said flag that cannot be written is traced as lost",
+  "file": "backend/solus/agent.py",
+  "find": "            self._kv_set(\n                f\"ask_said:{origin}\", _json.dumps(",
+  "replace": "            try:\n              self.store.kv_set(\n                f\"ask_said:{origin}\", _json.dumps(",
+  "test": "tests/test_a_flag_that_cannot_be_written.py::test_an_ask_said_that_cannot_be_written_is_traced_as_lost"
  }
 ]
