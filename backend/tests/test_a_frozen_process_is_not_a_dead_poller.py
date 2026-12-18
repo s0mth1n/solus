@@ -188,7 +188,7 @@ def test_a_stale_give_up_flag_does_not_survive_the_restart(tmp_path):
     process left behind disabled the stall watchdog on every later boot, and
     /status reported a working poller as stopped.
     """
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
+    app, srv = make_app(tmp_path, {   # no front lane: this test reads the watchdog flag,
                                    "worker": [{"content": "done"}]})
     try:
         app.store.kv_set("poll_stopped", "PollStalled: it stopped at 05:42")

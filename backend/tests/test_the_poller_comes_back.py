@@ -138,7 +138,7 @@ def test_an_up_poller_carries_no_stale_next_try_or_error(tmp_path):
     incident. Nothing acted on them; a reader was told the poller was up and
     that it would try again in 120 s with an error.
     """
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
+    app, srv = make_app(tmp_path, {   # no front lane: this test reads /status,
                                    "worker": [{"content": "done"}]})
     try:
         app.store.kv_set("poll_backoff", "120")

@@ -59,7 +59,7 @@ def test_a_card_number_in_the_named_phrase_never_reaches_the_line(tmp_path):
     """The phrase is his own words, and it still goes through the redactor:
     a line is written to the messages table as well as sent, which is the
     same reason the audit row carries no values."""
-    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 4,
+    app, srv = make_app(tmp_path, {   # no front lane: this test drives the redactor path,
                                    "memory": [{"content":
                                                "fact: my sister is called Meera"
                                                }] * 4,
