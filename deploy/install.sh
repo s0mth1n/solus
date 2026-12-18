@@ -1497,11 +1497,12 @@ if not shellrun.bwrap_available():
     print("sandbox: " + (why or "could not run"))
     raise SystemExit(3)
 print("sandbox: proven")
-# THE FOLDER IS SHARED WITH THE SHELL USER (the same reason the app's scratch
-# is): after the drop bwrap runs as the shell user and cannot walk into a
-# folder that belongs to the app user alone.
-d = os.path.join(ws, ".install-proof-%d" % os.getpid())
-shellrun.make_scratch(d)
+# OUTSIDE THE WORKSPACE, AND NOT BOUND INTO IT. A proof folder under the
+# workspace is refused by the same guard that keeps the store out of a job's
+# namespace (the working folder covered the data folder), and the log folder
+# does not need to be reachable once the job drops: the child reports its exit
+# code on its own stdout, which the parent owns.
+d = tempfile.mkdtemp(prefix="solus-install-proof-")
 try:
     r = bgjob.start("echo solus-job-proof", data_dir=d, cwd=ws,
                     sandbox=True, require=True)
