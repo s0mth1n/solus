@@ -600,5 +600,12 @@
   "find": "        if not self._kv_set(f\"ack_sending:{task_id}\", str(_now_c)):",
   "replace": "        if False:      # MUTATION: the claim is ignored",
   "test": "tests/test_a_silence_flag_that_cannot_be_written.py::test_an_ack_claim_that_cannot_be_written_does_not_speak"
+ },
+ {
+  "name": "a bounce that cannot be recorded does not start a second run",
+  "file": "backend/solus/agent.py",
+  "find": "                if not self._kv_set(f\"empty_bounce:{tid}\", \"1\"):",
+  "replace": "                if False:      # MUTATION: the bounce flag is ignored",
+  "test": "tests/test_a_silence_flag_that_cannot_be_written.py::test_a_bounce_that_cannot_be_recorded_does_not_start_a_second_run"
  }
 ]

@@ -10451,7 +10451,11 @@ class Solus:
                     _have = {str(x) for x in (res.get("files") or [])}
                     res["files"] = list(res.get("files") or []) + [
                         f for f in _held_list if f not in _have]
-                    self.store.kv_set(f"files_bounce:{tid}", "")
+                    if not self._kv_set(f"files_bounce:{tid}", ""):
+                        # the files were carried, so the answer is whole; a
+                        # lost clear means they are carried a second time,
+                        # which is a duplicate attachment and not a lie
+                        self.trace("files_bounce_clear_lost", id=tid)
                     self.trace("files_bounce_carried", id=tid,
                                files=len(_held_list))
             res = self._apply_replacement(tid, res)
@@ -10926,7 +10930,15 @@ class Solus:
             row0 = self.store.task_get(tid) if tid else None
             if row0 is not None and not self.store.kv_get(
                     f"empty_bounce:{tid}"):
-                self.store.kv_set(f"empty_bounce:{tid}", "1")
+                # NO FLAG, NO RE-RUN (12-18). This flag is what stops the
+                # same task being bounced into a second run of itself; a lost
+                # write means the next pass bounces again, and a re-run costs
+                # a worker and can produce a second answer. The bounce is
+                # skipped and the loss named instead.
+                if not self._kv_set(f"empty_bounce:{tid}", "1"):
+                    self.trace("empty_bounce_lost", id=tid)
+                    row0 = None
+            if row0 is not None:
                 self.trace("empty_delivery_bounce", id=tid)
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
@@ -10985,20 +10997,27 @@ class Solus:
             row1 = self.store.task_get(tid)
             if row1 is not None and not self.store.kv_get(
                     f"files_text_bounce:{tid}"):
-                self.store.kv_set(f"files_text_bounce:{tid}", "1")
+                # same rule: the flag is the thing that stops the re-run
+                # happening twice, so no flag means no re-run
+                if not self._kv_set(f"files_text_bounce:{tid}", "1"):
+                    self.trace("files_text_bounce_lost", id=tid)
+                    row1 = None
+            if row1 is not None:
                 self.trace("files_text_bounce", id=tid)
                 # THE FILE IS HELD, NOT DROPPED: the bounce asks for the
                 # answer that belongs beside this file, so the file travels
                 # with that answer. Without this the re-run delivered its
                 # text, marked the task delivered, and the file was never
                 # sent while the record said it was (12-16).
-                try:
-                    if files:
-                        self.store.kv_set(
-                            f"files_bounce:{tid}",
-                            json.dumps([str(f) for f in files]))
-                except Exception:
-                    pass
+                # A HOLD THAT CANNOT BE WRITTEN IS A FILE THAT WILL NOT
+                # ARRIVE (12-18). The re-run's answer carries these files;
+                # with the list lost the answer says the file is there and it
+                # never is. So the hold answers, and a lost one is named -
+                # the file is still on disk and the record says where.
+                if files and not self._kv_set(
+                        f"files_bounce:{tid}",
+                        json.dumps([str(f) for f in files])):
+                    self.trace("files_bounce_lost", id=tid, n=len(files))
                 self.workers[tid] = asyncio.create_task(
                     self._worker_run(
                         tid, row1["title"],

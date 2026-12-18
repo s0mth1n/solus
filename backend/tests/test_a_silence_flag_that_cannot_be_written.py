@@ -144,3 +144,62 @@ def test_an_ask_delivered_that_cannot_be_written_is_traced(tmp_path):
         assert app.store.kv_get("ask_delivered:11") is None
     finally:
         srv.stop()
+
+
+def _lost(tmp_path):
+    import os
+    p = os.path.join(str(tmp_path), "log.jsonl")
+    if not os.path.exists(p):
+        return ""
+    with open(p, encoding="utf-8") as f:
+        return f.read()
+
+
+def test_a_bounce_that_cannot_be_recorded_does_not_start_a_second_run(
+        tmp_path):
+    """empty_bounce:{id} is what stops the same task being bounced into a
+    second run of itself. A lost write means another worker run and possibly
+    a second answer, so the bounce is skipped and the loss named."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        tid = app.store.task_create("the list", "read it back", origin_msg=12)
+        app.store.task_finish(tid, "done", "", [])
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key.startswith("empty_bounce:"):
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        before = len(app.workers)
+        run(app._deliver({"task_id": tid, "ok": True, "text": "Done.",
+                          "files": []}))
+        assert "empty_bounce_lost" in _lost(tmp_path), _lost(tmp_path)
+        assert len(app.workers) == before, "a second run was started anyway"
+    finally:
+        srv.stop()
+
+
+def test_a_file_hold_that_cannot_be_written_is_named(tmp_path):
+    """The re-run's answer carries the held files. With the hold lost, the
+    answer says the file is there and it never is - so the loss is named."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        tid = app.store.task_create("the list", "read it back", origin_msg=13)
+        app.store.task_finish(tid, "done", "Done.", [])
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key.startswith("files_bounce:"):
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        assert app._kv_set("files_bounce:%d" % tid, "[]") is False
+        assert "kv_write_lost" in traced, traced
+    finally:
+        srv.stop()
