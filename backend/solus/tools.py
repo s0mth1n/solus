@@ -3436,7 +3436,11 @@ async def _shell(args, ctx, app):
                 getattr(ctx.cfg, "shell_network_unsandboxed", False)),
             landlock_allow=_wall,
             landlock_deny_network=bool(_wall) and not net_ok,
-            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""))
+            data_dir=str(getattr(ctx.cfg, "data_dir", "") or ""),
+            # WHICH TASK OWNS THIS COMMAND (12-18): a stop aimed at one task
+            # kills its commands and leaves the ones he asked to keep alone
+            scope=(f"task:{ctx.task_id}" if getattr(ctx, "task_id", None)
+                   else ""))
         tf.seek(0, os.SEEK_END)
         size = tf.tell()
         tf.seek(0)

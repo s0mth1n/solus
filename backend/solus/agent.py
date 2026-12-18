@@ -1608,6 +1608,9 @@ class Solus:
         self.worker_stall = 240     # seconds a model call may take
         self._denials: dict[int, int] = {}
         self._schedule_runs: set[int] = set()
+        #: schedule id -> the task its current run started, so /unschedule can
+        #: stop the run that is already going instead of only the next one
+        self._schedule_task: dict = {}
         self._origin_task: dict[int, int] = {}
         self._turn_tasks: dict = {}          # origin msg -> its handle task
         self._cancelled_msgs: set = set()
@@ -4449,6 +4452,12 @@ class Solus:
         w = self.workers.get(tid)
         if r["status"] != "running" or not (w and not w.done()):
             return {"ok": False, "error": f"task {tid} is not running"}
+        # its commands stop with it (12-18), the same ladder /stop uses
+        try:
+            from . import shellrun as _sr_sub
+            _sr_sub.kill_scope(f"task:{tid}")
+        except Exception:               # noqa: BLE001 - never block a stop
+            pass
         w.cancel()
         self.store.task_finish(tid, "cancelled", "stopped by owner", [])
         kids = self._close_children(tid)
@@ -7433,6 +7442,18 @@ class Solus:
                                    run_id=run_id):
                         status = late_note or "ok"
                         note, t0, tid = "", time.time(), 0
+                        # A CANCELLED JOB DOES NOT FIRE ONCE MORE (12-18):
+                        # the row was read when the loop picked it up, and he
+                        # can cancel it in the gap before this starts. One
+                        # re-read, because a job that fires after "Schedule 4
+                        # cancelled" is indistinguishable from the cancel
+                        # not working.
+                        _row_now = self.store.schedule_get(sid)
+                        if _row_now is None or not _row_now["active"]:
+                            status = "cancelled before it started"
+                            note = "cancelled before it started"
+                            self.trace("schedule_cancelled_before_run", id=sid)
+                            return
                         try:
                             from . import usage as _usage
                             # A JOB RUNS AS A TASK (main 12-17): this branch
@@ -7493,6 +7514,14 @@ class Solus:
                                         # scheduled workers run reduced
                                         # tools unless the owner marked it
                                         self._reduced_set(tid, True)
+                                    if fresh:
+                                        # setdefault: a bare agent (tests,
+                                        # and any object built without
+                                        # __init__) has no map yet, and a
+                                        # schedule run must not die over it
+                                        self.__dict__.setdefault(
+                                            "_schedule_task", {})[sid] = \
+                                            int(tid)
                                     if not fresh:
                                         # a same-title task was already
                                         # running: this fire did not run
@@ -7541,6 +7570,8 @@ class Solus:
                                 pass
                         finally:
                             self._schedule_runs.discard(sid)
+                            (self.__dict__.get("_schedule_task")
+                             or {}).pop(sid, None)
                             if str(status).startswith("ok") or \
                                     str(status).startswith("late"):
                                 try:
@@ -7774,6 +7805,15 @@ class Solus:
             return
         if status >= 400:
             await self._watch_failed(w, now, f"HTTP {status}")
+            return
+        # A WATCH HE CANCELLED WHILE THIS CHECK WAS IN FLIGHT MUST NOT SPEAK
+        # (12-18). The row is re-read here, after the fetch, because the fetch
+        # is where the seconds go: "Stopped watching" followed by one more
+        # message is the cancellation not working.
+        _row_now = next((r for r in self.store.watch_list()
+                         if r["id"] == w["id"]), None)
+        if _row_now is None or not _row_now["active"]:
+            self.trace("watch_cancelled_mid_check", watch=w["id"])
             return
         if w["mode"] == "condition":
             await self._check_condition(w, body)
@@ -19375,7 +19415,9 @@ class Solus:
                                         else "Nothing is running.")
             self.store.add_message(CHAT_SESSION, "user", text)
             return True
-        if _STOP_PLAIN.match(text):
+        _withdrawn = bool(_NEVER_MIND_RE.match(text)) \
+            and bool(self.store.running_tasks())
+        if _STOP_PLAIN.match(text) or _withdrawn:
             everything = bool(re.search(r"\b(everything|all)\b", text, re.I))
             running = self.store.running_tasks()
             mid = item.get("message_id")
@@ -19389,6 +19431,9 @@ class Solus:
             if mkeep:
                 keep_words = _words(mkeep.group(1))
             subj = _words(stop_text) - _STOP_NOISE - keep_words
+            if _withdrawn:
+                # "never mind" names nothing: it is the newest ask he withdrew
+                subj = set()
             pend_ids = [m for m, tt in self._tt()[0].items()
                         if m != mid and not tt.done()]
             pend_hit = []
@@ -19480,6 +19525,20 @@ class Solus:
                 elif running:
                     targets = [running[-1]]
             child_lines: list[str] = []
+            # THE COMMAND THE TASK STARTED IS STOPPED TOO (12-18). Cancelling
+            # the asyncio task does not interrupt the thread the command runs
+            # in: measured, `sleep 30` was still alive after "Stopped: slow."
+            # Per task, so "stop the weather one, keep bitcoin" stays true.
+            if targets:
+                from . import shellrun as _sr_scope
+                try:
+                    _killed = await asyncio.to_thread(
+                        _sr_scope.kill_scopes,
+                        [f"task:{t['id']}" for t in targets])
+                    if _killed:
+                        self.trace("plain_stop_commands", n=_killed)
+                except Exception as e:      # noqa: BLE001 - never block a stop
+                    self.trace("plain_stop_commands_failed", err=str(e)[:120])
             for t in targets:
                 w = self.workers.get(t["id"])
                 if w is not None and not w.done():
@@ -20706,7 +20765,27 @@ class Solus:
                 await self._say(f"Schedule {sid} was already stopped. "
                                 "Nothing changed.")
                 return True
-            await self._say(f"Schedule {sid} cancelled.")
+            _line = f"Schedule {sid} cancelled."
+            # THE RUN THAT IS ALREADY GOING IS PART OF THE JOB (12-18): a
+            # cancel that only stops the next fire leaves the current one
+            # working and delivering. Its task is stopped the same way any
+            # other stop is, command included.
+            _tid = (self.__dict__.get("_schedule_task") or {}).get(sid)
+            if _tid:
+                from . import shellrun as _sr_sched
+                _w = self.workers.get(_tid)
+                if _w is not None and not _w.done():
+                    _w.cancel()
+                try:
+                    await asyncio.to_thread(_sr_sched.kill_scope,
+                                            f"task:{_tid}")
+                except Exception:       # noqa: BLE001 - never block a cancel
+                    pass
+                self.store.task_finish(_tid, "cancelled",
+                                       "schedule cancelled by owner", [])
+                (self.__dict__.get("_schedule_task") or {}).pop(sid, None)
+                _line += " The run that was going is stopped too."
+            await self._say(_line)
             return True
         if cmd == "/memory":
             # THE REVIEW SURFACE (main 12-17): it was a bare dump with no ids
@@ -28983,6 +29062,13 @@ class Solus:
             t = self.workers.get(tid)
             if t and not t.done():
                 t.cancel()
+                # the command goes with it, or "task 4 stopped" is a sentence
+                # about the task and a lie about the work (12-18)
+                from . import shellrun as _sr_task
+                try:
+                    await asyncio.to_thread(_sr_task.kill_scope, f"task:{tid}")
+                except Exception as e:      # noqa: BLE001 - never block a stop
+                    self.trace("stop_task_kill_failed", err=str(e)[:120])
                 self.store.task_finish(tid, "cancelled", "stopped by owner", [])
                 kids = self._close_children(tid)
                 self._react_stopped(self._origin(tid))
@@ -30667,6 +30753,15 @@ class Solus:
                           _retry: bool | str = False,
                           max_steps: int | None = None,
                           timeout: float | None = None) -> None:
+        # A TASK THAT STARTS MAY RUN COMMANDS AGAIN (12-18). A stop marks the
+        # task's scope so a command whose tool call was already in flight does
+        # not start after "Stopped"; a genuine start or retry clears the mark,
+        # because it is a new run of the task and not the stopped one.
+        try:
+            from . import shellrun as _sr_revive
+            _sr_revive.revive_scope(f"task:{task_id}")
+        except Exception:               # noqa: BLE001 - never block a worker
+            pass
         if True:
             from .llm import (WORKER_PREF as _WP, WORKER_LEVEL as _WL,
                               WORKER_MODEL as _WM)
@@ -35781,6 +35876,14 @@ class _StopMatch:
         return bool(_STOP_RE.match(t)) and len(t.split()) <= 8 \
             and "?" not in t
 
+
+# "never mind" IS A STOP WHEN SOMETHING IS RUNNING (12-18). It used to be a
+# no to a pending offer and nothing else, so a worker kept going and delivered
+# a result he had already withdrawn - measured: the full 30s, then the answer.
+# Only the explicit withdrawal phrases: a bare "no" still answers an offer.
+_NEVER_MIND_RE = re.compile(
+    r"^\s*(?:ok(?:ay)?[,.! ]+)?(?:never ?mind|forget (?:it|about it)|"
+    r"scratch that|drop it)\b", re.I)
 
 _SCHED_TASK = re.compile(
     r"\b(check|research|summari[sz]e|find|list|compare|report|monitor|"
