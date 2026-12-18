@@ -67,4 +67,10 @@ def test_wa_text_turn_still_says_nothing_ran(tmp_path, monkeypatch):
     turns that actually sent voice."""
     spoken, posts = _drive(tmp_path, monkeypatch, "")
     assert spoken == [], spoken
-    assert [p for p in posts if isinstance(p, str) and "nothing ran" in p], posts
+    # THE WORDING MOVED ON PURPOSE (main, 12-18): "nothing ran" describes the
+    # effect and leaves him wondering whether the product dropped his message
+    # or the model failed. On a turn where he typed something and got nothing
+    # back, the cause is what he needs, so the line names the model. This is a
+    # decision, not a drift - do not quietly revert it to the shorter phrase.
+    assert [p for p in posts if isinstance(p, str)
+            and "The model answered nothing that time" in p], posts
