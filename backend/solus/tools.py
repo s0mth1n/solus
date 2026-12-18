@@ -1886,7 +1886,14 @@ def tool_offered(name: str, ctx) -> bool:
         return False
     if getattr(ctx, "read_only_task", False) and name in READ_ONLY_OFF:
         return False
-    if shell_off and name in ("shell", "execute_code"):
+    if shell_off and name in ("shell", "execute_code", "start_command"):
+        # THE SWITCH MEANS NOTHING RUNS A COMMAND (main 12-18). start_command
+        # was left out of this pair, so a box with the shell switched off still
+        # offered a tool that launches one - a job is a command with a delay,
+        # which is the thing you most want off if you turned the shell off on
+        # purpose. The tool's own refusals are about approval, files and
+        # confinement, never the switch: it was written as if the switch could
+        # not be off.
         return False
     if name in WORKER_ONLY and not getattr(ctx, "is_worker", False):
         return False
