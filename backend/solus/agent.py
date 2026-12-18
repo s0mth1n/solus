@@ -27286,6 +27286,23 @@ class Solus:
                     " AND ts >= ? LIMIT 1", (body, ts - 1.0)).fetchone():
                 return
             if self.store.drop_message(rid):
+                # A LINE THAT NEVER WENT OUT IS NOT A LINE HE WAS TOLD (12-18).
+                # add_message keeps a floor in memory - the last assistant
+                # line this process wrote OR TRIED to write, per session, on
+                # the same five-second window - so a refused send still held
+                # the floor after its row was taken back. The retry of the
+                # same line inside that window was then refused as a repeat
+                # of something he never got, and nothing went out: the poll
+                # notice that says the poller stopped was the live case
+                # (tests/test_poll_notice_row.py). The row is gone, so the
+                # floor's memory of it goes with it.
+                try:
+                    _mem = getattr(self.store, "_said_mem", None)
+                    if _mem and (_mem.get(CHAT_SESSION) or ("",))[0] == body:
+                        _mem.pop(CHAT_SESSION, None)
+                except Exception as e:      # noqa: BLE001 - the drop stands
+                    self.trace("unsent_row_floor_clear_failed",
+                               err=type(e).__name__)
                 self.trace("unsent_row_dropped", row=rid, text=body[:40],
                            chars=len(body))
         except Exception as e:  # noqa: BLE001 - never lose a reply to this
