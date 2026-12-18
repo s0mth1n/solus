@@ -8957,30 +8957,28 @@ class Store:
         back. Frames already checkpointed into solus.db are in the database
         and were never at risk; only what was in the WAL is.
         """
-        out = {"path": "", "bytes": 0}
-        want = os.path.join(self.data_dir, "solus.db") + "-wal"
-        src = ""
-        try:
-            fds = os.listdir("/proc/self/fd")
-        except OSError:
-            return out
-        for fd in fds:
-            try:
-                tgt = os.readlink(os.path.join("/proc/self/fd", fd))
-            except OSError:
-                continue
-            if tgt.endswith(" (deleted)") \
-                    and tgt[:-len(" (deleted)")] == want:
-                src = os.path.join("/proc/self/fd", fd)
-                break
+        # ZERO BYTES IS THREE DIFFERENT FACTS (main 12-18): the WAL held
+        # nothing, the keep ran and could not write, or the frames were there
+        # and this process can no longer reach them. One value for three
+        # states cannot tell a healthy empty case from a loss, which is the
+        # shape of every silent failure this night produced. `why` says which.
+        out = {"path": "", "bytes": 0, "why": "unreachable", "words": ""}
+        src = self._orphan_wal_fd()
         if not src:
+            out["words"] = ("frames may have been there and this process can "
+                            "no longer reach them")
             return out
         try:
             with open(src, "rb") as fh:
                 blob = fh.read()
-        except OSError:
+        except OSError as e:
+            out["why"] = "failed"
+            out["words"] = ("the WAL could not be read back: "
+                            f"{type(e).__name__}: {e}")[:200]
             return out
         if not blob:
+            out["why"] = "empty"
+            out["words"] = "nothing to keep, the WAL was empty"
             return out
         d = os.path.join(self.data_dir, "orphans")
         try:
@@ -8993,9 +8991,35 @@ class Store:
                 fh.flush()
                 os.fsync(fh.fileno())
             os.replace(tmp, path)
-        except OSError:
+        except OSError as e:
+            out["why"] = "failed"
+            out["words"] = ("the bytes were there and could not be written "
+                            f"beside the store: {type(e).__name__}: {e}")[:200]
             return out
-        return {"path": path, "bytes": len(blob)}
+        out.update(path=path, bytes=len(blob), why="kept",
+                   words=f"kept {len(blob)} bytes that were never checkpointed")
+        return out
+
+    def _orphan_wal_fd(self) -> str:
+        """The descriptor this process still holds on the unlinked -wal.
+
+        "" when it holds none, which is its own answer: the frames are then
+        out of reach, not absent.
+        """
+        want = os.path.join(self.data_dir, "solus.db") + "-wal"
+        try:
+            fds = os.listdir("/proc/self/fd")
+        except OSError:
+            return ""
+        for fd in fds:
+            try:
+                tgt = os.readlink(os.path.join("/proc/self/fd", fd))
+            except OSError:
+                continue
+            if tgt.endswith(" (deleted)") \
+                    and tgt[:-len(" (deleted)")] == want:
+                return os.path.join("/proc/self/fd", fd)
+        return ""
 
     def _record_incident(self, orph: dict, kept: dict, ok: bool) -> None:
         """One record of the incident, where health and the doctor can read
@@ -9014,6 +9038,8 @@ class Store:
                            targets=rec["targets"],
                            kept_bytes=(kept or {}).get("bytes") or 0,
                            kept_path=(kept or {}).get("path") or "",
+                           kept_why=(kept or {}).get("why") or "",
+                           kept_words=(kept or {}).get("words") or "",
                            reopened=bool(ok))
         except Exception:           # noqa: BLE001
             pass
@@ -9098,6 +9124,7 @@ class Store:
         self._reconnect_needed = not out["ok"]
         self._log_line("store_reopened", ok=out["ok"], why=out["why"],
                        kept_bytes=(out["kept"] or {}).get("bytes") or 0,
+                       kept_why=(out["kept"] or {}).get("why") or "",
                        **({"err": out["err"]} if out.get("err") else {}))
         self._record_incident(orph, out["kept"], out["ok"])
         return out
