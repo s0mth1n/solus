@@ -411,6 +411,15 @@ class Watcher:
             return "baseline"
         pending = self._load(KV_PENDING, [])
         sent = self._load(KV_SENT, {})
+        # WHAT WAS TRUE BEFORE THIS PASS (12-18): a line that cannot be sent has
+        # not been said, so the state it changed has to go back. Without these
+        # copies the state was persisted before the send, and a failed send left
+        # the fault recorded as told for REPEAT_AFTER_S - six hours of silence
+        # about a box he cannot reach.
+        state_before = json.loads(json.dumps(state))
+        sent_before = json.loads(json.dumps(sent))
+        confirm_before = json.loads(json.dumps(confirm))
+        pending_before = list(pending)
         now = self._now()
         cfg = self.cfg
         quiet = self._quiet_now(now)
@@ -486,7 +495,20 @@ class Watcher:
         if deduped:
             # one message per tick, however many signals moved: the worst
             # one leads and the rest are folded in as a clause
-            await self._say(deduped)
+            try:
+                await self._say(deduped)
+            except Exception:
+                # THE LINE DID NOT REACH HIM, SO IT HAS NOT BEEN SAID (12-18):
+                # this is the case the poller signal exists for - the channel
+                # that is broken is the one the notice travels over - so the
+                # pass is put back as it was and the next one tries again,
+                # instead of waiting out REPEAT_AFTER_S on a message that never
+                # arrived.
+                self.store.kv_set(KV_STATE, json.dumps(state_before))
+                self.store.kv_set(KV_SENT, json.dumps(sent_before))
+                self.store.kv_set(KV_CONFIRM, json.dumps(confirm_before))
+                self.store.kv_set(KV_PENDING, json.dumps(pending_before))
+                raise
             return "sent"
         if pending and quiet:
             return "held"

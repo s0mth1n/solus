@@ -144,3 +144,40 @@ def test_telegram_off_is_not_a_deaf_poller():
     assert said == [], said
     assert json.loads(store.kv_get("selfmon_state", "{}")) == {}, \
         store.kv_get("selfmon_state", "{}")
+
+
+def test_a_line_that_could_not_be_sent_is_not_marked_said():
+    """The channel that is broken is the one the notice travels over.
+
+    A send that raises must not leave the fault recorded as told: the state was
+    persisted before the send, so without the rollback the line was suppressed
+    for REPEAT_AFTER_S (six hours) after a message that never arrived. The next
+    pass has to try again. The box here starts healthy, so the fault is a
+    change and not the baseline pass.
+    """
+    import asyncio
+
+    store = _Store()
+    store.kv_set("tg_last_poll", f"{time.time():.3f}")
+    attempts = []
+
+    async def send(text):
+        attempts.append(text)
+        raise RuntimeError("telegram is the thing that is broken")
+
+    w = watch_mod.Watcher(store, _Cfg(), send)
+    asyncio.run(w.tick(only=("poller",)))          # baseline: healthy, silent
+    assert attempts == [], attempts
+    store.kv_set("tg_last_poll", f"{time.time() - 400:.3f}")
+    for _ in range(4):
+        try:
+            asyncio.run(w.tick(only=("poller",)))
+        except RuntimeError:
+            pass
+    # it tried, it failed, and it kept trying: never suppressed as if it had
+    # been told
+    assert len(attempts) >= 2, attempts
+    assert all(a == watch_mod.POLLER_WORDS for a in attempts), attempts
+    assert "line:poller" not in json.loads(
+        store.kv_get("selfmon_last_sent", "{}")), store.kv_get(
+            "selfmon_last_sent")
