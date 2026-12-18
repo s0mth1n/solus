@@ -3215,8 +3215,25 @@ class Solus:
         if real is None or getattr(real, "_solus_wrapped", False):
             return
         self._add_message_real = real
+        #: the last assistant line this process wrote OR TRIED TO WRITE, per
+        #: session. This is the floor under the store's dedupe, which reads
+        #: the newest row: a row that was never written cannot be read, so
+        #: without this the same line becomes two rows the moment one write is
+        #: lost, and the model then reads itself saying it twice.
+        self._last_said_mem = {}
 
         def add_message(*a, **kw):
+            session = a[0] if a else kw.get("session")
+            role = a[1] if len(a) > 1 else kw.get("role")
+            content = a[2] if len(a) > 2 else kw.get("content")
+            if role == "assistant" and isinstance(content, str) and session:
+                last = self._last_said_mem.get(session)
+                if (last and last[0] == content
+                        and time.time() - last[1] < 5):
+                    self.trace("row_dedupe_from_memory",
+                               session=str(session)[:20])
+                    return None
+                self._last_said_mem[session] = (content, time.time())
             try:
                 return self._add_message_real(*a, **kw)
             except StoreOrphaned as e:

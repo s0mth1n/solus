@@ -48,3 +48,40 @@ def test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on(tmp_path):
         assert "message_row_lost" in traced, traced
     finally:
         srv.stop()
+
+
+def test_the_dedupe_has_a_floor_that_does_not_need_the_row(tmp_path):
+    """The store's dedupe reads the newest assistant row, so a row that was
+    never written cannot be read - and the same line becomes two rows the
+    moment one write is lost. The memory floor is what stops that: the second
+    identical line is suppressed even though there is no row to compare with."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+
+        def refuse(*a, **kw):
+            raise StoreOrphaned("the write did not land")
+
+        app._add_message_real = refuse
+        app.store.add_message("chat", "assistant", "the same answer")
+        app.store.add_message("chat", "assistant", "the same answer")
+        assert traced.count("message_row_lost") == 1, traced
+        assert "row_dedupe_from_memory" in traced, traced
+    finally:
+        srv.stop()
+
+
+def test_the_floor_does_not_swallow_two_different_lines(tmp_path):
+    """The floor is a duplicate check, not a mute button: a different line in
+    the same session still goes."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        app.store.add_message("chat", "assistant", "first answer")
+        app.store.add_message("chat", "assistant", "second answer")
+        rows = [r["content"] for r in app.store.db.execute(
+            "SELECT content FROM messages WHERE role='assistant'").fetchall()]
+        assert rows == ["first answer", "second answer"], rows
+    finally:
+        srv.stop()

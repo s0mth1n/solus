@@ -551,5 +551,12 @@
   "find": "        # and one wrapper for the rows themselves (12-18)\n        self._wrap_add_message()",
   "replace": "        # MUTATION: the wrapper is not installed",
   "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on"
+ },
+ {
+  "name": "the row dedupe has a floor that does not need the row",
+  "file": "backend/solus/agent.py",
+  "find": "            if role == \"assistant\" and isinstance(content, str) and session:\n                last = self._last_said_mem.get(session)\n                if (last and last[0] == content\n                        and time.time() - last[1] < 5):\n                    self.trace(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                    return None\n                self._last_said_mem[session] = (content, time.time())",
+  "replace": "            if False:      # MUTATION: no floor under the dedupe\n                pass",
+  "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
  }
 ]
