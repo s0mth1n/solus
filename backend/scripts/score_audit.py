@@ -1256,6 +1256,43 @@ def compute(rows: list, audited: dict, downgrade: bool) -> dict:
 # a second read. `split` says a row is several changes; `pairs` says one
 # change closes two rows.
 GAP_INFO = {
+ # THE FIVE ABSENCE ROWS HAD NO RECORD (main 12-19). A row whose marker is
+ # missing= says the thing is not built, and the gap list still owes it the
+ # same record every other behind row carries: what the work would touch and
+ # what would prove it done. The proof for an absence row is the check that
+ # the marker already makes - the text that would appear if it were built is
+ # not there - plus the sentence he would get the day it is.
+ "64": {"size": "M", "files": ["solus/appapi.py"],
+        "proof": "an MCP server: the row closes when solus/appapi.py defines "
+                 "mcp_server and a test lists one tool over the protocol; "
+                 "until then the marker fails the day that name appears",
+        "split": "", "pairs": ""},
+ "75": {"size": "M", "files": ["solus/tools.py"],
+        "proof": "a plugin system would register third-party code: the row "
+                 "closes when solus/tools.py has a register_plugin and a test "
+                 "loads a plugin from outside the tree; until then the marker "
+                 "fails the day that name appears",
+        "split": "", "pairs": ""},
+ "79": {"size": "M", "files": ["solus/appapi.py"],
+        "proof": "A2A/ACP routes in the API: the row closes when /a2a exists "
+                 "and a test drives one exchange; until then the marker fails "
+                 "the day the route appears",
+        "split": "", "pairs": ""},
+ "81": {"size": "M", "files": ["solus/tools.py"],
+        "proof": "smart-home tools: the row closes when a home_assistant tool "
+                 "is registered and a test calls it against a fake device; "
+                 "until then the marker fails the day that name appears",
+        "split": "", "pairs": ""},
+ "110": {"size": "M", "files": ["solus/appapi.py"],
+        "proof": "a web dashboard: the row closes when /dashboard serves a "
+                 "page and a test loads it; the row is a design choice today, "
+                 "and the marker fails the day the route appears",
+        "split": "", "pairs": ""},
+ "126": {"size": "M", "files": ["solus/agent.py"],
+        "proof": "an opt-in userbot: the row closes when userbot exists and a "
+                 "test drives one send from the owner's own account; until "
+                 "then the marker fails the day that name appears",
+        "split": "", "pairs": ""},
  "2":  {"size": "M", "files": ["solus/compact.py", "solus/agent.py"],
         "proof": "a worker loop that hits the context cap summarises mid-turn "
                  "and still finishes; test asserts the run completes",
