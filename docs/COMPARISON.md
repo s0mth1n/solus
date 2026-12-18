@@ -105,7 +105,7 @@ Scope per the owner: only bots and agents you talk to or give tasks. Chat UIs, m
 
 | # | Agent | Repo | What it is | Depth | Note |
 |---|---|---|---|---|---|
-| 1 | Hermes Agent | NousResearch/hermes-agent | Multi-platform personal agent, gateway, cron, skills | read (code) | |
+| 1 | Hermes Agent | NousResearch/hermes-agent | Multi-platform personal agent, gateway, cron, skills | read (code) | <!--claim: row_1 | test=tests/test_summary_guards.py::test_rebuild_from_archive_5k_messages --> |
 | 2 | OpenClaw | openclaw/openclaw | Gateway-style personal agent, 25+ channels, plugins | read (retry budget, compaction, approvals, cron; group A) |  |
 | 3 | nanobot | HKUDS/nanobot | Light Python personal agent, dream memory, bwrap shell | read (code) |  |
 | 4 | ZeroClaw | zeroclaw-labs/zeroclaw | Rust agent runtime, memory decay/conflict, security crates | read (code) |  |
