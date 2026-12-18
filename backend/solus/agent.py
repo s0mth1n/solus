@@ -4481,6 +4481,15 @@ class Solus:
         brief = self._resume_brief(tid, r["brief"])
         origin = self.store.task_origin(tid)
         if origin:
+            # A RETRY IS A NEW REQUEST FOR THE SAME MESSAGE (12-18). The
+            # duplicate guard in _say keys on the ask, which is right for one
+            # run answering twice and wrong here: the second run's report is
+            # the answer to a request the product just accepted, and it is
+            # usually the same words as the first, so the guard ate it - he
+            # heard "Picking that back up" and then nothing, forever. The
+            # memory for this ask is dropped where the retry is accepted, so
+            # the new run's line is a line that has not been said.
+            self._dup_forget(origin)
             self._task_msg[tid] = origin    # the retry answers the same message
             # a retry says it is running again before the worker's first
             # step. Its first start already sent the one ack, so this line
@@ -27079,6 +27088,30 @@ class Solus:
         self._read_more = dict(note, offered=True)
         return (said.rstrip() + " " + line).lstrip()
 
+    # THE DUPLICATE KEY'S SHAPE, NAMED ONCE (12-18): (channel, text, origin).
+    # The funnel writes it and _dup_forget reads it, so a key that grows a
+    # prefix element breaks here, at the one place that names a position,
+    # rather than leaving a pop that silently matches nothing for ever.
+    _DUP_KEY_ORIGIN = 2
+
+    def _dup_forget(self, origin) -> int:
+        """Forget what the funnel remembers for one origin.
+
+        A retry is a new request for the same message, so the line the first
+        run delivered must not stand as "already said" for the second. Returns
+        how many entries went, which is what makes a silent no-match visible
+        in the trace instead of being a guard that quietly stopped working."""
+        _seen = self.__dict__.get("_said_recently") or {}
+        _gone = [k for k in _seen
+                 if len(k) > self._DUP_KEY_ORIGIN
+                 and str(k[self._DUP_KEY_ORIGIN]) == str(origin)]
+        for _k in _gone:
+            _seen.pop(_k, None)
+        if not _gone:
+            self.trace("dup_forget_nothing", origin=str(origin)[:40],
+                       keys=len(_seen))
+        return len(_gone)
+
     async def _say(self, text, reply_to=None, guard_key=None, verbatim=(),
                    proactive=False, owner_only=False, repeat_ok=False, **kw):
         """Every reply leaves through here, so the claim guard is one place
@@ -27207,6 +27240,20 @@ class Solus:
         # send, so the funnel itself had none: a sweep that ran twice, or a
         # retry ladder whose first attempt landed, put the same sentence in
         # front of him twice with nothing to stop it.
+        #
+        # DO NOT SUPPRESS ACROSS A STATE CHANGE (main 12-18, third instance).
+        # This is the rule behind the case below, and it is written here
+        # because this guard is where a suppression gets added. A suppression
+        # is keyed to a situation; when the situation has changed, the same
+        # words are a new act, not a repeat of the old one. Three callers
+        # found it the same way in one day: a refused send left a mark that
+        # swallowed the retry (providers lane), the reminder path ate a second
+        # reminder (sandbox lane), and a retry of a finished task was told it
+        # was running and never heard the result (this lane) - the task was
+        # reopened and the guard still held the first run's line for ten
+        # seconds. So: when you add a suppression, ask what state change makes
+        # the next line a different act, and clear the mark at that change.
+        # A retry is the state change here, and subagent_retry clears this ask.
         #
         # THE ASK IS PART OF THE KEY (12-18). On channel and text alone the
         # backstop went quiet on a new question - two different asks that both

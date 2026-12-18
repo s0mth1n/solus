@@ -95,6 +95,7 @@ def test_the_window_is_the_configured_one(tmp_path, monkeypatch):
     assert len(app.tg.sent) == 2, app.tg.sent
 
 
+<<<<<<< HEAD
 def test_a_suppressed_line_returns_nothing_and_leaves_no_row(tmp_path):
     """A SUPPRESSION IS NOT A SEND, AND MUST NOT LOOK LIKE ONE (12-18).
 
@@ -179,3 +180,39 @@ def test_a_suppressed_plain_line_still_answers_nothing(tmp_path):
         srv.stop()
     assert first
     assert second == 0, f"a suppressed plain line answered {second!r}"
+=======
+def test_a_retry_clears_its_own_ask_and_leaves_the_others_alone(tmp_path):
+    """The state change that makes the next line a different act is the retry
+    (main 12-18, the third caller to find this). It clears the memory for the
+    message it is about to answer again - and only that message: a clear that
+    took the whole dict would suppress nothing at all for ten seconds after
+    any retry, which is the opposite failure."""
+    app, srv, _seen = _app(tmp_path)
+    try:
+        run(app._say("the same line", reply_to=7))
+        run(app._say("another line", reply_to=9))
+        tid = app.store.task_create("disk check", "how much disk is free",
+                                    origin_msg=7)
+        app.store.task_finish(tid, "done", "About 42G of disk is free.", [])
+        app.workers.pop(tid, None)
+        async def _retry():
+            return app.subagent_retry(tid)
+        assert run(_retry()).get("ok") is True
+        keys = list(app._said_recently)
+        # the line the first run delivered is not held any more: the retry may
+        # say it again. The retry's own ack is a different line and may stand.
+        # Read the origin by the guard's own name for its position rather than
+        # by index here: the key's shape is the guard's to change, and a test
+        # that pins the tuple length fails the day it grows - which is the
+        # failure mode this whole file exists to catch.
+        pos = app._DUP_KEY_ORIGIN
+
+        def _has(text, origin):
+            return [k for k in keys
+                    if k[1] == text and str(k[pos]) == origin]
+
+        assert not _has("the same line", "7"), keys
+        assert _has("another line", "9"), keys
+    finally:
+        srv.stop()
+>>>>>>> g2/solus/retry-report
