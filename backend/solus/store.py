@@ -2611,6 +2611,13 @@ class Store:
                 _row = raw.execute(f"PRAGMA {_k}").fetchone()
                 got[_k] = (_row[0] if _row is not None else None)
             _env = wal_env(self.data_dir)
+            try:
+                _hold = self.other_holders()
+                got["holders"] = len(_hold.get("others") or [])
+                got["holder_pids"] = [h.get("pid")
+                                      for h in (_hold.get("others") or [])][:6]
+            except Exception:       # noqa: BLE001 - a trace never blocks
+                pass
             self._log_line("wal_config", **got,
                            wal_kb=round(_env["wal_bytes"] / 1024, 1),
                            dir_free_mb=_env["dir_free_mb"],
@@ -2638,6 +2645,44 @@ class Store:
         # THE FILES THIS CONNECTION OPENED, recorded after the pragmas have
         # created them, so a later reading has something true to compare to
         self._ids = self._identities()
+
+    def vacuum_enabled(self) -> bool:
+        """Whether this store may rewrite itself to reclaim free pages.
+
+        Off unless something says otherwise: SOLUS_VACUUM=1, or the kv key
+        vacuum_enabled set to 1. A store that cannot read the kv (a fresh one)
+        answers no, which is the safe direction.
+        """
+        try:
+            if str(os.environ.get("SOLUS_VACUUM") or "") == "1":
+                return True
+            row = self.db.execute(
+                "SELECT v FROM kv WHERE k='vacuum_enabled'").fetchone()
+            return bool(row) and str(row[0]) == "1"
+        except Exception:       # noqa: BLE001 - unknown means off
+            return False
+
+    def other_holders(self) -> dict:
+        """Anyone but this process with the database or its sides open.
+
+        THE DANGEROUS OPERATIONS ASK BEFORE THEY RUN (main 12-19). VACUUM
+        rewrites the whole file in place and a TRUNCATE checkpoint cuts the WAL
+        down; both are safe for this connection and unsafe for any other
+        process that has the file open, because SQLite memory-maps the -shm and
+        a mapping whose backing goes away is a SIGBUS, not an error. The claim
+        keeps other WRITERS out; readers take no claim, so the question is asked
+        of the system instead: a fuser-style scan, the one health already has.
+        """
+        try:
+            from .health import _holders
+            got = _holders(self.data_dir)
+        except Exception:       # noqa: BLE001 - a scan never blocks an operation
+            return {"checked": False, "others": [], "own": [], "scanned": 0}
+        mine = str(os.getpid())
+        others = [h for h in (got.get("holders") or [])
+                  if str(h.get("pid")) != mine]
+        return {"checked": bool(got.get("checked")), "others": others,
+                "own": got.get("own") or [], "scanned": got.get("scanned") or 0}
 
     def wal_checkpoint(self, mode: str = "TRUNCATE",
                        busy_ms: int = WAL_CHECKPOINT_BUSY_MS) -> dict:
@@ -2667,6 +2712,26 @@ class Store:
         out = {"ok": False, "mode": mode, "busy": None, "log_pages": None,
                "checkpointed": None, "wal_before": 0, "wal_after": 0,
                "env": {}, "err": "", "why": ""}
+        # A TRUNCATE CUTS THE WAL DOWN (main 12-19): that is the mode that can
+        # pull a file out from under another process's mapping of the -shm, and
+        # a reader - health, the doctor, a backup - takes no claim, so the claim
+        # cannot exclude it. Asked of the system instead, and a skip is a log
+        # line rather than silence.
+        if str(mode).upper() == "TRUNCATE":
+            _hold = self.other_holders()
+            if _hold.get("others"):
+                out["why"] = ("another process has the store open: "
+                              + ", ".join(str(h.get("pid"))
+                                          for h in _hold["others"][:4]))
+                out["skipped"] = True
+                try:
+                    self._log_line("wal_checkpoint_skipped", why=out["why"],
+                                   holders=len(_hold["others"]),
+                                   wal_kb=round((out["env"].get("wal_bytes")
+                                                 or 0) / 1024, 1))
+                except Exception:   # noqa: BLE001 - a trace never blocks
+                    pass
+                return out
         try:
             out["env"] = wal_env(self.data_dir)
             out["wal_before"] = out["env"].get("wal_bytes") or 0
@@ -2717,6 +2782,19 @@ class Store:
                   "dir_free_mb": out["env"].get("dir_free_mb"),
                   "shm_mb": out["env"].get("shm_total_mb"),
                   "shm_free_mb": out["env"].get("shm_free_mb")}
+        # WHO ELSE HAD THE FILE OPEN, ON EVERY CHECKPOINT (main 12-19). The log
+        # could not answer "what was holding the -shm at 21:49:17" because
+        # nothing wrote it down, and the next crash would have had the same
+        # gap. One /proc scan every five minutes, named in the line that is
+        # already there.
+        try:
+            _hold = self.other_holders()
+            fields["holders"] = len(_hold.get("others") or [])
+            fields["holder_pids"] = [h.get("pid")
+                                     for h in (_hold.get("others") or [])][:6]
+            fields["holders_checked"] = bool(_hold.get("checked"))
+        except Exception:           # noqa: BLE001 - a trace never blocks
+            pass
         # TRACED BY THE STORE, NOT BY THE CALLER (main 12-17): the result
         # belongs to the thing that ran the checkpoint, so a worker process
         # that checkpoints gets the same line as the agent.
@@ -8821,9 +8899,26 @@ class Store:
         self.db.commit()
         pages = self.db.execute("PRAGMA page_count").fetchone()[0]
         free = self.db.execute("PRAGMA freelist_count").fetchone()[0]
+        # VACUUM IS OPT-IN AND OFF BY DEFAULT (main 12-19). It rewrites the
+        # whole database in place for the sake of free pages - on this store
+        # that is tens of kilobytes - and it is the most dangerous operation
+        # here for anyone else who has the file mapped. Pruning already frees
+        # the pages for reuse; the freelist only costs bytes.
         vacuumed = bool(pages) and free / pages > 0.25
-        if vacuumed:
-            self.db.execute("VACUUM")
+        if vacuumed and not self.vacuum_enabled():
+            self._log_line("vacuum_skipped", why="not enabled",
+                           free_pages=free, pages=pages)
+            vacuumed = False
+        elif vacuumed:
+            _hold = self.other_holders()
+            if _hold.get("others"):
+                self._log_line("vacuum_skipped",
+                               why="another process has the store open",
+                               holders=len(_hold["others"]),
+                               free_pages=free, pages=pages)
+                vacuumed = False
+            else:
+                self.db.execute("VACUUM")
         orphans = 0
         if out_dir and os.path.isdir(out_dir):
             refs = set()
