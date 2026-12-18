@@ -174,8 +174,16 @@ def test_get_rid_of_is_a_cancel_too(tmp_path):
 def test_a_daily_reminder_ask_is_a_row_and_not_a_memory(tmp_path):
     """THE ACCEPTANCE SHAPE, other direction: the schedule row lands, and the
     memory row that later read back as a live reminder does not."""
+    # THE EXTRACTOR IS SCRIPTED WITH THE LINE THE LIVE ONE PRODUCED. Left to
+    # answer NOTHING, a fixture proves nothing here: the row that hurt him
+    # came from the extractor's own output ("daily reminder at 12:30 am to
+    # check the box"), so the same line is what the mock returns, and both
+    # guards - the operation refusal and the reminder-shaped line filter -
+    # have to hold for the table to stay empty.
     app, srv, events, rem, sch, mem, said = _drive(
-        tmp_path, "remind me to check the box at 12:30 am every day")
+        tmp_path, "remind me to check the box at 12:30 am every day",
+        memory=[{"content": "fact: daily reminder at 12:30 am to check the "
+                            "box"}])
     assert len(sch) == 1, sch
     assert sch[0]["cron"] == "30 0 * * *", sch
     assert rem == [], rem
@@ -188,6 +196,23 @@ def test_a_daily_reminder_ask_is_a_row_and_not_a_memory(tmp_path):
     assert "12:30" in body, said
     # and nothing tells him a stated time was dropped
     assert "did not keep" not in body, said
+
+
+def test_a_reminder_shaped_line_is_not_stored_even_when_the_ask_is_not_an_op(
+        tmp_path):
+    """The second guard on its own: a message that is not an operation, whose
+    extraction comes back reading like a reminder row, still writes nothing.
+    Without this the line filter would only ever run behind the operation
+    refusal, and a proof that removes one guard could not tell the two apart.
+    """
+    app, srv, events, rem, sch, mem, said = _drive(
+        tmp_path, "the dentist rang this morning",
+        memory=[{"content": "fact: daily reminder at 12:30 am to check the "
+                            "box"}])
+    assert mem == [], mem
+    assert [f for e, f in events
+            if e == "auto_remember_schedule_like_rejected"], \
+        [e for e, _f in events][-12:]
 
 
 def test_a_memory_that_reads_like_a_reminder_is_labelled_not_reported(

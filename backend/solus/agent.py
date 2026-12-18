@@ -36054,6 +36054,15 @@ _JOB_STATE = re.compile(
 # reach: "I have not started it", "no background job was started", "nothing
 # is running". Read from the whole sentence so a claim cannot hide behind its
 # own first clause.
+# A SCHEDULE IS NOT A BACKGROUND JOB (main 12-19). "That one is a one-time
+# job whose time has passed" is a sentence about a schedule row, and the
+# registry that answers this guard holds background commands. Read as a job
+# claim it was withdrawn and replaced with "No background job was started" -
+# a true line about the wrong thing, which is its own kind of false. The
+# schedule's own words take the sentence out of this class.
+_SCHEDULE_SENSE = re.compile(
+    r"(?i)\b(?:one-?time|daily|weekly|monthly|every\s+(?:day|week|month)|"
+    r"recurring|repeats?|paused|resumed?|schedule[sd]?|scheduling)\b")
 _JOB_DENIAL = re.compile(
     r"(?i)\b(?:no|not|nothing|none|never|didn'?t|did not|hasn'?t|haven'?t|"
     r"wasn'?t|weren'?t|isn'?t|aren'?t|couldn'?t|could not|unable)\b")
@@ -36088,6 +36097,8 @@ def _asserts_job_state(sentence: str) -> bool:
         if not c or c.endswith("?"):
             continue
         if _JOB_DENIAL.search(c):
+            continue
+        if _SCHEDULE_SENSE.search(c):
             continue
         if _JOB_ID.search(c):
             return True
@@ -37550,15 +37561,19 @@ _REMIND_STOP_ME = re.compile(
 # reminders right now: ..." while the reminders and schedules tables held
 # nothing. The listing lane reads both tables; this is the shape that reaches
 # it, in the words a person asks it in.
+# REMINDERS, NOT SCHEDULES (main 12-19). "what schedules do I have" already
+# has a lane that names each job in his words, with its interval and no ids;
+# a wider noun here took that question over and answered it in the reminders
+# listing's shape, which is a different sentence about the same rows.
 _REMIND_LIST = re.compile(
     r"(?is)(?:what(?:'s|\s+is|\s+are)?\s+(?:my|the)\s+"
-    r"(?:reminders?|schedules?|alarms?|timers?)\b"
-    r"|what\s+(?:reminders?|schedules?|alarms?|timers?)\s+"
+    r"(?:reminders?|alarms?|timers?)\b"
+    r"|what\s+(?:reminders?|alarms?|timers?)\s+"
     r"(?:do\s+i\s+have|have\s+i\s+got)\b"
     r"|(?:do\s+i\s+have|have\s+i\s+got)\s+(?:any\s+)?"
-    r"(?:reminders?|schedules?|alarms?|timers?)\b"
+    r"(?:reminders?|alarms?|timers?)\b"
     r"|(?:list|show)\s+(?:me\s+)?(?:my\s+|all\s+)?"
-    r"(?:reminders?|schedules?|alarms?|timers?)\b)(.*)$")
+    r"(?:reminders?|alarms?|timers?)\b)(.*)$")
 
 # the things a schedule operation acts on, and the verbs it acts with: the
 # pair is what makes a message an OPERATION rather than a fact about his life
