@@ -177,3 +177,28 @@ def test_health_is_unhealthy_when_the_poller_gave_up(tmp_path, monkeypatch):
                         "poll_stopped" else "")
     h = H.health(str(cfg), probe_telegram=False)
     assert "gave up" in " ".join(h["problems"]), h["problems"]
+
+
+def test_a_stale_give_up_flag_does_not_survive_the_restart(tmp_path):
+    """The flag that disabled the watchdog for good.
+
+    `poll_stopped` is read by `_check_poll_stall` as "the ladder gave up: do not
+    loop", and nothing in the tree ever set it back to empty - not the restart
+    path, not doctor, and the app API has no kv write route. So the flag a dead
+    process left behind disabled the stall watchdog on every later boot, and
+    /status reported a working poller as stopped.
+    """
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}] * 3,
+                                   "worker": [{"content": "done"}]})
+    try:
+        app.store.kv_set("poll_stopped", "PollStalled: it stopped at 05:42")
+
+        async def one_pass_then_stop():
+            app._stopping = True
+
+        app._poll_loop = one_pass_then_stop
+        asyncio.run(app._poll_supervisor())
+        assert not app.store.kv_get("poll_stopped"), \
+            "a stale give-up flag survived the boot"
+    finally:
+        srv.stop()

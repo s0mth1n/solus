@@ -5936,6 +5936,27 @@ class Solus:
         except Exception:               # noqa: BLE001 - never break the pulse
             pass
 
+    def _clear_poll_stopped(self) -> None:
+        """A flag from a dead process must not survive the restart (12-18).
+
+        `poll_stopped` is read by `_check_poll_stall` as "the ladder gave up: do
+        not loop", and nothing in the tree set it back to empty - not the
+        restart path, not doctor, and the app API has no kv write route. So the
+        flag a dead process left behind disabled the stall watchdog on every
+        later boot and made /status report a working poller as stopped. The
+        poller starts here, so the flag is cleared here.
+
+        The store is the running process's own: an outside writer must never
+        touch it. A single UPDATE from another process was measured dropping
+        this key, because opening solus.db takes the -wal away from the process
+        that owns it and re-creates it. Reads from outside are safe; writes are
+        not.
+        """
+        try:
+            self.store.kv_set("poll_stopped", "")
+        except Exception:      # noqa: BLE001 - a boot flag never blocks boot
+            pass
+
     async def _poll_supervisor(self) -> None:
         """A channel poll loop that dies is restarted, with backoff, and he
         is told once that it died and once that it came back.
@@ -5945,6 +5966,10 @@ class Solus:
         the fault. This never raises out, so the app keeps serving every
         other channel and the app API while one poller is down (main
         12-16)."""
+        # THE POLLER IS STARTING, SO THE FLAG FROM A DEAD PROCESS IS NOT OURS
+        # (12-18): cleared here rather than at the call site, so every path
+        # that starts a poller clears it and a test can drive the real entry.
+        self._clear_poll_stopped()
         fails = 0
         while not self._stopping:
             started = time.time()
