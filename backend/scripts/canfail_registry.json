@@ -628,5 +628,12 @@
   "find": "            if not self._kv_set(\"clean_exit\", \"1\"):\n                self.trace(\"clean_exit_marker_lost\")",
   "replace": "            self._kv_set(\"clean_exit\", \"1\")",
   "test": "tests/test_the_line_about_a_bad_morning.py::test_a_lost_clean_exit_marker_is_named_by_shutdown"
+ },
+ {
+  "name": "a milestone claim that cannot be written is named",
+  "file": "backend/solus/agent.py",
+  "find": "            if not self._kv_set(_lk, \"pending\"):\n                self.trace(\"milestone_claim_lost\", id=task_id)",
+  "replace": "            self._kv_set(_lk, \"pending\")",
+  "test": "tests/test_the_line_about_a_bad_morning.py::test_a_milestone_claim_that_cannot_be_written_is_named"
  }
 ]

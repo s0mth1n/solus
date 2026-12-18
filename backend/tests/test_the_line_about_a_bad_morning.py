@@ -127,3 +127,43 @@ def test_a_lost_clean_exit_marker_is_named_by_shutdown(tmp_path):
         assert "clean_exit_marker_lost" in traced, traced
     finally:
         srv.stop()
+
+
+def _milestone_with(tmp_path, refuse_value):
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    traced = []
+    real = app.trace
+    app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+    real_set = app.store.kv_set
+
+    def refuse(key, value):
+        if key.startswith("milestone_line:") and refuse_value(value):
+            raise StoreOrphaned("the write did not land")
+        return real_set(key, value)
+
+    app.store.kv_set = refuse
+    tid = app.store.task_create("t", "b")          # no origin: not suppressed
+    run(app._milestone("web_search", "t", None, task_id=tid))
+    return app, srv, traced
+
+
+def test_a_milestone_claim_that_cannot_be_written_is_named(tmp_path):
+    """The claim stops two progress lines for one step. The mid write is
+    allowed here, so only the claim's loss can satisfy the assertion."""
+    app, srv, traced = _milestone_with(tmp_path, lambda v: v == "pending")
+    try:
+        assert "milestone_claim_lost" in traced, traced
+        assert "milestone_mid_lost" not in traced, traced
+    finally:
+        srv.stop()
+
+
+def test_a_milestone_mid_that_cannot_be_written_is_named(tmp_path):
+    """The mid lets the next milestone edit the line he already has instead of
+    sending a second one. Only the mid write is refused here."""
+    app, srv, traced = _milestone_with(tmp_path, lambda v: v != "pending")
+    try:
+        assert "milestone_mid_lost" in traced, traced
+        assert "milestone_claim_lost" not in traced, traced
+    finally:
+        srv.stop()
