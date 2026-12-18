@@ -4,9 +4,11 @@ A serial walk over the test files, one or a few at a time, in `ls` order, under
 `nice -n 19 ionice -c3`. No parallel workers, no `-x`, no per-test timeout plugin
 (not installed in this box).
 
-This is a ledger of what was actually run. It is **not** a reading of the whole
-tree: 565 of the 883 files in the list at `c2acee39` have been attempted.
-Anything not listed here has not been run and says nothing about its state.
+This is a ledger of what was actually run. All 884 files in the list at
+`b4ea1bf` have now been attempted, but the first 566 of them were measured at
+older heads (see below), so their readings describe a tree that no longer
+exists. Anything not listed here has not been run and says nothing about its
+state.
 
 ## Two heads, and why it matters
 
@@ -17,8 +19,35 @@ that block may already be fixed and a green there proves less than it looks.
 Treat 1-320 as history: a true reading of a tree that no longer exists, and any
 red in it needs re-checking against main before it is believed.
 
-Files 321 onward were measured at `c2acee39`. The file list grew from 872 to 883
-in between, so list positions before and after do not line up.
+Files 321-565 were measured at `c2acee39`, 567-791 at `b4ea1bf`, and 792-884 at
+`67ff11c6`, which is current main - so the last block is the only one whose
+readings are about the tree we ship. The file list
+grew from 872 to 883 and then to 884 in between; the same file
+(`test_recall_correction_first.py`) sits at position 566 in both later lists, so
+the blocks join with no gap and no overlap.
+
+## Why a bisect often has no floor here
+
+This repo's history is a series of merged imports, not one line. `git rev-list
+--max-parents=0` returns several roots, and 627f191 - the head the 1-320 block
+was measured at - is one of them. So:
+
+* a bisect works only inside a merged range. Between two merges of ordinary
+  work it finds the commit that changed the behaviour, and that is how the
+  funnel and install reds were pinned on 12-18;
+* a red that is red at the oldest commit reachable is not a shallow-clone
+  artefact. It is a fact about the tree: nothing in this history was ever
+  green for that test, so there is nothing to bisect to and the only way in is
+  to read the failure;
+* five reds in the 792-884 block's follow-up work were exactly that -
+  `test_back_online.py`, `test_ask_always_answers.py` and the three in
+  `test_code_verified.py` are all red at a2321a6e, a root. Three of them
+  turned out to be one cause (a required argument the call sites were never
+  told) and one a branch its own setup could not take.
+
+Before bisecting anything here, check `git rev-list --count <commit>` and
+`git rev-list --max-parents=0 <commit>`: a count of 1 means the commit is a
+root and the bisect will fail rather than find anything.
 
 ## Chunks that ran
 
@@ -62,11 +91,6 @@ The two failures in the file are real and stand:
 `test_identical_refusals_do_not_kill_a_run_that_has_its_answer` and
 `test_memory_update_injected`.
 
-<<<<<<< Updated upstream
-## Not run
-
-Files 201-872 of the 872-file list have not been run. Nothing here covers them.
-=======
 ## Slow files
 
 Several files here are slow enough that a 20-file chunk cannot finish in a
@@ -144,8 +168,114 @@ Did not finish in 20s: `test_handback.py`, `test_image_generate.py`,
 `test_no_lost_messages.py`, `test_orphan_sentence.py`, `test_phone_regress.py`,
 `test_photo_retry.py`.
 
+## Files 567-791 at b4ea1bf, one file at a time
+
+225 files measured with a 20-second cap each: 208 green, 10 red, 7 unmeasured.
+
+| File | First reading |
+| --- | --- |
+| `test_recall_framing.py` (2 red) | Stale assertion, fixed on `solus/recall-framing-reads-the-prompt`: both tests grepped `inspect.getsource(agent)` for a sentence the product builds across two adjacent literals, so one failed on wording the prompt does have and the other raised ValueError on a substring not in the file. The file now reads the frame out of the system prompt the model is given |
+| `test_scoreline.py` (4 red) | `assert '2026-12-17' == '2026-12-16'`, plus three about the audit dated 2026-12-17 not being fresh: the stored audit's date has moved on since the fixture was written |
+| `test_sentences_say_why_not_what.py` | `tools.py: line 12139, line 12151` - two sentences built from a type name |
+| `test_sessions.py` | `assert 382 <= (60 + 320)` - a segment budget over its cap by 2 |
+| `test_stale_outbox.py` | Two rows in the outbox where the test expects nothing sent after an hour down |
+| `test_stub_shape.py` | Hand-built stubs drifted from the objects they stand for; the failing list is truncated in the assertion |
+| `test_sysprompt.py` | `assert 4 == 3` - a fourth lane that builds a system message is not in the test's list |
+| `test_test_env_hygiene.py` | `test_chain_window.py` names `api_key_env=K_` and never sets it, so that file passes only if the environment carries it |
+
+| `test_the_deploy_still_answers_after_the_soak.py` | 1 failed; it is the deploy soak, which needs a real deploy - box, by the shape, not checked |
+| `test_tool_results_say_why_not_what.py` | `line 12139, line 12151` - the same two returns the sentences test named, under a second rule; fixed on `solus/skill-errors-say-why` (2 passed there) |
+
+Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
+about them - `test_receipt.py`, `test_rehearsal_poll_age.py`,
+`test_reminders_memory.py`, `test_rollback_rehearsal.py`, `test_run10.py`,
+`test_score_audit.py`, `test_standing_from_card.py`.
+
+## Files 792-884 at 67ff11c6, one file at a time
+
+93 files measured with a 20-second cap each: 83 green, 5 red, 5 unmeasured.
+This block was measured at current main, so unlike the blocks above a red here
+is a red on the tree we ship. Each red was then re-run at `b4ea1bf` and bisected
+across `b4ea1bf..67ff11c6` to name the commit that changed the behaviour.
+
+| File | First reading |
+| --- | --- |
+| `test_unsent_row_dropped.py` (3 red) | Green at `b4ea1bf`, red at main. Bisected to `0ab17fa0`, the merge of "funnel: the backstop is keyed on the ask". Two of the three follow from that change as intended: the funnel now suppresses a repeat inside a 10-second window and hands back the first id, so a second `_say` whose transport would refuse reports success (line 73), and an ack refused then retried on a working transport is swallowed (line 187). The third, `newer is None` at line 95, is a store dedupe refusing a row whose neighbour was aged 60 seconds; that is not explained by the funnel merge and needs its own bisect. Nobody has yet decided whether the tests or the product are wrong here - do not read this row as "stale" |
+| `test_upgrade.py` (1 red) | `test_a_second_upgrade_is_a_no_op`: the second install prints "already current" and restarts the service anyway, 3 restarts where the test expects 2. Bisected to `9b8b5d03`, "install: restart when the process cannot be asked at all", written on 12-18. The no-op rule is defeated wherever the process cannot be asked: the test's box has no running process, so every re-run restarts. This is a defect in that change, not a stale test |
+| `test_upgrade_rehearsal.py` | This box's partial clone: it fails the same way at `b4ea1bf` and on main, so it is not the branch and not a regression |
+| `test_wa_voice_backstop.py` | `test_wa_text_turn_still_says_nothing_ran`: red at `b4ea1bf` too, so pre-existing, not a regression. The turn answers with the "the model answered nothing that time" sentence where the test expects the other one |
+| `test_worker_tool_failed_not_done.py` | Green at `b4ea1bf`, red at main. Bisected to `3ffafec3`, the merge of the "seal" commits, whose last is "seal: name the step that did not run in words he would use". A worker now ends `done` with `stop_reason: tool_failed` and says which step did not run; the test still asserts a run with an unrecovered failed step is never done. Stale against a deliberate change, and the new sentence is the better behaviour - but the test should be rewritten to assert the step is named, not deleted |
+
+Unmeasured, not green: the 20-second cap stopped these and nothing is claimed
+about them - `test_vision_big.py`, `test_vision_chain.py`,
+`test_wa_flood_and_dead.py`, `test_worker_process.py`, `test_worker_w3.py`.
+
+## The decay rule, added 12-18
+
+For each test that names a behaviour, note what would have to change upstream
+for its input to stop reaching that behaviour. A green that decays without a
+red is invisible to a mutation run: the test keeps passing because the input
+stopped arriving, not because the behaviour holds.
+
+Applied so far to the five reds in the 792-884 block, where the answer is the
+bisect. It has NOT been applied to the 83 greens. The rule for doing it: a file
+needs the pass when its test input arrives through routing, dispatch or config
+rather than being built inside the test. Start the next chunk with those.
+
+## Re-checked against main e473822e (12-18)
+
+The 1-320 block was measured at `627f191` and its reds were never re-run. They
+have now been re-run at `e473822e`, so this is what survives of them.
+
+STILL RED, and each needs its own bisect before anyone calls it stale:
+
+| File | Now |
+| --- | --- |
+| `test_a_deadline_is_ours.py` | 1 failed, 1 passed: `test_read_page_s_deadline_names_our_own_deadline_too` |
+| `test_a_reason_only_if_we_checked.py` | 1 failed, 9 passed: `test_a_failed_save_carries_the_error` |
+| `test_ask_always_answers.py` | 1 failed, 38 passed: the vague-ask case, `shift my evening thing to tomorrow evening` |
+| `test_back_online.py` | 1 failed, 5 passed |
+| `test_code_verified.py` | 3 failed, 4 passed: `test_the_check_runs_on_a_copy_and_never_his_files`, `test_a_failure_is_named_not_guessed`, and the dependencies case |
+
+NOW GREEN at this head, so their old reds are history rather than work:
+`test_a_run_that_produced_nothing_is_not_a_success.py` (fixed on
+`solus/j-119-and-the-red`), `test_a_shown_time_is_his_time.py`,
+`test_a_summary_survives_the_digest.py`, `test_appapi.py` (52 passed),
+`test_backupcheck.py`, `test_bg_process_list.py`, `test_bg_stopped.py`,
+`test_cron_manage.py`, `test_day_fact_guard.py`.
+
+That is nine of the fourteen files whose reds were recorded at `627f191`. The
+greens in 1-320 have NOT been re-run, so this section says nothing about them.
+
+## Work opened from the 792-884 block
+
+| Branch | What it settles |
+| --- | --- |
+| `unit-directive-is-exact` | row 106's marker: the unit is read as directives, in the source and in what the install wrote under the fake root, so appending to a value reds. Needed the fake repo to carry the real `deploy/solus.service` instead of the placeholder `UNIT` |
+| `the-funnel-never-reports-a-send-it-did-not-make` | `0ab17fa0`'s duplicate guard returned the earlier send's id for a line it suppressed, so a cap-blind warning was recorded in the kv store and the messages table while nothing went out. A suppression now answers 0, only a landed line is suppressed, and a caller that owns its own state says so with `repeat_ok` |
+| `the-dedupe-floor-is-aged-not-the-row` | the third `test_unsent_row_dropped` red: the dedupe window is five seconds on (session, words) with TWO marks, and the test aged only the row's ts. The memory floor is stamped from the wall clock, so the test's time-travel never reached it. Product right, test stale |
+| `the-failed-step-is-named-not-hidden` | `test_worker_tool_failed_not_done.py` rewritten: the run is done when the answer is there, the step that did not run is named in his words, and the record keeps `stop_reason` `tool_failed` and `failed_tools` |
+| `install-record-of-what-it-left-running` | WIP, deliberately red, superseded by the `-r2` branch below. Left pushed as it was |
+| `install-record-of-what-it-left-running-r2` | the record the no-op rule needs when the process cannot be asked: written at both exits, and consulted only for the app-API-off case, because an API that is on and silent is a fault and restarts whatever the record says |
+| `the-failed-save-still-carries-its-error` | the save red was the test's failure point: it patched `open` on the target, the replace became atomic and wrote beside it, so no error was raised and he was told "nothing actually changed". Product right, test now raises from the writer |
+| `the-missed-line-names-its-next-run` | the back-online red asserted "next at", which is the one-missed-slot branch; its setup is an hourly job three days old, so it takes the many branch ("picking up at"). The test now reads the fact it is for |
+| `the-check-is-told-its-data-dir` | the three `test_code_verified` reds were one cause: `run_check` gained a required keyword-only `data_dir` and three call sites were never told |
+
+## One red left as a diagnosis rather than a fix
+
+`test_ask_always_answers.py::test_a_vague_ask_asks_what_the_thing_is` - "shift
+my evening thing to tomorrow evening" is answered "Noted - the evening thing
+is on Saturday 19 Dec 2026" where the test wants a question. Not a missing
+verb: "shift" is deliberately absent from `_DAY_INSTRUCTION`, because the
+comment above that list records that move/change/reschedule/postpone were
+removed on 12-16 when refusing "move the tablecraft shoot to monday" lost the
+record. The gap is the vague SUBJECT - a row is stored named after a thing he
+never named. A vague-subject question is a product change with a real design
+question in it (where the line sits between "the evening thing" and "the
+tablecraft shoot"), and the test is the spec for it.
+
 ## Not run
 
-Files 566-883 of the 883-file list at `c2acee39` have not been run. Nothing here
-covers them.
->>>>>>> Stashed changes
+Nothing in the 884-file list at `b4ea1bf` is now unattempted. Five files are
+unmeasured rather than green (above), and the 1-320 block needs re-checking
+against main before any of its reds is believed.
