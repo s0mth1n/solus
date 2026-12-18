@@ -23,6 +23,13 @@ Fails when a mutation no longer applies (the code moved, so the registry is
 lying about what it covers), when a named test does not exist, when a test
 stays green under its own mutation, or when a manual entry's test does not
 carry its command. The tree is restored even when the run is interrupted.
+
+NO BITE REPORTS A RESULT WITHOUT READING ITS OWN WRITE BACK (12-19). Six
+mutation runs that night reported a verdict on code that had never been
+mutated, and the verdict they reported was "this test cannot fail". A green
+from a bite that did not land is worse than no sweep, because it is banked:
+the harness now reads the file back after writing and stops the whole run,
+naming the file, if the text it intended is not there.
 """
 import argparse
 import hashlib
@@ -109,6 +116,54 @@ def _docstring_of(test: str, root: str = "") -> str:
 
 
 _MUTATED = {}          # path -> its source, while a mutation is live
+
+
+class NotLanded(Exception):
+    """The mutation is not on disk, so nothing measured after it means anything."""
+
+
+def _drop_bytecode(path: str) -> None:
+    """Delete the __pycache__ beside a file a run is about to import.
+
+    BEFORE THE RUN AS WELL AS AFTER IT (12-19). The after-run delete below has
+    its own reason; this one is the opposite end of the same defect. Python
+    trusts a .pyc whose recorded source size and mtime (in whole seconds) match
+    the file, so a mutation written in the same second as the clean run's
+    bytecode and of the same length is never compiled: the test imports the
+    unmutated module, passes, and the entry is reported as a test that cannot
+    fail. The source on disk was mutated the whole time, which is why a
+    read-back cannot catch it. Deleting the cache before the run is what makes
+    the bytes on disk the bytes the test reads.
+    """
+    shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
+                  ignore_errors=True)
+
+
+def _require_landed(path: str, intended: str, removed: str = "") -> None:
+    """Read the mutation back and refuse to measure anything if it is not there.
+
+    A write that reports success and leaves the old text is the one failure a
+    harness cannot see from the outside: the test run that follows is green for
+    the honest reason that the code was never broken, and the verdict it earns
+    is "this test cannot fail". Reading the file back turns that into a refusal
+    that names the file.
+    """
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = f.read()
+    except OSError as e:
+        raise NotLanded("cannot read %s back after writing the mutation: %s"
+                        % (path, e))
+    if got == intended:
+        return
+    if removed and removed in got:
+        raise NotLanded(
+            "%s still holds the text this entry meant to replace, so the "
+            "mutation never landed (%d bytes intended, %d on disk)"
+            % (path, len(intended), len(got)))
+    raise NotLanded(
+        "%s does not hold the text this entry wrote (%d bytes intended, %d on "
+        "disk)" % (path, len(intended), len(got)))
 
 
 def _restore_all() -> list:
@@ -273,11 +328,21 @@ def run_entry(entry: dict, root: str = "") -> dict:
     if find == replace:
         return {"name": name, "verdict": "bad_entry",
                 "why": "the mutation changes nothing, so no test could fail"}
+    intended = src.replace(find, replace)
     try:
         _MUTATED[path] = src
         _journal_write(path, src)
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(src.replace(find, replace))
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                # a seam for the test that proves the read-back refuses: it
+                # writes the source unchanged, which is exactly what a write
+                # that did not land leaves behind.
+                f.write(src if os.environ.get("CANFAIL_SELFTEST_NOLAND")
+                        else intended)
+            _require_landed(path, intended, find)
+        except (NotLanded, OSError) as e:
+            return {"name": name, "verdict": "did_not_land", "why": str(e)}
+        _drop_bytecode(path)
         if os.environ.get("CANFAIL_SELFTEST_KILL"):
             # a seam for the tests that prove the restore survives a signal
             # and a kill: the mutation is on disk and the process dies here.
@@ -295,8 +360,7 @@ def run_entry(entry: dict, root: str = "") -> dict:
         # still trusts (it compares mtime and size), so the clean run would
         # read the mutated bytecode and the entry would look unfalsifiable.
         # That is the same defect this script hunts, one layer down.
-        shutil.rmtree(os.path.join(os.path.dirname(path), "__pycache__"),
-                      ignore_errors=True)
+        _drop_bytecode(path)
     if mutated == 0:
         return {"name": name, "verdict": "cannot_fail",
                 "why": "the test passed with the mechanism broken"}
@@ -371,6 +435,18 @@ def main(argv=None) -> int:
     bad = 0
     for e in entries:
         got = run_entry(e)
+        if got["verdict"] == "did_not_land":
+            # A BITE THAT DID NOT LAND STOPS THE RUN (12-19). Every entry after
+            # this one would be measured by the same broken write, and the
+            # numbers a sweep banks are the ones it reports as "cannot fail".
+            # So this prints nothing that reads as a verdict and exits.
+            print("canfail: THE MUTATION DID NOT LAND: %s" % got["name"],
+                  file=sys.stderr)
+            print("  %s" % got["why"], file=sys.stderr)
+            print("  nothing after this point was measured, and this entry "
+                  "has no verdict: a bite that did not land says nothing "
+                  "about its test.", file=sys.stderr)
+            return 4
         ok = got["verdict"] in ("caught", "manual_ok")
         bad += 0 if ok else 1
         print("%-4s %-44s %-22s %s"
