@@ -999,8 +999,26 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
         if alt == BLOCK:
             return BLOCK
         if alt == HIGH:
-            return HIGH
-    return tier
+            # folded into the tier rather than returned, so the parse-tree
+            # gate below still gets to read the command: a stricter tier from
+            # resolution wins, and the gate can raise it further
+            tier = HIGH
+    # A PARSE-TREE GATE OVER THE SAME COMMAND (12-18). The tiers above are
+    # regexes and a bounded lexer; this reads the command with the shell's own
+    # grammar, resolves the wrappers, follows `cd` and follows a pipeline's
+    # dataflow, and answers with the effect. It may RAISE a tier, and may
+    # lower one only for a command it proved read-only (every command on the
+    # known-safe list, no write redirect, no dynamic option word); a block is
+    # never lowered. A gate that cannot answer asks, because a broken rule
+    # must never be a command that runs. See solus/shellgate/tiers.py.
+    try:
+        from . import shellgate
+    except Exception:                 # noqa: BLE001 - the parser is not installed:
+        return tier                   # the tiers above stand unchanged
+    try:
+        return shellgate.raise_tier(cmd, tier, data_dir=data_dir, projected=c)
+    except Exception:                 # noqa: BLE001 - fail closed, never open
+        return CONSENT
 
 
 def _score(c: str, high_patterns: list, data_dir: str) -> str:
