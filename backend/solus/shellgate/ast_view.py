@@ -27,6 +27,7 @@ __all__ = [
     "iter_commands",
     "iter_pipelines",
     "parse",
+    "substitution_source",
 ]
 
 _LANG = Language(tree_sitter_bash.language())
@@ -298,3 +299,37 @@ def iter_pipelines(program: Program) -> Iterator[list[Command]]:
             yield from walk(child)
 
     yield from walk(program.tree.root_node)
+
+
+def substitution_source(word: "Word | None") -> str | None:
+    """The shell source inside a word that is exactly one command substitution.
+
+    ``$(...)`` on its own, or a double-quoted string whose only content is one
+    substitution. Text around it, two of them, or an arithmetic ``$((...))``
+    is not one value this can resolve, and the caller is told so.
+    """
+    if word is None:
+        return None
+    found = []
+    stack = [word.node]
+    while stack:
+        node = stack.pop()
+        if node.type in {"command_substitution", "process_substitution"}:
+            found.append(node)
+            continue
+        stack.extend(node.children)
+    if len(found) != 1 or found[0].type != "command_substitution":
+        return None
+    node = found[0]
+    text = node.text.decode(errors="replace") if node.text else ""
+    if not text.startswith("$("):
+        return None
+    inner = text[2:-1]
+    if inner.startswith("("):
+        return None                    # arithmetic expansion
+    whole = word.text.strip()
+    if whole.startswith('"') and whole.endswith('"') and len(whole) >= 2:
+        whole = whole[1:-1]
+    if whole != text:
+        return None                    # text around the substitution
+    return inner

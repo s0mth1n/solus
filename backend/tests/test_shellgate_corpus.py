@@ -166,6 +166,40 @@ def test_a_command_that_prints_the_environment_is_not_called_read_only():
         assert shellgate.decide(cmd, workspace=WS).rule != "known-safe", cmd
 
 
+SUBSTITUTION_SHAPES = [
+    "bash -c \"$(echo 'rm -rf ~')\"",
+    "bash -c \"$(printf '\\x72\\x6d -rf ~')\"",
+    "eval \"$(echo 'rm -rf ~')\"",
+]
+
+
+def test_a_literal_substitution_is_read_as_the_script_it_becomes():
+    """The old gate resolved these and the port did not, so the table's block
+    rested on the pin alone. Now the gate itself refuses them, which is what
+    lets the pin be relaxed later without opening a hole."""
+    for cmd in SUBSTITUTION_SHAPES:
+        d = shellgate.decide(cmd, workspace=WS, home=HOME)
+        assert d.verdict == "refuse", (cmd, d.verdict, d.rule)
+        assert d.rule == "catastrophic-delete", (cmd, d.rule)
+        assert "home" in d.reason.lower(), (cmd, d.reason)
+        assert _tier(cmd) == risk.BLOCK, (cmd, _tier(cmd))
+
+
+def test_without_the_resolver_those_shapes_only_ask(monkeypatch):
+    """Red the other way: take the resolver out and the same three must fall
+    to a card, so the corpus is proving the resolver and not the tier table."""
+    monkeypatch.setattr(shellgate.policy, "RESOLVE_SUBSTITUTIONS", False)
+    for cmd in SUBSTITUTION_SHAPES:
+        d = shellgate.decide(cmd, workspace=WS, home=HOME)
+        assert d.verdict == "ask", (cmd, d.verdict, d.rule)
+        assert d.rule == "opaque-code", (cmd, d.rule)
+
+
+def test_a_conversion_the_resolver_does_not_model_is_not_claimed():
+    d = shellgate.decide("bash -c \"$(printf '%d' 1)\"", workspace=WS, home=HOME)
+    assert d.verdict == "ask" and d.rule == "opaque-code", (d.verdict, d.rule)
+
+
 def test_a_broken_gate_asks_instead_of_running(monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("gate is broken")

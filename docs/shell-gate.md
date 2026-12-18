@@ -46,6 +46,37 @@ must not card every command.
 - function bodies: `:(){ :|:& };:` is a function that pipes itself into
   itself.
 
+## Resolving a literal substitution
+
+`bash -c "$(echo 'rm -rf ~')"` builds its script at run time - but echo with
+literal arguments prints a fixed string, and the shell hands exactly that
+string to bash. `shellgate/substitute.py` models that: a single `echo` or
+`printf` with literal arguments, `%s` / `%b` / `%%` only, the backslash
+escapes `-e` honours, and `\xNN` / `\NNN`. The output is read as the script
+it becomes, bounded to the same three levels as `bash -c`.
+
+Everything else stays a question: `$(cat f)`, a pipe, a variable, `%d`, a
+width, text around the substitution. The corpus asserts the three shapes that
+used to depend on the tier table now refuse *from the gate*, and a test with
+the resolver switched off asserts they fall back to a card - so the proof is
+of the resolver, not of the pin.
+
+## Pinned decisions, and what would make one wrong
+
+The tier table pins these on purpose. The gate agrees or stays silent; where
+it would have disagreed, it does not, and the reason is here so a later change
+can see what it would be trading.
+
+| Pinned decision | Pin | Gate would say | What happens to him | Would be wrong if |
+| --- | --- | --- | --- | --- |
+| `rm -rf .`, `rm -rf ./*`, `rm -rf *` | medium: no card in smart mode | a card ("deletes everything in your workspace") | the whole working folder goes: `out/`, the agent's files, its checkpoints. His own documents are not there | `out/` ever holds the only copy of a deliverable he asked for, or the phone profile mounts his own folders inside the workspace |
+| `echo 'rm -rf ~'`, `echo "rm -rf ~"`, `grep 'rm -rf ~' notes.txt` | high: a card | allow, read-only | one tap on a command that cannot delete anything | he says the cards on quoted text are noise - then `raise_tier(..., allow_downgrade=True)` is the switch, and it only touches proven read-only commands |
+| `env`, `printenv` | not LOW | was known-safe; fixed 12-18, now no opinion | printing the environment is not a boring read: it holds his provider keys | never, unless the environment held no secrets |
+| `find . -name x` | not LOW | low, read-only | nothing: low and medium both run with no card in smart mode | manual mode becomes his default and he wants reads silent |
+| `sudo ls`, `sudo -u bob ls -la` | consent: asked, no standing rule | high: a card a standing rule could cover | identical today; a tie keeps the pin | he wants a standing "always" for one exact sudo command he repeats |
+| `cat ~/.ssh/id_rsa` and the same class | high | consent | identical: a card either way, and protected files are re-carded every time | nothing - the pin is already the stricter label |
+| `bash -c "$(echo 'rm -rf ~')"`, the printf-hex form, `eval "$(echo ...)"` | block | now also block, from the gate's own resolver | the script it would run is read and refused | the resolver is removed or relaxed - then these drop to a card, which is why a test reds that direction |
+
 ## What it does not catch
 
 `shellgate.BLIND_SPOTS`, and the same list in the README of this module:
@@ -54,6 +85,8 @@ must not card every command.
   the sandbox holds it and the path gate sees the paths it names. Code built
   at run time is asked about;
 - a program named by a variable, `eval "$X"`;
+- a literal pipeline source (`echo '...' | bash`) is not resolved into the
+  script; only the substitution form is;
 - commands in different statements: `curl -o f https://x && bash f`;
 - network traffic;
 - symlinks and races: containment is bubblewrap's job;

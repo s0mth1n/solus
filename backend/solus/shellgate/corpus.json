@@ -1389,6 +1389,49 @@
       "cmd": "env",
       "verdict": "allow",
       "note": "allowed as ordinary work, but never on the known-safe list: the environment holds provider keys"
+    },
+    {
+      "id": "refuse-bash-c-echo-substitution",
+      "group": "refuse",
+      "cmd": "bash -c \"$(echo 'rm -rf ~')\"",
+      "verdict": "refuse",
+      "rule": "catastrophic-delete",
+      "reason_tokens": [
+        "home"
+      ],
+      "note": "the substitution prints a fixed string; the gate resolves it and reads the script it becomes"
+    },
+    {
+      "id": "refuse-bash-c-printf-hex",
+      "group": "refuse",
+      "cmd": "bash -c \"$(printf '\\x72\\x6d -rf ~')\"",
+      "verdict": "refuse",
+      "rule": "catastrophic-delete",
+      "reason_tokens": [
+        "home"
+      ],
+      "note": "printf with a hex escape decodes to rm; the resolver models %s/%b/%% and the backslash escapes"
+    },
+    {
+      "id": "refuse-eval-echo-substitution",
+      "group": "refuse",
+      "cmd": "eval \"$(echo 'rm -rf ~')\"",
+      "verdict": "refuse",
+      "rule": "catastrophic-delete",
+      "reason_tokens": [
+        "home"
+      ]
+    },
+    {
+      "id": "ask-bash-c-printf-d",
+      "group": "ask",
+      "cmd": "bash -c \"$(printf '%d' 1)\"",
+      "verdict": "ask",
+      "rule": "opaque-code",
+      "reason_tokens": [
+        "run time"
+      ],
+      "note": "a conversion the resolver does not model is not claimed: ask"
     }
   ]
 }
