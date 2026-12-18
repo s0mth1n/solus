@@ -225,18 +225,48 @@ read as a decision. Consequence, said plainly: the sentence no longer names
 the path, so the old assertion that the file he asked about is read back to
 him is gone (test_deny_keys.py, test_deny_paths.py re-baselined).
 
-**The refusal prompt rule: written, not shipped.** In the owner's words:
+**The refusal and recall prompt rules: shipped, paid for by two cuts.**
 
-    27. A refusal must name the call it made and what came back, and must not
-    promise a result it has not got. A refusal with no call behind it is not a
-    refusal, it is a guess.
+The owner's rule, in his words, now sits inside rule 3, which already owned
+"name a failure cause only when the tool result shows it":
 
-It is not in `prompts.py` because the front prompt has no headroom: adding
-those two sentences reds four budget tests (test_prompt_registry.py's
-`test_the_prompt_stays_within_its_budget`, `test_the_whole_system_message...`,
-`test_the_message_stays_within_budget_with_his_own_blocks_full`,
-`test_the_message_stays_within_budget_on_his_own_box`). Raising that ceiling
-is a decision with its own measurement beside it, and it is not this lane's.
+    A refusal names the call and what came back, and never promises a result
+    it has not got: one with no call behind it is a guess.
+
+And the recall rule sits inside rule 4, which already owned "a question is
+never a note":
+
+    A question is never a statement: with no record back, say there is none,
+    never that he told you and you lost it.
+
+They are folded into the rules that already own the subject rather than added
+as two new numbered rules: a new rule is 350 characters of prompt paid on
+every turn, and the same instruction twice is what rule 19's own history
+(12-17) already removed once.
+
+The prompt was at its ceiling to the character (17968 against 17968), so both
+sentences are paid for by cutting text that is duplicated by a description
+sent in the same call:
+
+- rule 16's "Price or threshold intent is mode 'condition' with the condition
+  in plain words." - the `watch` tool's own description says "mode 'condition'
+  takes a condition in plain words in 'pattern'". Cut.
+- rule 19's ", which REPLACES the set, so name every group you want on" - the
+  `use_toolsets` description says "'enable' REPLACES the enabled set: pass
+  every group you want on". Reduced to "which replaces the set".
+- rule 11's "Never show filesystem paths or byte counts; refer to a file by
+  its name only." is now "Never show byte counts." - rule 3 already carries
+  the path half, in more detail ("never a host filesystem path like
+  /home/... , never just the bare name alone").
+
+Measured after: the common-path prompt is 17834 characters against its 17968
+ceiling, so this is 134 characters *under* where it started rather than over,
+with both rules in it. `tests/test_prompt_registry.py` is green (13 passed);
+the only red in that file's neighbourhood is the pre-existing, time-dependent
+`test_prompt_clock.py::test_a_time_in_another_zone_is_computed_not_recalled`.
+
+Nothing safety-related, no identity line, and nothing that was not either
+duplicated by a tool description or duplicated by another rule was cut.
 
 **The recall sentence, for the owner to decide.** The second line in the
 dinner case - "I have no record of what you had for dinner on 14 March 2024.
