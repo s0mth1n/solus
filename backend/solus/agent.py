@@ -9639,9 +9639,22 @@ class Solus:
         released only when this pass came back.
         """
         tid = res.get("task_id") if isinstance(res, dict) else None
+        mine = False
         if tid:
+            # A CLAIM IS RELEASED BY WHOEVER TOOK IT (12-18). The sweep takes
+            # this key before it calls here, and this pass took it again on
+            # every path - then released it on the way out. Two owners of one
+            # key meant the inner release wiped the sweep's claim the moment
+            # _deliver_body returned, so a pass that spoke and whose delivered
+            # mark did not stick left no claim at all and the next pass said
+            # the same report a second time (tests/test_never_silent.py). A
+            # claim already held here belongs to the caller: this pass uses it
+            # and leaves it standing.
             try:
-                self.store.kv_set(f"delivery_sending:{tid}", str(time.time()))
+                if not self.store.kv_get(f"delivery_sending:{tid}"):
+                    self.store.kv_set(f"delivery_sending:{tid}",
+                                      str(time.time()))
+                    mine = True
             except Exception:      # noqa: BLE001 - a claim we cannot write
                 pass
         try:
@@ -9651,7 +9664,7 @@ class Solus:
             # worse than a result he can ask for again
             raise
         else:
-            if tid:
+            if tid and mine:
                 try:
                     self.store.kv_del(f"delivery_sending:{tid}")
                 except Exception:      # noqa: BLE001
