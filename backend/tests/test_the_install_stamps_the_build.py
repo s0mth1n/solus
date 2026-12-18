@@ -119,3 +119,42 @@ def test_the_stamp_is_written_on_the_already_current_path_too(tmp_path):
     assert second == first, (first, second)
     said, err = _build_the_process_would_report(tmp_path, prefix_backend)
     assert said == first, (said, err)
+
+
+def test_the_stamp_names_the_new_revision_after_an_update(tmp_path):
+    """THE UPDATE PATH IS THE ONE EVERY DEPLOY TAKES (main 12-18).
+
+    An install over a box already running a different revision moves the
+    checkout and then writes the stamp. The fresh-clone and already-current
+    paths each have a case; this is the third, and it is the one that has to
+    name the NEW revision, because the process that is about to start is the new
+    code and the no-op rule compares its answer with the commit on disk.
+    """
+    repo, env = _box(tmp_path)
+    code, out = _install(env)
+    assert code == 0, out
+    prefix_backend = tmp_path / "root/opt/solus/backend"
+    old_stamp = (prefix_backend / "solus/BUILD").read_text().strip()
+    old_head = _head(repo)
+    assert old_head.startswith(old_stamp), (old_stamp, old_head)
+
+    # a new revision on the origin the install fetches from
+    src = tmp_path / "src"
+    with open(src / "backend" / "requirements.txt", "a") as f:
+        f.write("# a second revision\n")
+    subprocess.run(["git", "-C", str(src), "-c", "user.email=a@b",
+                    "-c", "user.name=a", "commit", "-qam", "two"], check=True)
+    subprocess.run(["git", "-C", str(src), "push", "-q", str(repo), "main"],
+                   check=True)
+    new_head = _head(repo)
+    assert new_head != old_head, (old_head, new_head)
+
+    code, out = _install(env)
+    assert code == 0, out
+    assert "updating the existing checkout" in out, out   # the update path, not a no-op
+    stamp = (prefix_backend / "solus/BUILD").read_text().strip()
+    assert new_head.startswith(stamp), (stamp, new_head)
+    assert stamp != old_stamp, (old_stamp, stamp)
+    said, err = _build_the_process_would_report(tmp_path, prefix_backend)
+    assert said == stamp, (said, err)
+    assert new_head.startswith(said), (said, new_head)
