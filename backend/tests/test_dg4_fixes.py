@@ -7,6 +7,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def _texts(app):
@@ -122,6 +123,9 @@ def test_done_report_naming_a_missing_login_reclassifies_blocked(tmp_path):
         finally:
             d.cancel()
     run(asyncio.wait_for(go(), timeout=40))
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     reply = next(t for t in _texts(app) if t.startswith("Blocked: I need"))
     assert "hdfc" in reply.lower(), reply

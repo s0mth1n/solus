@@ -3,7 +3,7 @@ messages at human typing gaps (2-10s) is held, stitched, answered once."""
 import asyncio
 import time
 
-from test_core import make_app, run
+from test_core import make_app, run, turns_called
 from solus.agent import _chain_open
 
 
@@ -308,6 +308,9 @@ def test_a_real_credential_is_still_refused_and_the_refusal_is_spoken(tmp_path):
     # asserted, not the whole sentence, so a wording change does not red this.
     told = " ".join(str(t) for k, t in app.tg.sent if k == "text").lower()
     assert "won't store" in told, told
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 

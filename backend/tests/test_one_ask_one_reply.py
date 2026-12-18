@@ -16,7 +16,7 @@ line leave as one message, and a line that contradicts the ack does not go out.
 
 import asyncio
 
-from test_core import make_app
+from test_core import make_app, turns_called
 
 ASK = "remind me at 8:15 pm tomorrow to call the bank"
 
@@ -333,6 +333,9 @@ def test_a_fast_task_says_the_answer_and_nothing_before_it(tmp_path):
                     return
         asyncio.run(asyncio.wait_for(go(), timeout=60))
     finally:
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
     assert len(sent) == 1, sent
     assert "researching" not in sent[0].lower(), sent

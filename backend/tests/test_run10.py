@@ -6,7 +6,7 @@ import os
 
 from solus.store import Store
 from search_fake import install_fake_search
-from test_core import make_app, run
+from test_core import make_app, run, turns_called
 
 
 def test_d2_text_ask_never_builds_and_never_ships_an_empty_entry(tmp_path,
@@ -153,6 +153,9 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
     # second on the bounce
     assert lines == ["Comparing that now. I'll send you the result when "
                      "it's done."], lines
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 

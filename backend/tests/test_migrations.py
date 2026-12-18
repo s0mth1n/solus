@@ -17,6 +17,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from solus import migrations as M
 from solus.store import Store, SCHEMA
+from test_core import turns_called  # noqa: E402
 
 OLD_SCHEMA = """
 CREATE TABLE messages (
@@ -357,6 +358,9 @@ def test_a_turn_completes_on_a_store_that_predates_the_column(tmp_path):
         rows = app.store.tasks(10)
         said = [b for k, b in app.tg.sent if k == "text"]
     finally:
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
     assert rows, "no task row: the delegate path did not complete"
     got = app.store.task_get(rows[0]["id"])
@@ -432,6 +436,9 @@ def test_a_turn_completes_on_the_store_the_older_build_wrote(tmp_path):
         rows = app.store.tasks(10)
         said = [b for k, b in app.tg.sent if k == "text"]
     finally:
+        # the front door decides this turn before the model: the scripted
+        # front lane is never entered (scripts/script_inventory.py)
+        assert turns_called(srv) == {}, turns_called(srv)
         srv.stop()
     assert rows, "no task row: the delegate path did not complete"
     assert app.store.task_get(rows[0]["id"])["depth"] == 1

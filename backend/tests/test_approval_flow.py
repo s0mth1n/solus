@@ -7,7 +7,7 @@ from datetime import datetime
 
 from solus import agent as ag
 from solus import brief
-from test_core import make_app
+from test_core import make_app, turns_called
 
 TZ = None
 
@@ -287,6 +287,9 @@ def test_an_ignored_card_is_not_a_refusal(tmp_path, monkeypatch):
     joined = " ".join(seen["results"])
     assert "did not approve" not in joined, joined[:300]
     assert "went unanswered" in joined, joined[:300]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 

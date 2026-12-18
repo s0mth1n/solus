@@ -17,7 +17,7 @@ from solus.llm import LLM, AllProvidersDown
 from solus.store import Store
 from solus.telegram import _plain
 from solus.visible import scrub_ids
-from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run
+from test_core import FakeTG, MockLLMServer, make_app, make_cfg, run, turns_called
 
 
 @pytest.fixture(autouse=True)
@@ -987,6 +987,9 @@ def test_redelivered_update_makes_no_second_task(tmp_path):
         if "origin_msg" in app.store.tasks()[0].keys() else True
     assert any('"duplicate_update_dropped"' in ln
                for ln in open(app._log_path))
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -1026,6 +1029,9 @@ def test_false_running_claim_with_nothing_running_retries(tmp_path):
     texts = [b for k, b in app.tg.sent if k == "text"]
     assert not any("already running" in t for t in texts)
     assert len(app.store.tasks()) == 1
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -1043,6 +1049,9 @@ def test_running_claim_dropped_when_task_started_for_same_message(tmp_path):
     run(go())
     assert not any("already running" in b for k, b in app.tg.sent
                    if k == "text")
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -1398,6 +1407,9 @@ def test_unrelated_burst_makes_two_tasks_each_own_origin(tmp_path):
     run(go())
     origins = sorted(app.store.task_origin(t["id"]) for t in app.store.tasks())
     assert origins == [100, 101]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -1724,6 +1736,9 @@ def test_pdf_asked_but_only_txt_retries_then_fails(tmp_path):
         "SELECT status FROM tasks").fetchone()["status"] == "failed"
     assert any(t.startswith("That one failed:") for t, _ in sent)
     assert not [1 for k, _ in app.tg.sent if k == "doc"]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -1957,6 +1972,9 @@ def test_unknown_named_subject_never_revises_unrelated(tmp_path):
         "SELECT title, brief FROM tasks ORDER BY id").fetchall()
     assert len(rows) == 2 and "Nothing" not in rows[1]["brief"]
     assert "(revised)" not in rows[1]["title"]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -2259,6 +2277,9 @@ def test_galaxy_message_never_revises_nothing_task(tmp_path):
     assert len(rows) == 1 and "Galaxy S26" in rows[0]["title"]
     assert "(revised)" not in rows[0]["title"]
     assert "Nothing" not in rows[0]["brief"]
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -2439,6 +2460,9 @@ def test_change_cue_never_dedupes_and_makes_new_task(tmp_path):
     run(asyncio.sleep(0.3))
     assert not any("Already did that" in t for t, _ in sent), sent
     assert len(app.store.tasks()) == 2
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -2603,6 +2627,9 @@ def test_step_cap_failure_without_pdf_retries_once(tmp_path):
     run(go())
     assert any("worker_no_pdf_retry" in l for l in
                open(app._log_path).read().splitlines())
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -2953,6 +2980,9 @@ def test_stale_dedupe_offer_yes_says_yes_to_what(tmp_path):
     run(app.handle({"text": "yes", "message_id": 1211}))
     assert any("Yes to what" in t for t, _ in sent), sent
     assert app.store.tasks() == []
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -3115,6 +3145,9 @@ def test_bare_ok_after_delivery_line_gets_ok_reaction(tmp_path):
     run(app.handle({"text": "ok", "message_id": 1400}))
     assert (1400, "👌") in app.tg.reacts
     assert not any("Yes to what" in t for t, _ in sent), sent
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -3151,6 +3184,9 @@ def test_task_list_reply_to_new_brief_is_retried(tmp_path):
     run(asyncio.sleep(0.3))
     assert any("Kushan" in r["title"] for r in app.store.tasks())
     assert not any("task list" in t.lower() for t, _ in sent), sent
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -4685,6 +4721,9 @@ def test_thin_research_answer_bounces_once(tmp_path):
     assert "example.com" in res
     assert any("Final check" in str(r.get("messages", []))
                for r in srv.requests)
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -4705,6 +4744,9 @@ def test_undated_source_survives_one_bounce_and_delivers(tmp_path):
     res = app.store.db.execute("SELECT result FROM tasks WHERE id=?",
                                (row["id"],)).fetchone()["result"]
     assert "Pixel 8a" in res
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -19403,6 +19445,9 @@ def test_reg262_control_through_the_real_turn(tmp_path):
     sent = _capture(app)
     run(app.handle({"text": new, "message_id": 701}))
     run(asyncio.sleep(0.3))
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
     assert not any("Already did that" in t for t, _ in sent), sent
     assert started, "the second document ask made no task of its own"

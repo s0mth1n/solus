@@ -9,6 +9,7 @@ import sys
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 from solus.store import Store  # noqa: E402
+from test_core import turns_called  # noqa: E402
 
 
 def test_manifest_roundtrip(tmp_path):
@@ -127,6 +128,9 @@ def test_sb1_login_job_routes_through_manifest_no_android_pointer(tmp_path):
     for t in texts:
         assert "accessibility" not in t.lower(), t
         assert "android" not in t.lower(), t
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -183,6 +187,9 @@ def test_sb1_fragment_label_becomes_a_noun_phrase(tmp_path):
     assert man["needs"][0]["status"] == "granted", man
     assert any(t.startswith("Resumed:") and "hdfc" in t.lower()
                for t in texts), texts
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 

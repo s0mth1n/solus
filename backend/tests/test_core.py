@@ -660,6 +660,9 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # task ledger
     rows = app.store.tasks()
     assert rows[0]["status"] == "done"
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -3816,6 +3819,9 @@ def test_a_stated_word_count_is_counted_not_estimated(tmp_path):
     sent = " ".join(b for k, b in app.tg.sent if k == "text")
     assert "24 words" in sent, sent
     assert "18 words" not in sent, sent
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -3913,6 +3919,9 @@ def test_an_overclaim_on_a_worker_evidence_is_shown_not_withdrawn(tmp_path):
     sent = " ".join(b for k, b in app.tg.sent if k == "text")
     assert "did read the file back" in sent, sent
     assert "can't read files back" not in sent, sent
+    # the front door decides this turn before the model: the scripted
+    # front lane is never entered (scripts/script_inventory.py)
+    assert turns_called(srv) == {}, turns_called(srv)
     srv.stop()
 
 
@@ -4047,6 +4056,7 @@ def _texts(app):
 
 
 import pytest as _pytest_env
+from test_core import turns_called  # noqa: E402
 
 
 @_pytest_env.fixture(autouse=True)
