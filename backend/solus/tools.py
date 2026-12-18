@@ -3374,7 +3374,7 @@ def _private_guard(ctx, path: str) -> str | None:
     # backups, the pairing file and the stop flag. The incident this guard
     # came from (12-11) was the credential file, which is on that list.
     from . import deny as _deny
-    hit = _deny.refuse(full, getattr(ctx, "cfg", None))
+    hit = _deny.refuse(full, getattr(ctx, "cfg", None), data_root=root)
     if hit:
         return hit
     return None

@@ -53,6 +53,15 @@ _DB_SUFFIX = (".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite",
 # the app's own private files inside the data folder: what it starts from,
 # what it records, and the secrets store with the key that opens it
 _PRIVATE_FILES = {
+    # THE APP'S OWN API TOKENS (12-19). These are the credential the 12-11
+    # incident read (data/app_token, written by appapi.py and read by
+    # installcheck.py), and the ARC bridge's beside it. They were missing
+    # from this list, so the narrowing of tools._private_guard to this
+    # module on 12-18 left the file it was built for readable again -
+    # the guard's own comment says the incident was the credential file
+    # "which is on that list", and it was not.
+    "app_token": "is the app's own API token",
+    "arc_token": "is the app's own ARC bridge token",
     "secrets.json": "is the app's secrets store",
     "secrets.key": "is the key that opens the app's secrets store",
     "config.yaml": "is the app's own config, not a task's file",
@@ -179,8 +188,15 @@ def _sentence(written: str, why: str) -> str:
             "read, run or changed.")
 
 
-def refuse(path, cfg=None) -> str | None:
-    """The refusal for a path a tool named, or None when it may be touched."""
+def refuse(path, cfg=None, data_root=None) -> str | None:
+    """The refusal for a path a tool named, or None when it may be touched.
+
+    data_root overrides where "inside the app's data folder" is judged from.
+    A caller that has already resolved the data root (tools._private_guard
+    takes it from the context's own data_path) must not have that judgement
+    depend on the config agreeing with it: with no cfg at all the whole
+    data-folder branch used to be skipped, and a guard built to refuse the
+    credential file answered None for every path under it."""
     if path is None:
         return None
     raw = str(path).strip().strip("\"'")
@@ -191,7 +207,7 @@ def refuse(path, cfg=None) -> str | None:
         if _real(secret) == real:
             return _sentence(raw, "holds the app's keys, not a task's data")
     name = os.path.basename(real).lower()
-    data = _data_dir(cfg)
+    data = _real(data_root) if data_root else _data_dir(cfg)
     if data:
         if _within(real, os.path.join(data, "backups")):
             return _sentence(raw, "holds the app's own database backups")
