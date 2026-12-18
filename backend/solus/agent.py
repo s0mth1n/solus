@@ -13929,6 +13929,17 @@ class Solus:
                     # less resolved than the row the composer writes for the
                     # same fact, and the quality rule then treats a good row
                     # as a lesser one (main 12-11).
+                    # THE EXTRACTOR'S PARAPHRASE CAN DROP THE QUALIFIER TOO
+                    # (12-19): it answers "the dinner is on saturday" for a
+                    # sentence that also carried a condition, so the test is
+                    # on HIS sentence, not on the line the extractor wrote.
+                    # The extraction still decided this is worth keeping; the
+                    # row is his words.
+                    if _QUALIFIER.search(text or ""):
+                        if self._verbatim_fact(text, msg_id,
+                                               why="qualified"):
+                            stored_any = True
+                        continue
                     if self._day_fact(_one, msg_id):
                         # the composer wrote the row: count it, or the
                         # self-fallback below writes his raw sentence again
@@ -17609,6 +17620,7 @@ class Solus:
         self._day_note = ""
         self._day_decline = ""
         self._day_ask = ""
+        self._day_qualified = False
         if tools.looks_secret(q):
             # A CARD NUMBER IN A DAY STATEMENT WAS STORED WITH THE NUMBER IN
             # THE ROW (PARITY C6, 12-16): "my card number 4111 1111 1111
@@ -17631,6 +17643,12 @@ class Solus:
         if re.search(r"(?i)\bevery\b|\beach\b", q):
             return None         # a recurring ask, not a fact about a date
         m = _MOVE_DAY.search(q) or _DAY_STATEMENT.search(q)
+        if m and _QUALIFIER.search(q):
+            # the sentence names a day AND carries a condition the composed
+            # line has no room for, so nothing is composed here
+            self._day_qualified = True
+            self.trace("day_fact_qualified", text=q[:80])
+            return None
         if not m:
             # A FRONTED DAY IS THE SAME STATEMENT (12-16): "friday I'm at the
             # dentist" named a day and a thing, and the composer dropped it
@@ -17648,6 +17666,11 @@ class Solus:
                 if _rest:
                     return self._day_fact(
                         f"{_hpre}{_rest} on {_fd.group(1)}", msg_id)
+            if _SELF_NEGATION.match(q) and not _CORR_TAIL.search(q) \
+                    and not _CORRECTION_CUE.search(q):
+                self._day_qualified = True
+                self.trace("day_fact_negated", text=q[:80])
+                return None
             # A TIME WITH NO WEEKDAY IS STILL A FACT HE STATED (gap
             # D1): "the flight from pune is at 6pm" used to reach the
             # model and store nothing, so the row he trusts never
@@ -17980,6 +18003,43 @@ class Solus:
                             source_message_id=msg_id)
         self.trace("time_fact", text=line[:60])
         return line
+
+    def _verbatim_fact(self, text: str, msg_id=None, why: str = ""):
+        """His sentence as the fact, when the composer cannot say it whole.
+
+        THE ONE PATH THAT CANNOT LOSE ANYTHING (12-19). The composer can say
+        "the dinner is on Saturday 26 Dec 2026" and cannot say "unless
+        priya's flight is delayed", so a qualified sentence is stored as he
+        wrote it - pronouns, condition and all. It is not a bypass: the
+        callers reach here only where the product already decided the
+        sentence is worth keeping, and the composer's own refusals still
+        apply, so it inherits them rather than going round them.
+
+        NEVER TRUNCATED. A verbatim fact with its tail cut off is a
+        half-truth with the qualifier cut off, which is the exact thing this
+        exists to prevent - so a sentence over the cap is REFUSED, not
+        trimmed.
+        """
+        q = " ".join((text or "").split())
+        if not q:
+            return None
+        if tools.looks_secret(q):
+            self.trace("verbatim_fact_refused", why="secret",
+                       text="[redacted]")
+            return None
+        if self._day_fact_refuse(q):
+            self.trace("verbatim_fact_refused", why="ask_or_instruction",
+                       text=q[:60])
+            return None
+        if len(q.split()) > 80:
+            self.trace("verbatim_fact_refused", why="too_long",
+                       words=len(q.split()))
+            return None
+        new_id = self.store.remember("fact", q, source="chat",
+                                     log_action=True,
+                                     source_message_id=msg_id)
+        self.trace("verbatim_fact", why=why, text=q[:80])
+        return new_id
 
     # The headers the front prompt's memory blocks are written under, so the
     # memory share is measured from the prompt that will actually be sent
@@ -24157,6 +24217,10 @@ class Solus:
                     _day_line = self._day_fact(text, reply_to)
                 except Exception:
                     _day_line = None
+                if not _day_line and getattr(self, "_day_qualified", False):
+                    # recognised as a fact and refused as a COMPOSITION: his
+                    # words keep the qualifier the composed line would drop
+                    self._verbatim_fact(text, reply_to, why="qualified")
             _decline = getattr(self, "_day_decline", "") or ""
             if _decline and not _day_line:
                 self.store.add_message(CHAT_SESSION, "user", text,
@@ -44323,6 +44387,27 @@ _DAY_ANY = re.compile(
 # clock is read here and written in the shape _time_fact already uses; the
 # reminder phrasing stays an instruction and is refused before this is
 # reached (an instruction is not a fact about the world).
+# A QUALIFIER THE COMPOSED LINE CANNOT CARRY (12-19). "the dinner is on
+# saturday unless priya's flight is delayed" composed "the dinner is on
+# Saturday 26 Dec 2026" - confident and half wrong, which is worse than no
+# row. The composer can say the day and cannot say the condition, so it
+# refuses to compose and the caller stores his sentence whole instead.
+#
+# ONLY CONDITIONS. A bare "not" is not here on purpose: "actually the shoot
+# is on saturday, not friday" is a CORRECTION the swap path owns, and a
+# trigger that reads its "not" as a qualifier stops the correction working
+# (measured 12-19: fourteen day tests red).
+_QUALIFIER = re.compile(
+    r"(?i)\b(?:unless|only if|in case|provided|as long as|depending on|"
+    r"but only)\b|\bif\b")
+# A NEGATED FACT IS STILL A FACT (12-19): "I'm not going to the wedding" is
+# the thing he will ask about later, and composing over it either drops the
+# negation or stores its positive. First person only, and never a trailing
+# "not <weekday>", which is the correction shape again.
+_SELF_NEGATION = re.compile(
+    r"(?i)^\s*(?:i|we)(?:'m|'re| am| are| will|'ll| was| were| do| don't| "
+    r"have| haven't)?\b[^.!?]*\b(?:not|won't|never|isn't|aren't|don't)\b")
+
 _CLOCK_IN = re.compile(
     r"(?i)\b(?:at|by|around|about)\s+"
     # A 24-HOUR CLOCK IS A CLOCK (12-19): "the call is at 15:30 on monday"
