@@ -2900,6 +2900,37 @@ class Solus:
             except Exception as e:
                 self.trace("silence_loop_error", err=type(e).__name__)
 
+    async def _orphan_dir_check(self) -> list:
+        """Name every kept WAL that nothing has told him about, once each.
+
+        The file is the evidence and the record is only what was claimed about
+        it: a kept WAL with no record beside it is an orphan whose announcement
+        never happened. Said once per file - the set of names already told is
+        kept on the instance - so a pulse every 20 s does not become a drumbeat,
+        and a NEW orphan is still said the first time it is seen.
+        """
+        from .health import orphans_unannounced
+        unannounced = orphans_unannounced(self.store.data_dir)
+        told = self.__dict__.setdefault("_orphans_told", set())
+        fresh = [r for r in unannounced if r.get("file") not in told]
+        if not fresh:
+            return []
+        told.update(str(r.get("file")) for r in fresh)
+        total_bytes = sum(int(r.get("bytes") or 0) for r in fresh)
+        self.trace("store_orphan_unannounced", count=len(fresh),
+                   files=[r.get("file") for r in fresh], bytes=total_bytes)
+        first = fresh[0]
+        await self._poll_say(
+            "One of my database files was replaced under me and I kept a copy "
+            f"before reconnecting: {first['file']} "
+            f"({first['bytes']} bytes) at {first['at']}"
+            + (f" by pid {first['pid']}" if first.get("pid") else "")
+            + ". I did not manage to record it at the time, so I am telling "
+            "you now. It is readable and it is not in the database"
+            + (f"; {len(fresh)} of them in all, {total_bytes} bytes."
+               if len(fresh) > 1 else "."))
+        return fresh
+
     async def _alive_loop(self) -> None:
         """A cheap pulse so the next boot can tell a kill from a clean
         stop and say how long the gap was."""
@@ -2973,6 +3004,19 @@ class Solus:
                         "My database connection lost the files it was writing "
                         "to and could not reconnect. Nothing I save is "
                         "reaching the disk until this is fixed.")
+            # AN ORPHAN NOBODY ASKED ABOUT IS STILL SILENT (main 12-19): the
+            # store's own announcement is a log line and a kv record, and on
+            # the box two kept WALs in a row (20:14:07, 20:22:46) had neither,
+            # because the process died between copying the bytes and saying so.
+            # health reads the directory and would name them - but health runs
+            # when somebody asks, and nobody asked for five hours. So the pulse
+            # asks, every 20 s, because the pulse is the one thing that runs
+            # whether or not anyone is looking. It is a listdir and a stat per
+            # kept file, on a directory that is empty unless something is wrong.
+            try:
+                await self._orphan_dir_check()
+            except Exception as e:      # noqa: BLE001 - never stops the pulse
+                self.trace("store_orphan_scan_failed", err=type(e).__name__)
             try:
                 self._kv_set("alive_ts", str(time.time()))
             except Exception as e:      # noqa: BLE001 - the loop must keep going

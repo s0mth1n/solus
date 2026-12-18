@@ -230,6 +230,20 @@ def _who_removed(holders: dict, owner_pid: int | None) -> str:
             "them has exited and cannot be named from here")
 
 
+def orphans_unannounced(data_dir: str) -> list:
+    """The kept WALs nothing has told him about, read from the directory.
+
+    One read, used by two callers that must agree: health's problem list, and
+    the pulse, which runs whether or not anyone asks health (main 12-19). An
+    orphan that is only reported when somebody happens to ask is silent for
+    exactly as long as nobody asks, and on the box that was five hours.
+    """
+    try:
+        return list(_orphans(data_dir).get("unrecorded") or [])
+    except Exception:      # noqa: BLE001 - a scan never stops the caller
+        return []
+
+
 def _orphans(data_dir: str) -> dict:
     """Orphan WALs kept under data/orphans/, and whether each has a record.
 
