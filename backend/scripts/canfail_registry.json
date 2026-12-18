@@ -541,8 +541,8 @@
  {
   "name": "the stop reply says stopped and nothing stops",
   "file": "backend/solus/agent.py",
-  "find": "            n = await self.stop_all()",
-  "replace": "            n = 1  # the reply says stopped, nothing is stopped",
+  "find": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = await self.stop_all()",
+  "replace": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = 1  # the reply says stopped, nothing is stopped",
   "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
  },
  {
