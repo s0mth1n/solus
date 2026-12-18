@@ -526,6 +526,21 @@ die() {
   exit 1
 }
 
+# A FAILED SANDBOX PROOF IS A FAILED INSTALL (main 12-18). The install used to
+# print "the shell is unusable" and then exit 0, so a deploy that left every
+# command refused read as a success. The service is installed and running by
+# the time this is reached, so the failure is stated at the end and the exit
+# code carries it.
+finish() {
+  if [ "${1:-0}" = "0" ] && [ "${SANDBOX_UNPROVEN:-0}" = "1" ]; then
+    printf '\ninstall: FAILED the sandbox proof: a shell command and a background\n' >&2
+    printf 'job are both refused on this box until it is fixed. Everything else\n' >&2
+    printf 'is installed and the service is running.\n' >&2
+    exit 1
+  fi
+  exit "${1:-0}"
+}
+
 # one command, four things it can do. Everything else (data, config) is
 # left alone by all of them unless --purge says otherwise. The arguments were
 # parsed once, at the top of this script.
@@ -1453,42 +1468,105 @@ PY
   # THE REASON, NOT A SENTENCE (main 12-16): "could not be proven" alone sent
   # the next person hunting for a missing package that is installed. The probe
   # now says which of the three it was and quotes its own error.
-  # THE PROBE RUNS THE WAY THE SERVICE RUNS (main 12-16): the same
-  # interpreter, the same cwd and the same PYTHONPATH as ExecStart. Without
-  # the cd it died on "No module named solus" and reported that as the
-  # sandbox's fault. And with the same ambient capabilities the unit has, so
-  # bwrap sees what it will see at boot instead of a friendlier process.
-  # THE CHECK RUNS THE WAY THE SERVICE WILL, OR IT SAYS IT DID NOT (main 12-16).
-  # It used to ask setpriv to RAISE the caps on a runuser process that has none,
-  # which the kernel refuses ("apply capabilities: Operation not permitted"), so
-  # a box whose sandbox works read as unusable. The caps come from the unit, so
-  # the check runs in a transient unit carrying them when systemd is there, and
-  # without them (saying so) when it is not.
-  sb_probe='from solus import shellrun; print(shellrun.sandbox_reason() or "proven"); raise SystemExit(0 if shellrun.bwrap_available() else 1)'
-  sandbox_how="without the unit's capabilities: no systemd here to grant them"
-  if command -v systemd-run >/dev/null 2>&1 \
-     && systemctl is-system-running >/dev/null 2>&1; then
-    sandbox_why=$(systemd-run -q --unit="solus-probe-$$" --uid="$USER_NAME" --wait --pipe \
+  # THE PROOF RUNS THE WAY THE SERVICE RUNS, AND IT RUNS A JOB TOO (main 12-18).
+  # Two holes, both measured on the live box rather than argued:
+  #  - the proof was skipped unless `systemctl is-system-running` answered
+  #    "running". A box that reports "degraded" - this one does - fell through
+  #    to the no-capability path, which is the one configuration where bwrap
+  #    cannot fail, so the check could not see the failure it exists for. The
+  #    caps are granted whenever systemd-run can grant them, degraded or not.
+  #  - the proof only asked whether a command in a turn could be sandboxed. A
+  #    background job builds its own argv and execs bwrap itself, and on this
+  #    box that argv carried the unit's capabilities straight into bwrap, which
+  #    refused to start: every job died on its first line while the install
+  #    printed "the sandbox is proven". So the proof now starts a real job
+  #    through bgjob.start and requires what it printed to land in its log.
+  # A proof that cannot be run in the unit's own context is not a proof of
+  # anything (main 12-18): when systemd-run is on the box and this is a real
+  # install, a failed proof fails the install instead of printing and leaving
+  # with 0.
+  SANDBOX_UNPROVEN=0
+  proof_py=/tmp/solus-install-proof-$$.py
+  ( umask 022; cat > "$proof_py" <<'PROOF'
+import os, shutil, sys, tempfile, time
+from solus import bgjob, shellrun
+
+ws = sys.argv[1]
+why = shellrun.sandbox_reason()
+if not shellrun.bwrap_available():
+    print("sandbox: " + (why or "could not run"))
+    raise SystemExit(3)
+print("sandbox: proven")
+# OUTSIDE THE WORKSPACE, AND NOT BOUND INTO IT. A proof folder under the
+# workspace is refused by the same guard that keeps the store out of a job's
+# namespace (the working folder covered the data folder), and the log folder
+# does not need to be reachable once the job drops: the child reports its exit
+# code on its own stdout, which the parent owns.
+d = tempfile.mkdtemp(prefix="solus-install-proof-")
+try:
+    r = bgjob.start("echo solus-job-proof", data_dir=d, cwd=ws,
+                    sandbox=True, require=True)
+    if r.get("refused"):
+        print("job: refused: " + str(r["refused"]))
+        raise SystemExit(4)
+    jid = str(r.get("id") or "")
+    st = {"status": "starting"}
+    for _ in range(160):
+        st = bgjob.status(jid, data_dir=d)
+        if st.get("status") in ("finished", "gone", "stopped", "lost"):
+            break
+        time.sleep(0.25)
+    tail = "\n".join(st.get("tail") or [])
+    if st.get("status") == "finished" and "solus-job-proof" in tail:
+        print("job: ok")
+    else:
+        print("job: " + str(st.get("status") or "?") + " exit="
+              + str(st.get("exit_code")) + " said=" + (tail or "(nothing)"))
+        raise SystemExit(5)
+finally:
+    shutil.rmtree(d, ignore_errors=True)
+PROOF
+  ) || die "could not write the sandbox proof script"
+  chmod 0644 "$proof_py"
+  proof_out=""
+  proof_in_unit=0
+  proof_how="without the unit's capabilities: systemd-run is not on this box"
+  if [ "${SOLUS_NO_SYSTEMD:-0}" != "1" ] \
+     && command -v systemd-run >/dev/null 2>&1; then
+    # no is-system-running gate: "degraded" is a normal state on this host and
+    # it is not a reason to stop asking the only question that matters
+    proof_in_unit=1
+    proof_how="in a transient unit carrying the unit's capabilities"
+    proof_out=$(systemd-run -q --unit="solus-probe-$$" --uid="$USER_NAME" \
+        --wait --pipe \
         --property=AmbientCapabilities="CAP_SETUID CAP_SETGID" \
         --property=CapabilityBoundingSet="CAP_SETUID CAP_SETGID" \
         --property=Environment=SOLUS_WORKSPACE_ROOT="$SHELL_WORK" \
         --property=Environment=SOLUS_SHELL_USER="$SHELL_USER" \
+        --property=Environment=SOLUS_REQUIRE_SANDBOX=1 \
         --property=Environment=PYTHONPATH="$PREFIX/backend" \
         --property=WorkingDirectory="$PREFIX/backend" \
-        "$PREFIX/venv/bin/python" -c "$sb_probe" 2>&1) || true
-    sandbox_how="in a transient unit carrying the unit's capabilities"
+        "$PREFIX/venv/bin/python" "$proof_py" "$SHELL_WORK" 2>&1) || true
   else
-    sandbox_why=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
+    proof_out=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
          set -a; [ -f $envfile ] && . $envfile; set +a; \
          SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
-         PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python -c '$sb_probe'" 2>&1) || true
+         PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python \
+         $proof_py $SHELL_WORK" 2>&1) || true
   fi
-  if [ "$sandbox_why" = "proven" ]; then
-    printf '  the sandbox is proven as %s sees it (%s), and it is required\n' \
-      "$USER_NAME" "$sandbox_how"
+  rm -f "$proof_py"
+  sandbox_why=$(printf '%s\n' "$proof_out" | sed -n 's/^sandbox: //p' | head -1)
+  job_why=$(printf '%s\n' "$proof_out" | sed -n 's/^job: //p' | head -1)
+  if [ "$sandbox_why" = "proven" ] && [ "$job_why" = "ok" ]; then
+    printf '  the sandbox is proven as %s sees it (%s): a command runs, and a\n' \
+      "$USER_NAME" "$proof_how"
+    printf '  background job starts and its output lands\n'
   else
-    printf '  the agent shell cannot be sandboxed as %s will see it: %s\n' \
-      "$USER_NAME" "$sandbox_why"
+    printf '  the agent shell cannot be sandboxed as %s will see it (%s)\n' \
+      "$USER_NAME" "$proof_how"
+    [ -n "$sandbox_why" ] && printf '  sandbox: %s\n' "$sandbox_why"
+    [ -n "$job_why" ] && printf '  background job: %s\n' "$job_why"
+    printf '%s\n' "$proof_out" | sed -n 's/^/    /p'
     printf '  It is required, so a shell command is refused with that reason\n'
     printf '  instead of running unconfined: the shell is unusable until this\n'
     # NOT "nothing else about this box is wrong" (main 12-16): that claimed a
@@ -1496,6 +1574,7 @@ PY
     # printed while the shell was working fine. Say what this install
     # actually knows, which is the one thing it could not prove.
     printf '  is fixed. This is the one thing the install could not prove.\n'
+    [ "$proof_in_unit" = "1" ] && SANDBOX_UNPROVEN=1
   fi
   # kept so the box can update itself later, and only ever in a 0600 file the
   # service user owns: shell commands run as another user, so it is not in
@@ -1963,7 +2042,7 @@ if printf '%s' "$H" | grep -q 'process:   up' \
     printf '  A bot token Telegram rejects is the usual cause. Put a working one in\n'
     printf '  %s and restart it: systemctl restart solus\n' "$ETC/solus.env"
   fi
-  exit 0
+  finish 0
 fi
 printf '\ninstall: the service is running but health cannot see it:\n' >&2
 printf '%s\n' "$H" >&2

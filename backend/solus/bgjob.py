@@ -28,6 +28,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import signal
 import tempfile
 import threading
@@ -142,8 +143,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # the token rides IN the command line as a comment: that is what
     # proves a pid is still ours after a restart, when the app is no longer
     # the parent and cannot reap or trust a recycled pid
+    # THE CHILD SAYS HOW IT ENDED ON ITS OWN STDOUT (main 12-18). The exit
+    # file lives in the app's data folder, which the shell user cannot reach
+    # once the job drops to it, so the file is a fallback now and the last
+    # line of the log is the record: the parent owns that file and it
+    # survives a restart. The token in the line is what proves it is ours.
     wrapped = (f"# {token}\n{command}\n"
-               f"printf '%s' $? > {shlex.quote(exit_path)}\n")
+               f"_solus_rc=$?\n"
+               f"printf '%s' \"$_solus_rc\" > {shlex.quote(exit_path)} "
+               f"2>/dev/null\n"
+               f"printf 'SOLUS-EXIT:%s:%s\\n' \"$SOLUS_BG_ID\" \"$_solus_rc\"\n")
     shell = shellrun.scrub_env().get("SHELL") or "/bin/sh"
     # ONE READ OF THE STATE, USED FOR BOTH DECISIONS (main 12-16).
     # bwrap_available() is itself sandbox_state() == "passed", so asking it and
@@ -153,6 +162,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     _st = shellrun.sandbox_state()
     _proven = _st.get("state") == "passed"
     argv = []
+    _confined = False
     if sandbox and _proven:
         from . import landlock as _landlock
         try:
@@ -163,13 +173,43 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # no exit file was ever written, and status() read a missing file
             # as gone/lost for every job that ended. The log file looked fine
             # because the parent captures stdout into it.
-            argv = shellrun.bwrap_argv(wrapped, cwd, shell, net,
-                                       data_dir=data_dir, extra_rw=[logs])
+            # THE LOG FOLDER IS ONLY BOUND WHEN THE CHILD IS THE APP USER
+            # (main 12-18). After the drop the child is the shell user, and
+            # the data folder is 0700 for the app user alone: bwrap cannot
+            # even stat the bind ("Can't find source path ... Permission
+            # denied") and the job died on it. The exit status travels on the
+            # log's last line instead, so nothing is lost by leaving it out.
+            _ident = shellrun.shell_identity()
+            _extra = [] if shellrun.drops(_ident) else [logs]
+            # THE JOB ASKS THE PROBE THE SAME QUESTION THE TURN DOES (main
+            # 12-18). This host will not mount a private /proc ("bwrap: Can't
+            # mount proc on /newroot/proc: Operation not permitted"), and the
+            # in-turn path passes the probe's finding through as proc=False.
+            # A job that asked for one anyway died on the mount, which is the
+            # same shape as the capability refusal: a job path that never
+            # learned what the turn path knew.
+            _bwrap = shellrun.bwrap_argv(wrapped, cwd, shell, net,
+                                         data_dir=data_dir, extra_rw=_extra,
+                                         proc=not bool(_st.get("no_proc")))
         except _landlock.UnsafeWorkspace as e:
             # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
             # bwrap binds whatever it is handed, and a job outlives the turn,
             # so the sentence is the whole answer here.
             return {"refused": str(e)}
+        if _bwrap:
+            # A JOB GETS THE SAME PREFIX A COMMAND GETS (main 12-18). The unit
+            # carries CAP_SETUID and CAP_SETGID so the shell can change to the
+            # shell user, and bwrap refuses to start when the process that
+            # execs it holds capabilities ("bwrap: Unexpected capabilities but
+            # not setuid, old file caps config?"). A command in a turn is
+            # launched through shellrun._exec_prefix and works; a job built its
+            # argv here and exec'd bwrap itself, so on the live box every job
+            # died on its first line while the in-turn shell ran fine. Same
+            # prefix, same reason: use the caps for the uid change, clear them,
+            # then exec bwrap - so the job also runs as the shell user rather
+            # than keeping the identity that holds the keys.
+            argv = shellrun._exec_prefix(_ident) + _bwrap
+            _confined = True
     if not argv:
         argv = [shell, "-c", wrapped]
     env = shellrun.scrub_env()
@@ -182,7 +222,6 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # all when it was false, so a job that ran with my own access read exactly
     # like one that did not. The state is asked once, here, because the box can
     # change between the job and the question about it.
-    _confined = bool(argv and argv[0].endswith("bwrap"))
     _raw = str(_st.get("reason") or "")
     _why = "" if _confined else (
         "off" if not sandbox else (_raw or shellrun.sandbox_kind()
@@ -240,12 +279,27 @@ def status(jid: str, *, data_dir: str) -> dict:
             exit_code = int((f.read() or "").strip() or -1)
     except (OSError, ValueError):
         exit_code = None
+    lines, size, capped = _tail(row.get("log") or "")
+    if exit_code is None:
+        # THE LAST LINE THE CHILD WROTE IS ITS STATUS (main 12-18). The exit
+        # file sits in a folder the dropped child cannot write to, so the
+        # wrapper also prints the code, with the job's own token in the line.
+        want = str(row.get("token") or "")
+        for ln in reversed(lines):
+            if not ln.startswith("SOLUS-EXIT:"):
+                continue
+            bits = ln.split(":")
+            if len(bits) >= 3 and bits[1] == want:
+                try:
+                    exit_code = int(bits[2])
+                except ValueError:
+                    exit_code = None
+            break
     running = _alive(int(row.get("pid") or 0), row.get("token") or "")
     if exit_code is not None:
         running = False
     out["running"] = running
     out["exit_code"] = exit_code
-    lines, size, capped = _tail(row.get("log") or "")
     out["tail"] = lines
     out["bytes"] = size
     out["capped"] = capped
@@ -311,7 +365,17 @@ def mark_ended(data_dir: str, jid: str, reason: str,
 
 
 def _signal(pid: int, sig) -> None:
-    """Signal the job's whole session, or the process when the group is gone."""
+    """Signal the job's whole session, or the process when the group is gone.
+
+    A DROPPED JOB IS ANOTHER USER (main 12-18). The app runs as the user that
+    holds the keys; a sandboxed job runs as the shell user. kill(2) then
+    answers EPERM and the job survives its own stop - measured on the live
+    box: stop() returned stopped:false and every process was still alive
+    after the grace. The unit holds CAP_SETUID and CAP_SETGID for the drop, so
+    the signal is sent from a child that has changed to the shell user: the
+    same uid as the target, so no CAP_KILL is needed (and CAP_KILL would let
+    the app signal anything on the box).
+    """
     for group in (True, False):
         try:
             if group:
@@ -319,10 +383,33 @@ def _signal(pid: int, sig) -> None:
             else:
                 os.kill(pid, sig)
             return
-        except (ProcessLookupError, PermissionError):
+        except ProcessLookupError:
+            continue
+        except PermissionError:
+            if _signal_as_shell(pid, sig, group):
+                return
             continue
         except OSError:
             continue
+
+
+def _signal_as_shell(pid: int, sig, group: bool) -> bool:
+    """Send sig to the job's group (or pid) from the shell user's own uid.
+
+    THE GROUP FIRST, BECAUSE A JOB SPAWNS CHILDREN (main 12-18): killing the
+    bwrap pid alone leaves whatever it started running.
+    """
+    ident = shellrun.shell_identity()
+    if not shellrun.drops(ident):
+        return False
+    target = f"-{pid}" if group else str(pid)
+    argv = shellrun._exec_prefix(ident) + [
+        "/bin/kill", "-" + signal.Signals(sig).name, "--", target]
+    try:
+        done = subprocess.run(argv, capture_output=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
 
 
 def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
