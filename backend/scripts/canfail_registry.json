@@ -516,5 +516,19 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "the delivery count is read back from the store, so a restart keeps it",
+  "file": "backend/solus/agent.py",
+  "find": "        n = int(mem.get(tid) or 0)\n        if not n:\n            try:\n                n = int(self.store.kv_get(key) or 0)",
+  "replace": "        n = int(mem.get(tid) or 0)\n        if False:                   # MUTATION: the store read-back removed\n            try:\n                n = int(self.store.kv_get(key) or 0)",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_the_count_survives_a_restart"
+ },
+ {
+  "name": "a delivery that worked does not use up a pass",
+  "file": "backend/solus/agent.py",
+  "find": "            try:\n                _said = bool(self.store.task_get(row[\"id\"])[\"delivered\"])\n            except Exception:       # noqa: BLE001 - unknown is not said\n                _said = False",
+  "replace": "            _said = False           # MUTATION: every pass counts",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_healthy_delivery_is_untouched_by_the_new_path"
  }
 ]
