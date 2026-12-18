@@ -45547,6 +45547,35 @@ _HELD_SIGNAL = re.compile(
     r"rupees|rs|inr|lakh|lakhs|crore|crores|dollars|euros|pounds|"
     r"thousand|hundred|half)\b)")
 
+# AN INSTRUCTION IS NOT A FACT (12-19). "move it to monday" was stored
+# verbatim as a fact by the floor below, because it carries a day and the
+# floor only looked at what the sentence carried, never at what kind of
+# sentence it was. A stored instruction comes back later as something he
+# said was true, which is worse than a dropped fact: a missing fact he can
+# restate, a stored instruction is a claim he never made.
+_IMPERATIVE = re.compile(
+    r"(?i)\s*(?:remind|call|text|message|email|send|book|set|schedule|tell|"
+    r"ask|check|find|get|make|do|pick|drop|order|buy|pay|cancel|move|push|"
+    r"shift|reschedule|change|put|add|remove|delete|update|start|stop|open|"
+    r"close|keep|give|take|show|list|run|try|use|wait|hold|fix|clean|plan|"
+    r"draft|write|research|fill|submit|renew|apply|arrange|organi[sz]e|"
+    r"turn|bring|leave|reply|respond|confirm|cancel|pause|resume|print|"
+    r"download|upload|install|deploy|restart|reboot|clear|wipe|block|"
+    r"unblock|enable|disable|note|remember)\b")
+
+# SMALL TALK ABOUT THE WORLD IS NOT A FACT ABOUT HIM (12-19). "the weather is
+# nice today" passed the floor because it carries a when. The rule the parent
+# set is that the when has to attach to something he holds, and a parser
+# cannot tell "today" attached to the weather from "today" attached to his
+# parcel - so the world-state subjects are named, and this list is the proxy
+# rather than a claim that the general rule is implemented.
+_WORLD_STATE = re.compile(
+    r"(?i)^\s*(?:the\s+)?(?:weather|traffic|news|market|economy|government|"
+    r"country|city|match|cricket|game|film|movie|show|series|poll|polls|"
+    r"election|elections|internet|network|signal|electricity|power|"
+    r"temperature)\b")
+
+
 def _held_fact_sentence(text: str) -> str:
     """A sentence about someone or something else that carries something he
     holds: his words, whole, when the extractor answered NOTHING.
@@ -45577,11 +45606,14 @@ def _held_fact_sentence(text: str) -> str:
             continue
         # AND NEITHER IS A REQUEST (12-19): "remind me at 6pm sunday to call
         # the plumber" carries a time and a number, and it is an instruction -
-        # the schedule path owns it, not memory.
-        if re.match(r"(?i)\s*(?:remind|call|text|message|email|send|book|"
-                    r"set|schedule|tell|ask|check|find|get|make|do|pick|"
-                    r"drop|order|buy|pay|cancel)\b", sent):
+        # the schedule path owns it, not memory. The list is the imperative
+        # openers this product actually uses; "move it to monday" is why it
+        # exists, because an instruction stored as a fact comes back later as
+        # something he claimed, which is worse than a fact that was dropped.
+        if _IMPERATIVE.match(sent):
             continue
+        if _WORLD_STATE.match(sent):
+            continue                    # the world's state, not his
         if not _HELD_SIGNAL.search(sent):
             continue                    # no when, no amount: an opinion
         if len(sent.split()) < 3:

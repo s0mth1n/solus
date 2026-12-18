@@ -57,3 +57,28 @@ def test_a_debt_in_the_first_person_is_still_kept():
 def test_a_quantity_for_his_own_plan_is_kept():
     assert _kept("we need 3 chairs for the shoot") == [
         "we need 3 chairs for the shoot"]
+
+
+def test_an_instruction_is_never_stored_as_a_fact():
+    """"move it to monday" was stored verbatim by the floor (12-19).
+
+    It carries a day, and the floor only looked at what the sentence carried,
+    never at what kind of sentence it was. A stored instruction comes back
+    later as something he claimed - worse than a dropped fact, because a
+    missing fact he can restate and a stored instruction is a claim he never
+    made.
+    """
+    assert _kept("move it to monday") == []
+    assert _kept("push the shoot to monday") == []
+    assert _kept("remind me at 6pm sunday to call the plumber") == []
+
+
+def test_small_talk_about_the_world_is_not_a_fact_about_him():
+    """It passed the floor because it says "today" (12-19): the when has to
+    attach to something he holds, and a world-state subject is not his."""
+    assert _kept("the weather is nice today") == []
+    assert _kept("the traffic was terrible this morning") == []
+    # and the control: his own arrangement still stores
+    assert _kept("the parcel arrives in 3 days") == [
+        "the parcel arrives in 3 days (resolved: in 3 days = "
+        "Tuesday 2026-12-22)"]
