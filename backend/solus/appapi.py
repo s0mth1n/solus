@@ -2133,8 +2133,13 @@ class AppAPI:
                 "SELECT MAX(id) FROM app_history").fetchone()[0]
             if cid:
                 self._dedupe_put(cid, hid)
+            # THE ANSWER IS NAMED, NOT INFERRED (12-19): the check used to
+            # pass on any agent-authored row newer than its post, which is how
+            # a worker's sentence passed it on the deployed box. The row this
+            # handler just wrote is the only row that can be the answer, so it
+            # goes back by id and the check requires that id.
             await self._json(writer, 202, {"ok": True, "msg_id": hid,
-                                           "check": True})
+                                           "answer_id": hid, "check": True})
             return
         dup_mid = self._pending_text_dup(text.strip())
         if dup_mid is not None:

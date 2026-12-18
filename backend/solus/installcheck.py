@@ -223,6 +223,11 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
             return 1, ("the app refused the message (%s: %s)"
                        % (type(e).__name__, str(e)[:160]))
         msg_id = posted.get("msg_id")
+        # THE ROW THE APP SAID IT WROTE (12-19): a check that passes on any
+        # agent-authored row newer than its post is a check a worker's
+        # sentence can pass - which is what happened on the deployed box. When
+        # the app names its answer, only that row counts.
+        answer_id = posted.get("answer_id")
         msg_ids.append(msg_id)
         if posted.get("deduped"):
             # A REPLAY IS NOT A PROOF (main 12-18). The app answered this
@@ -251,6 +256,11 @@ def evidence(cfg_path: str, timeout: float = TIMEOUT, base: str = "",
                     continue
                 # the history table's own vocabulary: an agent-authored row is
                 # role "agent" (appapi.py emit -> app_history), not "assistant"
+                if answer_id is not None:
+                    # the app named the row; anything else in the record is
+                    # somebody else's sentence, including a worker's
+                    if int(m.get("id") or 0) != int(answer_id):
+                        continue
                 if m.get("role") in ("agent", "assistant") \
                         and (m.get("text") or "").strip():
                     again = ("" if attempt == 1 else
