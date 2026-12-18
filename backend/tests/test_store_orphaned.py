@@ -132,14 +132,13 @@ def test_health_does_not_write_to_a_store_an_agent_holds(tmp_path):
 
     st = Store(str(tmp_path))
     st.kv_set("alive_ts", str(time.time()))
-    fd = os.open(os.path.join(str(tmp_path), "solus.lock"),
-                 os.O_CREAT | os.O_RDWR, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    try:
-        got = health._store(str(tmp_path))
-        assert got["writable"] is None, got
-    finally:
-        os.close(fd)
+    # THE STORE ABOVE IS THE HOLDER NOW (12-19). This used to take solus.lock
+    # by hand to stand in for a live agent; the store takes that claim itself
+    # when it opens for writing, so the hand-rolled flock now collides with
+    # the claim and blocks. The condition the test needs - a live holder on
+    # this directory, in this process - is already true.
+    got = health._store(str(tmp_path))
+    assert got["writable"] is None, got
     assert not st.orphaned(), (
         "the health check wrote to a store an agent was holding")
 

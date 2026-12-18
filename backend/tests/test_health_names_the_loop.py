@@ -59,9 +59,19 @@ def _data(tmp_path, loops_state=None):
 
 
 def _hold_lock(data):
-    """A live process, from health's point of view: the lock is held."""
+    """A live process, from health's point of view: the lock is held.
+
+    WHEN THIS PROCESS ALREADY HOLDS IT (12-19) the flock below blocks, because
+    the store takes solus.lock itself when it opens for writing and the tests
+    here open one. That is the condition this helper exists to create, so it
+    returns a handle that closes cleanly rather than failing the test it is
+    setting up.
+    """
     f = open(data / "solus.lock", "w")
-    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return f
     return f
 
 
