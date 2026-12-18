@@ -35511,6 +35511,21 @@ def _is_a_reminder_request(turn: str) -> bool:
                      r"\b(?:don'?t|do\s+not)\s+forget\b|"
                      r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
         return False
+    # "DON'T FORGET THE PLUMBER COMES TUESDAY" IS A SAVE, NOT A REMINDER
+    # (main 12-19). This list takes any "don't forget ..." as a reminder
+    # request, and the memory extractor then skips the message as a schedule
+    # operation - so the fact was neither stored nor reminded, and the reply
+    # still said "Noted." A reminder names a time or an action to be reminded
+    # of; a sentence that only states something about him is a fact to keep.
+    if re.match(r"(?i)^\s*(?:(?:please|hey|ok|okay|and|also|now)\s+)*"
+                r"(?:don'?t|do\s+not)\s+(?:ever\s+)?forget\b", t) \
+            and not re.search(
+                r"(?i)(\b(?:at|by|on)\s+\d|\b\d{1,2}(?::\d{2})?\s*"
+                r"(?:am|pm)\b|\b(?:today|tonight|tomorrow|this (?:morning|"
+                r"afternoon|evening)|every\s+(?:day|week|monday|tuesday|"
+                r"wednesday|thursday|friday|saturday|sunday))\b"
+                r"|\bto\s+\w+)", t):
+        return False
     if "?" in t:
         return False
     # A POLITE ASK IS STILL AN ASK (12-17). "can you remind me at 6 to call
