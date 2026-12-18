@@ -1621,7 +1621,17 @@ FRONT_ADMIN = {"commitment", "constraint", "memory_file", "skills_admin",
                # found once the ceiling assertion above it stopped failing
                # first. One use_toolsets call reaches it (prompts.py rule 19).
                "memory_update",
-               "fact_history",
+               # fact_history LEFT this block on 12-18, and the reason is
+               # worth keeping: it was put here on 12-17 as a byte move (596
+               # bytes off a 14368-byte front schema), and a byte move is not
+               # a decision about authority. Two things say so. A worker may
+               # call it (it is in WORKER_TOOLS), so reading the chain of what
+               # a fact used to say is not a privileged act; and it is not in
+               # FRONT_TOOLS, so being in this block saved the schema nothing
+               # at all - the only thing it did was refuse the name, with a
+               # sentence promising a use_toolsets hop that cannot put a tool
+               # back into a schema it was never in. "What did I say before
+               # about the shoot" is an ordinary chat question.
                "list_schedules", "device_status",
                # off the front block since 12-16 to hold it under the
                # 5000-byte budget: the fan-out tool. It stays one

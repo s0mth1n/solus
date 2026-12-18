@@ -129,3 +129,25 @@ def test_the_change_list_caps_and_says_how_many_there_were(tmp_path):
     # limit is the number of rows he sees, so one row is one row
     assert "showing 1" in out, out
     assert out.count("  now ") == 1, out
+
+
+def test_a_front_turn_can_read_the_chain(tmp_path):
+    """The gate must not be what stops the front answering "what did I say
+    before about the shoot".
+
+    fact_history was in FRONT_ADMIN from 12-17 to 12-18 as a byte move (596
+    bytes off the front schema), not because reading a fact's history is an
+    administrative act: a worker may call it, it is not in FRONT_TOOLS so the
+    block saved nothing, and the refusal it produced promised a use_toolsets
+    hop that could not put it back in a schema it was never in.
+    """
+    from solus import tools
+    app, srv = _app(tmp_path)
+    c = _ctx(app)
+    c.front_admin_gate = True                    # a real front turn (12-18)
+    c.enabled_toolsets = tools.front_default_toolsets()
+    try:
+        assert tools.tool_offered("fact_history", c) is True
+        assert tools.tool_offered("memory_file", c) is False
+    finally:
+        srv.stop()
