@@ -43,8 +43,13 @@ providers:
     base_url: {base_url}
     api_key_env: SOLUS_SMOKE_KEY
     model: smoke-model
-    max_tokens: 256
-    context: 8192
+    max_tokens: 512
+    # A REHEARSAL IS MANY TURNS, NOT ONE (main 12-18): 8192 was below the floor
+    # the rules and the tool catalogue need on the second turn, so the turn was
+    # refused with "Still nothing sent: the window is still too small" and the
+    # answer the rehearsal waited for never came - from a stub that had done
+    # nothing wrong. One turn fit; a conversation did not.
+    context: 32768
     rpm: 0
 limits:
   workers: 1
@@ -65,6 +70,13 @@ class _Server:
 
     def __init__(self, handler):
         self.httpd = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        # A STUB THAT DELIBERATELY HANGS A CONNECTION MUST NOT OUTLIVE THE RUN
+        # (main 12-18). socketserver's handler threads are not daemons by
+        # default, so the getUpdates that sleeps for an hour in `hang_next`
+        # kept the interpreter alive at exit: every check had passed, the
+        # summary was never printed, and the rehearsal looked like a hang in
+        # the last check rather than a stub thread the process was waiting on.
+        self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         # the child process is killed at the end of a run: a socket closing
         # under a reply is the test ending, not a failure
@@ -108,6 +120,8 @@ class TelegramStub:
         self.methods: list[str] = []
         self.hangs = 0                    # polls that accepted and never
         self._hang_s = 0.0                # answered, and for how long
+        self._seq = 0                     # message ids handed out so far
+        self.wait_note = ""               # what a bounded wait was missing
         self._lock = threading.Lock()
         now = int(time.time())
         # initial=False starts with nothing to deliver: the rehearsal pushes
@@ -158,15 +172,23 @@ class TelegramStub:
     def push(self, chat_id: int, text: str) -> None:
         """Deliver a message as if the owner (or a stranger) sent it.
 
-        Ids come from the clock, not from a counter: the agent remembers the
-        message ids it has seen, so a rehearsal that pushed 201 twice would
-        have its second message dropped as a duplicate.
+        AN ID MUST NEVER REPEAT FOR THE LIFE OF THE STUB (main 12-18). The
+        agent remembers the message ids it has seen and drops a repeat as a
+        duplicate, so an id that comes round again is a message that is
+        silently never answered. This used `len(self._updates) + 1` against a
+        clock with ten slots a second: drain the queue between two pushes in
+        the same second and both got the same id. The rehearsal drains it all
+        the time, and the message pushed behind a hung poll was the one that
+        lost - the agent took it, saw an id it had already claimed, and
+        dropped it, so the answer the rehearsal waited 150s for could never
+        come. The clock part still separates one run from the next against a
+        store that outlives it; the counter separates the pushes within a run.
         """
         with self._lock:
-            n = len(self._updates) + 1
-            base = int(time.time()) % 100000 * 10
-            self._updates.append({"update_id": base + n, "message": {
-                "message_id": base + n, "date": int(time.time()),
+            self._seq += 1
+            ident = int(time.time()) % 100000 * 1000 + self._seq
+            self._updates.append({"update_id": ident, "message": {
+                "message_id": ident, "date": int(time.time()),
                 "chat": {"id": chat_id, "type": "private"},
                 "from": {"id": chat_id, "is_bot": False,
                          "first_name": "Owner" if chat_id == OWNER_ID

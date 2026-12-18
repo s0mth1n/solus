@@ -538,7 +538,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_sent = len(tg.sent)          # the boot line is not an answer
         tg.push(smoke.STRANGER_ID, "hello")
         tg.push(OWNER_ID, "ping")
-        reply = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        reply = _wait_reply(tg, proc, deadline=time.time() + 120,
+                            after=n_sent, what="an answer to 'ping'")
         rep.check("the owner's message got an answer",
                   reply is not None and smoke.REPLY.lower()[:20]
                   in (reply or "").lower(), (reply or "")[:120])
@@ -577,12 +578,15 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         # the deadline is longer than the client's own 45s read timeout: if
         # that timeout is missing, nothing arrives and this fails
         reply = _wait_reply(tg, proc, deadline=time.time() + (hang or 0) + 150,
-                            after=n_sent)
+                            after=n_sent,
+                            what="an answer to a message pushed while a poll "
+                                 "was hanging")
         rep.check("a message pushed while a poll was hanging still gets an "
                   "answer",
                   reply is not None and smoke.REPLY.lower()[:20]
                   in (reply or "").lower(),
-                  f"{time.time() - started:.0f}s, {(reply or '')[:80]}")
+                  f"{time.time() - started:.0f}s, "
+                  f"{tg.wait_note or (reply or '')[:80]}")
         rep.check("the poll that hung was really served", tg.hangs >= 1,
                   f"{tg.hangs} hung poll(s)")
         h3 = _health(py, cfg_stub, prefix, child_env)
@@ -601,7 +605,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
             time.sleep(left)
         n_sent = len(tg.sent)
         tg.push(OWNER_ID, "still up?")
-        late = _wait_reply(tg, proc, deadline=time.time() + 120, after=n_sent)
+        late = _wait_reply(tg, proc, deadline=time.time() + 120,
+                           after=n_sent, what="an answer after the soak")
         rep.check(f"still answering after {soak:.0f}s up",
                   late is not None and smoke.REPLY.lower()[:20]
                   in (late or "").lower(), (late or "")[:80])
@@ -655,7 +660,8 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         n_model = model.requests
         tg.push(OWNER_ID, "ping again")
         second = _wait_reply(tg, proc, deadline=time.time() + 120,
-                             after=n_sent)
+                             after=n_sent,
+                             what="an answer to the message after the reboot")
         rep.check("a second message after the restart is answered too",
                   second is not None and len(tg.sent) > n_sent
                   and model.requests > n_model, (second or "")[:120])
@@ -677,15 +683,31 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
     return {"ok": ok, "checks": rep.checks, "lines": rep.lines}
 
 
-def _wait_reply(tg, proc, deadline: float, after: int = 0):
+def _wait_reply(tg, proc, deadline: float, after: int = 0,
+                what: str = "an answer"):
+    """Wait for a reply, bounded, and leave a note saying what was missing.
+
+    A BOUNDED WAIT THAT SAYS WHAT IT WAITED FOR (main 12-18). This returned
+    None at the deadline and every caller printed "(150s, '')" - the elapsed
+    time and nothing about the question, so a rehearsal that failed here could
+    not say whether the agent was silent, dead, or never sent the message at
+    all. The note is on the stub for the caller to print; the wait itself never
+    runs past its deadline.
+    """
+    started = time.time()
     while time.time() < deadline:
         with tg._lock:
             sent = list(tg.sent)
         if len(sent) > after:
             return sent[-1][1]
         if proc.poll() is not None:
+            tg.wait_note = (f"no {what}: the agent exited with "
+                            f"{proc.returncode} after "
+                            f"{time.time() - started:.0f}s")
             return None
         time.sleep(0.2)
+    tg.wait_note = (f"no {what} within {time.time() - started:.0f}s; "
+                    f"the agent was still running")
     return None
 
 
