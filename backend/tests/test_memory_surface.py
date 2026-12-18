@@ -20,10 +20,38 @@ def _names():
     return {t["function"]["name"] for t in tools.FRONT_TOOLS}
 
 
+def _front_schema_names():
+    """What a front TURN is sent, not the catalogue (12-19).
+
+    filter_tools drops a group's tools from the schema entirely, so a name in
+    FRONT_TOOLS is not a tool the model can see - and the catalogue is not the
+    turn. test_front_can_send.py made this same measurement for send_person
+    after the front's default groups left people out; the assertion here was
+    on the catalogue alone, which is the weaker of the two.
+    """
+    from solus import tools
+
+    class C:
+        is_worker = False
+        enabled_toolsets = tools.front_default_toolsets()
+        disabled_toolsets = None
+        offered = None
+        toolset_ceiling = None
+        read_only_task = False
+        no_screen = False
+        scheduled_reduced = False
+        front_admin_gate = True
+    return {t["function"]["name"]
+            for t in tools.filter_tools(tools.FRONT_TOOLS, C())}
+
+
 def test_pin_is_a_tool_and_review_is_a_command():
     names = _names()
     assert "memory_pin" in names, \
         "no tool pins a fact, so 'keep that one' has nothing to call"
+    assert "memory_pin" in _front_schema_names(), (
+        "memory_pin is in the catalogue but not in the schema a front turn is "
+        "sent, so no model can ask for it")
     # review costs no schema bytes: /memory answers it, and the same renderer
     # backs the memory_list tool for a turn that switches the group on
     from solus import tools as _t

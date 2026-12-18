@@ -1,9 +1,9 @@
 [
   {
-    "name": "/new says its line five times (the store dedupes the history)",
+    "name": "/new says its line five times (five distinct copies beat the dedupe)",
     "file": "backend/solus/agent.py",
-    "find": "            self._boundary()\n            await self._say(\"New topic. It is the same chat, and \"\n                               \"everything before it is still remembered.\")",
-    "replace": "            self._boundary()\n            for _ in range(5):\n                await self._say(\"New topic. It is the same chat, and \"\n                                \"everything before it is still remembered.\")",
+    "find": "        if cmd == \"/new\":\n            self._boundary()\n            await self._say(\"New topic. It is the same chat, and \"\n                               \"everything before it is still remembered.\")\n            return True",
+    "replace": "        if cmd == \"/new\":\n            self._boundary()\n            for _i in range(5):\n                await self._say(\"New topic. It is the same chat, and \"\n                                \"everything before it is still remembered.\"\n                                \" %d\" % _i)\n            return True",
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
@@ -49,10 +49,10 @@
     "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_version_this_build_does_not_read_is_refused"
   },
   {
-    "name": "a claim of a background job needs the tool that starts one",
+    "name": "a claim of a background job is backed by nothing",
     "file": "backend/solus/agent.py",
-    "find": "_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM,\n                    _JOB_CLAIM)",
-    "replace": "_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)",
+    "find": "        rows = self._job_rows()\n        ids = [a or b for a, b in _JOB_ID.findall(sentence or \"\")]\n        if ids:\n            return all(i in rows for i in ids)\n        return bool(rows)",
+    "replace": "        return True",
     "test": "tests/test_a_claim_of_a_job_that_never_started.py"
   },
   {
@@ -72,8 +72,8 @@
   {
     "name": "a command that starts during a stop runs anyway",
     "file": "backend/solus/shellrun.py",
-    "find": "    if _STOP_GEN != _gen:",
-    "replace": "    if False:  # the stop cannot see a command that was still starting",
+    "find": "    if _STOP_GEN != _gen or (\n            _scope and _SCOPE_GEN.get(_scope, 0) != _scope_gen):",
+    "replace": "    if False:",
     "test": "tests/test_stop_covers_the_start_window.py::test_a_command_overtaken_by_a_stop_kills_itself"
   },
   {
@@ -144,7 +144,7 @@
     "file": "backend/solus/agent.py",
     "find": "    if status == \"done\" and failed:",
     "replace": "    if False:  # mutation: the runner ignores its own failed step",
-    "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_not_done"
+    "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_named_and_kept_on_the_record"
   },
   {
     "name": "a family name the turn did not offer still runs",
@@ -184,16 +184,9 @@
   {
     "name": "a message row that could not be saved is named, and a bare store is guarded",
     "file": "backend/solus/store.py",
-    "find": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
-    "replace": "        try:\n            return self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
+    "find": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
+    "replace": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except ZeroDivisionError as e:",
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_named_and_the_turn_goes_on"
-  },
-  {
-    "name": "a message row that could not be saved is traced, and every caller is covered",
-    "file": "backend/solus/agent.py",
-    "find": "        # and one wrapper for the rows themselves (12-18)\n        self._wrap_add_message()",
-    "replace": "        # MUTATION: the wrapper is not installed",
-    "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on"
   },
   {
     "name": "a name he used gets an article of ours",
@@ -254,8 +247,8 @@
   {
     "name": "a retry clears the duplicate memory for its ask",
     "file": "backend/solus/agent.py",
-    "find": "            _seen = self.__dict__.get(\"_said_recently\") or {}\n            for _k in [k for k in _seen if str(k[2]) == str(origin)]:\n                _seen.pop(_k, None)",
-    "replace": "            pass",
+    "find": "        _seen = self.__dict__.get(\"_said_recently\") or {}\n        _gone = [k for k in _seen\n                 if len(k) > self._DUP_KEY_ORIGIN\n                 and str(k[self._DUP_KEY_ORIGIN]) == str(origin)]",
+    "replace": "        _seen = self.__dict__.get(\"_said_recently\") or {}\n        _gone = []",
     "test": "tests/test_retry_a_finished_task.py"
   },
   {
@@ -310,8 +303,8 @@
   {
     "name": "a worker may read a plain file in the data folder, not just its scratch",
     "file": "backend/solus/tools.py",
-    "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return None",
-    "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None))\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
+    "find": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return None",
+    "replace": "    from . import deny as _deny\n    hit = _deny.refuse(full, getattr(ctx, \"cfg\", None), data_root=root)\n    if hit:\n        return hit\n    return (\"denied: that path is inside the app's own data folder.\")",
     "test": "tests/test_core.py::test_bookkeeping_never_stands_in_for_the_answer"
   },
   {
@@ -406,11 +399,11 @@
     "test": "tests/test_day_fact_keeps_the_clock.py::test_a_day_and_a_clock_are_both_stored"
   },
   {
-    "name": "the compaction prompt stops asking for preferences and conditions",
+    "name": "the compaction prompt stops asking for preferences and conditions (the prompt test)",
     "file": "backend/solus/compact.py",
     "find": "    \"every standing preference he stated - food, times, places, how he \"\n    \"wants things done - in his own terms, marked \\\"he prefers\\\"\\n\"\n    \"every instruction that carries a condition, the condition kept beside \"\n    \"the action as \\\"when <condition>, <what he wants>\\\" and never the \"\n    \"action on its own\\n\"",
     "replace": "",
-    "test": "tests/test_compaction_keeps_what_he_said.py::test_a_preference_said_once_reaches_the_model_after_a_compaction"
+    "test": "tests/test_compaction_keeps_what_he_said.py::test_the_prompt_asks_for_them_in_the_first_place"
   },
   {
     "name": "the context breakdown is answered by the model",
@@ -541,8 +534,8 @@
   {
     "name": "the row dedupe has a floor that does not need the row",
     "file": "backend/solus/store.py",
-    "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if last and last[0] == content and time.time() - last[1] < 5:\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None\n            self._said_mem[session] = (content, time.time())",
-    "replace": "        if False:      # MUTATION: no floor under the dedupe\n            pass",
+    "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if (last and last[0] == content and time.time() - last[1] < 5\n                    and self._line_is_still_on_top(last[2], session)):\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None",
+    "replace": "        if False:       # MUTATION: no floor under the dedupe\n            pass",
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
   },
   {
@@ -609,10 +602,10 @@
     "test": "tests/test_worker_compaction_crosses_the_trigger.py::test_the_worker_crosses_the_trigger_and_summarises"
   },
   {
-    "name": "tomorrow is not a day the composer reads",
-    "file": "backend/solus/agent.py",
-    "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
-    "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
+    "name": "tomorrow resolves to today in the date reader",
+    "file": "backend/solus/dates.py",
+    "find": "        k = {\"day after tomorrow\": 2, \"tomorrow\": 1, \"tmrw\": 1,\n             \"yesterday\": -1}.get(w, 0)",
+    "replace": "        k = {\"day after tomorrow\": 2, \"tmrw\": 1,\n             \"yesterday\": -1}.get(w, 0)",
     "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
   },
   {
@@ -747,5 +740,96 @@
     "find": "pytest-xdist\npytest-timeout",
     "replace": "pytest-xdist",
     "test": "tests/test_gate_env.py::test_gate_plugin_flags_are_declared_and_importable"
+  },
+  {
+    "name": "a stated value that did not land is recorded and only counted",
+    "file": "backend/solus/agent.py",
+    "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "replace": "                    if False:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "test": "tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_named_not_counted"
+  },
+  {
+    "name": "the dropped value goes back to him unredacted",
+    "file": "backend/solus/agent.py",
+    "find": "                        _phrase = (self.store.redact_text(_phrase)\n                                   if _phrase else \"\")",
+    "replace": "                        _phrase = _phrase",
+    "test": "tests/test_stated_not_stored_speaks.py::test_the_phrase_goes_out_through_redact_text"
+  },
+  {
+    "name": "a fact from the web is stored as confirmed",
+    "file": "backend/solus/store.py",
+    "find": "        if trust in (\"web\", \"peer\") or source == \"whatsapp_import\":\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "replace": "        if False:\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "test": "tests/test_memory_trust.py::test_trust_tags_and_web_never_confirmed"
+  },
+  {
+    "name": "two values for one thing are served as two facts",
+    "file": "backend/solus/store.py",
+    "find": "        _conf = self._conflicts(rows)",
+    "replace": "        _conf = {}",
+    "test": "tests/test_recall_conflict.py::test_two_values_for_one_thing_come_back_as_one"
+  },
+  {
+    "name": "a report with nothing to attach says nothing about a document",
+    "file": "backend/solus/agent.py",
+    "find": "                    if (_substantive and not _pdfdrops and not _reads_as_failure",
+    "replace": "                    if (False and _substantive and not _pdfdrops and not _reads_as_failure",
+    "test": "tests/test_delivery_note.py::test_a_report_with_nothing_to_attach_says_so_in_its_own_words"
+  },
+  {
+    "name": "a retry after a doubt goes out with no marker",
+    "file": "backend/solus/telegram.py",
+    "find": "                    body[key] = f\"{cls.DUP_MARK}\\n{body[key]}\"",
+    "replace": "                    body[key] = body[key]",
+    "test": "tests/test_a_redelivery_that_may_duplicate_is_marked.py::test_a_retry_after_a_doubt_carries_the_marker"
+  },
+  {
+    "name": "memory_pin is no longer offered to the front",
+    "file": "backend/solus/tools.py",
+    "find": "               \"memory_list\", \"memory_pin\",",
+    "replace": "               \"memory_list\",",
+    "test": "tests/test_memory_surface.py::test_pin_is_a_tool_and_review_is_a_command"
+  },
+  {
+    "name": "a recall answer is not capped",
+    "file": "backend/solus/store.py",
+    "find": "        cap = limit or self.RECALL_LINES",
+    "replace": "        cap = limit or 10 ** 6",
+    "test": "tests/test_recall_cap.py::test_a_long_answer_is_capped_and_says_how_many_are_left"
+  },
+  {
+    "name": "a fact said in an earlier year is not told with its year",
+    "file": "backend/solus/decay.py",
+    "find": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who} in {month} {when.tm_year}\"",
+    "replace": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who}\"",
+    "test": "tests/test_memory_age.py::test_a_price_is_marked_with_when_he_said_it"
+  },
+  {
+    "name": "recency is a flat bonus again, so a fresh mention beats the answer",
+    "file": "backend/solus/store.py",
+    "find": "            scored.append((0.5 * rel + 0.3 * rec * rel + 0.2 * tw, -i, r))",
+    "replace": "            scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))",
+    "test": "tests/test_recall_best_match.py::test_the_row_that_answers_the_question_is_served_first"
+  },
+  {
+    "name": "a long answer is sent as its first part only",
+    "file": "backend/solus/telegram.py",
+    "find": "    return _shape_split(text, limit)",
+    "replace": "    return _shape_split(text, limit)[:1]",
+    "test": "tests/test_delivery_never_loses.py::test_a_long_answer_arrives_whole"
+  },
+  {
+    "name": "the stated-value check compares his words against the row unnormalised",
+    "file": "backend/solus/store.py",
+    "find": "    return \" \".join(out.split())",
+    "replace": "    return \" \".join(str(value or \"\").lower().split())",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_date_the_composer_rewrote_is_not_missing"
+  },
+  {
+    "name": "the stated-value check calls every value held",
+    "file": "backend/solus/store.py",
+    "find": "    if want in hay:\n        return True",
+    "replace": "    if True:\n        return True",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_value_the_store_does_not_hold_is_still_missing"
   }
 ]
