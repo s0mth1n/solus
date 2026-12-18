@@ -172,3 +172,25 @@ def test_no_message_id_is_unsure_and_leaves_the_words_alone(tmp_path):
     app = _app(tmp_path)
     text = "I sent the file to Ana."
     assert _say(app, text, mid=None) == text
+
+
+# --- a caption rides on a file, so its file claim can be checked ------------
+
+def test_a_caption_naming_the_file_it_carries_is_left_alone(tmp_path):
+    app = _app(tmp_path)
+    app.store.audit_add("front", "pdf", "msg=41", ok=True)
+    text = "I've attached summary.txt."
+    _would_be_dropped(text, "file")
+    assert Solus._caption(app, text, 41, files=("/tmp/x/summary.txt",)) == text
+
+
+def test_a_caption_naming_a_file_it_does_not_carry_is_corrected(tmp_path):
+    """The file list is what makes the claim checkable: a caption that names
+    notes.md while carrying summary.txt is the same wrong sentence a worker
+    could write, and it goes out over the wrong attachment."""
+    app = _app(tmp_path)
+    app.store.audit_add("front", "pdf", "msg=41", ok=True)
+    out = Solus._caption(app, "I've attached notes.md.", 41,
+                         files=("/tmp/x/summary.txt",))
+    assert "I've attached" not in out, out
+    assert out.startswith("notes.md was not found"), out

@@ -27340,14 +27340,14 @@ class Solus:
         except Exception as e:      # noqa: BLE001 - never lose a send to this
             self.trace("send_row_failed", err=type(e).__name__)
 
-    def _caption(self, caption: str, guard_key=None) -> str:
+    def _caption(self, caption: str, guard_key=None, files=()) -> str:
         """The words on a file go through the same funnel a reply does, and
         are read against the turn that produced the file when one is known."""
         try:
             from . import outgoing as _out
             caption, changed = _out.apply(
                 caption, _out.Ctx(app=self, reply_to=guard_key,
-                                  kind="caption"))
+                                  kind="caption", files=files))
             if changed:
                 self.trace("outgoing_guards", guards=",".join(changed),
                            where="caption")
@@ -27356,12 +27356,14 @@ class Solus:
         return caption
 
     async def _say_document(self, path, caption="", guard_key=None, **kw):
+        # the file the caption rides on is the file the caption may name
         return await self.tg.send_document(
-            path, caption=self._caption(caption, guard_key), **kw)
+            path, caption=self._caption(caption, guard_key, files=(path,)), **kw)
 
     async def _say_photo(self, path, caption="", guard_key=None, **kw):
         sent = await self.tg.send_photo(
-            path, caption=self._caption(caption, guard_key), **kw)
+            path, caption=self._caption(caption, guard_key, files=(path,)),
+            **kw)
         self._record_media_sent(path, caption, "photo", sent)
         return sent
 

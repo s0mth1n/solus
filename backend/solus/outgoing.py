@@ -63,14 +63,18 @@ class Ctx:
     """What a guard may need: the app, who it is for, the envelope, and any
     span that must reach him byte for byte (a card's command)."""
 
-    __slots__ = ("app", "reply_to", "kind", "verbatim")
+    __slots__ = ("app", "reply_to", "kind", "verbatim", "files")
 
     def __init__(self, app=None, reply_to=None, kind: str = "text",
-                 verbatim=()):
+                 verbatim=(), files=()):
         self.app = app
         self.reply_to = reply_to
         self.kind = kind
         self.verbatim = tuple(v for v in (verbatim or ()) if v)
+        # the files this envelope carries, when the sender knows them: a
+        # caption rides on a document, so the file claim it makes can be
+        # checked against the file that is actually going with it
+        self.files = tuple(f for f in (files or ()) if f)
 
 
 def register(name: str, fn, kinds=("text",), before: str | None = None) -> None:
@@ -403,8 +407,14 @@ def _run_claims(text: str, ctx) -> str:
         acts, recorded = app._front_acts(getattr(ctx, "reply_to", None))
         if not recorded:
             return text
+        # a file claim is checked only where the sender handed over the file
+        # it is sending: without that list there is nothing to check it
+        # against, and a kind a caller cannot back is a kind it must not judge
+        _files = tuple(getattr(ctx, "files", ()) or ())
+        _only = ("send", "store", "verify", "file") if _files \
+            else ("send", "store", "verify")
         out, dropped, _emptied = _vf.worker_result(
-            text, acts=acts, files=(), only=("send", "store", "verify"),
+            text, acts=acts, files=_files, only=_only,
             data_dir=getattr(app.cfg, "data_dir", ""), recorded=True)
         if dropped:
             app.trace("front_claim_corrected", kinds=",".join(dropped))

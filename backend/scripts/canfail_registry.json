@@ -663,5 +663,12 @@
     "find": "register(\"run_claims\", _run_claims, kinds=(\"text\", \"card\", \"caption\"),\n         before=\"score\")",
     "replace": "pass",
     "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py"
+  },
+  {
+    "name": "a caption is checked against the file it carries",
+    "file": "backend/solus/agent.py",
+    "find": "                                  kind=\"caption\", files=files))",
+    "replace": "                                  kind=\"caption\", files=()))",
+    "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py"
   }
 ]

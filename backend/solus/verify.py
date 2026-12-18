@@ -174,11 +174,19 @@ def _named_files(sentence: str) -> list:
 
 
 def _file_backed(sentence: str, files, data_dir: str) -> bool:
-    """A file exists: the run delivered one, or the name it uses is on disk."""
+    """A file exists: the run delivered one, or the name it uses is on disk.
+
+    A sentence that names a file is backed by that file, not by any file: a
+    run that delivered summary.txt does not back "here is notes.md". A
+    sentence that names no file is backed by the run having delivered one.
+    """
     have = {os.path.basename(str(f)) for f in (files or [])}
-    if have:
+    named = _named_files(sentence)
+    if not named:
+        return bool(have)
+    if any(n in have for n in named):
         return True
-    for name in _named_files(sentence):
+    for name in named:
         if name in have:
             return True
         try:
