@@ -131,6 +131,41 @@ _SEND_VERB = re.compile(
     r"replied|invited)\b")
 
 
+# A CHAT REFERENCE IS NOT AN OUTBOUND SEND (12-18). "The key line I sent at
+# 12:19" is true because he received it in this conversation, and the audit
+# table knows nothing about the conversation - checking it there rewrote 20 of
+# 27 true sentences in his real history to "Nothing was sent". The
+# discriminator is the RECIPIENT SLOT of the send verb: a third party in it
+# makes it outbound, and naming him, nobody, or a time leaves it a chat
+# reference. Two shapes in the corpus keep this honest: "The build agent is
+# still waiting on the code I sent" names a third party as the SUBJECT and is
+# still a chat reference, and "I already sent the Tailscale key vault link"
+# puts a product name in the slot - so a capitalized name counts only when it
+# stands on its own, not when it modifies a lowercase noun.
+_SENDV = r"(?:sent|emailed|e-mailed|mailed|messaged|texted|forwarded|replied|invited|send|sending)"
+_RECIPIENT_WORD = re.compile(
+    r"(?i)\b" + _SENDV + r"\s+(?:(?:it|them|all three|those|these)\s+)?"
+    r"(?:to\s+)?(?:the\s+)?"
+    r"(?:(?:app\s+)?author|builder|agents?|ana|ins|team|client|customer|"
+    r"vendor)\b")
+_RECIPIENT_TO_THE = re.compile(
+    r"(?i)\b" + _SENDV + r"\b[^.!?]{0,40}?\bto\s+the\s+"
+    r"(?:(?:app\s+)?author|builder|agents?|team|client|customer|vendor)\b")
+_RECIPIENT_NAME = re.compile(
+    r"\b" + _SENDV + r"\s+(?:(?:it|them|all three|those|these)\s+)?"
+    r"(?:to\s+)?(?:the\s+)?[A-Z][a-z]+(?=\s+(?:the|a|an)\b|[,.;:!?]|$)")
+
+
+_RECIPIENT_TO_NAME = re.compile(r"\bto\s+[A-Z][a-z]+\b")
+
+
+def _outbound_send(sentence: str) -> bool:
+    return bool(_RECIPIENT_WORD.search(sentence)
+                or _RECIPIENT_TO_THE.search(sentence)
+                or _RECIPIENT_NAME.search(sentence)
+                or _RECIPIENT_TO_NAME.search(sentence))
+
+
 def _claims_in(sentence: str) -> list:
     """Which classes this sentence claims it performed, in a stable order."""
     text = sentence.strip()
@@ -145,7 +180,7 @@ def _claims_in(sentence: str) -> list:
     probe = _FILENAME.sub(" ", text)
     kinds = []
     if _SEND_VERB.search(text):
-        kinds.append("send")
+        kinds.append("send" if _outbound_send(text) else "chat_send")
     if _FILENAME.search(text) or _OBJECT["file"].search(probe):
         kinds.append("file")
     if _OBJECT["store"].search(probe):

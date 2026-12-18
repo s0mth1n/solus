@@ -677,5 +677,12 @@
     "find": "        return \"web_search\" if (acts & _vf.READ_ACTS) else \"working\"",
     "replace": "        return \"web_search\"",
     "test": "tests/test_the_receipt_line_claims_only_what_the_run_did.py"
+  },
+  {
+    "name": "a chat reference is not an outbound send",
+    "file": "backend/solus/verify.py",
+    "find": "    return bool(_RECIPIENT_WORD.search(sentence)",
+    "replace": "    return True or _RECIPIENT_WORD.search(sentence)",
+    "test": "tests/test_true_sentences_from_history_are_not_corrected.py"
   }
 ]
