@@ -146,13 +146,39 @@ def test_a_poller_that_returns_without_being_asked_says_so(tmp_path,
 
     app._poll_loop = returns_at_once
 
+    # THE SUPERVISOR NO LONGER RETURNS (12-18). A give-up used to `return`,
+    # which ended it for good - that is the deafness this branch fixes - so the
+    # loop now re-arms and keeps going, and `await app._poll_supervisor()`
+    # never comes back. The test holds it as a task, waits for the two lines
+    # the give-up owes him, and then cancels it. Cancelling is also the only
+    # thing that ends the loop in production: it is infinite by design, and a
+    # stop is what ends it, which the next test covers from the other side.
     async def go():
-        await app._poll_supervisor()
+        task = asyncio.create_task(app._poll_supervisor())
+        deadline = time.time() + 20.0
+        try:
+            while time.time() < deadline:
+                said = [b for k, b in app.tg.sent if k == "text"]
+                if _log(app, "poll_gave_up") and any(
+                        "stopped on its own" in t for t in said):
+                    break
+                await asyncio.sleep(0.01)
+        finally:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            # A SUPERVISOR THAT NEVER RETURNS MUST STILL BE CANCELLABLE: this
+            # is the only thing that ends it on a stop, and a loop that ignored
+            # the cancel would hold the process open.
+            assert task.cancelled(), "the supervisor did not end on a cancel"
 
     try:
         run(go())
         assert _log(app, "poll_returned_alone"), "the return must be logged"
         assert _log(app, "poll_gave_up"), "it must give up out loud"
+        assert _log(app, "poll_rearm_in"), "a give-up must re-arm, not end"
         said = [b for k, b in app.tg.sent if k == "text"]
         assert any("stopped on its own" in t for t in said), said
     finally:
