@@ -118,3 +118,44 @@ def test_an_unreadable_or_empty_file_is_reported_not_guessed(tmp_path):
         assert got2["error"], got2
     finally:
         st.close()
+
+
+def test_a_dry_run_opens_no_store_and_writes_nothing(tmp_path):
+    """Main 12-19: a command whose name says it will not write must not be able
+    to. The first version opened a full Store - migrations and boot repair
+    included - to answer a question about not changing anything."""
+    data = str(tmp_path)
+    st = Store(data)
+    st.remember("fact", "a fact that stays put")
+    parked = _park(st, data)
+    st.close()
+    before = {n: (os.stat(os.path.join(data, n)).st_ino,
+                  os.stat(os.path.join(data, n)).st_size,
+                  round(os.stat(os.path.join(data, n)).st_mtime, 3))
+              for n in sorted(os.listdir(data))}
+    got = walimport.import_all(data, data, dry_run=True)
+    after = {n: (os.stat(os.path.join(data, n)).st_ino,
+                 os.stat(os.path.join(data, n)).st_size,
+                 round(os.stat(os.path.join(data, n)).st_mtime, 3))
+             for n in sorted(os.listdir(data))}
+    assert got["files"] and got["files"][0]["file"], got
+    assert set(after) == set(before), (
+        "a dry run created or removed files: %s -> %s"
+        % (sorted(before), sorted(after)))
+    assert after == before, "a dry run changed a file in the data dir"
+
+
+def test_a_dry_run_works_while_the_store_is_held(tmp_path):
+    """It takes no claim, because it is not a writer: on a live box the dry run
+    must answer, not be refused."""
+    data = str(tmp_path)
+    holder = Store(data)
+    try:
+        holder.remember("fact", "the live store holds this")
+        parked = _park(holder, data)
+        got = walimport.import_one(data, parked, dry_run=True)
+        assert got["error"] == "", got
+        assert got["rows_in_wal"] >= 1, got
+        assert got["imported"] == 0
+    finally:
+        holder.close()

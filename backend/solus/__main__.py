@@ -542,6 +542,21 @@ if __name__ == "__main__":
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(health_mod.main(_a[0] if _a else "config.yaml",
                                  as_json="--json" in sys.argv))
+    if "--compare-orphans" in sys.argv:
+        # the whole-database question, read-only (main 12-19): does anything at
+        # all differ between a parked WAL's database and the live one, table by
+        # table, not just the memory rows
+        _a = [a for a in sys.argv[1:] if not a.startswith("--")]
+        from . import configguard as _cg2
+        from . import walcompare
+        try:
+            _dd = _cg2.data_dir_for(_a[0] if _a else "config.yaml")
+        except Exception as e:      # noqa: BLE001
+            print(f"compare-orphans: cannot read the data dir: "
+                  f"{type(e).__name__}: {str(e)[:160]}")
+            sys.exit(2)
+        print(json.dumps(walcompare.compare_all(_dd), indent=2, sort_keys=True))
+        sys.exit(0)
     if "--import-orphans" in sys.argv:
         # read the parked WALs and put back the facts the live store never got.
         # DRY RUN UNLESS TOLD OTHERWISE (12-19): this touches memory he believes
@@ -554,6 +569,16 @@ if __name__ == "__main__":
             print(f"import-orphans: config: {type(e).__name__}: {str(e)[:160]}")
             sys.exit(2)
         from . import walimport
+        # A DRY RUN OPENS NO STORE AT ALL (main 12-19). Opening one is what
+        # applies a pending migration and runs the boot repair, so a command
+        # whose name says it will not write could have written. The dry run
+        # reads the live facts through a mode=ro connection and never builds a
+        # Store; only --write opens one, takes the claim, and imports.
+        if not _write:
+            print(json.dumps(walimport.import_all(cfg.data_dir, cfg.data_dir,
+                                                  dry_run=True),
+                             indent=2, sort_keys=True))
+            sys.exit(0)
         from .store import Store
         try:
             store = Store(cfg.data_dir)
@@ -563,7 +588,7 @@ if __name__ == "__main__":
                   f"{type(e).__name__}: {str(e)[:200]}")
             sys.exit(3)
         try:
-            got = walimport.import_all(store, cfg.data_dir, dry_run=not _write)
+            got = walimport.import_all(store, cfg.data_dir, dry_run=False)
         finally:
             store.close()
         print(json.dumps(got, indent=2, sort_keys=True))

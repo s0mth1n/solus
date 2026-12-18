@@ -59,7 +59,7 @@ def _scratch_copy(data_dir: str) -> tuple:
     tmp = tempfile.mkdtemp(prefix="solus-walimport-")
     live = os.path.join(data_dir, "solus.db")
     copy = os.path.join(tmp, "solus.db")
-    src = sqlite3.connect("file:%s?mode=ro" % live, uri=True)
+    src = _live_connect(data_dir)
     try:
         dst = sqlite3.connect(copy)
         try:
@@ -76,7 +76,56 @@ def _live_texts(store) -> set:
         "SELECT text FROM memory").fetchall()}
 
 
-def import_one(store, wal_path: str, dry_run: bool = True) -> dict:
+def _live_connect(data_dir: str):
+    """A connection to the live database that creates nothing in its directory.
+
+    MEASURED, NOT ASSUMED (12-19): a plain mode=ro connection to a quiet WAL
+    database CREATES solus.db-shm and solus.db-wal in the data dir. On this box
+    that is the exact class of file that has been biting all night, so a dry
+    run must not make them. Three cases, chosen from what is on disk:
+
+      - a live writer is there (-shm exists): mode=ro joins it, creates nothing
+        new, and sees the writer's committed frames.
+      - the store is quiet with no uncheckpointed WAL: immutable=1 reads it
+        without locks, without -shm and without -wal.
+      - the store is quiet but a WAL is sitting there (a crash): immutable=1
+        would read stale pages and miss the WAL, so mode=ro is used and the
+        -shm it creates is the price of reading the truth.
+    """
+    path = os.path.join(data_dir, "solus.db")
+    shm = path + "-shm"
+    wal = path + "-wal"
+    try:
+        wal_bytes = os.path.getsize(wal)
+    except OSError:
+        wal_bytes = 0
+    if os.path.exists(shm) or wal_bytes > 0:
+        return sqlite3.connect("file:%s?mode=ro" % path, uri=True, timeout=2.0)
+    return sqlite3.connect("file:%s?immutable=1" % path, uri=True, timeout=2.0)
+
+
+def _live_texts_readonly(data_dir: str) -> set:
+    """The live store's facts, read without opening the store.
+
+    A DRY RUN MUST NOT BE A WRITER (main 12-19). The first version of this
+    opened a Store - the full read-write store, with its migrations and its
+    boot repair - to answer a question whose whole point is that nothing is
+    being changed. Two bad endings: against a live box the claim refuses it and
+    the operator learns nothing, and against a stopped box it can apply a
+    migration or a repair while calling itself a dry run. So a dry run reads
+    through a mode=ro connection and never constructs a Store at all.
+    """
+    con = _live_connect(data_dir)
+    try:
+        return {r[0] for r in con.execute("SELECT text FROM memory").fetchall()}
+    except sqlite3.Error:
+        return set()
+    finally:
+        con.close()
+
+
+def import_one(target, wal_path: str, dry_run: bool = True) -> dict:
+    """target is a Store (the write path) or a data_dir (a dry run)."""
     """Replay one parked WAL into a scratch copy and import what is missing."""
     out = {"file": os.path.basename(wal_path), "bytes": 0, "rows_in_wal": 0,
            "missing": 0, "imported": 0, "skipped": 0, "dry_run": dry_run,
@@ -101,7 +150,12 @@ def import_one(store, wal_path: str, dry_run: bool = True) -> dict:
         out["error"] = ("not a SQLite WAL (header %r): nothing was read"
                         % magic)
         return out
-    tmp, copy = _scratch_copy(store.data_dir)
+    data_dir = target if isinstance(target, str) else target.data_dir
+    if dry_run and not isinstance(target, str):
+        # a Store was handed in but this is a dry run: still do not write
+        # through it, and read the facts from a read-only connection
+        target = data_dir
+    tmp, copy = _scratch_copy(data_dir)
     try:
         # THE ONLY PLACE A PARKED WAL IS PUT NEXT TO A DATABASE, and the
         # database is a copy that is deleted below whatever happens.
@@ -113,12 +167,14 @@ def import_one(store, wal_path: str, dry_run: bool = True) -> dict:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     out["rows_in_wal"] = len(rows)
-    live = _live_texts(store)
+    live = (_live_texts_readonly(data_dir) if isinstance(target, str)
+            else _live_texts(target))
     fresh = [r for r in rows if (r.get("text") or "") not in live]
     out["missing"] = len(fresh)
     out["skipped"] = len(rows) - len(fresh)
     if dry_run or not fresh:
         return out
+    store = target
     for r in fresh:
         # THROUGH THE STORE'S OWN PATH, NOT A RAW INSERT (12-19): the index is
         # kept by whatever mechanism the build has - hand-written statements on
@@ -148,9 +204,12 @@ def import_one(store, wal_path: str, dry_run: bool = True) -> dict:
     return out
 
 
-def import_all(store, data_dir: str = "", dry_run: bool = True) -> dict:
-    """Every parked WAL under data/orphans/, oldest first."""
-    d = os.path.join(data_dir or store.data_dir, "orphans")
+def import_all(target, data_dir: str = "", dry_run: bool = True) -> dict:
+    """Every parked WAL under data/orphans/, oldest first.
+
+    target is a Store for the write path, or a data_dir for a dry run."""
+    base = data_dir or (target if isinstance(target, str) else target.data_dir)
+    d = os.path.join(base, "orphans")
     try:
         names = sorted(n for n in os.listdir(d)
                        if not n.endswith((".json", ".part")))
@@ -158,7 +217,7 @@ def import_all(store, data_dir: str = "", dry_run: bool = True) -> dict:
         return {"files": [], "imported": 0, "missing": 0, "dry_run": dry_run}
     out = {"files": [], "imported": 0, "missing": 0, "dry_run": dry_run}
     for name in names:
-        got = import_one(store, os.path.join(d, name), dry_run=dry_run)
+        got = import_one(target, os.path.join(d, name), dry_run=dry_run)
         out["files"].append(got)
         out["imported"] += got["imported"]
         out["missing"] += got["missing"]
