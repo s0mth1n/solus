@@ -92,3 +92,30 @@ def test_a_box_that_cannot_be_stamped_reports_unknown(tmp_path):
     (prefix_backend / "solus/BUILD").unlink()
     said, _err = _build_the_process_would_report(tmp_path, prefix_backend)
     assert said == "unknown", said
+
+
+def test_the_stamp_is_written_on_the_already_current_path_too(tmp_path):
+    """The no-op rule is where the stamp has to agree with itself.
+
+    A second install over the same commit takes the already-current path, which
+    skips the update block; the stamp must still be the commit on disk, or the
+    process reports a build the comparison cannot match and every re-run
+    restarts. This is the path the deploy rehearsal does not walk (it installs
+    once, from nothing) and the upgrade rehearsal does not either (it moves to a
+    new revision), so it is pinned here.
+    """
+    repo, env = _box(tmp_path)
+    code, out = _install(env)
+    assert code == 0, out
+    prefix_backend = tmp_path / "root/opt/solus/backend"
+    first = (prefix_backend / "solus/BUILD").read_text().strip()
+    assert first and _head(repo).startswith(first), (first, _head(repo))
+
+    code, out = _install(env)
+    assert code == 0, out
+    assert "already current" in out, out
+    assert "build stamp:" in out, out
+    second = (prefix_backend / "solus/BUILD").read_text().strip()
+    assert second == first, (first, second)
+    said, err = _build_the_process_would_report(tmp_path, prefix_backend)
+    assert said == first, (said, err)
