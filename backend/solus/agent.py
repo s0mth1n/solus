@@ -28327,13 +28327,20 @@ class Solus:
         except Exception:
             return {}
 
-    def _job_claim_backed(self, sentence: str) -> bool:
+    def _job_claim_backed(self, sentence: str, acts: set = frozenset()) -> bool:
         """Whether the box can show the job this sentence is about."""
         rows = self._job_rows()
         ids = [a or b for a, b in _JOB_ID.findall(sentence or "")]
         if ids:
             return all(i in rows for i in ids)
-        return bool(rows)
+        # NO ID IS NOT A FREE PASS (live 12-18). This returned True whenever
+        # ANY job existed, so "Working on this in the background: sleep now.
+        # I'll send you the result when it's done." was backed by a row that
+        # had nothing to do with it - including the very task it described -
+        # and he read that half a second before "No background job was
+        # started." A check that cannot fail is not a check. A sentence that
+        # names no job can only be backed by a job THIS turn started.
+        return "start_command" in (acts or ())
 
     def _audit_actions(self, reply_to) -> set:
         """What the app recorded for this answer.
@@ -28425,7 +28432,7 @@ class Solus:
                 # 12-19). start_command is one way a job exists; the id the
                 # sentence names is the question, and a box that never
                 # started it cannot answer yes.
-                if self._job_claim_backed(part):
+                if self._job_claim_backed(part, acts):
                     kept.append(part)
                     continue
                 line = _claim_truth("job")
@@ -36399,6 +36406,18 @@ _CLAUSE_SPLIT = re.compile(
     r"although|which|then|plus)\s+", re.I)
 
 
+# THE ACKNOWLEDGEMENT NAMES NO JOB AND STILL CLAIMS ONE (live 12-18):
+# "Working on this in the background: sleep now. I'll send you the result when
+# it's done." carries no id and no state word the class below would take, and
+# it is the sentence that reaches him first. These are the shapes that
+# acknowledge a job rather than report one.
+_BACKGROUND_ACK = re.compile(
+    r"(?i)\b(?:working|getting|going)\s+(?:on\s+)?(?:this|that|it)\b"
+    r"[^.!?]{0,25}\bin the background\b"
+    r"|\b(?:put|set|kicked)\s+(?:it|that|this)\s+(?:off\s+)?in the "
+    r"background\b")
+
+
 def _asserts_job_state(sentence: str) -> bool:
     """Whether this sentence asserts a state of a background job.
 
@@ -36419,6 +36438,8 @@ def _asserts_job_state(sentence: str) -> bool:
             continue
         if _JOB_DENIAL.search(c):
             continue
+        if _BACKGROUND_ACK.search(c):
+            return True
         if _SCHEDULE_SENSE.search(c):
             continue
         if _JOB_ID.search(c):
