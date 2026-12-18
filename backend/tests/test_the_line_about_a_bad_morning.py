@@ -73,3 +73,31 @@ def test_a_stuck_loop_clear_that_cannot_be_written_is_named(tmp_path):
         assert "kv_write_lost" in traced, traced
     finally:
         srv.stop()
+
+
+def test_a_lost_digest_marker_is_named(tmp_path, monkeypatch):
+    """The Sunday marker is what stops the digest going out twice in one day.
+    Lost, the next nightly pass sends it again - so the write answers and the
+    loss is named rather than the duplicate arriving unexplained."""
+    from solus import usage as _usage
+
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        monkeypatch.setattr(_usage, "today", lambda: "2026-12-20")
+        monkeypatch.setattr(_usage, "weekday", lambda: 6)
+        monkeypatch.setattr(_usage, "weekly_digest", lambda store: "week: $1")
+        traced = []
+        real = app.trace
+        app.trace = lambda ev, **kw: (traced.append(ev), real(ev, **kw))
+        real_set = app.store.kv_set
+
+        def refuse(key, value):
+            if key == "weekly_digest":
+                raise StoreOrphaned("the write did not land")
+            return real_set(key, value)
+
+        app.store.kv_set = refuse
+        run(app._weekly_digest())
+        assert "weekly_digest_marker_lost" in traced, traced
+    finally:
+        srv.stop()

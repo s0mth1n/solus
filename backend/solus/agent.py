@@ -4154,7 +4154,12 @@ class Solus:
             if _usage.weekday() != 6 \
                     or self.store.kv_get("weekly_digest") == day:
                 return
-            self.store.kv_set("weekly_digest", day)
+            # THE MARKER COMES BEFORE THE MESSAGE (12-18). It is what stops
+            # the digest going out twice on one Sunday; a lost write used to
+            # mean the next nightly pass sent it again. The marker answers,
+            # and a lost one is named rather than swallowed.
+            if not self._kv_set("weekly_digest", day):
+                self.trace("weekly_digest_marker_lost", day=str(day))
             # the stale-thread review rides the same Sunday gate, with its
             # own kv key so a digest that already ran cannot swallow it
             try:
@@ -5367,7 +5372,7 @@ class Solus:
         try:
             res = self.store.prune(out_dir=os.path.join(
                 self.cfg.data_dir, "out"))
-            self.store.kv_set("last_prune", today)
+            self._kv_set("last_prune", today)
             self.trace("nightly_prune", **res)
             # THE PHOTO CACHE'S OWN LIFETIME (12-17), in the one job that
             # already holds every other retention: age, count and bytes per
@@ -5377,7 +5382,7 @@ class Solus:
             try:
                 from . import photocache as _photos
                 _pc = _photos.sweep(self.store, self.cfg.data_dir)
-                self.store.kv_set("last_photo_sweep", today)
+                self._kv_set("last_photo_sweep", today)
                 self.trace("photo_cache_sweep", **{k: v for k, v in _pc.items()
                                                    if k != "why"})
             except Exception as e:        # noqa: BLE001 - never the job's end
@@ -5389,8 +5394,7 @@ class Solus:
                         "last_secret_audit", "0") or 0) > 6.5 * 86400:
                     from . import audit
                     rep = audit.secret_audit(self.store)
-                    self.store.kv_set("last_secret_audit",
-                                      str(time.time()))
+                    self._kv_set("last_secret_audit", str(time.time()))
                     self.trace("secret_audit", clean=rep["clean"],
                                found=json.dumps(rep["found"]))
             except Exception as e:
