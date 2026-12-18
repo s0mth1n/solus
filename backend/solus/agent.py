@@ -30911,6 +30911,7 @@ class Solus:
             steps = 0
             last_compact = -99
             down_waits = 0
+            empty_answers = 0
             err_streak = 0
             refusal_seen = {}
             page_ver = 0
@@ -31078,6 +31079,27 @@ class Solus:
                                 continue
                             force_reason = "steps"
                             break
+                        # AN EMPTY ANSWER IS NOT A RATE LIMIT (12-17). Nothing
+                        # is benched for it and no window frees, so the five
+                        # second floor that exists for a lone rate-limited
+                        # provider is a wait that cannot change the next
+                        # answer. It used to take this branch forty times: a
+                        # worker that returned nothing looked like a stall of
+                        # three minutes, which is the symptom the empty-answer
+                        # work exists to remove. Three tries, then the forced
+                        # final, exactly as the empty ladder below does for a
+                        # reply that came back empty instead of raising.
+                        _er = str(getattr(e, "reason", "") or "").lower()
+                        if "empty answer" in _er \
+                                or "answered nothing" in _er:
+                            empty_answers += 1
+                            self.trace("worker_empty_answer", id=task_id,
+                                       tries=empty_answers)
+                            if empty_answers >= 3:
+                                force_reason = "steps"
+                                break
+                            await asyncio.sleep(0)
+                            continue
                         # waiting on a rate limit is not a step
                         down_waits += 1
                         self.trace("worker_provider_wait", id=task_id,
