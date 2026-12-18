@@ -2117,6 +2117,25 @@ class AppAPI:
                 await self._json(writer, 202, {"ok": True, "msg_id": prior,
                                                "deduped": True})
                 return
+        # THE INSTALLER'S PROBE IS NOT A MESSAGE FROM HIM (main 12-18). It
+        # used to arrive as an ordinary inbound message - same handler, same
+        # history row, same model turn - so the model answered a sentence
+        # designed to be answered in one line, with no tool call behind it,
+        # and his record carried an exchange he never had. A check is answered
+        # here, in the app's own feed: nothing reaches the model, nothing is
+        # written to his conversation, and the answer is a row /v1/history
+        # shows so the installer can still read that the box answers.
+        if obj.get("check"):
+            self.emit("reply", text=("Install check answered by the app API. "
+                                     "The model was not asked and nothing was "
+                                     "added to the conversation."))
+            hid = self.store.db.execute(
+                "SELECT MAX(id) FROM app_history").fetchone()[0]
+            if cid:
+                self._dedupe_put(cid, hid)
+            await self._json(writer, 202, {"ok": True, "msg_id": hid,
+                                           "check": True})
+            return
         dup_mid = self._pending_text_dup(text.strip())
         if dup_mid is not None:
             ids = self.__dict__.setdefault("_origin_hist", {})
