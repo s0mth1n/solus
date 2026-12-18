@@ -283,6 +283,14 @@ def resolve(text: str, today: date) -> list:
         add("next week (Monday)", weekday_on_or_after(today, 0, True))
     if re.search(r"\bnext month\b", t):
         add("next month", add_months(today, 1))
+    # "IN MARCH" IS A DATE (12-19): a month with no day was not resolved at
+    # all, so "we're going to goa in march" stored his words with nothing
+    # pinned and a question about March could not find it by date. The first
+    # of that month is the only day the phrase names; it rolls to next year
+    # when the month has passed, which is what _md already does.
+    _mons2 = "|".join(sorted(_MON, key=len, reverse=True))
+    for m in re.finditer(rf"\bin\s+({_mons2})\b", t):
+        add(m.group(0), _md(today, 1, _MON[m.group(1)], None))
     mons = "|".join(sorted(_MON, key=len, reverse=True))
     for m in re.finditer(
             rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({mons})\b"
@@ -323,7 +331,9 @@ _RELATIVE = re.compile(
     r"friday|saturday|sunday|week|month)|in\s+(?:\d+|a|an|one|two|three|"
     r"four|five|six|seven|ten|twelve|fourteen)\s+(?:day|week|month)s?|"
     r"(?:\d+|a|an|one|two|three|four|five|six|seven|ten)\s+"
-    r"(?:day|week|month)s?\s+(?:ago|from now))\b", re.I)
+    r"(?:day|week|month)s?\s+(?:ago|from now)|in\s+(?:january|february|"
+    r"march|april|may|june|july|august|september|october|november|december|"
+    r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec))\b", re.I)
 
 
 def annotate(text: str, today: date) -> str:
