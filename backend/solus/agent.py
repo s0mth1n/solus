@@ -2681,6 +2681,18 @@ class Solus:
             text = str(row["result"] or "")
             if not text.strip() and not files:
                 continue        # the silence sweep speaks for an empty row
+            # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
+            # (main 12-19). The marker is written before the send and cleared
+            # with the delivered mark, so its presence means the line may
+            # already be on his phone: retrying is how one report became five,
+            # and the record then called it undelivered. It is set aside once,
+            # with the sentence the record can support - that it cannot tell.
+            if self._delivery_started(row["id"]):
+                await self._dead_letter(
+                    row, self._delivery_attempt(row["id"]),
+                    "a send began and its outcome was never recorded",
+                    uncertain=True)
+                continue
             # SET ASIDE IS SET ASIDE (12-18). A delivery that has used up its
             # passes is not swept again, whatever the reason it failed: the
             # loop that ran for hours on his box was this line missing.
@@ -3063,6 +3075,43 @@ class Solus:
             pass
         return n
 
+    def _delivery_started_mark(self, tid) -> None:
+        """A DURABLE "A SEND BEGAN" MARK (main 12-19).
+
+        Five copies of one install check reached him and then the row was
+        dead-lettered as "the send did not reach him". The record could not
+        tell the two failures apart: a send that went with a mark that failed
+        to write looked exactly like a send that never went, so the sweep
+        retried a delivery that had already landed.
+
+        Written before the send and cleared only when the delivered mark is
+        written. A marker still there on the next pass means "a send began and
+        its outcome was never recorded", which is not a retry.
+        """
+        if not tid:
+            return
+        try:
+            self.store.kv_set(f"deliver_started:{tid}", str(time.time()))
+        except Exception:          # noqa: BLE001 - the send still happens
+            pass
+
+    def _delivery_started(self, tid) -> bool:
+        """Whether a send for this task began and was never recorded."""
+        if not tid:
+            return False
+        try:
+            return bool(self.store.kv_get(f"deliver_started:{tid}"))
+        except Exception:          # noqa: BLE001 - unknown is not a retry
+            return True
+
+    def _delivery_started_clear(self, tid) -> None:
+        if not tid:
+            return
+        try:
+            self.store.kv_del(f"deliver_started:{tid}")
+        except Exception:          # noqa: BLE001 - never blocks a delivery
+            pass
+
     def _replyable_origin(self, origin) -> bool:
         """Whether a reply to this id can reach him at all.
 
@@ -3110,7 +3159,8 @@ class Solus:
         except (TypeError, ValueError):
             return False
 
-    async def _dead_letter(self, row, n: int, reason: str) -> None:
+    async def _dead_letter(self, row, n: int, reason: str,
+                           uncertain: bool = False) -> None:
         """Set a delivery aside, once, with what it was and why.
 
         Three records, because they answer different questions: a line in
@@ -3148,7 +3198,17 @@ class Solus:
         if not self._delivery_owed_to_him(row):
             self.trace("dead_letter_not_owed", id=tid)
             return
-        line = (f"I could not deliver one result after {n} tries, so I have "
+        # A VERDICT THE RECORD SUPPORTS (main 12-19). "Could not deliver" is
+        # only true when the record shows the send did not go; when the marker
+        # says a send began and nothing recorded its outcome, the true sentence
+        # is that the product cannot tell - and it says that instead of
+        # claiming the message never arrived.
+        line = ("I cannot tell whether one result reached you: a send began "
+                "and my record of how it ended was lost, so I have stopped "
+                "retrying rather than risk sending it twice. It is saved in "
+                "my dead-letter file and I can read it back if you want it."
+                if uncertain else
+                f"I could not deliver one result after {n} tries, so I have "
                 "stopped trying. It is saved in my dead-letter file and I can "
                 "read it back if you want it.")
 
@@ -11478,6 +11538,7 @@ class Solus:
                 # not hold it (see quiet.NEVER_HELD). Without one nothing was
                 # asked for, the window may hold it, and then it takes its
                 # files with it rather than sending them unannounced.
+                self._delivery_started_mark(tid)
                 _mid = await self._autonomous_say(
                     line, reply_to=origin,
                     kind=("answer" if origin is not None
@@ -11606,6 +11667,7 @@ class Solus:
                 # sweep re-delivers the result once
                 self._mark_delivered(tid, sent_files,
                                                index_files=True)
+                self._delivery_started_clear(tid)
                 self.trace("deliver_step", id=tid, step="marked")
             elif _line_held:
                 self._mark_delivered(tid, sent_files,
