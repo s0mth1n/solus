@@ -670,5 +670,12 @@
     "find": "                                  kind=\"caption\", files=files))",
     "replace": "                                  kind=\"caption\", files=()))",
     "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py"
+  },
+  {
+    "name": "the receipt line claims only what the run did",
+    "file": "backend/solus/agent.py",
+    "find": "        return \"web_search\" if (acts & _vf.READ_ACTS) else \"working\"",
+    "replace": "        return \"web_search\"",
+    "test": "tests/test_the_receipt_line_claims_only_what_the_run_did.py"
   }
 ]

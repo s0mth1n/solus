@@ -31022,8 +31022,8 @@ class Solus:
                     if not self._receipt_still_wanted(tid):
                         return
                     try:
-                        await self._milestone("web_search", t, None,
-                                              task_id=tid)
+                        await self._milestone(self._receipt_kind(tid), t,
+                                              None, task_id=tid)
                     except Exception as e:      # noqa: BLE001
                         self.trace("line_unsaid", where="_receipt_later", what="_milestone", err=type(e).__name__)
                 try:
@@ -32095,10 +32095,29 @@ class Solus:
                 _acked = False
         if _acked:
             return ("Writing the PDF now" if kind == "pdf"
+                    else "Still on that" if kind == "working"
                     else "Researching that now")
         base = self._milestone_name(task_id, title)
         return (f"{base}, writing the PDF" if kind == "pdf"
+                else f"{base}, still on that" if kind == "working"
                 else f"{base}, researching")
+
+    def _receipt_kind(self, task_id) -> str:
+        """Which progress wording the run's own record backs (main 12-18).
+
+        The receipt fires on a timer, not on a tool call, so it is the one
+        progress line that can assert a step nothing did: a run 30 seconds in
+        may have searched, fetched and read nothing at all. "Researching that
+        now" needs a read in the run's audit rows; a run without one says
+        "Still on that", which the live task row backs and nothing more.
+
+        An unreadable record is not a finding, so it gets the sentence that
+        claims less rather than the one that claims a step."""
+        from . import verify as _vf
+        acts, recorded = self._worker_acts(task_id)
+        if not recorded:
+            return "working"
+        return "web_search" if (acts & _vf.READ_ACTS) else "working"
 
     def _milestone_name(self, task_id, title: str) -> str:
         """The name a progress line carries.

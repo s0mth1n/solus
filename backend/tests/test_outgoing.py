@@ -27,7 +27,7 @@ from test_core import make_app, run
 # wrapper strip has no opinion about a pronoun. third_person_opening runs LAST
 # because it only counts and never edits, so it sees the text that will leave.
 EXPECTED = ["second_person", "untrusted_tags", "ids", "date_conflict",
-            "claim", "score", "display", "tool_failure",
+            "claim", "run_claims", "score", "display", "tool_failure",
             "third_person_opening"]
 
 
@@ -299,8 +299,10 @@ def test_every_send_goes_through_the_funnel():
                     voice_callers.add(fn.name)
     assert "_voice_backstop" in voice_callers, voice_callers
     # and every caption funnel goes through the one caption guard
-    assert src.count("self._caption(caption, guard_key)") == 3, \
-        src.count("self._caption(caption, guard_key)")
+    # the caption funnels pass the file they carry since 12-18, so the count
+    # is on the call, not on its exact arguments
+    assert src.count("self._caption(caption, guard_key") == 3, \
+        src.count("self._caption(caption, guard_key")
 
 
 def test_the_scan_catches_a_local_alias_of_the_transport(tmp_path):
