@@ -1,7 +1,7 @@
 """One ask gets one progress line, and it is one record (main 12-17).
 
 Live: he sent "deploy check 8b996b40" at 20:37:15. The app replied 126
-"Checking that now. I'll send you the result when it's done.", then 127
+"Checking that now.", then 127
 "Researching that now" at 20:37:46, then 128 asking what he meant. The box's
 own log says why the first two are two messages:
 

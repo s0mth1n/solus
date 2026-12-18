@@ -28,7 +28,7 @@ from test_core import make_app, run
 from solus import telegram as T
 
 ASK = "research the best llm apis and compare them"
-ACK = "Researching that now. I'll send you the result when it's done."
+ACK = "Researching that now."
 
 
 def _texts(app):
@@ -279,9 +279,9 @@ def test_the_ack_names_the_work_and_never_echoes_his_sentence():
 
     assert _ack_line(ASK) == ACK
     assert _ack_line("compare obsidian and notion, pdf please") == (
-        "Comparing that now. I'll send you the result when it's done.")
+        "Comparing that now.")
     assert _ack_line("find me a cheap flight to delhi") == (
-        "Finding that now. I'll send you the result when it's done.")
+        "Finding that now.")
     for ask in (ASK, "compare obsidian and notion, pdf please",
                 "find me a cheap flight to delhi"):
         line = _ack_line(ask)
@@ -444,13 +444,11 @@ def test_the_ack_names_the_work_from_the_title_when_his_ask_does_not():
 
     # a follow-up names no action: the task's own title says what it is
     assert _ack_line("u know what to do", "Gist of the video") == (
-        "Working on gist of the video now. I'll send you the result when "
-        "it's done.")
+        "Working on gist of the video now.")
     # a verb in his ask still wins
     assert _ack_line(ASK, "Best llm apis") == ACK
     # the generic line is the last resort, when there is no name at all
-    assert _ack_line("", "") == (
-        "Working on that now. I'll send you the result when it's done.")
+    assert _ack_line("", "") == "Looking at that now."
 
 def test_a_worker_that_raises_with_no_message_never_invents_a_cause(tmp_path):
     """A failure line may only use a reason the worker gave. The old
@@ -552,8 +550,7 @@ def test_a_slow_pdf_ask_acks_and_edits_that_line_to_the_pdf(tmp_path):
         texts = [str(t) for t in _texts(app)]
         edits = [str(e) for e in _edits(app)]
         # the ack went out first, in our words, and it is the promise
-        assert texts[0] == ("Comparing that now. I'll send you the result "
-                            "when it's done."), texts
+        assert texts[0] == "Comparing that now.", texts
         # the pdf milestone is an EDIT of that message, never a second text
         assert edits == ["Writing the PDF now"], (texts, edits)
         assert not any("writing the pdf" in t.lower() for t in texts), texts
@@ -640,10 +637,10 @@ def test_the_fragment_flow_gets_its_ack_when_the_work_outlasts_the_grace(
         assert texts[0] == "Comparing what?", texts
         assert texts[-1] == "A three-line comparison.", texts
         assert texts.count(
-            "Comparing that now. I'll send you the result when it's done."
+            "Comparing that now."
         ) == 1, texts
         assert texts.index(
-            "Comparing that now. I'll send you the result when it's done."
+            "Comparing that now."
         ) < texts.index("A three-line comparison."), texts
     finally:
         srv.stop()

@@ -1006,42 +1006,48 @@ def _inbound_unreadable_line(name: str, why: str) -> str:
 
 
 def _retry_line(ask: str, title: str = "") -> str:
-    """The line for a task that is starting again. Its first start already
-    sent the one ack, so this says picked back up, not started, and it keeps
-    the same promise on the end."""
+    """The line for a task that is starting again.
+
+    THE ACK PROMISES ATTENTION, NOT A RESULT (owner's rule, 12-19). It used to
+    say "I'll send you the result when it's done", which is a promise made
+    before anything has been tried: a turn that then refuses has already
+    broken it, and a result that is lost leaves him waiting for a message
+    nothing will ever send. What the ack says is what is true when it is sent.
+    """
     line = _ack_line(ask, title)
     for verb in ("Comparing", "Researching", "Checking", "Planning",
                  "Summarising", "Listing", "Writing", "Making", "Finding",
-                 "Building", "Working on"):
+                 "Building", "Working on", "Looking at"):
         if line.startswith(verb + " "):
             if verb == "Working on":
-                return ("Picking " + line[len("Working on "):].rstrip()
-                        .replace(" now. I'll send you the result when it's "
-                                 "done.", "")
-                        + " back up. I'll send you the result when it's "
-                          "done.")
-            return ("Picking that back up (" + verb.lower()
-                    + " it again). I'll send you the result when it's done.")
-    return "Picking that back up. I'll send you the result when it's done."
+                _name = line[len("Working on "):].rstrip(" .")
+                if _name.endswith(" now"):
+                    _name = _name[:-4].rstrip(" ,")
+                return ("Picking " + _name + " back up.")
+            return ("Picking that back up (" + verb.lower() + " it again).")
+    return "Picking that back up."
 
 
 def _ack_line(ask: str, title: str = "") -> str:
-    """The one line he gets when a task starts: what is being done, in
-    our own words.
+    """The one line he gets when a task starts: what is being done, and
+    nothing it cannot know yet.
 
-    Never his sentence handed back to him, and never a bare "on it"
-    (main 12-16: the first thing he saw for an ask he had just typed
-    was "compare obsidian and notion, pdf please, writing the PDF").
-    The verb is read off his ask; when his ask names no action (it can
-    be a follow-up, "u know what to do") the task's own title names the
-    work, and only a task with no name at all falls back to the generic
-    line."""
+    THE ACK PROMISES ATTENTION, NOT A RESULT (owner's rule, 12-19). This used
+    to end every branch with "I'll send you the result when it's done" - a
+    promise made before anything was tried, so a task that ended in a refusal
+    had broken it in the same breath, and a result that was lost left him
+    waiting for a message nothing would send. The promise of a result belongs
+    to the branch that has one: the result itself.
+
+    The work is still named, because that was the owner's rule before this one
+    (12-16: never a bare "on it", never his sentence handed back), and naming
+    what it is looking at is true the moment it says so.
+    """
     t = _ask_text(str(ask or ""))
     for source in (t, str(title or "")):
         for rx, verb in _ACK_ACTION:
             if rx.search(source):
-                return (f"{verb} that now. I'll send you the result "
-                        "when it's done.")
+                return f"{verb} that now."
     name = _milestone_phrase(str(title or ""))
     # a one-word stub is not a name for the work ("t"): a title has to say
     # something before the line puts it in a sentence
@@ -1050,9 +1056,8 @@ def _ack_line(ask: str, title: str = "") -> str:
     if name:
         name = name[0].lower() + name[1:] if not name[1:2].isupper() \
             else name
-        return (f"Working on {name} now. I'll send you the result "
-                "when it's done.")
-    return "Working on that now. I'll send you the result when it's done."
+        return f"Working on {name} now."
+    return "Looking at that now."
 
 
 def _milestone_phrase(raw: str, limit: int = 60) -> str:

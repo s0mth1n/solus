@@ -198,3 +198,67 @@ four parallel lanes are appending to that registry tonight.
   returning a truthy constant on an exception (0) - are not a linter. Two of
   the four findings came from reading the renderers by class, which no scan
   reaches.
+
+## The owner's rulings, 12-19 (second pass)
+
+**The ack promises attention, not a result.** `_ack_line` and `_retry_line`
+used to end every branch with "I'll send you the result when it's done" - a
+promise made before anything was tried, so any turn that ended in a refusal
+had broken it in the same breath. The promise of a result now belongs to the
+branch that has one: the result. The generic line is the owner's wording,
+`Looking at that now.`; the verb-named lines stay (`Comparing that now.`)
+because naming the work was his earlier rule (12-16: never a bare "on it"),
+and naming what it is looking at is true when it says it. A retry says
+`Picking that back up (comparing it again).`
+
+Tests re-baselined for it, each because it pinned the promise: test_core.py,
+test_never_silent.py (four), test_one_ask_one_reply.py,
+test_one_message_per_ask.py, test_receipt_order.py, test_retry_ack.py,
+test_run10.py, test_the_guard_judges_our_own_words.py. test_receipt_order and
+test_run10 now also assert the negative - no line promises a result.
+
+**The app's own credentials: a decision, not an error.** A tool naming
+`solus.env`, the token file or a key file beside them now gets `I will not
+read that file. It holds the app's own credentials, and reading them is not
+something I do.` - true whether or not a call was made, and short enough to
+read as a decision. Consequence, said plainly: the sentence no longer names
+the path, so the old assertion that the file he asked about is read back to
+him is gone (test_deny_keys.py, test_deny_paths.py re-baselined).
+
+**The refusal prompt rule: written, not shipped.** In the owner's words:
+
+    27. A refusal must name the call it made and what came back, and must not
+    promise a result it has not got. A refusal with no call behind it is not a
+    refusal, it is a guess.
+
+It is not in `prompts.py` because the front prompt has no headroom: adding
+those two sentences reds four budget tests (test_prompt_registry.py's
+`test_the_prompt_stays_within_its_budget`, `test_the_whole_system_message...`,
+`test_the_message_stays_within_budget_with_his_own_blocks_full`,
+`test_the_message_stays_within_budget_on_his_own_box`). Raising that ceiling
+is a decision with its own measurement beside it, and it is not this lane's.
+
+**The recall sentence, for the owner to decide.** The second line in the
+dinner case - "I have no record of what you had for dinner on 14 March 2024.
+Say it again and I'll keep it." - is the model's reading of recall's honest
+"nothing remembered about that". The rule I would add, in my words:
+
+    A question is not a statement. When a question gets no record back, the
+    answer is "no record of that" - never "you told me and I lost it", never
+    "say it again and I will keep it". He asked; he did not tell you anything.
+    The offer to keep something belongs only to a sentence where he stated a
+    fact, and the recall tool's own line already says which of the two it is.
+
+That one is a prompt change too, so it waits on the same ceiling.
+
+## Known reds on this branch
+
+- `tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_said_out_loud`
+  asserts the count line while the code has printed the named-phrase line
+  since 12-18. Red on b2e4b180 in a clean worktree, before this batch. Left
+  alone on the owner's instruction: the instrument lane re-baselined it on its
+  branch, and two lanes editing one assertion is how a test stops pinning
+  anything. This branch adds a test to the same file, so the two will conflict
+  textually and the instrument lane's version should win that file.
+- `tests/test_prompt_clock.py::test_a_time_in_another_zone_is_computed_not_recalled`
+  is red at 02:00 local and unrelated to this work.

@@ -162,13 +162,16 @@ def test_d1_retry_never_resends_the_same_milestone(tmp_path):
     run(asyncio.wait_for(go(), timeout=90))
 
     lines = [b for k, b in app.tg.sent if k == "text"
-             and b.endswith("I'll send you the result when it's done.")]
+             and (b.endswith("now.") or b.startswith("Picking that back up"))]
     # the line is the ack delegate() sends, in our own words for the work
     # (main 12-16: it used to be his ask handed back with ", researching"
     # on the end), and D1's point is unchanged: exactly one line, never a
     # second on the bounce
-    assert lines == ["Comparing that now. I'll send you the result when "
-                     "it's done."], lines
+    # ONE LINE, AND IT PROMISES NOTHING (12-19): the ack no longer ends with
+    # "I'll send you the result when it's done". The exact wording is pinned in
+    # tests/test_retry_ack.py; this test's point is that the retry sends one
+    # ack and never a second on the bounce.
+    assert len(lines) == 1, lines
     # the front door decides this turn before the model: the scripted
     # front lane is never entered (scripts/script_inventory.py)
     assert turns_called(srv) == {}, turns_called(srv)

@@ -13,7 +13,7 @@ from test_whatsapp import creds
 from solus import whatsapp as wa
 from solus.telegram import Telegram
 
-RECEIPT = "Researching that now. I'll send you the result when it's done."
+RECEIPT = "Researching that now."
 NO_ANSWER = "I couldn't find a reliable answer"
 
 
@@ -106,8 +106,11 @@ def test_a_run_with_no_answer_closes_the_receipt_in_one_short_line(
     try:
         go = _burst(app, bodies)
         run(asyncio.wait_for(go(), timeout=60))
-        assert len([b for b in bodies if b.startswith("Researching that now")
-                    and "I'll send you" in b]) == 1, bodies
+        # THE ACK PROMISES ATTENTION, NOT A RESULT (12-19): the receipt is
+        # the line that says it is looking, and the answer closes it.
+        assert len([b for b in bodies
+                    if b.startswith("Researching that now")]) == 1, bodies
+        assert not any("I'll send you the result" in b for b in bodies), bodies
         closes = [b for b in bodies if b.strip().lower() == "no answer."]
         assert closes, bodies
         assert bodies.index(closes[0]) > bodies.index(

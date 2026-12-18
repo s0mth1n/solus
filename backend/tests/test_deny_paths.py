@@ -146,11 +146,11 @@ def test_the_config_the_app_was_started_with_is_refused(tmp_path):
     cfg = _cfg(tmp_path)
     cfg._loaded_from = str(tmp_path / "config.yaml")
     why = deny.refuse(str(tmp_path / "config.yaml"), cfg)
-    assert why and why.startswith("denied:"), why
-    assert "keys" in why, why
+    assert why and why.startswith("I will not read that file."), why
+    assert "app's own credentials" in why, why
     # and the env file next to it, which the deploy puts there
     why = deny.refuse(str(tmp_path / "solus.env"), cfg)
-    assert why and why.startswith("denied:"), why
+    assert why and why.startswith("I will not read that file."), why
 
 
 def test_a_tool_call_that_copies_the_config_is_refused(tmp_path):

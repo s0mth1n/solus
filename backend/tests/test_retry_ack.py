@@ -72,14 +72,11 @@ def test_a_retry_says_it_is_running_again_before_its_first_step(tmp_path):
 def test_the_retry_line_says_picked_up_not_started():
     """The sentence is the retry's own, not the start's with a new time."""
     assert _retry_line("compare note apps", "") == (
-        "Picking that back up (comparing it again). I'll send you the result "
-        "when it's done.")
+        "Picking that back up (comparing it again).")
     assert _retry_line("research the price of tea", "") == (
-        "Picking that back up (researching it again). I'll send you the "
-        "result when it's done.")
+        "Picking that back up (researching it again).")
     assert _retry_line("t", "note app price") == (
-        "Picking note app price back up. I'll send you the result when it's "
-        "done.")
+        "Picking note app price back up.")
     assert "again" not in _ack_line("compare note apps", "")
 
 

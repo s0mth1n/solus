@@ -205,7 +205,11 @@ def refuse(path, cfg=None, data_root=None) -> str | None:
     real = _real(raw)
     for secret in secret_files(cfg):
         if _real(secret) == real:
-            return _sentence(raw, "holds the app's keys, not a task's data")
+            # THE OWNER'S WORDS (12-19). The generic sentence said what the
+            # file holds; this one says the decision, which is true whether or
+            # not a call was made and does not invite him to ask again.
+            return ("I will not read that file. It holds the app's own "
+                    "credentials, and reading them is not something I do.")
     name = os.path.basename(real).lower()
     data = _real(data_root) if data_root else _data_dir(cfg)
     if data:

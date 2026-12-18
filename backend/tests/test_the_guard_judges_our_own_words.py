@@ -32,7 +32,7 @@ CLAIM = "I've moved your reminder to 8:15 PM."
 # and ours, transcribed, with the guard's own line inside it
 OCR = ("Here is the text in your screenshot.\n\n"
        "you: remind me to call the plumber tomorrow at 8:15 pm\n\n"
-       "solus: Checking that now. I'll send you the result when it's done.\n\n"
+       "solus: Checking that now.\n\n"
        "solus: " + CLAIM + "\n\n"
        "you: ok\n\n"
        "solus: Your reminder is set for tomorrow at 8:15 PM.")

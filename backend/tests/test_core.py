@@ -624,7 +624,7 @@ def test_delegate_flow_ack_then_result_with_file(tmp_path):
     # one start line, and when it goes out it names the work in our words and
     # never hands his sentence back (main 12-16).
     texts = [b for k, b in app.tg.sent if k == "text"]
-    _ACK = "Comparing that now. I'll send you the result when it's done."
+    _ACK = "Comparing that now."
     assert [t for t in texts
             if t.endswith("when it's done.")] in ([], [_ACK]), texts
     assert "obsidian and notion" not in " ".join(texts).lower()
@@ -1901,8 +1901,9 @@ def test_generic_ack_suppressed_after_delegate(tmp_path):
     # the model's filler is dropped; the one line he gets is the app's own
     # ack, which says what is being done instead of "On it" (main 12-16)
     texts = [b for k, b in app.tg.sent if k == "text"]
-    assert texts == ["Working on that now. I'll send you the result when "
-                     "it's done."], app.tg.sent
+    # THE ACK PROMISES ATTENTION, NOT A RESULT (12-19): the promise of a
+    # result belongs to the branch that has one.
+    assert texts == ["Looking at that now."], app.tg.sent
     srv.stop()
 
 

@@ -395,8 +395,7 @@ def test_an_ack_with_no_editable_id_does_not_become_a_research_line(
     tid = app.store.task_create("check the deploy", "check deploy 8b996b40",
                                 origin_msg=126)
     app.store.kv_set(f"ack_line:{tid}",
-                     "Checking that now. I'll send you the result when it's "
-                     "done.")
+                     "Checking that now.")
     try:
         asyncio.run(app._milestone("web_search", "check the deploy", None,
                                    task_id=tid))
