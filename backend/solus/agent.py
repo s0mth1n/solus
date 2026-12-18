@@ -2642,6 +2642,15 @@ class Solus:
             text = str(row["result"] or "")
             if not text.strip() and not files:
                 continue        # the silence sweep speaks for an empty row
+            # SET ASIDE IS SET ASIDE (12-18). A delivery that has used up its
+            # passes is not swept again, whatever the reason it failed: the
+            # loop that ran for hours on his box was this line missing.
+            try:
+                if self.store.kv_get(f"dead_letter:{row['id']}"):
+                    continue
+            except Exception:       # noqa: BLE001 - the file is the record
+                pass
+
             _r = {"task_id": row["id"],
                   "ok": row["status"] == "done", "text": text,
                   "files": files, "caveat": "", "verbatim": False}
@@ -2669,8 +2678,28 @@ class Solus:
             except Exception as e:  # noqa: BLE001
                 # the claim stays: the line may have gone, and a second copy
                 # is worse than a result he can ask for again
+                reasons = getattr(self, "_deliver_reasons", None)
+                if reasons is None:
+                    reasons = self._deliver_reasons = {}
+                reasons[row["id"]] = f"{type(e).__name__}: {e}"
                 self.trace("delivery_sweep_error", id=row["id"],
                            err=type(e).__name__)
+            # DID THE PASS ACTUALLY SAY IT? The row is the record, and a pass
+            # that returns without saying (blocked_report_not_said is the live
+            # example) leaves delivered=0 - so that is where the count goes.
+            # Counting before the pass counted attempts, not failures, and a
+            # delivery that worked would have used up a pass for nothing.
+            try:
+                _said = bool(self.store.task_get(row["id"])["delivered"])
+            except Exception:       # noqa: BLE001 - unknown is not said
+                _said = False
+            if not _said:
+                _tries = self._delivery_attempt(row["id"])
+                if _tries >= self.DELIVERY_MAX_ATTEMPTS:
+                    await self._dead_letter(
+                        row, _tries,
+                        getattr(self, "_deliver_reasons", {}).get(
+                            row["id"], "the send did not reach him"))
         # A ROW STILL RUNNING WITH NO WORKER LEFT IS SILENCE (verifier
         # 12-16: cancelling a worker left the ack as the last word). The
         # sweep owns it rather than the worker's own cancel handler: a
@@ -2901,6 +2930,128 @@ class Solus:
 
     #: consecutive failed writes before he is told the store is not saving
     STORE_FAIL_LINE_AT = 3
+    #: how many passes a delivery gets before it is set aside. Live 12-18:
+    #: a blocked report that could not be said was swept every 20 seconds
+    #: from 01:36 for hours - 80 attempts, a log line each time, and a
+    #: restart resumed it because the row is in the store. Five passes is
+    #: more than a transient channel or store failure needs (the outbox
+    #: retries inside a pass, and the sweep runs every 20 s) and small
+    #: enough that the loop cannot outlive the fault it is stuck on.
+    DELIVERY_MAX_ATTEMPTS = 5
+
+    def _delivery_attempt(self, tid) -> int:
+        """Count one pass for this delivery, in memory and in the store.
+
+        In memory because a store that cannot be written is one of the ways a
+        delivery keeps failing, and a bound that lived only in the store would
+        then be no bound at all. In the store because the sweep resumes on
+        boot: a restart is not a fresh start for a delivery that has already
+        been tried five times."""
+        mem = getattr(self, "_deliver_tries", None)
+        if mem is None:
+            mem = self._deliver_tries = {}
+        key = f"deliver_tries:{tid}"
+        n = int(mem.get(tid) or 0)
+        if not n:
+            try:
+                n = int(self.store.kv_get(key) or 0)
+            except Exception:       # noqa: BLE001 - the memory copy bounds it
+                n = 0
+        n += 1
+        mem[tid] = n
+        try:
+            self.store.kv_set(key, str(n))
+        except Exception:           # noqa: BLE001 - counted in memory anyway
+            pass
+        return n
+
+    def _replyable_origin(self, origin) -> bool:
+        """Whether a reply to this id can reach him at all.
+
+        Live 12-18: task 23's origin_msg was -1797557759928, the app's own
+        message counter for a post through /v1/message. Telegram has no
+        message -1797557759928, so every reply to it failed, and the sweep
+        tried again twenty seconds later - 80 times. That is not a transient
+        failure and no amount of retrying makes it one: the id cannot be
+        replied to, so the report has to go out on a route that can reach him
+        (the proactive fan-out) or be set aside on the first failure."""
+        try:
+            return int(origin) > 0
+        except (TypeError, ValueError):
+            return False
+
+    def _delivery_owed_to_him(self, row) -> bool:
+        """Whether this delivery was owed to him, or is a row from elsewhere.
+
+        THE DISTINCTION IS THE POINT OF THIS FUNCTION. A message he asked for
+        and never got is worth one line saying it could not be delivered. A
+        blocked report restored from an older install, or a row whose ask is
+        not in this store at all, is not: telling him about work he cannot
+        remember asking for, at four in the morning, is noise dressed as
+        care. What decides it is a fact in the record - his own message - and
+        not a guess about importance."""
+        try:
+            origin = row["origin_msg"] if "origin_msg" in row.keys() else None
+        except Exception:           # noqa: BLE001
+            origin = None
+        if not origin:
+            return False
+        try:
+            return self.store.db.execute(
+                "SELECT 1 FROM messages WHERE id=? AND role='user'",
+                (int(origin),)).fetchone() is not None
+        except Exception:           # noqa: BLE001 - unprovable is not owed
+            return False
+
+    async def _dead_letter(self, row, n: int, reason: str) -> None:
+        """Set a delivery aside, once, with what it was and why.
+
+        Three records, because they answer different questions: a line in
+        data/dead-letter.jsonl a person can read without the app, a kv row the
+        code can read to stop sweeping it, and one trace. The text is kept, so
+        "I could not deliver this" can still be followed by reading it back."""
+        tid = row["id"]
+        try:
+            text = str(row["result"] or "")
+        except Exception:           # noqa: BLE001
+            text = ""
+        rec = {"task_id": tid,
+               "title": str(row["title"] or "") if "title" in row.keys() else "",
+               "status": str(row["status"] or "") if "status" in row.keys() else "",
+               "attempts": n,
+               "reason": str(reason or "")[:200],
+               "origin_msg": (row["origin_msg"]
+                              if "origin_msg" in row.keys() else None),
+               "abandoned_at": self._local_now().isoformat(timespec="seconds"),
+               "text": text[:2000]}
+        blob = json.dumps(rec, ensure_ascii=False)
+        try:
+            with open(os.path.join(self.cfg.data_dir, "dead-letter.jsonl"),
+                      "a", encoding="utf-8") as f:
+                f.write(blob + "\n")
+        except OSError as e:        # noqa: BLE001 - the trace is the fallback
+            self.trace("dead_letter_file_failed", id=tid,
+                       err=type(e).__name__)
+        try:
+            self.store.kv_set(f"dead_letter:{tid}", blob)
+        except Exception:           # noqa: BLE001 - the file already has it
+            pass
+        self.trace("delivery_dead_lettered", id=tid, n=n,
+                   reason=str(reason or "")[:80])
+        if not self._delivery_owed_to_him(row):
+            self.trace("dead_letter_not_owed", id=tid)
+            return
+        line = (f"I could not deliver one result after {n} tries, so I have "
+                "stopped trying. It is saved in my dead-letter file and I can "
+                "read it back if you want it.")
+
+        # SAID HERE, NOT SPAWNED: the record is already written, so this is
+        # the one line and it is waited for - a spawned telling is a telling
+        # that can be lost when the pass ends.
+        try:
+            await self._say(line, proactive=True)
+        except Exception as e:      # noqa: BLE001 - the record is the record
+            self.trace("dead_letter_unsaid", err=type(e).__name__)
 
     def _store_write_failed(self, exc, n: int) -> None:
         """A store that cannot be written is a state, and it is said out loud.
@@ -10339,7 +10490,15 @@ class Solus:
                     self.trace("blocked_report_had_no_words", id=tid)
                 # the drafts above are held, not sent: this branch sends the
                 # report and nothing else, so the mark follows that send
-                _went = await self._say(line, reply_to=origin)
+                if self._replyable_origin(origin):
+                    _went = await self._say(line, reply_to=origin)
+                else:
+                    # AN ID THAT CANNOT BE REPLIED TO IS NOT A FAILURE TO
+                    # RETRY (12-18): a synthetic id from /v1/message has no
+                    # chat message behind it, so a reply to it fails every
+                    # time. Go straight to the route that can reach him.
+                    self.trace("blocked_report_origin_unreplyable", id=tid)
+                    _went = 0
                 if not self._went_ok(_went):
                     # the reply route refused: the same words to every chat
                     # that can reach him, which is the route a notice takes

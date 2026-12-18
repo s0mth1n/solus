@@ -502,5 +502,19 @@
   "find": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        self._store_said_failed = True",
   "replace": "        if n != self.STORE_FAIL_LINE_AT:\n            return\n        return                              # MUTATION: the line is not said\n        self._store_said_failed = True",
   "test": "tests/test_a_lost_write_is_not_reported_as_saved.py::test_the_store_hook_says_it_once_on_the_orphaned_path"
+ },
+ {
+  "name": "a delivery that keeps failing is set aside instead of swept forever",
+  "file": "backend/solus/agent.py",
+  "find": "                if _tries >= self.DELIVERY_MAX_ATTEMPTS:",
+  "replace": "                if False:       # MUTATION: no bound",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_delivery_that_cannot_be_said_is_set_aside_and_not_swept_again"
+ },
+ {
+  "name": "a report whose origin cannot be replied to is not replied to",
+  "file": "backend/solus/agent.py",
+  "find": "                if self._replyable_origin(origin):\n                    _went = await self._say(line, reply_to=origin)\n                else:",
+  "replace": "                if True:\n                    _went = await self._say(line, reply_to=origin)\n                else:",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_report_whose_origin_cannot_be_replied_to_still_reaches_him"
  }
 ]
