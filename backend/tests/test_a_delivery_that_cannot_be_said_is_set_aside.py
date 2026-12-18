@@ -103,17 +103,36 @@ def test_a_delivery_that_cannot_be_said_is_set_aside_and_not_swept_again(
 
 def test_the_count_survives_a_restart(tmp_path):
     """The bound is in the store, so a boot does not reset it: a restart is
-    not a fresh start for a delivery that has already used its passes."""
-    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    not a fresh start for a delivery that has already used its passes.
+
+    THE SECOND APP IS THE POINT. Counting passes on one app object proves
+    nothing about a restart - the in-memory counter alone satisfies it - so
+    this test stops the first app and builds a second on the same files, with
+    no memory carried over, and the bound has to hold from the store alone."""
+    first, srv = make_app(tmp_path, {"front": [], "worker": []})
     try:
-        tid = _blocked(app, origin_msg=None)
-        _refuse_everything(app)
-        for _ in range(app.DELIVERY_MAX_ATTEMPTS + 1):
-            run(app._delivery_sweep())
-        assert app.store.kv_get(f"deliver_tries:{tid}")
-        assert len(_dead_letters(app)) == 1
+        tid = _blocked(first, origin_msg=None)
+        _refuse_everything(first)
+        for _ in range(first.DELIVERY_MAX_ATTEMPTS - 1):
+            run(first._delivery_sweep())
+        assert int(first.store.kv_get(f"deliver_tries:{tid}")) == \
+            first.DELIVERY_MAX_ATTEMPTS - 1
+        assert not _dead_letters(first)
     finally:
         srv.stop()
+    # a fresh process: same data folder, nothing in memory
+    second, srv2 = make_app(tmp_path, {"front": [], "worker": []})
+    try:
+        assert not getattr(second, "_deliver_tries", None), \
+            "the second app shares memory with the first"
+        _refuse_everything(second)
+        run(second._delivery_sweep())      # one more pass reaches the bound
+        letters = _dead_letters(second)
+        assert len(letters) == 1, letters
+        assert letters[0]["task_id"] == tid
+        assert letters[0]["attempts"] >= second.DELIVERY_MAX_ATTEMPTS
+    finally:
+        srv2.stop()
 
 
 def test_a_healthy_delivery_is_untouched_by_the_new_path(tmp_path):
@@ -125,6 +144,11 @@ def test_a_healthy_delivery_is_untouched_by_the_new_path(tmp_path):
         assert len(said) == 1, said
         assert app.store.task_get(tid)["delivered"]
         assert not _dead_letters(app)
+        # A PASS THAT WORKED USES UP NOTHING. The count is taken after the
+        # pass, from the row's own delivered flag; counting every pass would
+        # set a healthy delivery aside on its fifth sweep of nothing.
+        assert app.store.kv_get(f"deliver_tries:{tid}") is None, \
+            "a delivery that worked was counted as a failed attempt"
         run(app._delivery_sweep())               # a second pass says nothing
         said = [t for t in _texts(app) if "archive is offline" in t.lower()]
         assert len(said) == 1, said

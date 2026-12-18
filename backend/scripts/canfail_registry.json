@@ -112,6 +112,13 @@
   "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_delivery_that_cannot_be_said_is_set_aside_and_not_swept_again"
  },
  {
+  "name": "a delivery that worked does not use up a pass",
+  "file": "backend/solus/agent.py",
+  "find": "            try:\n                _said = bool(self.store.task_get(row[\"id\"])[\"delivered\"])\n            except Exception:       # noqa: BLE001 - unknown is not said\n                _said = False",
+  "replace": "            _said = False           # MUTATION: every pass counts",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_healthy_delivery_is_untouched_by_the_new_path"
+ },
+ {
   "name": "a denied tool is refused even with its group on",
   "file": "backend/solus/tools.py",
   "find": "    if deny_reason(name) is not None:      # the owner's list, before any\n        return False                        # group or pin can speak",
@@ -348,6 +355,13 @@
   "find": "        if cmd in (\"/context\", \"/ctx\"):",
   "replace": "        if False:  # mutation: the command falls through to the model",
   "test": "tests/test_context_command.py::test_context_is_counted_here_with_no_model_call"
+ },
+ {
+  "name": "the delivery count is read back from the store, so a restart keeps it",
+  "file": "backend/solus/agent.py",
+  "find": "        n = int(mem.get(tid) or 0)\n        if not n:\n            try:\n                n = int(self.store.kv_get(key) or 0)",
+  "replace": "        n = int(mem.get(tid) or 0)\n        if False:                   # MUTATION: the store read-back removed\n            try:\n                n = int(self.store.kv_get(key) or 0)",
+  "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_the_count_survives_a_restart"
  },
  {
   "name": "the egress record is never written to disk",
