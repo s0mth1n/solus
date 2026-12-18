@@ -625,8 +625,8 @@
  {
   "name": "a lost clean-exit marker is named",
   "file": "backend/solus/agent.py",
-  "find": "            if not self._kv_set(\"clean_exit\", \"1\"):",
-  "replace": "            if False:      # MUTATION: the marker write is ignored",
+  "find": "            if not self._kv_set(\"clean_exit\", \"1\"):\n                self.trace(\"clean_exit_marker_lost\")",
+  "replace": "            self._kv_set(\"clean_exit\", \"1\")",
   "test": "tests/test_the_line_about_a_bad_morning.py::test_a_lost_clean_exit_marker_is_named"
  }
 ]
