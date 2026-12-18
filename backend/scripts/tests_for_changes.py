@@ -82,12 +82,46 @@ def closure(seeds, graph):
 
 
 def test_files():
+    """Each test file's own imports, including the test helpers it leans on.
+
+    THE HELPERS MATTER (12-18): tests/test_wa_voice_backstop.py imports
+    test_core, and test_core imports solus.agent - so a tool that only looked
+    at `solus.*` lines in the test file would miss the very file that went
+    stale this morning. Test modules are nodes in the same graph.
+    """
     out = {}
     for name in sorted(os.listdir(TESTS)):
         if name.endswith(".py"):
             out[os.path.join("tests", name)] = imports_of(
                 os.path.join(TESTS, name))
     return out
+
+
+def test_helper_graph():
+    graph = {}
+    for name in sorted(os.listdir(TESTS)):
+        if name.endswith(".py"):
+            graph[name[:-3]] = imports_of(os.path.join(TESTS, name))
+    return graph
+
+
+def reaches(deps, seeds, helper_graph, depth=6):
+    """Whether a test's imports reach a seed, through test helpers too."""
+    frontier = set(deps)
+    seen = set()
+    for _ in range(depth):
+        if frontier & seeds:
+            return True
+        nxt = set()
+        for mod in frontier:
+            if mod in seen:
+                continue
+            seen.add(mod)
+            nxt |= helper_graph.get(mod, set())
+        if not nxt:
+            return bool(frontier & seeds)
+        frontier = nxt
+    return bool(frontier & seeds)
 
 
 def main(argv):
@@ -112,7 +146,9 @@ def main(argv):
     # and therefore not a gate. --closure asks for the wide figure when a
     # change is deep enough to want it.
     mods = closure(seeds, package_graph()) if "--closure" in argv else seeds
-    hits = [t for t, deps in test_files().items() if deps & mods]
+    helpers = test_helper_graph()
+    hits = [t for t, deps in test_files().items()
+            if (deps & mods) or reaches(deps, mods, helpers)]
     for t in hits:
         print(t)
     # THE SECOND TIER, AND THE ONE THAT CATCHES A STALE ASSERTION: a test
