@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from . import gauth
 
@@ -487,6 +487,130 @@ async def _create(args, ctx, zone: str) -> str:
     return "\n".join(out)
 
 
+#: how a change to a recurring event is scoped. "one" is this occurrence,
+#: "following" is this and every later one, "all" is the whole series.
+SCOPES = ("one", "following", "all")
+
+_SCOPE_WORDS = {"one": "this occurrence",
+                "following": "this and every later one",
+                "all": "the whole series"}
+
+
+def scope_words(scope: str) -> str:
+    """How a scope reads on an approval card, from the same value the tool
+    uses. Public because agent.py's card needs it and the card and the write
+    must not drift apart."""
+    return _SCOPE_WORDS.get(str(scope or "").lower(), "the whole series")
+
+
+def _rrules(rules) -> list:
+    return [str(r) for r in (rules or []) if str(r).strip()]
+
+
+def _cut_rule(rule: str, until: str) -> str:
+    """The same rule, ending just before `until`.
+
+    UNTIL and COUNT cannot both bound a rule: COUNT counts occurrences and
+    UNTIL bounds the date, and a rule that carries both is one Google reads as
+    the shorter of the two. So COUNT is dropped here and the bound is the
+    UNTIL, which is the thing the split needs.
+    """
+    parts = [p for p in str(rule).split(";") if p]
+    if not parts or not parts[0].upper().startswith("RRULE:"):
+        return rule
+    # THE FIRST PART CARRIES FREQ (12-19): "RRULE:FREQ=WEEKLY" is one part,
+    # not a prefix to throw away, and dropping it left a rule with no
+    # frequency at all - which Google rejects, and which would have been a
+    # series that silently failed to split.
+    first = parts[0].split(":", 1)[1] if ":" in parts[0] else ""
+    body = [first] if first else []
+    body += [p for p in parts[1:]
+             if not p.upper().startswith(("UNTIL=", "COUNT="))]
+    body.append("UNTIL=" + until)
+    return "RRULE:" + ";".join(body)
+
+
+def _until_before(when: dict) -> str:
+    """The UNTIL that ends a series just before this boundary.
+
+    A timed boundary ends one second early; an all-day one ends on the day
+    before, because UNTIL on a DATE rule is inclusive and a value one second
+    before midnight would still include the occurrence being moved.
+    """
+    dt = _at(when.get("dateTime") or "")
+    if dt is not None:
+        if dt.tzinfo is None:
+            # a bare time has no offset to convert from; it is taken as UTC
+            # rather than silently treated as local to this process
+            dt = dt.replace(tzinfo=timezone.utc)
+        # IN UTC, ALWAYS: formatting a +05:30 value and appending a Z moves
+        # the cut five and a half hours later than the occurrence it is
+        # supposed to end before (12-19)
+        dt = dt.astimezone(timezone.utc).replace(microsecond=0)
+        return (dt - timedelta(seconds=1)).strftime("%Y%m%dT%H%M%SZ")
+    day = str(when.get("date") or "")
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return ""
+    return (d - timedelta(days=1)).strftime("%Y%m%d")
+
+
+def _tail_body(master: dict, changes: dict) -> dict:
+    """A new series that starts where the old one was cut, carrying what the
+    master carried. The fields a split cannot safely copy are named below
+    rather than silently dropped."""
+    keep = ("summary", "description", "location", "attendees", "reminders",
+            "transparency", "visibility", "colorId", "guestsCanModify",
+            "guestsCanInviteOthers", "guestsCanSeeOtherGuests",
+            "extendedProperties", "conferenceData", "eventType")
+    body = {k: master[k] for k in keep if k in master}
+    body.update(changes)
+    return body
+
+
+async def _instance_id(cal: str, series_id: str, start: dict) -> str:
+    """The instance id for one occurrence of a series, from the occurrence's
+    start. Asked of Google rather than built from the series id: the id's
+    suffix format is not a contract, and a wrong id is a change to nothing."""
+    tmin = (start.get("dateTime") or (str(start.get("date") or "") + "T00:00:00"))
+    tmax_dt = _at(tmin)
+    tmax = ""
+    if tmax_dt is not None:
+        tmax = (tmax_dt + timedelta(days=1)).isoformat()
+    params = {"singleEvents": "true", "showDeleted": "false",
+              "maxResults": 50, "timeMin": tmin, "orderBy": "startTime"}
+    if tmax:
+        params["timeMax"] = tmax
+    got = await gauth.call("GET", f"{API}/{_q(cal)}/events", params=params)
+    for item in (got.get("items") or []):
+        if str(item.get("recurringEventId") or "") != series_id:
+            continue
+        if _same_start(item.get("start") or {}, start):
+            return str(item.get("id") or "")
+    return ""
+
+
+def _same_start(got: dict, want: dict) -> bool:
+    """Do these two boundaries name the same moment?
+
+    The strings are not comparable: a boundary this code builds is
+    "2026-12-24T09:30" with the zone beside it, and the same boundary from
+    Google is "2026-12-24T09:30:00+05:30". Comparing the text found nothing
+    and the occurrence was reported missing (12-19).
+    """
+    a = got.get("dateTime") or got.get("date") or ""
+    b = want.get("dateTime") or want.get("date") or ""
+    if not a or not b:
+        return False
+    da, db = _at(a), _at(b)
+    if da is not None and db is not None:
+        if da.tzinfo is None or db.tzinfo is None:
+            return a[:16] == b[:16]
+        return da == db
+    return a[:10] == b[:10]
+
+
 async def _update(args, ctx, zone: str) -> str:
     eid = str(args.get("event_id") or "").strip()
     if not eid:
@@ -513,12 +637,96 @@ async def _update(args, ctx, zone: str) -> str:
                        "start, end, description, location, attendees, "
                        "recurrence.")
     cal = str(args.get("calendar_id") or "primary")
-    ev = await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(eid)}",
-                          params={"sendUpdates": _notify(args)}, json=body)
-    out = [f'updated "{ev.get("summary", eid)}".', _saved_times(ev)]
-    out.append(f"  ID: {ev.get('id', eid)}")
-    out.append(await _confirmed(cal, ev, body))
-    return "\n".join(out)
+    params = {"sendUpdates": _notify(args)}
+
+    # WHICH PART OF A SERIES IS BEING CHANGED, ASKED RATHER THAN ASSUMED
+    # (12-19). This used to PATCH whatever id it was handed: an instance id
+    # changed one occurrence and a series id rewrote every occurrence,
+    # including the ones already past, and nothing said which had happened.
+    cur = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(eid)}")
+    series_id = str(cur.get("recurringEventId") or "")
+    rules = _rrules(cur.get("recurrence"))
+    recurring = bool(series_id or rules)
+    scope = str(args.get("scope") or "").strip().lower()
+    if recurring and scope not in SCOPES:
+        raise CalError(
+            "this is a recurring event, so say which part changes: scope=one "
+            "(this occurrence only), scope=following (this one and every "
+            "later one), or scope=all (the whole series). Without it one of "
+            "the three happens anyway and nobody is told which.")
+    if scope not in SCOPES:
+        scope = "all"
+
+    if scope == "all":
+        ev = await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(eid)}",
+                              params=params, json=body)
+        out = [f'updated "{ev.get("summary", eid)}"'
+               + (" (the whole series)" if recurring else "") + ".",
+               _saved_times(ev)]
+        out.append(f"  ID: {ev.get('id', eid)}")
+        out.append(await _confirmed(cal, ev, body))
+        return "\n".join(out)
+
+    if scope == "one":
+        target = eid
+        if not series_id:
+            # a series id: find the occurrence the change means, by its start
+            start = body.get("start") or cur.get("start") or {}
+            target = await _instance_id(cal, eid, start)
+            if not target:
+                raise CalError(
+                    "could not find that occurrence in the series, so nothing "
+                    "was changed. Read the day with calendar_list and pass the "
+                    "occurrence's own id, or give start as the occurrence's "
+                    "exact day or time.")
+        ev = await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(target)}",
+                              params=params, json=body)
+        out = [f'updated this one occurrence of "{ev.get("summary", eid)}" '
+               f"(ID {target}); the rest of the series is unchanged.",
+               _saved_times(ev)]
+        out.append(await _confirmed(cal, ev, body))
+        return "\n".join(out)
+
+    # scope == "following": there is no such call in the Calendar API, so the
+    # series is split - the old one is cut to end just before this occurrence,
+    # and a new series starts at it with the change. Ported shape from
+    # taylorwilsdon/google_workspace_mcp (this_and_following) and
+    # nspady/google-calendar-mcp.
+    master_id = series_id or eid
+    master = cur if master_id == eid else await gauth.call(
+        "GET", f"{API}/{_q(cal)}/events/{_q(master_id)}")
+    rules = _rrules(master.get("recurrence"))
+    if not rules:
+        raise CalError("that event is not a series, so there is nothing to "
+                       "split. Change it with scope=all.")
+    occ = (cur.get("originalStartTime") or {}) if series_id else {}
+    if not (occ.get("dateTime") or occ.get("date")):
+        occ = body.get("start") or {}
+    if not (occ.get("dateTime") or occ.get("date")):
+        raise CalError("editing this and every later one needs to know where "
+                       "the change starts: pass start as the day or time of "
+                       "the first occurrence that should change.")
+    until = _until_before(occ)
+    if not until:
+        raise CalError("the occurrence's start could not be read as a date "
+                       "or a time, so nothing was changed.")
+    cut = [_cut_rule(r, until) for r in rules]
+    await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(master_id)}",
+                     params=params, json={"recurrence": cut})
+    tail = _tail_body(master, body)
+    tail["start"] = body.get("start") or occ
+    if body.get("end"):
+        tail["end"] = body["end"]
+    elif cur.get("end"):
+        tail["end"] = cur["end"]
+    tail["recurrence"] = rules
+    new = await gauth.call("POST", f"{API}/{_q(cal)}/events", params=params,
+                           json=tail)
+    return (f'changed "{master.get("summary") or master_id}" from '
+            f'{occ.get("dateTime") or occ.get("date")} onwards. The earlier '
+            f"occurrences keep the old series (ID {master_id}, now ending "
+            f"{until}); the new series is ID {new.get('id', '?')}. Both are "
+            "on the calendar.")
 
 
 async def _delete(args, ctx, zone: str) -> str:
@@ -528,6 +736,38 @@ async def _delete(args, ctx, zone: str) -> str:
     cal = str(args.get("calendar_id") or "primary")
     ev = await gauth.call("GET", f"{API}/{_q(cal)}/events/{_q(eid)}")
     summary = ev.get("summary") or eid
+    # DELETING "THIS AND EVERY LATER ONE" IS A CUT, NOT A DELETE (12-19):
+    # the series ends just before this occurrence and nothing else is
+    # touched. A plain DELETE on a series id removes every occurrence, past
+    # ones included, which is the thing nobody means.
+    scope = str(args.get("scope") or "").strip().lower()
+    rules = _rrules(ev.get("recurrence"))
+    series_id = str(ev.get("recurringEventId") or "")
+    if (rules or series_id) and scope not in SCOPES:
+        raise CalError(
+            "this is a recurring event, so say what to delete: scope=one "
+            "(this occurrence only), scope=following (this one and every "
+            "later one), or scope=all (the whole series).")
+    if scope == "following":
+        master_id = series_id or eid
+        master = ev if master_id == eid else await gauth.call(
+            "GET", f"{API}/{_q(cal)}/events/{_q(master_id)}")
+        occ = (ev.get("originalStartTime") or {}) if series_id else {}
+        if not (occ.get("dateTime") or occ.get("date")):
+            occ = build_boundary(str(args.get("start") or ""),
+                                 str(args.get("timezone") or zone)) \
+                if args.get("start") else {}
+        until = _until_before(occ) if occ else ""
+        if not until:
+            raise CalError("deleting this and every later one needs start, "
+                           "the day or time of the first one to go.")
+        cut = [_cut_rule(r, until) for r in _rrules(master.get("recurrence"))]
+        await gauth.call("PATCH", f"{API}/{_q(cal)}/events/{_q(master_id)}",
+                         params={"sendUpdates": _notify(args)},
+                         json={"recurrence": cut})
+        return (f'"{summary}" now ends before {occ.get("dateTime") or occ.get("date")}: '
+                f"this and every later occurrence are gone (ID {master_id}, "
+                f"now ending {until}). The earlier ones are untouched.")
     await gauth.call("DELETE", f"{API}/{_q(cal)}/events/{_q(eid)}",
                      params={"sendUpdates": _notify(args)},
                      expect=(200, 204))

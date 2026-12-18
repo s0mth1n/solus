@@ -237,12 +237,14 @@ def test_an_all_day_event_reports_the_exclusive_end(rec):
 # ---------- update / delete / respond ----------
 
 def test_update_patches_only_what_is_named(rec):
-    r = rec([ev(summary="Dentist moved"), ev(summary="Dentist moved")])
+    # read the event first (to know whether it is a series), then the patch,
+    # then the read-back that confirms it
+    r = rec([ev(), ev(summary="Dentist moved"), ev(summary="Dentist moved")])
     out = run(gcal.calendar_manage(
         {"action": "update", "event_id": "e1",
          "start": "2026-12-18T10:00"}, Ctx()))
-    assert r.calls[0]["method"] == "PATCH"
-    assert r.calls[0]["json"] == {
+    assert r.calls[1]["method"] == "PATCH"
+    assert r.calls[1]["json"] == {
         "start": {"dateTime": "2026-12-18T10:00",
                   "timeZone": "Asia/Calcutta"}}
     assert "updated" in out
@@ -426,3 +428,132 @@ def test_a_typo_in_notify_is_silent_not_loud():
 def test_the_card_says_whether_the_guests_are_emailed():
     assert gcal.notify_words({}) == " (no email to the guests)"
     assert gcal.notify_words({"notify": "all"}) == ", and email the guests"
+
+
+# ---- recurring events: which part of the series changes --------------------
+
+def series(**kw):
+    """A weekly series, as Google returns the master event."""
+    base = ev(summary="Standup", id="series1",
+              recurrence=["RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=10"])
+    base.pop("start", None)
+    base.pop("end", None)
+    base.update({"start": {"dateTime": "2026-12-17T09:30:00+05:30",
+                           "timeZone": "Asia/Calcutta"},
+                 "end": {"dateTime": "2026-12-17T09:45:00+05:30",
+                         "timeZone": "Asia/Calcutta"}})
+    base.update(kw)
+    return base
+
+
+def instance(**kw):
+    """One occurrence of that series, as a singleEvents read returns it."""
+    base = ev(summary="Standup", id="series1_20261224T040000Z",
+              recurringEventId="series1")
+    base["originalStartTime"] = {"dateTime": "2026-12-24T09:30:00+05:30",
+                                 "timeZone": "Asia/Calcutta"}
+    base["start"] = {"dateTime": "2026-12-24T09:30:00+05:30",
+                     "timeZone": "Asia/Calcutta"}
+    base["end"] = {"dateTime": "2026-12-24T09:45:00+05:30",
+                   "timeZone": "Asia/Calcutta"}
+    base.update(kw)
+    return base
+
+
+def test_a_recurring_event_with_no_scope_is_refused_not_guessed(rec):
+    """THE DEFECT THIS REPLACES (12-19): the update PATCHed whatever id it was
+    handed. A series id rewrote every occurrence, past ones included; an
+    instance id changed one. Both looked like "updated" and neither said which
+    had happened."""
+    rec([series()])
+    with pytest.raises(gcal.CalError) as e:
+        run(gcal.calendar_manage(
+            {"action": "update", "event_id": "series1",
+             "summary": "Renamed"}, Ctx()))
+    assert "recurring event" in str(e.value), str(e.value)
+    assert "scope=one" in str(e.value), str(e.value)
+
+
+def test_scope_one_changes_the_occurrence_and_leaves_the_series(rec):
+    r = rec([instance(), instance(summary="Standup moved"),
+             instance(summary="Standup moved")])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "series1_20261224T040000Z",
+         "scope": "one", "summary": "Standup moved"}, Ctx()))
+    assert r.calls[1]["method"] == "PATCH", r.calls[1]
+    assert r.calls[1]["url"].endswith("/events/series1_20261224T040000Z"), (
+        r.calls[1]["url"])
+    assert "one occurrence" in out, out
+    assert "rest of the series is unchanged" in out, out
+
+
+def test_scope_one_with_a_series_id_finds_the_occurrence(rec):
+    """A series id plus a start is a legal way to say "this one": the
+    occurrence is looked up by its start rather than built from the series
+    id, because the id's suffix is not a contract."""
+    r = rec([series(),
+             {"items": [instance()]},              # the occurrence lookup
+             instance(summary="Standup moved"),
+             instance(summary="Standup moved")])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "series1", "scope": "one",
+         "start": "2026-12-24T09:30", "summary": "Standup moved"}, Ctx()))
+    assert any(c["url"].endswith("/events") and c["method"] == "GET"
+               for c in r.calls), [c["url"] for c in r.calls]
+    patched = [c for c in r.calls if c["method"] == "PATCH"]
+    assert patched and patched[0]["url"].endswith(
+        "/events/series1_20261224T040000Z"), patched
+    assert "one occurrence" in out, out
+
+
+def test_scope_following_cuts_the_series_and_starts_a_new_one(rec):
+    r = rec([instance(),
+             series(),                             # the master
+             series(),                             # the cut
+             series(id="series2", summary="Standup moved")])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "series1_20261224T040000Z",
+         "scope": "following", "summary": "Standup moved"}, Ctx()))
+    patch = [c for c in r.calls if c["method"] == "PATCH"][0]
+    assert patch["url"].endswith("/events/series1"), patch["url"]
+    rule = patch["json"]["recurrence"][0]
+    assert rule.startswith("RRULE:"), rule
+    assert "UNTIL=20261224T035959Z" in rule, rule
+    assert "COUNT=" not in rule, rule
+    post = [c for c in r.calls if c["method"] == "POST"][0]
+    assert post["json"]["summary"] == "Standup moved"
+    assert post["json"]["recurrence"] == ["RRULE:FREQ=WEEKLY;BYDAY=WE;COUNT=10"]
+    assert post["json"]["start"]["dateTime"].startswith("2026-12-24T09:30")
+    assert "from 2026-12-24T09:30:00+05:30 onwards" in out, out
+    assert "series2" in out, out
+
+
+def test_scope_all_rewrites_the_whole_series(rec):
+    r = rec([series(), series(summary="Standup renamed"),
+             series(summary="Standup renamed")])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "series1", "scope": "all",
+         "summary": "Standup renamed"}, Ctx()))
+    assert r.calls[1]["url"].endswith("/events/series1"), r.calls[1]["url"]
+    assert "the whole series" in out, out
+
+
+def test_delete_this_and_following_is_a_cut_not_a_delete(rec):
+    r = rec([instance(), series(), series()])
+    out = run(gcal.calendar_manage(
+        {"action": "delete", "event_id": "series1_20261224T040000Z",
+         "scope": "following"}, Ctx()))
+    assert not [c for c in r.calls if c["method"] == "DELETE"], (
+        "a delete of this-and-following removed the series instead of cutting "
+        "it")
+    patch = [c for c in r.calls if c["method"] == "PATCH"][0]
+    assert "UNTIL=20261224T035959Z" in patch["json"]["recurrence"][0]
+    assert "now ends before" in out, out
+
+
+def test_a_plain_event_needs_no_scope(rec):
+    r = rec([ev(), ev(summary="Dentist"), ev(summary="Dentist")])
+    out = run(gcal.calendar_manage(
+        {"action": "update", "event_id": "e1", "summary": "Dentist"}, Ctx()))
+    assert "updated" in out, out
+    assert "whole series" not in out, out

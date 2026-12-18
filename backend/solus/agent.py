@@ -33787,6 +33787,14 @@ class Solus:
                 what += "\n(it answers the message he is replying to)"
         elif name == "calendar_manage":
             act = str(args.get("action") or "").strip().lower()
+            def _scope_clause(a: dict) -> str:
+                # WHICH PART OF A SERIES (12-19): "delete the event e1" is not
+                # an approvable sentence when e1 is a weekly series. When he
+                # named a scope the card says it; when he did not, the tool
+                # refuses a recurring event rather than picking one.
+                sc = str(a.get("scope") or "").strip().lower()
+                return f" ({_gcal.scope_words(sc)})" if sc else ""
+
             # WHO GETS EMAILED IS PART OF WHAT HE IS APPROVING (main 12-18):
             # the default is no email, and the card says so. When he asks for
             # notify=all the card says that too, because that is the moment
@@ -33805,10 +33813,11 @@ class Solus:
                                       "attendees", "recurrence")
                           if args.get(k)]
                 what = (f'Change the event {str(args.get("event_id") or "?")}'
-                        f' ({", ".join(fields) or "nothing named"})' + guests)
+                        f' ({", ".join(fields) or "nothing named"})'
+                        + _scope_clause(args) + guests)
             elif act == "delete":
                 what = (f'Delete the event {str(args.get("event_id") or "?")}'
-                        + guests)
+                        + _scope_clause(args) + guests)
             elif act == "respond":
                 what = (f'Answer the invitation {str(args.get("event_id") or "?")}'
                         f' as {str(args.get("response") or "?")}' + guests)

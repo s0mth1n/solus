@@ -1317,12 +1317,16 @@ CAL_TOOLS = [
         []),
     _fn("calendar_manage",
         "Create, change, delete or answer a calendar event. Shown to him on "
-        "an approval card before it happens: creating or changing an event "
-        "can email the other guests. Times are YYYY-MM-DD for an all-day "
-        "event or 2026-12-17T15:00 for a timed one, read in his own zone "
-        "unless timezone says otherwise.",
+        "an approval card before it happens. Times are YYYY-MM-DD for an "
+        "all-day event or 2026-12-17T15:00 for a timed one, read in his own "
+        "zone unless timezone says otherwise. A recurring event needs scope: "
+        "one (this occurrence), following (this one and every later one), or "
+        "all (the whole series) - without it the change is refused rather "
+        "than guessed.",
         {"action": {"type": "string",
                     "enum": ["create", "update", "delete", "respond"]},
+         "scope": {"type": "string",
+                   "enum": ["one", "following", "all"]},
          "event_id": {"type": "string"},
          "summary": {"type": "string"},
          "start": {"type": "string"},
