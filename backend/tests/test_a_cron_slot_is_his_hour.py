@@ -23,7 +23,13 @@ def _box_in_utc(monkeypatch):
     monkeypatch.setenv("TZ", "UTC")
     time.tzset()
     yield
-    monkeypatch.delenv("TZ", raising=False)
+    # PUT BACK WHAT WAS THERE, NOT WHAT IS LEFT (12-18). This used to delete
+    # TZ outright, so a shell that had TZ=Asia/Calcutta lost it for the rest
+    # of the process: the next test that reads the local hour ran in UTC and
+    # went red for a reason nothing in it mentioned. monkeypatch restores the
+    # original value on its own; the only thing it cannot do is tell the C
+    # library, so tzset() is called here and nowhere else.
+    monkeypatch.undo()
     time.tzset()
 
 
