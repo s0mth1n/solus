@@ -125,3 +125,18 @@ def test_the_last_line_the_child_wrote_carries_its_exit_code(tmp_path):
     assert st["status"] == "finished", st
     assert st["exit_code"] == 0, st
     assert not st.get("record_lost"), st
+
+
+def test_the_job_asks_for_proc_only_when_the_probe_says_it_can(monkeypatch,
+                                                              tmp_path):
+    """This host refuses a private /proc, and the in-turn path passes the
+    probe's finding through. A job that asked for one anyway died on the
+    mount: "bwrap: Can't mount proc on /newroot/proc: Operation not
+    permitted"."""
+    seen = _box(monkeypatch, tmp_path)
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "passed", "reason": "", "detail": "",
+                                 "no_proc": True, "launcher": "/bin/bwrap",
+                                 "drop": False})
+    bgjob.start("echo hi", data_dir=str(tmp_path), cwd=str(tmp_path))
+    assert seen["bwrap_kw"]["proc"] is False

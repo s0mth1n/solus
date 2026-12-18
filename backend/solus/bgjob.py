@@ -180,8 +180,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # log's last line instead, so nothing is lost by leaving it out.
             _ident = shellrun.shell_identity()
             _extra = [] if shellrun.drops(_ident) else [logs]
+            # THE JOB ASKS THE PROBE THE SAME QUESTION THE TURN DOES (main
+            # 12-18). This host will not mount a private /proc ("bwrap: Can't
+            # mount proc on /newroot/proc: Operation not permitted"), and the
+            # in-turn path passes the probe's finding through as proc=False.
+            # A job that asked for one anyway died on the mount, which is the
+            # same shape as the capability refusal: a job path that never
+            # learned what the turn path knew.
             _bwrap = shellrun.bwrap_argv(wrapped, cwd, shell, net,
-                                         data_dir=data_dir, extra_rw=_extra)
+                                         data_dir=data_dir, extra_rw=_extra,
+                                         proc=not bool(_st.get("no_proc")))
         except _landlock.UnsafeWorkspace as e:
             # A FOLDER THAT COVERS THE STORE IS REFUSED, NOT BOUND (12-17).
             # bwrap binds whatever it is handed, and a job outlives the turn,
