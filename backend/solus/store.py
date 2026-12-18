@@ -2035,6 +2035,12 @@ class Store:
     def __init__(self, data_dir: str):
         os.makedirs(data_dir, exist_ok=True)
         os.makedirs(os.path.join(data_dir, "out"), exist_ok=True)
+        #: the last assistant line written or attempted, per session (the
+        #: floor under add_message's dedupe), and the ids of his messages
+        self._said_mem: dict = {}
+        self.user_rows_mem: set = set()
+        #: rows a store that could not save refused, newest last
+        self.row_losses: list = []
         self.loop_guard = False           # debug: warn on event-loop DB hits
         self.loop_warnings: list = []
         self.recovered_from = None        # set when a damaged db was set aside
@@ -2704,6 +2710,51 @@ class Store:
 
     def add_message(self, session: str, role: str,
                     content, msg_id: int | None = None) -> int | None:
+        """One row, written through the guards that do not depend on the row.
+
+        IN THE STORE, NOT ON ONE APP'S STORE OBJECT (12-18). This used to be
+        a wrapper assigned onto the app's store, which left six modules that
+        build their own Store - __main__ (three places), boxreport, budget,
+        embed, index - writing unwrapped rows, with a coverage test that could
+        not tell. The guard belongs where every instance gets it.
+
+        Three things happen here that the row itself cannot do:
+
+        - THE DEDUPE HAS A FLOOR. The store's own dedupe reads the newest
+          assistant row, so a row that was never written cannot be read, and
+          one lost write turns one line into two rows. The last assistant line
+          this process wrote OR TRIED to write is kept per session, on the
+          same five-second window and the same same-words rule.
+        - HIS MESSAGE IDS ARE REMEMBERED, so a guard asking "did he ask for
+          this?" can still answer when his row was lost.
+        - A LOST ROW IS NAMED, not silent: message_row_lost_assistant or
+          message_row_lost_user in the store's own log, and the row count.
+        """
+        if role == "assistant" and isinstance(content, str) and session:
+            last = self._said_mem.get(session)
+            if last and last[0] == content and time.time() - last[1] < 5:
+                self._log_line("row_dedupe_from_memory",
+                               session=str(session)[:20])
+                return None
+            self._said_mem[session] = (content, time.time())
+        if role == "user" and msg_id is not None:
+            try:
+                self.user_rows_mem.add(int(msg_id))
+            except (TypeError, ValueError):
+                pass
+        try:
+            return self._add_message_unguarded(session, role, content, msg_id)
+        except StoreOrphaned as e:
+            self.row_losses.append({"session": str(session)[:40],
+                                    "role": str(role), "err": str(e)[:80]})
+            del self.row_losses[:-50]
+            self._log_line("message_row_lost_assistant"
+                           if role == "assistant"
+                           else "message_row_lost_user", err=str(e)[:80])
+            return None
+
+    def _add_message_unguarded(self, session: str, role: str,
+                               content, msg_id: int | None = None) -> int | None:
         # A GROUP TURN'S LINES ARE NOT HIS PRIVATE CHAT. They are kept under
         # that group's own session, so a private search or recall cannot
         # quote a group back at him, and forgetting the group takes its
