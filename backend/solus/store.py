@@ -2074,6 +2074,35 @@ def _mb(n) -> int:
     return int((n or 0) // (1024 * 1024))
 
 
+#: below this much free space on the data dir, every open says so
+LOW_SPACE_MB = 256
+
+
+def _fs_type(path: str) -> str:
+    """The filesystem type that holds `path`, from /proc/self/mountinfo.
+
+    The longest mount point that prefixes the path wins, which is how the
+    kernel resolves it. Never raises: an unreadable table returns "".
+    """
+    best, kind = "", ""
+    try:
+        with open("/proc/self/mountinfo", encoding="utf-8") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 5:
+                    continue
+                mnt = parts[4].replace("\\040", " ")
+                sep = parts.index("-") if "-" in parts else -1
+                fstype = (parts[sep + 1]
+                          if sep > 0 and sep + 1 < len(parts) else "")
+                if path == mnt or path.startswith(mnt.rstrip("/") + "/"):
+                    if len(mnt) >= len(best):
+                        best, kind = mnt, fstype
+    except OSError:
+        return ""
+    return kind
+
+
 def wal_env(data_dir: str) -> dict:
     """What this box allows the WAL to do, measured rather than assumed.
 
@@ -2085,7 +2114,8 @@ def wal_env(data_dir: str) -> dict:
     """
     out = {"wal_bytes": 0, "shm_bytes": 0, "db_bytes": 0,
            "dir_free_mb": None, "dir_total_mb": None, "dir_error": "",
-           "shm_total_mb": None, "shm_free_mb": None, "shm_error": ""}
+           "devshm_total_mb": None, "devshm_free_mb": None,
+           "devshm_error": "", "data_fs": ""}
     for key, name in (("wal_bytes", "solus.db-wal"),
                       ("shm_bytes", "solus.db-shm"),
                       ("db_bytes", "solus.db")):
@@ -2093,6 +2123,16 @@ def wal_env(data_dir: str) -> dict:
             out[key] = os.path.getsize(os.path.join(data_dir, name))
         except OSError:
             out[key] = 0
+    # THE FILESYSTEM THE -shm LIVES ON (main 12-19): SQLite maps the wal-index
+    # from a file in THIS directory, so this is the filesystem that decides
+    # whether a mapped page can be backed. The /dev/shm figures below are a
+    # different filesystem entirely, and for an hour tonight they were read as
+    # if they were this one. Named from /proc/self/mountinfo: no findmnt, no
+    # zfs tooling, works in a container.
+    try:
+        out["data_fs"] = _fs_type(os.path.abspath(data_dir))
+    except Exception:       # noqa: BLE001 - a name that cannot be read says so
+        out["data_fs"] = ""
     try:
         import shutil
         du = shutil.disk_usage(data_dir)
@@ -2102,10 +2142,10 @@ def wal_env(data_dir: str) -> dict:
         out["dir_error"] = f"{type(e).__name__}: {e}"[:120]
     try:
         st = os.statvfs("/dev/shm")
-        out["shm_total_mb"] = _mb(st.f_frsize * st.f_blocks)
-        out["shm_free_mb"] = _mb(st.f_frsize * st.f_bavail)
+        out["devshm_total_mb"] = _mb(st.f_frsize * st.f_blocks)
+        out["devshm_free_mb"] = _mb(st.f_frsize * st.f_bavail)
     except OSError as e:
-        out["shm_error"] = f"{type(e).__name__}: {e}"[:120]
+        out["devshm_error"] = f"{type(e).__name__}: {e}"[:120]
     return out
 
 
@@ -2135,9 +2175,9 @@ def wal_problem(res: dict) -> str:
         bits.append(f"the data dir's filesystem has {free} MB free")
     if env.get("dir_error"):
         bits.append(f"the data dir cannot be measured ({env['dir_error']})")
-    if env.get("shm_total_mb") is not None:
-        bits.append(f"/dev/shm is {env['shm_total_mb']} MB "
-                    f"({env.get('shm_free_mb')} MB free)")
+    if env.get("devshm_total_mb") is not None:
+        bits.append(f"/dev/shm is {env['devshm_total_mb']} MB "
+                    f"({env.get('devshm_free_mb')} MB free)")
     if env.get("shm_error"):
         bits.append(f"/dev/shm cannot be measured ({env['shm_error']})")
     return "; ".join(bits) or "the checkpoint did not finish"
@@ -2618,11 +2658,24 @@ class Store:
                                       for h in (_hold.get("others") or [])][:6]
             except Exception:       # noqa: BLE001 - a trace never blocks
                 pass
+            # FREE SPACE, EVERY TIME IT OPENS (main 12-19): not a refusal - a
+            # box at 71% is not broken - but a number in the log at every boot
+            # and every checkpoint, so a trend is visible without anyone going
+            # looking for it. A write to a mapped page that the filesystem
+            # cannot back is a SIGBUS, not an error, so space is a crash
+            # ingredient on a filesystem that maps.
+            _free = _env.get("dir_free_mb")
+            if _free is not None and _free < LOW_SPACE_MB:
+                self._log_line("store_low_space", free_mb=_free,
+                               data_fs=_env.get("data_fs") or "",
+                               dir=self.data_dir,
+                               threshold_mb=LOW_SPACE_MB)
             self._log_line("wal_config", **got,
                            wal_kb=round(_env["wal_bytes"] / 1024, 1),
                            dir_free_mb=_env["dir_free_mb"],
-                           shm_mb=_env["shm_total_mb"],
-                           shm_free_mb=_env["shm_free_mb"])
+                           devshm_mb=_env["devshm_total_mb"],
+                           devshm_free_mb=_env["devshm_free_mb"],
+                           data_fs=_env.get("data_fs") or "")
         except Exception:       # noqa: BLE001 - a trace never blocks an open
             pass
         # THE VERSION IS CHECKED BEFORE ANY DDL RUNS (main 12-16). A store
@@ -2780,8 +2833,9 @@ class Store:
                   "wal_kb_before": round(out["wal_before"] / 1024, 1),
                   "wal_kb_after": round(out["wal_after"] / 1024, 1),
                   "dir_free_mb": out["env"].get("dir_free_mb"),
-                  "shm_mb": out["env"].get("shm_total_mb"),
-                  "shm_free_mb": out["env"].get("shm_free_mb")}
+                  "devshm_mb": out["env"].get("devshm_total_mb"),
+                  "devshm_free_mb": out["env"].get("devshm_free_mb"),
+                  "data_fs": out["env"].get("data_fs")}
         # WHO ELSE HAD THE FILE OPEN, ON EVERY CHECKPOINT (main 12-19). The log
         # could not answer "what was holding the -shm at 21:49:17" because
         # nothing wrote it down, and the next crash would have had the same
