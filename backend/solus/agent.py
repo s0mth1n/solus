@@ -6054,6 +6054,9 @@ class Solus:
         return {"ok": True, "enabled": True}
 
     #: how many deaths in a row before the poller is left down
+    #: how often the poller's own watchdog asks whether the channel is deaf
+    POLLER_WATCH_S = 60
+
     POLL_MAX_FAILS = 5
     #: the wait before each restart, in seconds
     POLL_BACKOFF = (5, 15, 45, 120, 300)
@@ -6445,6 +6448,7 @@ class Solus:
                 "approval": self._approval_loop,
                 "heartbeat": self._heartbeat_loop,
                 "selfmon": self._selfmon_loop,
+                "poller_watch": self._poller_watch_loop,
                 "downloads": self._downloads_loop,
                 "processes": self._processes_loop,
                 "budget": self._budget_loop,
@@ -8003,6 +8007,32 @@ class Solus:
         self._loop_waiting("processes", "the next process look",
                            seconds=PROCS_EVERY_S)
 
+
+    async def _poller_watch_loop(self) -> None:
+        """THE POLLER'S OWN WATCHDOG, ONE MINUTE APART (main 12-18).
+
+        The health watcher runs every selfmon_minutes - ten by default - which
+        is far too slow for a poller that has stopped completing round trips:
+        ten minutes of silence is exactly what went unnoticed tonight, and a
+        health check that says so at 150s and is read at 600s is a check with
+        no reader. This asks the one question and nothing else: no store open,
+        no disk, no provider list. The watcher's own state machine is what keeps
+        it to one line per episode, and it is the same state machine, so the
+        recovery line comes from the same place as the fault line.
+        """
+        await asyncio.sleep(POLLER_WATCH_S)
+        while not self._stopping:
+            self._beat("poller_watch")
+            if not self.paused and getattr(self.cfg, "telegram_enabled", False):
+                try:
+                    await self.watch.tick(only=("poller",))
+                except Exception as e:      # noqa: BLE001 - never stop the loop
+                    self.trace("poller_watch_error", err=str(e)[:100])
+            self._loop_waiting("poller_watch",
+                               "the next poller check, "
+                               f"{POLLER_WATCH_S}s out",
+                               seconds=POLLER_WATCH_S)
+            await asyncio.sleep(POLLER_WATCH_S)
 
     async def _selfmon_loop(self) -> None:
         """Watch the box's own health and say something only when the answer
