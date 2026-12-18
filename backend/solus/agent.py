@@ -11281,7 +11281,7 @@ class Solus:
                 _fit.append(_p)
         files = _fit
         sent_files = await self._deliver_files(
-            files, origin, title=(row["title"] if row else ""))
+            files, origin, title=(row["title"] if row else ""), task_id=tid)
         # the warning about what a file contains comes after the file, so he
         # reads it against something he already has, and it is said once
         _gnote = (self.__dict__.get("_ground_notes") or {}).pop(tid, "")
@@ -12089,7 +12089,8 @@ class Solus:
                    cut=_ncut)
         return True
 
-    async def _deliver_files(self, paths, reply_to, title="") -> list:
+    async def _deliver_files(self, paths, reply_to, title="",
+                             task_id=None) -> list:
         """Send finished files: consecutive photos go as one album (Telegram
         media group), the rest one by one.
 
@@ -12146,6 +12147,23 @@ class Solus:
                 self.trace("deliver_step", step="attach_skip_empty")
                 continue            # never an empty file entry (run10 D2)
             name = _display_name(path, title)
+            # ONE OWNER FOR ONE FILE (main 12-18). The worker delivers its own
+            # files from inside the subprocess (workerd.send_document -> the
+            # parent relays it), and this path then delivers the task's files
+            # as well. Both used to send, so the same document reached him
+            # twice whenever this attach got through - and it got through
+            # exactly when it ran after the result landed, which is why the
+            # test failed one run in two and looked like flakiness. The first
+            # attach's "refused" in the trace is timing, not a guard: it ran
+            # while the child still held the run open. The record is the
+            # arbiter: a path already recorded for this task is not sent
+            # again. Path, never name, and only within the task, so asking
+            # for the same file again in a later turn still sends it.
+            if task_id and self.store.file_was_sent(str(path), task_id):
+                self.trace("deliver_step", step="attach_already_sent",
+                           name=name[:40], id=task_id)
+                sent.append(str(path))
+                continue
             # A FILE OUTSIDE MY OWN FOLDER IS NOT MINE TO SEND (12-16). Every
             # path that reaches here came from a worker's report or a tool,
             # so a path outside the app's data folder is a mistake or a bad
@@ -12501,7 +12519,8 @@ class Solus:
             return True
         return not (real == root or real.startswith(root + os.sep))
 
-    def _record_file_sent(self, name: str, path, mid, kind="document") -> None:
+    def _record_file_sent(self, name: str, path, mid, kind="document",
+                          task_id=None) -> None:
         """ONE ROW PER FILE THAT WENT, NAMING WHAT HE READ (main 12-17).
 
         A delivered document left nothing a reader could name: the message
@@ -12513,7 +12532,8 @@ class Solus:
         Written only after the transport took it, and never in a way that
         blocks the send."""
         try:
-            self.store.file_sent(name, str(path), mid=mid, kind=kind)
+            self.store.file_sent(name, str(path), mid=mid, kind=kind,
+                                 task_id=task_id)
         except Exception as e:              # noqa: BLE001 - never lose a send
             self.trace("file_row_failed", err=type(e).__name__)
 
@@ -27253,9 +27273,20 @@ class Solus:
             self.trace("outgoing_guards_failed", err=str(e)[:200])
         return caption
 
-    async def _say_document(self, path, caption="", guard_key=None, **kw):
-        return await self.tg.send_document(
+    async def _say_document(self, path, caption="", guard_key=None,
+                            task_id=None, **kw):
+        sent = await self.tg.send_document(
             path, caption=self._caption(caption, guard_key), **kw)
+        # A DOCUMENT THAT WENT LEAVES THE SAME ROW A PICTURE DOES (12-18).
+        # _record_media_sent covered photo and voice and skipped this one, so
+        # a file relayed from the worker's own send_document reached him with
+        # no row at all - and the delivery of the task's files, which writes
+        # one, had nothing to compare against and sent the same path again.
+        if sent:
+            name = (caption or "").strip() or os.path.basename(str(path or ""))
+            self._record_file_sent(name, str(path or ""), None,
+                                   kind="document", task_id=task_id)
+        return sent
 
     async def _say_photo(self, path, caption="", guard_key=None, **kw):
         sent = await self.tg.send_photo(
@@ -30396,7 +30427,7 @@ class Solus:
                     evt.get("path") or "",
                     caption=evt.get("caption") or "",
                     name=evt.get("name") or None,
-                    guard_key=_asked)
+                    guard_key=_asked, task_id=task_id)
                 if sent is False:
                     # a file that did not go through is said and queued,
                     # never waited for in silence (12-16)
