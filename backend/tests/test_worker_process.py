@@ -506,3 +506,48 @@ def test_config_data_dir_is_absolute(tmp_path):
     out = configmod.dump_for_worker(cfg, str(tmp_path / "w.yaml"))
     cfg2 = configmod.load(out)
     assert os.path.isabs(cfg2.data_dir), cfg2.data_dir
+
+
+def test_a_front_delegate_runs_the_job_as_its_own_process(tmp_path):
+    """THE ONE PATH THE BEHAVIOURAL SUITE NEVER RUNS (12-18).
+
+    558 tests script a worker answer and every one of them goes through
+    make_cfg, whose worker_process_mode is "off": the job runs in-process, in
+    the test's own memory, and the product's actual execution model - a job
+    as its own subprocess, cwd its scratch, a scrubbed env, its own session -
+    is only ever exercised by calling _worker_subprocess directly, as the
+    tests above do. Nothing proved a front delegate reaches it and comes back
+    with the answer, which is what this asserts: the delegate tool call is the
+    only way into the worker in production, and the delivery loop is the only
+    way out.
+    """
+    script = {"front": [
+        {"tool_calls": [("delegate_task", {
+            "title": "say hello",
+            "brief": "run echo hello and say what it printed"})]},
+        {"content": "on it"}],
+        "worker": [
+            {"tool_calls": [("shell", {"command": "echo hello"})]},
+            {"content": "the echo said hello"}]}
+    app, srv = _proc_app(tmp_path, script, mode="on")
+    app.cfg.burst_debounce = 0
+    app.cfg.chain_hold = 0
+    app.cfg.ack_delay_s = 0
+
+    async def go():
+        d = asyncio.create_task(app._delivery_loop())
+        try:
+            await app.handle({"text": "say hello", "message_id": 1})
+            for _ in range(600):
+                texts = [b for k, b in app.tg.sent if k == "text"]
+                if any("echo said hello" in t.lower() for t in texts):
+                    return texts
+                await asyncio.sleep(0.1)
+            raise AssertionError(
+                f"no answer through the subprocess worker: {app.tg.sent!r}")
+        finally:
+            d.cancel()
+
+    texts = run(asyncio.wait_for(go(), 60))
+    srv.stop()
+    assert any("echo said hello" in t.lower() for t in texts), texts
