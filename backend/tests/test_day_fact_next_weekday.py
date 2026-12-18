@@ -137,3 +137,54 @@ def test_next_week_is_stored_as_the_monday_it_names():
             assert "monday" in text.lower(), text
 
     asyncio.run(go())
+
+
+def test_an_explicit_day_beside_a_weekday_is_the_day_he_wrote():
+    """12-19: "the pune flight is on friday 18 dec" stored Friday 25 Dec.
+
+    The phrase readers took the weekday and stopped, so the day-of-month he
+    wrote was dropped and the weekday was resolved on its own - a confident
+    wrong date in his memory, which is worse than no row at all. The day he
+    wrote wins, and the weekday beside it cannot move it.
+    """
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the pune flight is on friday 18 dec")
+            day, text = _stored_date(d)
+            assert (day.day, day.month) == (18, 12), text
+            assert day.year == _today().year, text
+            assert "25 Dec" not in text, text
+
+    asyncio.run(go())
+
+
+def test_an_explicit_day_with_no_weekday_is_stored():
+    """The other half: "on 18 dec" has no weekday in it at all, and the
+    readers knew only weekdays and relative days, so the whole statement
+    composed nothing and the day he said was silently dropped."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the pune flight is on 18 dec")
+            day, text = _stored_date(d)
+            assert (day.day, day.month) == (18, 12), text
+            assert day.year == _today().year, text
+
+    asyncio.run(go())
+
+
+def test_a_weekday_that_disagrees_does_not_move_the_explicit_day():
+    """When the two genuinely disagree the day-of-month is stored, not the
+    weekday and not a refusal: a stored day he can correct beats a dropped
+    fact. 25 Dec 2026 is a Friday, so the row's own label must say Friday
+    rather than repeat the Saturday he wrote beside it."""
+    async def go():
+        async with Door({"front": [{"content": "Got it."}],
+                         "worker": []}) as d:
+            await d.say("the pune flight is on saturday 25 dec")
+            day, text = _stored_date(d)
+            assert (day.day, day.month) == (25, 12), text
+            assert day.strftime("%A").lower() in text.lower(), text
+
+    asyncio.run(go())
