@@ -13484,11 +13484,33 @@ class Solus:
                 # were lost.
                 try:
                     _n = len(gap["missing"])
-                    await self._say(
-                        "One thing you told me just now did not make it into "
-                        "memory" if _n == 1 else
-                        f"{_n} things you told me just now did not make it "
-                        "into memory")
+                    # NAME IT, DO NOT COUNT IT (main 12-18). A count told him
+                    # something was lost and gave him nothing to do about it.
+                    # The phrase is his own words back in his own chat, so
+                    # nothing new is disclosed - and it is redacted on the way
+                    # out, because a line is written to the messages table
+                    # too, which is the same reason the audit row carries no
+                    # values.
+                    _phrase = ""
+                    for _v in gap["missing"]:
+                        _phrase = _stated_phrase(text, _v)
+                        if _phrase:
+                            break
+                    try:
+                        _phrase = (self.store.redact_text(_phrase)
+                                   if _phrase else "")
+                    except Exception:          # noqa: BLE001
+                        _phrase = ""
+                    if _phrase:
+                        await self._say(
+                            f'I did not keep what you told me about "'
+                            f'{_phrase}". Say it again and I will.')
+                    else:
+                        await self._say(
+                            "One thing you told me just now did not make it "
+                            "into memory" if _n == 1 else
+                            f"{_n} things you told me just now did not make "
+                            "it into memory")
                 except Exception as _se:           # noqa: BLE001
                     self.trace("stated_not_stored_say_failed",
                                err=type(_se).__name__)
@@ -35034,6 +35056,41 @@ def _reminder_restate_or_fail(line: str) -> bool:
 _FILLER_ONLY = re.compile(
     r"(?i)^(?:done|all set|great|perfect|sure|ok|okay|got it|noted|"
     r"no problem|will do)[.!\s]*$")
+
+
+def _stated_phrase(text: str, value: str, words: int = 8) -> str:
+    """A few of his own words around the value that did not land (main 12-18).
+
+    A bare count told him something went wrong and gave him nothing to do
+    about it: he could not tell which fact to repeat, so the line cost him a
+    round of guessing. This takes the clause he wrote it in - clipped to a
+    few words - so the line can name the thing without naming the count.
+
+    Empty when the value is not in his message at all, and the caller keeps
+    the count line then: that is a real limit, not a wording choice.
+    """
+    t = " ".join(str(text or "").split())
+    v = str(value or "").strip()
+    if not t or not v:
+        return ""
+    i = t.lower().find(v.lower())
+    if i < 0:
+        return ""
+    starts = [t.rfind(p, 0, i) for p in (". ", "? ", "! ", "\n")]
+    start = max(starts)
+    start = 0 if start < 0 else start + 1
+    ends = [p for p in (t.find(". ", i), t.find("? ", i), t.find("! ", i),
+                        t.find("\n", i)) if p != -1]
+    end = min(ends) if ends else len(t)
+    clause = t[start:end].strip(" .?!,;:-")
+    ws = clause.split()
+    if len(ws) > words:
+        at = [k for k, w in enumerate(ws) if v.lower() in w.lower()]
+        c = at[0] if at else 0
+        lo = max(0, c - words // 2)
+        ws = ws[lo:lo + words]
+        clause = " ".join(ws)
+    return clause
 
 
 def _strip_reminder_restate(reply: str) -> str:
