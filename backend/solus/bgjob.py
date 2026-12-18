@@ -39,6 +39,15 @@ from . import dates, shellrun
 OUTPUT_CAP_MB = 64
 TAIL_LINES = 12
 MARKER = "solus-bg-"
+#: THE WRAPPER'S FIRST LINE, AND THE ONE PROOF THAT THE COMMAND WAS REACHED
+#: (main 12-19). The shell prints this with the job's own token before it runs
+#: anything, so a job's log that does not contain it is the log of a command
+#: that never ran: the sandbox refused to set the job up and said so on the
+#: same file ("bwrap: Can't chdir to ...: Permission denied" was the live
+#: shape, and the job was reported finished). The absence is only evidence
+#: for a row whose wrapper prints it, which is what the row's `start_mark`
+#: flag records - a row started by an older build keeps the old reading.
+START_MARK = "SOLUS-START:"
 
 
 def _registry_path(data_dir: str) -> str:
@@ -99,6 +108,30 @@ def _alive(pid: int, token: str) -> bool:
             return token.encode() in f.read()
     except (OSError, ValueError):
         return False
+
+
+def _head(path: str, limit: int = 4096) -> str:
+    """The first bytes of a job's log: where the wrapper's start mark and the
+    sandbox's own refusal are. The tail is the wrong end for both."""
+    try:
+        with open(path, "rb") as f:
+            return f.read(limit).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def refusal_line(head: str) -> str:
+    """The sandbox's own line, when that is why the command never ran.
+
+    Only the launcher's own prefix counts: a command that prints a line
+    beginning "bwrap:" after its start mark has started, and that case is
+    decided by the mark, not by this text.
+    """
+    for ln in head.splitlines():
+        ln = ln.strip()
+        if ln.startswith("bwrap:"):
+            return ln
+    return ""
 
 
 def _tail(path: str, lines: int = TAIL_LINES) -> tuple:
@@ -169,7 +202,16 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # runs and the job reads "gone" with no exit code. The same is true of a
     # command killed by a signal. Nothing here can capture that from inside
     # the shell; the record is honest about it instead.
-    wrapped = (f"# {token}\n{command}\n"
+    wrapped = (f"# {token}\n"
+               # THE FIRST THING THE SHELL DOES IS SAY IT IS RUNNING (main
+               # 12-19). It is printed before the command, so its absence is
+               # the product's own evidence that the shell was never reached -
+               # bwrap refusing the working folder is what leaves a log with a
+               # "bwrap:" line and nothing else. status() reads it and never
+               # reports such a job as one that ended. It is filtered out of
+               # the lines shown to him.
+               f"printf '{START_MARK}%s\\n' \"$SOLUS_BG_ID\"\n"
+               f"{command}\n"
                f"_solus_rc=$?\n"
                + ("" if _dropping else
                   f"printf '%s' \"$_solus_rc\" > "
@@ -259,6 +301,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
                  "started": time.time(), "status": "starting",
+                 "start_mark": True,
                  "token": token, "sandboxed": _confined,
                  "landlocked": bool(_wall),
                  "sandbox_reason": _why}
@@ -280,7 +323,8 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
 
 
 def status(jid: str, *, data_dir: str) -> dict:
-    """How is it going: running or finished, the exit status, the last lines."""
+    """How is it going: whether it is running, whether it ever started, how
+    it ended if it did, the exit status, the last lines."""
     rows = _read_registry(data_dir)
     row = rows.get(str(jid))
     if not row:
@@ -312,11 +356,28 @@ def status(jid: str, *, data_dir: str) -> dict:
     running = _alive(int(row.get("pid") or 0), row.get("token") or "")
     if exit_code is not None:
         running = False
+    # DID THE COMMAND EVER RUN? (main 12-19). The wrapper's start mark is the
+    # product's own answer, and its absence is what the log's bwrap line
+    # already says: the sandbox refused to set the job up, so nothing was run
+    # and no exit status will ever arrive. Without this, such a job read as
+    # "not running any more, did not leave an exit status", the worker took
+    # that as an ending, and the sentence it gave him was that the command had
+    # completed. None means there is nothing to read (a row from a build
+    # without the mark, or an empty log), and then nothing is claimed.
+    started = None
+    head = ""
+    if row.get("start_mark"):
+        head = _head(row.get("log") or "")
+        if head.strip():
+            started = (START_MARK + str(row.get("token") or "")) in head
     out["running"] = running
     out["exit_code"] = exit_code
-    out["tail"] = lines
+    # the start mark is a record, not output: he reads the command's lines
+    out["tail"] = [ln for ln in lines if not ln.startswith(START_MARK)]
     out["bytes"] = size
     out["capped"] = capped
+    if started is False:
+        out["refusal"] = refusal_line(head)
     # "GONE" AND "DIED" ARE NOT THE SAME THING (row 139, 12-18). When the
     # child could not create its exit file, the registry has no exit status -
     # exactly like a job that died without one - so the report used to say the
@@ -332,11 +393,22 @@ def status(jid: str, *, data_dir: str) -> dict:
     # exit file used to win and the answer read "Finished." with a signal's
     # exit status - telling him it finished when he stopped it. The precedence
     # is stated here and nowhere else: alive now, then stopped by the owner,
-    # then gone without a status, then finished.
+    # then never started, then gone without a status, then finished.
+    #
+    # A JOB THAT NEVER STARTED IS NOT A JOB THAT ENDED (main 12-19). "Not
+    # running any more, and it did not leave an exit status" was read - by the
+    # worker and so by him - as a job that had ended with its code missing,
+    # and the sentence he got was that the command had completed. A job whose
+    # start mark never reached its log never ran at all, and that is its own
+    # state rather than a shade of gone. It sits above `gone` and above the
+    # exit code because bwrap's own refusal can carry a status of its own, and
+    # a refusal's status is not the command's.
     if running:
         out["status"] = "running"
     elif str(row.get("status") or "") == "stopped":
         out["status"] = "stopped"
+    elif started is False:
+        out["status"] = "not_started"
     elif exit_code is None:
         out["status"] = "gone"
     else:
@@ -346,8 +418,9 @@ def status(jid: str, *, data_dir: str) -> dict:
     # is what he reads; this is what the process watch keys on, so a death is
     # announced once and a stop he asked for is not announced back at him.
     out["reason"] = {"running": "", "stopped": "killed", "gone": "lost",
-                     "lost": "lost", "finished": "exited"}.get(out["status"],
-                                                                "exited")
+                     "lost": "lost", "finished": "exited",
+                     "not_started": "not_started"}.get(out["status"],
+                                                        "exited")
     out["ended"] = float(row.get("ended") or 0)
     return out
 
@@ -372,6 +445,8 @@ def mark_ended(data_dir: str, jid: str, reason: str,
             row["exit_code"] = exit_code
         if reason in ("exited", "killed"):
             row["status"] = "finished" if reason == "exited" else "stopped"
+        elif reason == "not_started":
+            row["status"] = "not_started"
         else:
             row["status"] = "lost"
         _write_registry(data_dir, rows)
@@ -545,12 +620,19 @@ def render_list(rows: list) -> str:
             when = f"running for {_ago(r.get('started'))}"
         elif state == "stopped":
             when = "stopped by him"
+        elif state == "not_started":
+            when = "did not start"
         elif r.get("exit_code") is not None:
             when = f"exit {r['exit_code']}"
         elif state in ("gone", "lost"):
             when = "gone without an exit status"
         else:
-            when = "finished"
+            # A JOB WITH NO EXIT CODE IS NEVER "FINISHED" (main 12-19). This
+            # branch used to say "finished" for every state it did not know,
+            # so a state with no status behind it read as a completed job in
+            # the listing. Nothing here claims a finish that no exit code
+            # supports.
+            when = "not finished: no exit status"
         cmd = " ".join(str(r.get("command") or "").split())
         if len(cmd) > 60:
             cmd = cmd[:57] + "..."
@@ -681,16 +763,42 @@ def render(res: dict) -> str:
                      "exit status (the box may have restarted)."),
             "lost": "It is not running any more, and it did not leave an "
                     "exit status (the box may have restarted).",
-            "stopped": "Stopped."}.get(state, "Finished.")
+            "stopped": "Stopped."}.get(state)
+    if head is None and state == "not_started":
+        # THE SENTENCE FOR A JOB THAT NEVER RAN (main 12-19). "Not running any
+        # more, and it did not leave an exit status" told the model the job
+        # had ended and only the code was missing, so the sentence it wrote
+        # for him was that the command had completed. This one says what the
+        # log says: the sandbox refused, and nothing ran. The refusal is the
+        # sandbox's own line, kept verbatim so it can be acted on.
+        why = str(res.get("refusal") or "")
+        what = ("the sandbox refused its working folder" if "chdir" in why
+                else "the sandbox refused to set it up" if why
+                else "the sandbox never reached the command")
+        head = f"It never started: {what}, so the command did not run."
+        if why:
+            head += f" The sandbox said: {why}"
+    if head is None:
+        # NO STATE READS AS A FINISH BY DEFAULT (main 12-19). This map used to
+        # fall back to "Finished." for a state it did not know, which is the
+        # same defect one level down: a job nothing has proved ended read as
+        # one that did.
+        head = (f"It is not running, and its state ({state}) is not one I "
+                "know, so I cannot say whether the command ran.")
     bits = [head]
-    if res.get("exit_code") is not None:
+    # A job that never started has no exit status of its own to report and
+    # never got as far as running in (or outside) the sandbox, so neither
+    # sentence belongs on it.
+    if res.get("exit_code") is not None and state != "not_started":
         bits.append(f"Exit {res['exit_code']}.")
         # a stopped job is already explained by "Stopped."; anything else
         # that died carries the reason its status names
         why = why_died(res.get("exit_code")) if state != "stopped" else ""
         if why:
             bits.append(why[:1].upper() + why[1:] + ".")
-    if res.get("sandboxed"):
+    if state == "not_started":
+        pass
+    elif res.get("sandboxed"):
         bits.append("Ran inside the sandbox.")
     else:
         # A JOB THAT RAN WITHOUT IT SAYS SO (main 12-16). Silence here read as
@@ -703,6 +811,10 @@ def render(res: dict) -> str:
         bits.append(f"Its output hit the {OUTPUT_CAP_MB} MB cap, so the log "
                     "stops there.")
     tail = res.get("tail") or []
+    if state == "not_started":
+        # the refusal is already in the line above, word for word
+        tail = [ln for ln in tail
+                if ln.strip() != str(res.get("refusal") or "").strip()]
     if tail:
         bits.append("Last lines:\n" + "\n".join(tail[-TAIL_LINES:]))
     return "\n".join(bits)
