@@ -544,5 +544,12 @@
   "find": "        return live != \"\"",
   "replace": "        return live == \"1\"     # MUTATION: absent means no receipt",
   "test": "tests/test_the_four_flags.py::test_a_receipt_fires_when_the_live_flag_is_absent"
+ },
+ {
+  "name": "a message row that could not be saved is traced, and every caller is covered",
+  "file": "backend/solus/agent.py",
+  "find": "        # and one wrapper for the rows themselves (12-18)\n        self._wrap_add_message()",
+  "replace": "        # MUTATION: the wrapper is not installed",
+  "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_row_that_could_not_be_saved_is_traced_and_the_turn_goes_on"
  }
 ]

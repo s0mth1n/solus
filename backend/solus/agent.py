@@ -3194,6 +3194,41 @@ class Solus:
         except Exception as e:      # noqa: BLE001
             self.trace("store_line_unsaid", err=type(e).__name__)
 
+    def _wrap_add_message(self) -> None:
+        """One wrapper for every message row, instead of 211 try blocks.
+
+        A row written into a store that cannot save is simply absent
+        afterwards, and an absent assistant row is not a small thing: the
+        model's own history says it never said it, and the dedupe that reads
+        the newest assistant row stops suppressing a repeat. It also feeds
+        _drop_unsent_row, which looks for the row this turn wrote.
+
+        The wrapper traces message_row_lost and lets the turn carry on. It
+        adds no second voice: the store's own hook already says the
+        cannot-save line, once. What it adds is that a lost row is a fact in
+        the log rather than nothing at all.
+
+        Installed once on the store object, so it covers every caller - 203
+        sites in agent.py and 8 in the other modules - without touching one of
+        them."""
+        real = getattr(self.store, "add_message", None)
+        if real is None or getattr(real, "_solus_wrapped", False):
+            return
+        self._add_message_real = real
+
+        def add_message(*a, **kw):
+            try:
+                return self._add_message_real(*a, **kw)
+            except StoreOrphaned as e:
+                self.trace("message_row_lost", err=str(e)[:80])
+                return None
+
+        add_message._solus_wrapped = True
+        try:
+            self.store.add_message = add_message
+        except Exception as e:      # noqa: BLE001 - a wrapper is best-effort
+            self.trace("add_message_wrap_failed", err=type(e).__name__)
+
     def _wire_modules(self) -> None:
         """Attach the optional modules the services toggles turn on."""
         # a write that fails is a state, not a pass (main 12-17)
@@ -3202,6 +3237,8 @@ class Solus:
             self.store.write_ok_hook = self._store_write_recovered
         except Exception:       # noqa: BLE001 - the hooks are best-effort
             pass
+        # and one wrapper for the rows themselves (12-18)
+        self._wrap_add_message()
         from . import (appapi, browser, dream, goals, heartbeat,
                        mirror, phone, watch)
         cfg = self.cfg
