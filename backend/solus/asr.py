@@ -784,10 +784,15 @@ async def transcribe_note(data: bytes, cfg, *, filename: str = "voice.ogg",
     each = math.ceil(seconds / n)
     parts = split_ogg(data, each)
     if len(parts) < 2:
+        # A LONG NOTE THAT COULD NOT BE CUT IS STILL A LONG NOTE: one upload
+        # of 270 s was measured carrying 57-75% of the words, so a note over
+        # the split line that no splitter could cut is reported as possibly
+        # incomplete rather than as a clean whole (12-18)
         text, why = await transcribe(data, cfg, filename=filename, mime=mime,
                                      seconds=seconds, trace=trace)
+        _trace(trace, "asr_unsplit", seconds=seconds)
         return text, why, {"split": False, "pieces": 1, "heard": 1 if text
-                           else 0}
+                           else 0, "unsplit": True}
     _trace(trace, "asr_split", seconds=seconds, pieces=len(parts))
     heard, texts, why = 0, [], None
     for i, blob in enumerate(parts):
@@ -810,7 +815,13 @@ async def transcribe_note(data: bytes, cfg, *, filename: str = "voice.ogg",
 def partial_line(info: dict, piece: int = SPLIT_PIECE) -> str:
     """What he is told when a long note was not read whole. Empty when it
     was: a note that arrived complete needs no apology."""
-    if not info or not info.get("split"):
+    if not info:
+        return ""
+    if info.get("unsplit"):
+        return ("That was a long note and I could not cut it into pieces, so "
+                "I may have missed the end of it. Send the rest as text if "
+                "the ending matters.")
+    if not info.get("split"):
         return ""
     heard, pieces = int(info.get("heard") or 0), int(info.get("pieces") or 0)
     if heard >= pieces:

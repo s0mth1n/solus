@@ -19534,7 +19534,14 @@ class Solus:
         # a minute later. Same one line as the photo lane, same grace.
         self._arm_wait_note(VOICE_WAIT_LINE)
         if _asr.resolve(self.cfg) is None:
-            await self._say(_asr.plain("no_key") + " Type it for me?")
+            # WHICH PIECE IS MISSING (12-18): a box asked for the local engine
+            # and has no model was told "voice notes need a key", which sends
+            # him looking for a key he does not need and can never install
+            # the thing that is actually missing.
+            local = str(getattr(self.cfg, "asr_engine", "") or "").lower() == "local"
+            line = _asr.plain("no_local_model" if local else "no_key")
+            await self._say(line if line.rstrip().endswith("?")
+                            else line + " Type it for me?")
             return
         try:
             data = await self.tg.file_bytes(item["voice_file_id"])
@@ -19592,6 +19599,12 @@ class Solus:
                            chars=len(text), kept_latin=len(turn_text))
         except Exception:
             turn_text = text      # a transliterator must never cost the turn
+        if not str(turn_text or "").strip():
+            # A TRANSLITERATOR THAT RETURNS NOTHING IS NOT AN EMPTY NOTE: the
+            # words were heard and echoed, so the turn runs on them rather
+            # than on nothing (12-18)
+            self.trace("transliterator_empty", chars=len(text))
+            turn_text = text
         await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -19614,8 +19627,11 @@ class Solus:
                 if _g and not _grp.voice_replies(
                         self.store.group_get(int(_g["chat_id"])) or {}):
                     return False
-            except Exception:
-                pass
+            except Exception as e:
+                # the group check failing must not be silent: falling through
+                # here is what would speak into a room (12-18)
+                self.trace("voice_group_check_failed",
+                           error=f"{type(e).__name__}: {e}"[:120])
             if not reply_to or reply_to < 0 \
                     or not hasattr(self.tg, "send_voice"):
                 return False
