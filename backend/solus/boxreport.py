@@ -133,7 +133,11 @@ def collect(cfg_path: str) -> dict:
 
     def _budget():
         from .store import Store
-        store = Store(cfg.data_dir)
+        # READ-ONLY (12-18, recut 12-19): a report is an inspection, and an
+        # inspection that opens the store for writing takes the live agent's
+        # WAL. read_only opens mode=ro and does none of the boot work that
+        # writes.
+        store = Store(cfg.data_dir, read_only=True)
         try:
             lines = budget.report(store, cfg.data_dir)
         finally:

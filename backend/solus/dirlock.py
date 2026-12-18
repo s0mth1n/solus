@@ -257,7 +257,13 @@ def claim(data_dir: str, exclusive: bool = True) -> dict:
             _registry[key] = {"fd": None, "exclusive": bool(exclusive),
                               "refs": 1, "unlocked": token["unlocked"]}
             return token
-        _write_text(path, f"pid {os.getpid()}\n")
+        # ONLY A WRITER WRITES ITS PID (12-19): the pid in this file is how a
+        # refusal names the holder, so a shared claim - an inspection, health -
+        # must not overwrite it with its own. It also keeps a read-only open
+        # from touching the data dir at all, which is the property that makes
+        # it an inspection.
+        if exclusive:
+            _write_text(path, f"pid {os.getpid()}\n")
         _registry[key] = {"fd": fd, "exclusive": bool(exclusive), "refs": 1,
                           "unlocked": ""}
         token.update(fd=fd, refs=1)

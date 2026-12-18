@@ -2249,7 +2249,7 @@ def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
 
 
 class Store:
-    def __init__(self, data_dir: str):
+    def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
         os.makedirs(os.path.join(data_dir, "out"), exist_ok=True)
         #: the last assistant line written or attempted, per session (the
@@ -2273,6 +2273,8 @@ class Store:
         #: set when a reconnect failed: the handle is closed and the next use
         #: of the connection has to reconnect before it can do anything
         self._reconnect_needed = False
+        #: True for an inspection: read-only, no migration, nothing to take
+        self.read_only = bool(read_only)
         #: the (device, inode) of the database and its two sides as this
         #: connection opened them; a path whose inode is not this one is not
         #: the file this connection is writing to
@@ -2284,12 +2286,29 @@ class Store:
         # this process dies. A filesystem without flock opens unlocked and says
         # so rather than refusing - see solus/dirlock.py.
         from . import dirlock
-        self._dir_lock = dirlock.claim(data_dir, exclusive=True)
+        # AN INSPECTION TAKES NO EXCLUSIVE CLAIM (12-19): a read-only Store
+        # cannot write, so it has nothing to protect and must never be able to
+        # lock the live agent out of its own directory. It asks for a shared
+        # claim, which degrades to nothing while a writer holds it - the same
+        # path health's read-only probe takes.
+        self._dir_lock = dirlock.claim(data_dir, exclusive=not read_only)
         #: set when this store could not claim the directory: the filesystem
         #: has no flock. It runs anyway and the fact is in the kv, where the
         #: pulse and the doctor read it (main 12-19)
         self.dir_unlocked = self._dir_lock.get("unlocked") or ""
         path = os.path.join(data_dir, "solus.db")
+        if self.read_only:
+            # AN INSPECTION IS NOT A WRITER (12-18, re-cut 12-19). --status,
+            # --budget and index status only read, and each of them used to
+            # open the store read-write and close it again - an open-and-close
+            # by a second process is one of the ways the live agent's -wal and
+            # -shm disappear. A read-only connection cannot write, checkpoint
+            # or unlink, so there is nothing here to take.
+            self._open_read_only(path)
+            self._vec_ok = None
+            self._vec_checked = True
+            self._write_touched = False
+            return
         if self.dir_unlocked:
             # AFTER the open, because the kv is the database. A store that
             # cannot lock must still work AND must still be findable as
@@ -2651,6 +2670,39 @@ class Store:
         except sqlite3.Error as e:
             return str(e) or "it will not open"
         return str((row[0] if row else "") or "")
+
+    def _open_read_only(self, path: str) -> None:
+        """The store opened so that it cannot write, checkpoint or unlink.
+
+        `mode=ro` from the first byte, and none of the boot work that writes:
+        no pragma that changes the file, no schema, no migration, no purge, no
+        index rebuild. A read-only connection cannot remove the -wal and -shm a
+        live process holds, which is the whole reason this mode exists.
+        """
+        # MODE=RO ALONE IS NOT ENOUGH (measured 12-19): a plain read-only
+        # connection to a QUIET WAL database creates solus.db-shm and
+        # solus.db-wal in the data dir - the same class of file whose removal
+        # costs the live agent its WAL. So the connection is chosen from what
+        # is on disk:
+        #   - a writer is there (-shm exists) or a WAL is sitting there: mode=ro
+        #     joins it, creates nothing new, and sees the committed frames;
+        #   - the store is quiet with no WAL: immutable=1 reads it with no
+        #     locks and no sidecars at all.
+        shm = path + "-shm"
+        wal = path + "-wal"
+        try:
+            wal_bytes = os.path.getsize(wal)
+        except OSError:
+            wal_bytes = 0
+        if os.path.exists(shm) or wal_bytes > 0:
+            uri = "file:%s?mode=ro" % path
+        else:
+            uri = "file:%s?immutable=1" % path
+        raw = sqlite3.connect(uri, uri=True, timeout=2.0,
+                              check_same_thread=False)
+        raw.row_factory = sqlite3.Row
+        self.db = _GuardedDB(raw, self)
+        self._ids = self._identities()
 
     def _open(self, path: str) -> None:
         raw = sqlite3.connect(path, check_same_thread=False)
@@ -6281,9 +6333,15 @@ class Store:
         # row with no chat says nothing - a guess is worse than silence.
         _prov = self.memory_provenance([str(r[1]) for r in rows])
         ids = ",".join(str(int(r["id"])) for r in rows)
-        self.db.execute(
-            f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
-        self.db.commit()
+        # AN INSPECTION DOES NOT TOUCH WHAT IT LOOKS AT (12-19): surfacing a
+        # row records that it was used, which is a write. A read-only store
+        # must be able to answer the same question without one, so the
+        # bookkeeping is skipped there - the answer is the same, and the live
+        # agent's own recalls still record it.
+        if not getattr(self, "read_only", False):
+            self.db.execute(
+                f"UPDATE memory SET last_used=? WHERE id IN ({ids})", (now,))
+            self.db.commit()
         _older_ids = self._older_versions(rows)
         # AT MOST ONE STALE FACT IS ASKED ABOUT, AND ONLY WHEN IT IS DUE
         # (solus/memory-refresh): the bookkeeping lives in refresh.py, so a

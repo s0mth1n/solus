@@ -648,7 +648,10 @@ def main(cfg_path: str, as_json: bool = False, now: float | None = None) -> int:
         print(f"budget: config: {type(e).__name__}: {str(e)[:160]}")
         return 1
     try:
-        store = Store(cfg.data_dir)
+        # READ-ONLY (12-18, recut 12-19): the budget only measures and
+        # reports. Opening the store for writing here took the live agent's
+        # WAL.
+        store = Store(cfg.data_dir, read_only=True)
     except Exception as e:      # noqa: BLE001
         from .migrations import TooNew
         if isinstance(e, TooNew):

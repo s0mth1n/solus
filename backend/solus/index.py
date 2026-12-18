@@ -706,9 +706,17 @@ def _main(argv=None) -> int:
     sub.add_parser("status", help="what the index holds, and how far behind")
     args = ap.parse_args(argv)
     from .config import load
+    from .dirlock import StoreBusy
     from .store import Store
     cfg = load(os.environ.get("SOLUS_CONFIG") or None)
-    store = Store(cfg.data_dir)
+    # `status` only reads the index; `rebuild` writes it. A read-only open
+    # cannot take the live agent's WAL, and a rebuild is refused by the
+    # directory claim with a sentence rather than quietly taking it (12-19).
+    try:
+        store = Store(cfg.data_dir, read_only=(args.cmd == "status"))
+    except StoreBusy as e:
+        print("index: " + str(e))
+        return 2
     try:
         if args.cmd == "rebuild":
             print(json.dumps(rebuild(store, args.source,
