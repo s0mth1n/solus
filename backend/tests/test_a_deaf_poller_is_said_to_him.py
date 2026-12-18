@@ -15,7 +15,25 @@ that decides "once", so that is what they pin.
 import json
 import time
 
+import pytest
+
 from solus import watch as watch_mod
+
+@pytest.fixture(autouse=True)
+def _his_zone(monkeypatch):
+    """THE ZONE THIS FILE MEANS, PINNED HERE (12-18). These tests read the
+    local hour - one line per episode inside the same hour - so they were
+    silently depending on whatever zone the process happened to be in. With
+    TZ unset they fail, and with TZ=UTC they fail, which is what a machine
+    without the owner's zone would do on its first run. Pinned where the
+    assumption is, not in a shared conftest where every other file's zone
+    assumption would become invisible."""
+    monkeypatch.setenv("TZ", "Asia/Calcutta")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
 
 
 class _Store:

@@ -27,7 +27,10 @@ def _box_in_utc(monkeypatch):
     dates.set_zone("Asia/Calcutta")
     yield
     dates.set_zone("")
-    monkeypatch.delenv("TZ", raising=False)
+    # PUT BACK WHAT WAS THERE (12-18): deleting TZ removed the shell's own
+    # TZ=Asia/Calcutta and left the process in UTC for every later test.
+    # monkeypatch restores the value; tzset() tells the C library.
+    monkeypatch.undo()
     time.tzset()
 
 
