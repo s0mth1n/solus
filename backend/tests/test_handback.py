@@ -330,3 +330,70 @@ def test_a_piece_that_exits_zero_is_still_a_result(tmp_path):
     assert "did not go through" not in text, text
     assert "fine" in text, text
     srv.stop()
+
+
+def test_a_handback_cannot_reach_the_admin_block(tmp_path):
+    """A worker asking for an admin tool does not get it run by the front.
+
+    _run_handbacks built its own context with no gate and every group on, and
+    run_tool's door is not consulted for origin="internal" - so memory_file,
+    commitment, skills_admin and list_schedules all ran there, none of which
+    the front turn that spawned the work could call without use_toolsets. The
+    hand-back now inherits the turn's groups and gate, and the gate is read
+    in the loop itself.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    ran = []
+    tools._IMPLS["list_schedules"] = lambda args, ctx, ap=None: (
+        ran.append(1), "no schedules")[1]
+    app.handback(7, "list_schedules", {})
+    try:
+        out = asyncio.run(app._run_handbacks(7, {"text": "done"}))
+    finally:
+        tools._IMPLS.pop("list_schedules", None)
+        srv.stop()
+    assert not ran, "the admin tool ran through a hand-back"
+    text = str(out.get("text") or "")
+    assert "did not go through" in text, text
+    assert "admin tool" in text and "use_toolsets" in text, text
+
+
+def test_a_handback_inherits_the_groups_the_front_keeps_off(tmp_path):
+    """The settings group is off on every front turn by default. A hand-back
+    is the model's request wearing our own call's clothes, so it does not get
+    a group the front itself cannot use."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    ran = []
+    tools._IMPLS["agent_settings"] = lambda args, ctx, ap=None: (
+        ran.append(1), "settings")[1]
+    app.handback(7, "agent_settings", {"action": "get"})
+    try:
+        out = asyncio.run(app._run_handbacks(7, {"text": "done"}))
+    finally:
+        tools._IMPLS.pop("agent_settings", None)
+        srv.stop()
+    assert not ran, "a settings tool ran through a hand-back"
+    assert "did not go through" in str(out.get("text") or "")
+
+
+def test_a_worker_tool_the_front_does_not_have_still_hands_back(tmp_path):
+    """The other direction, so the refusal cannot be satisfied by refusing
+    everything: need_access is worker-only and is the documented hand-back
+    that must keep working (a blocked worker declares the access it lacks)."""
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("phone task", "text Priya")
+    events = []
+    orig = app.trace
+    app.trace = lambda event, **f: (events.append((event, f)),
+                                    orig(event, **f))[1]
+    app.handback(tid, "need_access", {"kind": "phone",
+                                      "label": "his phone",
+                                      "why": "to text Priya"})
+    try:
+        asyncio.run(app._run_handbacks(tid, {"text": "done"}))
+    finally:
+        srv.stop()
+    done = [f for e, f in events
+            if e == "handback_done" and f.get("tool") == "need_access"]
+    assert done, [e for e, _f in events]
+    assert not [e for e, _f in events if e == "handback_admin_refused"]

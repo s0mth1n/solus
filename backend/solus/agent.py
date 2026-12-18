@@ -10340,9 +10340,33 @@ class Solus:
         # the piece runs against the task it was handed back for: a tool that
         # records something task-scoped (need_access) needs to know which
         ctx.task_id = tid
+        # A HANDBACK CANNOT EXCEED THE TURN THAT SPAWNED IT (12-18). This
+        # context was built with no flag and enabled_toolsets None - every
+        # group on - and run_tool is called with origin="internal", which
+        # skips the catalog check on purpose (our own code is not the model).
+        # Together those two facts let a worker reach memory_file,
+        # commitment, skills_admin and list_schedules by handing the call
+        # back: the admin block, and the settings group the front keeps off
+        # by default, both run there. So the context inherits the front's
+        # groups and the front's gate, and the gate is enforced in this loop
+        # below, because the door run_tool reads is not consulted for an
+        # internal call.
+        _fc = getattr(self, "_front_ctx", None)
+        _en = getattr(_fc, "enabled_toolsets", None)
+        ctx.enabled_toolsets = _en if _en is not None \
+            else _tools.front_default_toolsets()
+        ctx.front_admin_gate = getattr(_fc, "front_admin_gate", True)
         said = []
         for it in items:
             name = it.get("name") or ""
+            if _tools.admin_gate(ctx) and name in _tools.FRONT_ADMIN:
+                # the model asked for it; the front turn it was spawned from
+                # cannot call it either without use_toolsets, so the piece is
+                # refused with that sentence rather than run on the quiet
+                self.trace("handback_admin_refused", id=tid, tool=name)
+                said.append("That piece did not go through: "
+                            + _tools._not_offered(name, ctx))
+                continue
             if name in _tools._NO_HANDBACK:
                 # the front running this would start a task from inside a
                 # delivery: say so and do nothing
