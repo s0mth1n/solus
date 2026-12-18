@@ -54,6 +54,32 @@ def _no_inherited_context():
 
 
 @_pytest.fixture(autouse=True)
+def _no_inherited_stop_marks():
+    """A stopped task's scope does not outlive the test that stopped it.
+
+    A stop marks the task's scope so a tool call already in flight cannot
+    start a command after "Stopped" (12-18). The mark is process state, not a
+    store row, and a task start is what clears it - so a test that stops a
+    task it invented leaves "task:1" marked for whatever runs next.
+
+    Measured: tests/test_egress.py passes alone (22 passed) and reds 2 of 22
+    straight after tests/test_subagent_api.py, both with "exit 130 (stopped
+    before it started)" - a network test failing because an earlier test
+    stopped a task that never existed. Six tests in the stop, parent-close,
+    subagent and stop-task files were leaving a mark behind.
+
+    A real task start revives its own scope; a test that fabricates the id
+    does not, so the state is cleared around every test instead.
+    """
+    from solus import shellrun as _sr
+    for scope in list(getattr(_sr, "_STOPPED_SCOPES", ())):
+        _sr.revive_scope(scope)
+    yield
+    for scope in list(getattr(_sr, "_STOPPED_SCOPES", ())):
+        _sr.revive_scope(scope)
+
+
+@_pytest.fixture(autouse=True)
 def _no_host_provider_keys(monkeypatch):
     """The machine's provider keys are not part of any test's world.
 

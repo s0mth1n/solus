@@ -132,7 +132,7 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     and the path rules; this function only decides HOW it runs.
     """
     import subprocess
-    jid = f"{int(time.time())}-{os.getpid()}-{abs(hash(command)) % 100000}"
+    jid = new_id(command)
     token = MARKER + jid
     logs = _log_dir(data_dir)
     log_path = os.path.join(logs, f"{jid}.log")
@@ -310,33 +310,89 @@ def mark_ended(data_dir: str, jid: str, reason: str,
         return dict(row)
 
 
-def stop(jid: str, *, data_dir: str, grace: float = 3.0) -> dict:
-    """Stop it and its children, and report how it ended."""
-    rows = _read_registry(data_dir)
-    row = rows.get(str(jid))
-    if not row:
-        return {"found": False}
-    pid = int(row.get("pid") or 0)
-    if pid and _alive(pid, row.get("token") or ""):
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
+def _signal(pid: int, sig) -> None:
+    """Signal the job's whole session, or the process when the group is gone."""
+    for group in (True, False):
+        try:
+            if group:
                 os.killpg(pid, sig)
-            except (ProcessLookupError, PermissionError):
-                try:
-                    os.kill(pid, sig)
-                except OSError:
-                    pass
-            time.sleep(grace if sig == signal.SIGTERM else 0.2)
-            if not _alive(pid, row.get("token") or ""):
-                break
+            else:
+                os.kill(pid, sig)
+            return
+        except (ProcessLookupError, PermissionError):
+            continue
+        except OSError:
+            continue
+
+
+def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
+    """Stop several jobs AT ONCE; return how many are confirmed gone.
+
+    THE WAIT IS PARALLEL AND IT ENDS WHEN THE PROCESS DOES (12-18). stop() used
+    to sleep the whole grace period after SIGTERM, and stop_all called it once
+    per job in a loop, so /stop took three seconds per detached job - twelve
+    seconds with four of them - and every job after the first kept running
+    while the ones before it were being waited on. Measured before: 4 jobs,
+    /stop answered at 12.01s, last process dead at 12.06s. The owner said stop;
+    the work stops now, and the answer does not wait for a grace nobody needed.
+    """
+    rows = _read_registry(data_dir)
+    targets: list = []
+    for jid in jids:
+        row = rows.get(str(jid))
+        if not row:
+            continue
+        pid = int(row.get("pid") or 0)
+        if not pid:
+            continue
+        targets.append((str(jid), pid, str(row.get("token") or "")))
+    if not targets:
+        return 0
+    # WHAT WAS ALIVE WHEN THE STOP LANDED IS WHAT THIS CAN STOP: a job whose
+    # process had already gone ended on its own, and counting it would inflate
+    # the number he reads - the one lie an emergency stop may not tell.
+    live = [(j, p, t) for j, p, t in targets if _alive(p, t)]
+    for _, pid, _token in live:
+        _signal(pid, signal.SIGTERM)
+    deadline = time.monotonic() + max(0.0, float(grace))
+    while time.monotonic() < deadline:
+        if not any(_alive(pid, tok) for _, pid, tok in targets):
+            break
+        time.sleep(0.05)
+    left = [(j, p, t) for j, p, t in live if _alive(p, t)]
+    for _, pid, _token in left:
+        _signal(pid, signal.SIGKILL)
+    deadline = time.monotonic() + 1.0
+    while left and time.monotonic() < deadline:
+        left = [(j, p, t) for j, p, t in left if _alive(p, t)]
+        if not left:
+            break
+        time.sleep(0.05)
+    gone = {j for j, p, t in live if not _alive(p, t)}
+    if gone:
+        with _REG_LOCK:
+            rows = _read_registry(data_dir)
+            for jid in gone:
+                if jid in rows:
+                    rows[jid]["status"] = "stopped"
+            _write_registry(data_dir, rows)
+    return len(gone)
+
+
+def stop(jid: str, *, data_dir: str, grace: float = 3.0) -> dict:
+    """Stop it and its children, and report how it ended.
+
+    ``stopped`` is whether the process is confirmed gone, never whether a
+    signal was sent: the count is the one thing an emergency stop may not
+    overstate.
+    """
+    rows = _read_registry(data_dir)
+    if str(jid) not in rows:
+        return {"found": False}
+    n = stop_many([jid], data_dir=data_dir, grace=grace)
     res = status(str(jid), data_dir=data_dir)
     if res.get("found"):
-        res["stopped"] = True
-        rows = _read_registry(data_dir)
-        if str(jid) in rows:
-            rows[str(jid)]["status"] = "stopped"
-            _write_registry(data_dir, rows)
-        res["status"] = "stopped"
+        res["stopped"] = bool(n)
     return res
 
 
@@ -562,7 +618,25 @@ def _ago(ts) -> str:
     return f"{dates.dur(secs)} ago"
 
 
-_SAFE_ID = re.compile(r"^[0-9]+-[0-9]+-[0-9]+$")
+# AN ID A CARD SCRUB CANNOT MANGLE (12-18). The old shape was three digit
+# groups, 10-5-5, and the card scrub matches any 13-19 digit run with single
+# spaces or hyphens between them - so about one id in ten came back to him as
+# "started #[redacted]-80428", and command_status then answered "give the id
+# of a background command". Measured on main 4eb2567b: 4 of 40 ids mangled.
+# The k keeps every digit group under thirteen, so no run of digits in an id
+# can be read as a card whatever the clock or the pid. The scrubber itself is
+# untouched: a card in every format it caught before is still caught, which
+# tests/test_a_job_id_cannot_be_read_as_a_card.py pins.
+def new_id(command: str, at: int | None = None,
+           pid: int | None = None) -> str:
+    when = int(time.time()) if at is None else int(at)
+    who = os.getpid() if pid is None else int(pid)
+    return f"{when}-k{who}-{abs(hash(command)) % 100000}"
+
+
+# ids started before 12-18 have no k. They are still in the registry on disk
+# after an upgrade and have to stay addressable.
+_SAFE_ID = re.compile(r"^[0-9]+-k?[0-9]+-[0-9]+$")
 
 
 def is_id(value: str) -> bool:

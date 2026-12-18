@@ -319,6 +319,36 @@ _LIVE: dict = {}
 #: lands can tell that it was overtaken and kill itself (12-18)
 _STOP_GEN = 0
 
+#: WHICH TASK A COMMAND BELONGS TO (12-18). "stop the weather one, keep
+#: bitcoin" is a stop of one task, so the kill has to be per task: a blanket
+#: kill_running here would stop the work he asked to keep, which is a worse
+#: bug than the one it fixes. pid -> scope, and a generation per scope so a
+#: command that is still starting when its own task is stopped kills itself.
+_SCOPE: dict = {}
+_SCOPE_GEN: dict = {}
+
+
+#: scopes that have been stopped: a command of a stopped task does not start
+#: at all, even if the tool call that would run it was already in flight when
+#: the stop landed (measured: the worker started its shell step after the
+#: natural stop and the command ran to completion). A task id is never reused,
+#: and a genuine restart revives its scope explicitly.
+_STOPPED_SCOPES: set = set()
+
+
+def revive_scope(scope: str) -> None:
+    """A task that starts (or restarts) may run commands again."""
+    _STOPPED_SCOPES.discard(str(scope or ""))
+
+
+def scope_stopped(scope: str) -> bool:
+    return str(scope or "") in _STOPPED_SCOPES
+
+
+def scopes_of(scope: str) -> list:
+    """The pids running under one scope, for tests and the trace."""
+    return sorted(pid for pid, tag in list(_SCOPE.items()) if tag == scope)
+
 
 def running() -> list:
     """The pids of the commands this process is running now."""
@@ -386,6 +416,62 @@ def kill_running() -> int:
             unstopped.append(pid)
     _UNSTOPPED = unstopped
     return stopped
+
+
+def _kill_pids(pids: list) -> int:
+    """TERM then KILL, one process group each; count what is confirmed gone."""
+    stopped = 0
+    for pid in pids:
+        p = _LIVE.get(pid)
+        if p is None:
+            stopped += 1          # already gone and already unregistered
+            continue
+        gone = False
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                try:
+                    p.wait(timeout=2)
+                    gone = True
+                except subprocess.TimeoutExpired:
+                    gone = False
+                break
+            try:
+                p.wait(timeout=2)
+                gone = True
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if gone or p.poll() is not None:
+            stopped += 1
+    return stopped
+
+
+def kill_scopes(scopes) -> int:
+    """Stop the commands of these tasks, and only those. Returns how many
+    stopped.
+
+    THE NATURAL STOP DID NOT REACH THE PROCESS AT ALL (12-18). "stop the slow
+    task" cancelled the asyncio task, and a cancelled task does not interrupt
+    a thread: the command it had started kept running - measured, `sleep 30`
+    alive after "Stopped: slow." - and the reply was therefore false. This is
+    the same ladder kill_running uses, narrowed to one task's commands so a
+    stop he aimed at one thing cannot stop another.
+    """
+    wanted = {str(s) for s in scopes if s}
+    if not wanted:
+        return 0
+    for scope in wanted:
+        _SCOPE_GEN[scope] = _SCOPE_GEN.get(scope, 0) + 1
+        _STOPPED_SCOPES.add(scope)
+    pids = [pid for pid, tag in list(_SCOPE.items()) if tag in wanted]
+    return _kill_pids(pids)
+
+
+def kill_scope(scope: str) -> int:
+    """One task's commands. See kill_scopes."""
+    return kill_scopes([scope])
 
 
 _STATE: dict = {}
@@ -1650,7 +1736,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         sandbox: bool = True, net: bool | None = None,
         require: bool | None = None, network_unsandboxed: bool | None = None,
         landlock_allow=None, landlock_deny_network: bool = False,
-        data_dir: str):
+        data_dir: str, scope: str = ""):
     """Run cmd; returns (returncode, note). A timeout kills the process
     group (children too) and returns rc 124 with a note.
 
@@ -1809,13 +1895,22 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     if wall:
         pre = _with_landlock(pre, wall, deny_network=landlock_deny_network)
     _gen = _STOP_GEN          # what the stop generation was as we started
+    _scope = str(scope or "")
+    _scope_gen = _SCOPE_GEN.get(_scope, 0) if _scope else 0
+    if _scope and _scope in _STOPPED_SCOPES:
+        # the task this belongs to was stopped while the tool call was in
+        # flight: it does not start now and then report success (12-18)
+        return 130, " (stopped before it started)"
     p = subprocess.Popen(argv, env=env, stdout=out_file,
                          stderr=(subprocess.STDOUT if err_file is None
                                  else err_file),
                          stdin=subprocess.DEVNULL,
                          preexec_fn=pre, **kw)
     _LIVE[p.pid] = p
-    if _STOP_GEN != _gen:
+    if _scope:
+        _SCOPE[p.pid] = _scope
+    if _STOP_GEN != _gen or (
+            _scope and _SCOPE_GEN.get(_scope, 0) != _scope_gen):
         # A STOP LANDED WHILE THIS COMMAND WAS STARTING (12-18): the sweep
         # had already run and could not see a pid that did not exist yet, so
         # the command would have run to completion after "Stopped". It dies
@@ -1831,6 +1926,7 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
             except subprocess.TimeoutExpired:
                 continue
         _LIVE.pop(p.pid, None)
+        _SCOPE.pop(p.pid, None)
         return 130, " (stopped as it started)"
     try:
         p.wait(timeout=timeout)
@@ -1849,3 +1945,4 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
         return 124, f" (timed out after {timeout}s, process group killed)"
     finally:
         _LIVE.pop(p.pid, None)
+        _SCOPE.pop(p.pid, None)
