@@ -211,6 +211,15 @@ def _fake_app(refuse):
             self.wfile.write(b)
 
         def do_GET(self):                       # noqa: N802
+            # HEALTH IS NOT THIS FAKE'S SUBJECT (12-19): it used to answer
+            # every GET with {"messages": []}, so it never said ok, and the
+            # check's readiness wait - a wall-clock loop whose sleep this test
+            # passes as a no-op - spun for READY_S, 60 seconds, before the
+            # assertion it was written for ever ran. The test was 61s because
+            # of a wait it was not testing. Answering health properly leaves
+            # the refusal, which is the subject, and nothing else.
+            if self.path.startswith("/v1/health"):
+                return self._send(200, {"ok": True, "messages": []})
             state["gets"] += 1
             if refuse == "poll" and state["gets"] > 1:
                 return self._send(401, {"ok": False, "error": "bad token"})
