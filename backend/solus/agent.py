@@ -3097,9 +3097,12 @@ class Solus:
         SIGBUS at 22:04:27, and nothing in the log said whether a checkpoint
         had ever finished - the trace only ever showed the app starting again
         (main 12-17). So one runs here, at boot and every five minutes: a
-        TRUNCATE checkpoint, whose own result the store writes down - pages
-        copied, pages left, WAL size, free space on the data dir, /dev/shm -
-        so the next crash has the answer before it happens.
+        PASSIVE checkpoint (main 12-19), whose own result the store writes
+        down - pages copied, pages left, WAL size, free space on the data dir,
+        /dev/shm - so the next crash has the answer before it happens. PASSIVE
+        because a truncation resets the wal-index and re-backfills it, which is
+        the moment of maximum churn in the mapped -shm; a RESTART follows only
+        if the WAL keeps growing past 8 MB on two consecutive passes.
 
         A checkpoint that cannot finish is not an exception to raise: it is a
         result, and the store's line carries the numbers that explain it."""
@@ -3127,13 +3130,15 @@ class Solus:
                 # in something outside SQLite. The loop then carries on and
                 # says so; it never waits for that thread to come back.
                 res = await asyncio.wait_for(
-                    asyncio.to_thread(self.store.wal_checkpoint),
+                    asyncio.to_thread(self.store.wal_checkpoint_tick),
                     timeout=_ceiling)
                 if not res.get("ok"):
-                    # the store wrote the failure with its numbers; this says
+                    # the store wrote the outcome with its numbers; this says
                     # the loop saw it, so a stuck WAL is visible from the
-                    # loop's side too
+                    # loop's side too. A pass a reader held is a different
+                    # fact from a pass that failed, and it says which.
                     self.trace("wal_checkpoint_stuck",
+                               held=bool(res.get("held")),
                                why=str(res.get("why") or "")[:200])
             except asyncio.TimeoutError:
                 self.trace("wal_checkpoint_wedged", after_s=_ceiling)

@@ -57,38 +57,87 @@ def test_the_autocheckpoint_limit_is_set_and_traced(tmp_path):
     # the fact that rules out the classic truncated-mapping SIGBUS
     assert row["mmap_size"] == 0, row
     # and the sizes a checkpoint depends on are in the same line
-    for key in ("dir_free_mb", "shm_mb", "page_size"):
+    for key in ("dir_free_mb", "devshm_mb", "data_fs", "page_size"):
         assert key in row, (key, row)
 
 
 def test_a_checkpoint_that_works_is_traced_with_its_numbers(tmp_path):
+    # PASSIVE, NOT TRUNCATE (main 12-19). A truncation returns the WAL to
+    # frame 0, and the wal-index then has to be reset and re-backfilled as
+    # new frames arrive - the moment of maximum churn in the mapped -shm,
+    # and two of the three covered crashes sat within a minute of one. So
+    # the assertion is no longer "the WAL is empty afterwards": it is what
+    # PASSIVE actually promises - the WAL is bounded and the pages moved.
     st = _fill(Store(str(tmp_path)))
+    assert st.wal_checkpoint("PASSIVE")["ok"] is True     # warms nothing up
+    before = len(_log(st, "wal_checkpoint"))
+    _fill(st, 200)
     res = st.wal_checkpoint()
     assert res["ok"] is True, res
     assert res["busy"] == 0, res
-    assert res["wal_after"] == 0, res
+    assert res["mode"] == "PASSIVE", res
+    # bounded, and the pages moved: not "the file is zero bytes"
+    assert res["wal_after"] <= res["wal_before"], res
+    assert res["checkpointed"] > 0, res
+    assert res["wal_before"] > 0, res
     row = _log(st, "wal_checkpoint")[-1]
+    assert len(_log(st, "wal_checkpoint")) == before + 1, "one line, one pass"
     assert row["ok"] is True, row
-    assert row["mode"] == "TRUNCATE", row
+    assert row["mode"] == "PASSIVE", row
     assert row["busy"] == 0, row
     # the numbers, not the attempt: pages in, pages copied, and the size after
     assert "log_pages" in row and "checkpointed" in row, row
-    assert row["wal_kb_after"] == 0, row
+    assert row["checkpointed"] > 0, row
+    assert row["wal_kb_after"] <= row["wal_kb_before"], row
     assert row["dir_free_mb"] is not None, row
     assert not _log(st, "wal_checkpoint_failed")
 
 
-def test_a_checkpoint_that_cannot_finish_is_traced_and_explained(tmp_path):
-    # A READER THAT WILL NOT LET GO is the ordinary way this fails, and it is
-    # the shape of the deployed box: the WAL keeps its pages and does not
-    # move. The line has to say so, with the numbers, at the time it happens.
+def test_a_passive_checkpoint_a_reader_holds_is_not_a_failure(tmp_path):
+    # A PASSIVE CHECKPOINT THAT MEETS A READER IS NOT A FAILURE (main 12-19):
+    # a reader holding a read mark stops PASSIVE at that mark, and on the
+    # deployed box that is every health probe and every doctor run. Under the
+    # old criterion this was wal_checkpoint_failed several times an hour on a
+    # healthy store. It does not always say busy, either: the reader is put at
+    # the START of the WAL here (a probe that read in a quiet moment), so
+    # nothing can be copied and busy is 0 - which is why the criterion keys on
+    # pages moved rather than on busy.
+    st = _fill(Store(str(tmp_path)))
+    st.wal_checkpoint("TRUNCATE")            # a quiet WAL to read from
+    other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
+                            timeout=1.0)
+    try:
+        other.execute("BEGIN")
+        other.execute("SELECT count(*) FROM kv").fetchone()   # mark at 0
+        _fill(st, 400)                       # frames it may not pass
+        res = st.wal_checkpoint()
+    finally:
+        other.rollback()
+        other.close()
+    assert res["checkpointed"] == 0, res      # nothing could be copied
+    assert res["ok"] is False, res            # it did not get anywhere
+    assert res["held"] is True, res           # and it says which way
+    assert res["wal_after"] > 0, res
+    assert not _log(st, "wal_checkpoint_failed"), "a reader is not a fault"
+    row = _log(st, "wal_checkpoint_held")[-1]
+    assert row["checkpointed"] == 0, row
+    assert row["wal_kb_after"] > 0, row
+    assert "reader" in row["why"], row
+
+
+def test_a_truncate_checkpoint_that_cannot_finish_is_traced_and_explained(
+        tmp_path):
+    # TRUNCATE IS STILL AVAILABLE AS AN EXPLICIT MODE (main 12-19), and this
+    # is the case it fails in: a reader that will not let go means the WAL
+    # keeps its pages and does not move, which is the shape of the deployed
+    # box. The line has to say so, with the numbers, at the time it happens.
     st = _fill(Store(str(tmp_path)))
     other = sqlite3.connect(os.path.join(str(tmp_path), "solus.db"),
                             timeout=1.0)
     try:
         other.execute("BEGIN")
         other.execute("SELECT count(*) FROM kv").fetchone()   # holds a snapshot
-        res = st.wal_checkpoint()
+        res = st.wal_checkpoint("TRUNCATE")
     finally:
         other.rollback()
         other.close()
@@ -170,7 +219,12 @@ def test_a_held_write_transaction_cannot_block_the_checkpoint(tmp_path):
         release.set()
         t.join(5)
     assert took < 2.0, took
-    assert res["ok"] is False and res["busy"] == 1, res
+    # NOT "busy": a PASSIVE pass with a write transaction held open copies
+    # the pages it can and returns at once. What this test pins is the time -
+    # on main before 12-19 it was 5,002.4 ms, because the checkpoint asked
+    # self.db whether the file was in WAL mode and waited out the app's lock.
+    assert res["err"] == "", res
+    assert res["ok"] is True or res["held"] is True, res
 
 
 def test_a_checkpoint_cannot_stall_a_writer_for_seconds(tmp_path):
@@ -214,7 +268,10 @@ def test_a_checkpoint_that_waited_says_so(tmp_path):
     other.execute("BEGIN")
     other.execute("SELECT count(*) FROM kv").fetchone()
     try:
-        res = st.wal_checkpoint()
+        # TRUNCATE, ON PURPOSE: a PASSIVE pass returns at once when it meets
+        # a reader, so the only mode that can wait is the one still available
+        # to ask for explicitly (main 12-19).
+        res = st.wal_checkpoint("TRUNCATE")
     finally:
         other.rollback()
         other.close()
@@ -229,7 +286,7 @@ def test_the_environment_is_measured_not_assumed(tmp_path):
     env = wal_env(str(tmp_path))
     assert env["dir_free_mb"] is not None, env
     assert env["dir_total_mb"] is not None, env
-    assert env["shm_total_mb"] is not None or env["shm_error"], env
+    assert env["devshm_total_mb"] is not None or env["devshm_error"], env
     # a failed checkpoint names both filesystems it could have run out of
     why = wal_problem({"ok": False, "busy": 0, "log_pages": 1000,
                        "checkpointed": 0, "wal_after": 4 * 1024 * 1024,
@@ -250,6 +307,46 @@ def test_an_unmeasurable_environment_says_so_instead_of_healthy(tmp_path):
                                "shm_error": "OSError: no /dev/shm"},
                        "err": ""})
     assert "cannot be measured" in why, why
+
+
+def test_a_wal_that_keeps_growing_escalates_once(tmp_path, monkeypatch):
+    # PASSIVE CAN STARVE, and nothing else saves us: SQLite's own
+    # autocheckpoint runs the same mode. So past the cap on two consecutive
+    # passes one RESTART is run - it waits for readers up to the busy timeout
+    # and then gives up honestly - and the line carries both sizes. The cap
+    # is lowered here so the test does not have to build 8 MB of WAL.
+    import solus.store as store_mod
+    monkeypatch.setattr(store_mod, "WAL_ESCALATE_BYTES", 1)
+    st = _fill(Store(str(tmp_path)))
+    st.wal_checkpoint_tick()
+    assert not _log(st, "wal_checkpoint_escalated"), \
+        "one starved pass is not enough"
+    out = st.wal_checkpoint_tick()
+    assert out.get("escalated"), out
+    assert out["escalated"]["mode"] == "RESTART", out["escalated"]
+    row = _log(st, "wal_checkpoint_escalated")[-1]
+    assert row["wal_kb_before"] > 0, row
+    assert "2 passes" in row["why"], row
+    # and it is not a repeating siren: the counter is reset by escalating
+    st.wal_checkpoint_tick()
+    assert len(_log(st, "wal_checkpoint_escalated")) == 1
+
+
+def test_a_passive_checkpoint_leaves_the_wal_index_alone(tmp_path):
+    # THE MECHANISM THIS CHANGE IS FOR: a truncation resets the wal-index and
+    # the next write re-backfills it. PASSIVE moves the pages back and leaves
+    # the log at its size for reuse, so the index stays valid. Measured as
+    # the -shm's own mtime, which a reset-and-rebackfill has to rewrite.
+    st = _fill(Store(str(tmp_path)))
+    st.wal_checkpoint("PASSIVE")
+    shm = os.path.join(str(tmp_path), "solus.db-shm")
+    before = os.stat(shm).st_mtime_ns
+    time.sleep(0.01)
+    res = st.wal_checkpoint("PASSIVE")
+    assert res["ok"] is True, res
+    assert os.stat(shm).st_mtime_ns == before, \
+        "a passive pass rewrote the wal-index"
+    assert os.stat(shm).st_size > 0
 
 
 def test_the_checkpoint_loop_is_registered_and_runs(tmp_path, monkeypatch):

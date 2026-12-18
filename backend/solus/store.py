@@ -2077,6 +2077,14 @@ def _mb(n) -> int:
 #: below this much free space on the data dir, every open says so
 LOW_SPACE_MB = 256
 
+#: A PASSIVE checkpoint that cannot get anywhere leaves the WAL growing. This
+#: is the cap: past this size on two consecutive passes, one RESTART is run -
+#: which waits for readers up to the busy timeout and then gives up honestly.
+#: On a 442 KB database 8 MB is twenty times the database, so it should never
+#: fire; it exists to bound a pathological case, not to run routinely.
+WAL_ESCALATE_BYTES = 8 * 1024 * 1024
+WAL_ESCALATE_PASSES = 2
+
 #: THE JOURNAL MODE SWITCH (main 12-19), off by default.
 #: WAL maps the wal-index from solus.db-shm, and a write to a mapped page that
 #: the filesystem cannot back is a SIGBUS rather than an error - five of those
@@ -2799,6 +2807,31 @@ class Store:
     def in_wal(self) -> bool:
         return self.journal_mode() == "wal"
 
+    def wal_on_disk(self) -> bool:
+        """Whether the database FILE is in WAL mode, without a connection.
+
+        THE CHECKPOINT MUST NOT TOUCH THE APP'S CONNECTION (main 12-17). It
+        asks this question first, and asking it through self.db put it back on
+        the one lock every writer shares: with a write transaction held open
+        across an await, a checkpoint waited 5,002.4 ms for that lock - the
+        exact stall the separate connection was built to remove (measured
+        12-19, tests test_the_checkpoint_does_not_use_the_app_connection and
+        test_a_held_write_transaction_cannot_block_the_checkpoint, both red
+        on main before this).
+
+        Bytes 18 and 19 of the header are the write and read versions SQLite
+        records for the mode the file is in; 2 is WAL. A file read takes no
+        lock, and it is the file's own answer rather than one connection's
+        memory of it. A file that cannot be read is "not WAL": the checkpoint
+        then does nothing and says why.
+        """
+        try:
+            with open(os.path.join(self.data_dir, "solus.db"), "rb") as f:
+                head = f.read(20)
+        except OSError:
+            return False
+        return len(head) >= 20 and head[18] == 2 and head[19] == 2
+
     def vacuum_enabled(self) -> bool:
         """Whether this store may rewrite itself to reclaim free pages.
 
@@ -2837,7 +2870,7 @@ class Store:
         return {"checked": bool(got.get("checked")), "others": others,
                 "own": got.get("own") or [], "scanned": got.get("scanned") or 0}
 
-    def wal_checkpoint(self, mode: str = "TRUNCATE",
+    def wal_checkpoint(self, mode: str = "PASSIVE",
                        busy_ms: int = WAL_CHECKPOINT_BUSY_MS) -> dict:
         """One checkpoint, on its own connection, and its own result.
 
@@ -2870,7 +2903,7 @@ class Store:
         # a reader - health, the doctor, a backup - takes no claim, so the claim
         # cannot exclude it. Asked of the system instead, and a skip is a log
         # line rather than silence.
-        if not self.in_wal():
+        if not self.wal_on_disk():
             # NO WAL, NO CHECKPOINT (12-19): in a rollback journal there is
             # nothing to checkpoint and nothing mapped to cut down. The loop
             # stays; it just has nothing to do, so the switch can be turned
@@ -2925,13 +2958,35 @@ class Store:
         except Exception:           # noqa: BLE001
             pass
         pages = out["log_pages"] if (out["log_pages"] or 0) > 0 else 0
-        if out["err"] or out["busy"]:
+        # A PASSIVE CHECKPOINT THAT MEETS A READER IS NOT A FAILURE (main
+        # 12-19). A reader holding a read mark stops PASSIVE at that mark, and
+        # on this box that is every health probe and every doctor run - so the
+        # old criterion would have logged wal_checkpoint_failed several times
+        # an hour and put a healthy store in the doctor's trouble column. It
+        # does not always say busy either: measured 12-19, a reader at the
+        # start of the WAL left busy=0 with 280 of 1,133 frames copied.
+        # THE PAGES MOVED, NOT THE BUSY FLAG (main 12-19, measured): busy is
+        # not the signal. A reader that took its snapshot before the writes
+        # leaves PASSIVE reporting busy=0 with nothing copied (1,133 frames
+        # in, 0 out), and a write transaction held open across an await leaves
+        # it reporting busy=0 with the pages copied anyway. So the three facts
+        # are an error, whether any page moved, and whether the pass finished:
+        #   an error                 -> failure, with its numbers
+        #   some pages, not all      -> an ordinary line; busy=1 if it says so
+        #   no page at all, pages>0  -> its own line: a reader is holding it
+        out["held"] = False
+        moved = out["checkpointed"] or 0
+        if out["err"]:
             out["ok"] = False
         elif str(mode).upper() == "TRUNCATE":
-            # the whole point of TRUNCATE: on success the WAL is empty
+            # TRUNCATE is the mode that means "the WAL is empty afterwards",
+            # and it is still available explicitly
             out["ok"] = out["wal_after"] == 0
+        elif pages and moved == 0:
+            out["ok"] = False
+            out["held"] = True
         else:
-            out["ok"] = (out["checkpointed"] or 0) >= pages
+            out["ok"] = True
         if not out["ok"]:
             out["why"] = wal_problem(out)
         fields = {"mode": mode, "ok": out["ok"], "busy": out["busy"],
@@ -2961,7 +3016,12 @@ class Store:
         # belongs to the thing that ran the checkpoint, so a worker process
         # that checkpoints gets the same line as the agent.
         try:
-            if out["ok"]:
+            if out["held"]:
+                self._log_line("wal_checkpoint_held",
+                               why="a reader is holding the database, so "
+                                   "nothing could be copied this pass",
+                               **fields)
+            elif out["ok"]:
                 self._log_line("wal_checkpoint", **fields)
             else:
                 self._log_line("wal_checkpoint_failed",
@@ -2974,6 +3034,50 @@ class Store:
                                took_ms=out["took_ms"], busy=out["busy"],
                                ok=out["ok"])
         except Exception:           # noqa: BLE001 - a trace never breaks it
+            pass
+        return out
+
+    def wal_checkpoint_tick(self) -> dict:
+        """The five-minute pass: PASSIVE, and a RESTART only if it starves.
+
+        WHY PASSIVE AND NOT TRUNCATE (main 12-19). TRUNCATE returns the WAL to
+        frame 0, and after that the wal-index has to be reset and re-backfilled
+        as new frames arrive - the moment of maximum churn in the mapped -shm.
+        Two of the three covered crashes sat within a minute of a TRUNCATE and
+        nothing else in the log correlates at all. PASSIVE writes the pages
+        back and leaves the log at its size for reuse, so the index stays valid
+        and only the checkpoint mark moves.
+
+        HONEST LIMIT, in main's words: PASSIVE does not remove the mapped -shm.
+        If the cause is the mapping failing to be backed rather than the
+        truncation churn, this changes nothing and we learn that in a week.
+
+        A PASSIVE checkpoint can starve: a reader holding a read mark stops it,
+        and SQLite's own autocheckpoint runs the same mode, so it will not save
+        us either. So past WAL_ESCALATE_BYTES on WAL_ESCALATE_PASSES
+        consecutive passes, one RESTART is run - it waits for readers up to the
+        busy timeout and then gives up honestly - and the escalation is logged
+        with both numbers.
+        """
+        out = self.wal_checkpoint("PASSIVE")
+        try:
+            after = out.get("wal_after") or 0
+            if after > WAL_ESCALATE_BYTES:
+                self._wal_starved = getattr(self, "_wal_starved", 0) + 1
+            else:
+                self._wal_starved = 0
+            if self._wal_starved >= WAL_ESCALATE_PASSES:
+                self._wal_starved = 0
+                esc = self.wal_checkpoint("RESTART")
+                out["escalated"] = esc
+                self._log_line(
+                    "wal_checkpoint_escalated",
+                    why="a passive checkpoint left the WAL growing for "
+                        + str(WAL_ESCALATE_PASSES) + " passes",
+                    wal_kb_before=round(after / 1024, 1),
+                    wal_kb_after=round((esc.get("wal_after") or 0) / 1024, 1),
+                    ok=bool(esc.get("ok")))
+        except Exception:       # noqa: BLE001 - the tick never raises
             pass
         return out
 
