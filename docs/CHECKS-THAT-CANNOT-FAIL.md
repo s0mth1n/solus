@@ -316,3 +316,31 @@ landing had made that false. A merge tool resolves it without a conflict and a
 reviewer reads a docstring as prose, so the correction would have been lost
 quietly. Before landing a branch that only touches text, diff it against main's
 current version of that text, not against the base it was cut from.
+
+## A bite that did not land
+
+Measured 12-19, after six mutation runs in one night reported a result on code
+that had never been mutated. The verdict they reported was "this test cannot
+fail" - the finding the registry exists to produce, faked, and banked.
+
+Two ways it happens, and `scripts/canfail.py` now refuses both:
+
+- **The write does not take.** The harness wrote the mutated source and ran the
+  test without reading the file back, so a write that left the old text was
+  measured as a mutation that had landed. It now reads the file back and stops
+  the whole run, naming the file, when the text it intended is not there: an
+  entry whose mutation is not on disk gets no verdict at all, because every
+  entry after it would be measured by the same broken write.
+- **The interpreter reads something else.** Python trusts a `.pyc` whose
+  recorded size and mtime in whole seconds match the source, so a same-size
+  mutation written inside the second the cache was made is never compiled. The
+  source on disk is mutated the whole time, which is why no read-back can see
+  it: the cache beside the mutated file is dropped before the run as well as
+  after it.
+
+Both are pinned in `tests/test_a_bite_that_did_not_land_is_not_a_verdict.py`.
+
+The same night, 20 bites across the delivery, store, front-door and front-gate
+families: 20 landed, 18 went red, one stayed green because the product answers
+the same question twice, and one because the test asserted less than its name
+claimed (tightened in the same commit).

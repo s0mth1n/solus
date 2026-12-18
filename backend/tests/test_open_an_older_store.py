@@ -53,12 +53,30 @@ def test_a_newer_store_is_refused_before_any_schema_runs(tmp_path):
     shutil.copy(FIXTURE, data / "solus.db")
     con = sqlite3.connect(str(data / "solus.db"))
     con.execute(f"PRAGMA user_version={migrations.CURRENT + 1}")
+    # A TABLE THIS BUILD'S SCHEMA CREATES, REMOVED FIRST (12-19). "Before any
+    # schema runs" was in this test's name and nowhere in its assertions: with
+    # the version check deleted the test still passed, because migrations.apply
+    # refuses the store a second time further down and TooNew is TooNew. The
+    # ordering is what the live bug was - executescript(SCHEMA) ran on a store
+    # this build cannot read, and the DDL is what raised the DatabaseError the
+    # open path took for corruption. So a table SCHEMA would create is dropped
+    # here, and after the refusal it must still be gone.
+    con.execute("DROP TABLE IF EXISTS kv")
     con.commit()
     con.close()
     with pytest.raises(migrations.TooNew):
         Store(str(data))
     assert not list(data.glob("solus.db.corrupt-*")), (
         "a too-new store was set aside instead of refused")
+    con = sqlite3.connect(str(data / "solus.db"))
+    try:
+        made = con.execute(
+            "SELECT count(*) FROM sqlite_master WHERE name='kv'").fetchone()[0]
+    finally:
+        con.close()
+    assert made == 0, (
+        "the refusal came after the schema had already run on it: the table "
+        "SCHEMA creates is in a store this build must not write to")
 
 
 

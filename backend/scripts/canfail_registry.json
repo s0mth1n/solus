@@ -621,5 +621,131 @@
     "find": "            if (self.store.kv_get(\"cap_blind_warned\") or \"\") == key:",
     "replace": "            if False:",
     "test": "tests/test_cost17.py::test_warning_sent_once_per_state_and_on_change"
+  },
+  {
+    "name": "the ambiguous-artifact line says its line and never closes the task",
+    "file": "backend/solus/agent.py",
+    "find": "                _went = await self._say(line, reply_to=origin)\n                self._react_pick(origin, reacts.FAILED, failure=True)\n                if self._went_ok(_went):\n                    self._mark_delivered(tid, [])",
+    "replace": "                _went = await self._say(line, reply_to=origin)\n                self._react_pick(origin, reacts.FAILED, failure=True)",
+    "test": "tests/test_a_delivery_line_that_speaks_once.py::test_the_ambiguous_artifact_line_speaks_once_and_closes_the_task"
+  },
+  {
+    "name": "the empty-delivery line goes out and the task stays open",
+    "file": "backend/solus/agent.py",
+    "find": "            if tid and self._went_ok(_went):\n                # the message went out, so the row is delivered: without\n                # this the silence sweep spoke for the same task again\n                # twenty seconds later with a different cause (REG-265)\n                self._mark_delivered(tid, [])",
+    "replace": "            if False:\n                self._mark_delivered(tid, [])",
+    "test": "tests/test_a_delivery_line_that_speaks_once.py::test_the_empty_delivery_line_speaks_once_and_closes_the_task"
+  },
+  {
+    "name": "a suppressed line hands the caller the earlier send's id",
+    "file": "backend/solus/agent.py",
+    "find": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return 0",
+    "replace": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return _prev[1] or 0",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
+  },
+  {
+    "name": "a first attempt the transport refused counts as a duplicate",
+    "file": "backend/solus/agent.py",
+    "find": "                    and self._went_ok(_prev[1]):",
+    "replace": "                    and True:",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_line_whose_first_attempt_was_refused_is_not_suppressed"
+  },
+  {
+    "name": "the duplicate window is not the configured one",
+    "file": "backend/solus/agent.py",
+    "find": "                    and _now - _prev[0] < DUPLICATE_WINDOW_S \\",
+    "replace": "                    and _now - _prev[0] < 1e9 \\",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_the_same_sentence_a_minute_later_is_not_a_duplicate"
+  },
+  {
+    "name": "a send that raises inside app_secret_saved leaves no record",
+    "file": "backend/solus/agent.py",
+    "find": "        except Exception as e:      # noqa: BLE001\n            self.trace(\"line_unsaid\", where=\"app_secret_saved\", what=\"_say\", err=type(e).__name__)",
+    "replace": "        except Exception as e:      # noqa: BLE001\n            pass",
+    "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
+  },
+  {
+    "name": "a store written by a newer build opens instead of being refused",
+    "file": "backend/solus/store.py",
+    "find": "        if _found > _mig.CURRENT:\n            raise _mig.TooNew(_found)",
+    "replace": "        if False:\n            raise _mig.TooNew(_found)",
+    "test": "tests/test_open_an_older_store.py::test_a_newer_store_is_refused_before_any_schema_runs"
+  },
+  {
+    "name": "resuming an archive that is already live restores it a second time",
+    "file": "backend/solus/store.py",
+    "find": "    def session_is_live(self, key: str, live: str = \"chat\") -> bool:\n        \"\"\"True only when every row from this archive is already live.",
+    "replace": "    def session_is_live(self, key: str, live: str = \"chat\") -> bool:\n        return False\n        \"\"\"True only when every row from this archive is already live.",
+    "test": "tests/test_restore_twice.py::test_resume_session_twice_is_idempotent"
+  },
+  {
+    "name": "a failed write is counted and no hook is told",
+    "file": "backend/solus/store.py",
+    "find": "        self._write_fails = int(getattr(self, \"_write_fails\", 0) or 0) + 1\n        hook = getattr(self, \"write_fail_hook\", None)",
+    "replace": "        self._write_fails = int(getattr(self, \"_write_fails\", 0) or 0) + 1\n        hook = None",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_a_failed_write_is_traced_not_swallowed"
+  },
+  {
+    "name": "the store says it can be written without trying",
+    "file": "backend/solus/store.py",
+    "find": "        try:\n            self.kv_set(\"write_probe\", str(time.time()))\n            self.kv_del(\"write_probe\")\n        except Exception:           # noqa: BLE001 - the answer is the return\n            return False\n        return True",
+    "replace": "        return True",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_the_store_answers_whether_it_can_be_written"
+  },
+  {
+    "name": "a store that cannot save says so on every failure",
+    "file": "backend/solus/agent.py",
+    "find": "        if n != self.STORE_FAIL_LINE_AT:\n            return",
+    "replace": "        if n < 1:\n            return",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_three_failures_say_one_line_and_the_line_is_not_repeated"
+  },
+  {
+    "name": "the front's default groups leave people out again",
+    "file": "backend/solus/tools.py",
+    "find": "    return set(TOOLSETS) - {\"settings\", \"admin\"}",
+    "replace": "    return set(TOOLSETS) - {\"settings\", \"admin\", \"people\"}",
+    "test": "tests/test_front_can_send.py::test_a_front_turn_sees_the_send_tools"
+  },
+  {
+    "name": "a failed tool call counts as this turn's record",
+    "file": "backend/solus/agent.py",
+    "find": "                (f\"msg={int(mid)}\", f\"msg={int(mid)} %\")).fetchall()\n        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict\n            return acts, False\n        for r in rows:\n            if r[\"ok\"]:\n                acts.add(str(r[\"action\"]))",
+    "replace": "                (f\"msg={int(mid)}\", f\"msg={int(mid)} %\")).fetchall()\n        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict\n            return acts, False\n        for r in rows:\n            if True:\n                acts.add(str(r[\"action\"]))",
+    "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py::test_a_failed_tool_call_does_not_back_the_sentence"
+  },
+  {
+    "name": "the shell-on line tells the model to ask for a group instead of delegating",
+    "file": "backend/solus/prompts.py",
+    "find": "     \"Shell is on. A command or background-job ask is a delegate_task.\",",
+    "replace": "     \"Shell is on. A command or background-job ask is a use_toolsets call.\",",
+    "test": "tests/test_a_command_ask_is_a_delegate_task.py::test_with_the_shell_on_a_command_ask_is_a_delegate_task"
+  },
+  {
+    "name": "a curl is no longer a network verb",
+    "file": "backend/solus/shellrun.py",
+    "find": "        elif verb in _NET_VERBS:\n            if _prints_and_exits(rest):\n                continue\n            return True",
+    "replace": "        elif False:\n            if _prints_and_exits(rest):\n                continue\n            return True",
+    "test": "tests/test_shell_network_gate.py::test_a_curl_shaped_command_with_no_card_is_refused"
+  },
+  {
+    "name": "the row a newer value superseded is never put back for the conflict pass",
+    "file": "backend/solus/store.py",
+    "find": "        rows = rows + self._superseding_siblings(rows)",
+    "replace": "        rows = list(rows)",
+    "test": "tests/test_gate_code_value.py::test_a_question_that_names_the_old_code_is_told_it_was_replaced"
+  },
+  {
+    "name": "execute no longer takes the store's lock",
+    "file": "backend/solus/store.py",
+    "find": "        with self._lock:\n            try:\n                cur = self._raw.execute(sql, *args)",
+    "replace": "        if True:\n            try:\n                cur = self._raw.execute(sql, *args)",
+    "test": "tests/test_a_slow_write_does_not_stop_another_writer.py::test_execute_takes_the_guard_lock"
+  },
+  {
+    "name": "the gate's timeout plugin is no longer declared",
+    "file": "backend/requirements-dev.txt",
+    "find": "pytest-xdist\npytest-timeout",
+    "replace": "pytest-xdist",
+    "test": "tests/test_gate_env.py::test_gate_plugin_flags_are_declared_and_importable"
   }
 ]
