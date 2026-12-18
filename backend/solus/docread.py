@@ -183,8 +183,10 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
     return (text, meta)
 
 
-def extract_text(path: str) -> str:
-    """Best-effort text extraction, capped at MAX_CHARS."""
+def _read(path: str) -> str:
+    """The readers themselves, exactly as they were: a note in brackets when
+    there is no content, and the text otherwise."""
+
     lower = path.lower()
     ext = "." + lower.rsplit(".", 1)[-1] if "." in lower else ""
     try:
@@ -221,3 +223,86 @@ def extract_text(path: str) -> str:
     except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as e:
         return f"(could not read: {type(e).__name__})"
     return "(unsupported file type)"
+
+
+def _max_depth(text: str) -> int:
+    """Deepest nesting of brackets/XML in a text blob: a document nested
+    thousands deep is an attack on the parser, not a document."""
+    depth = best = 0
+    blob = text[:2_000_000]
+    for m in re.finditer(r"<\?[^<>]*?\?>|<(/)?[^<>]*?(/)?>|[\[{]", blob):
+        tok = m.group(0)
+        if tok.startswith("<?"):       # <?xml ...?>: a declaration, opens nothing
+            continue
+        if tok in "[{":
+            depth += 1
+            best = max(best, depth)
+            continue
+        if m.group(1):                 # a closing tag
+            depth = max(0, depth - 1)
+        elif not m.group(2):           # an opening tag (not self-closing)
+            depth += 1
+            best = max(best, depth)
+    return best
+
+
+def _extract(path: str, max_pages: int = 300, max_depth: int = 12,
+             max_chars: int = MAX_CHARS):
+    """(text, why) for solus.untrusted's child: the readers above, with the
+    child's own limits applied.
+
+    The child applies its shape limits and rlimits before this is called; the
+    reader's own caps (30 pages, MAX_CHARS) still bound what comes back, so
+    the two agree rather than one overriding the other. A reader that
+    answered with a note - an unsupported type, a scanned PDF, a file it
+    could not open - is a refusal here, not content: unreadable_reason
+    matches the notes by the reader's own words, so a short real document is
+    never mistaken for one (main 12-16).
+    """
+    lower = str(path).lower()
+    ext = "." + lower.rsplit(".", 1)[-1] if "." in lower else ""
+    try:
+        if ext in (".json", ".xml", ".html"):
+            with open(path, "r", encoding="utf-8", errors="replace") as f:
+                if _max_depth(f.read(2_000_000)) > max_depth:
+                    return "", f"nested more than {max_depth} deep"
+        elif ext in (".docx", ".pptx", ".xlsx"):
+            # the guard is about one part nested thousands deep; the bytes
+            # read here are capped, so the check cannot itself be the bomb
+            with zipfile.ZipFile(path) as z:
+                for n in [n for n in z.namelist() if n.endswith(".xml")][:200]:
+                    if _max_depth(z.read(n)[:2_000_000].decode(
+                            "utf-8", "replace")) > max_depth:
+                        return "", f"nested more than {max_depth} deep"
+        elif ext == ".pdf":
+            from pypdf import PdfReader
+            n = len(PdfReader(path).pages)
+            if n > int(max_pages):
+                return "", f"has {n} pages (limit {int(max_pages)})"
+    except Exception:                  # noqa: BLE001 - the reader says why
+        pass
+    text = _read(path)
+    why = unreadable_reason(text)
+    if why:
+        return "", why
+    return (text or "")[:int(max_chars or MAX_CHARS)], None
+
+
+def extract_text(path: str) -> str:
+    """Best-effort text extraction, capped at MAX_CHARS, in a child process.
+
+    A DOCUMENT HE SENT IS PARSED IN A CHILD (review of
+    solus/code-exec-loop-order, 12-19). The readers in _extract ran inside the
+    agent's own process, so a malformed structure, a zip bomb or a page count
+    in the millions took the agent down with it. solus/untrusted.py sniffs
+    the shape, bounds the sizes and runs the parse in its own process with
+    rlimits and no sockets; where `unshare -n` is not permitted the socket
+    block is what stands and isolation() says which was in force rather than
+    pretending they are the same. A refusal is one plain sentence naming the
+    shape, and it is not retried: a bomb is not a transient failure.
+    """
+    from . import untrusted
+    text, why = untrusted.extract(path)
+    if why:
+        return f"({why})"
+    return (text or "")[:MAX_CHARS]
