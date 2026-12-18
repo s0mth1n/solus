@@ -591,6 +591,138 @@ async def calendar_manage(args, ctx, app=None) -> str:
     raise CalError("action is create, update, delete or respond.")
 
 
+FREEBUSY_API = gauth.CALENDAR_API + "/freeBusy"
+
+
+def _at(value: str) -> datetime | None:
+    """One RFC3339 instant from Google, as an aware datetime."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _clock(dt: datetime | None, zone: str) -> str:
+    if dt is None:
+        return "?"
+    try:
+        return dt.astimezone(_zone(zone)).strftime("%a %H:%M")
+    except Exception:           # noqa: BLE001 - a zone that will not load
+        return dt.strftime("%a %H:%M")
+
+
+def _minutes(a: datetime | None, b: datetime | None) -> int:
+    if a is None or b is None:
+        return 0
+    return max(0, int((b - a).total_seconds() // 60))
+
+
+def _span(mins: int) -> str:
+    if mins < 60:
+        return f"{mins}m"
+    h, m = divmod(mins, 60)
+    return f"{h}h" + (f" {m}m" if m else "")
+
+
+async def calendar_freebusy(args, ctx, app=None) -> str:
+    """Who is busy when, for one or more calendars, in a window.
+
+    A read, so it is not carded. It answers the question a person actually
+    asks - "is everyone free at three" - without listing every event and
+    reasoning over them, which is what the agent had to do before there was a
+    tool for it.
+
+    The API clips a busy block that straddles either edge of the window to the
+    window, so a meeting that started before it and runs into it still counts
+    as busy, and the line says so rather than showing a start time inside the
+    window that never happened.
+    """
+    gauth.require()
+    zone = str(args.get("timezone") or _zone_name(ctx))
+    tmin = for_query(args.get("time_min"), zone)
+    tmax = for_query(args.get("time_max"), zone)
+    if not tmin or not tmax:
+        raise CalError("free/busy needs a window: give time_min and time_max, "
+                       "as 2026-12-17 or 2026-12-17T15:00.")
+    raw = args.get("calendars") or args.get("calendar_id") or []
+    if isinstance(raw, str):
+        raw = [p for p in re.split(r"[,;\s]+", raw) if p]
+    ids = []
+    for item in (raw if isinstance(raw, (list, tuple)) else []):
+        name = str(item or "").strip()
+        if name and name not in ids:
+            ids.append(name)
+    if not ids:
+        ids = ["primary"]
+    if len(ids) > 25:
+        raise CalError("free/busy takes up to 25 calendars at once.")
+    body = {"timeMin": tmin, "timeMax": tmax, "timeZone": zone,
+            "items": [{"id": i} for i in ids]}
+    got = await gauth.call("POST", FREEBUSY_API, json=body)
+    cals = got.get("calendars") or {}
+    lo, hi = _at(tmin), _at(tmax)
+    window_mins = _minutes(lo, hi)
+
+    lines, busy_names, blind = [], [], []
+    for cid in ids:
+        got_cal = cals.get(cid) or {}
+        errs = got_cal.get("errors") or []
+        if errs:
+            why = "; ".join(str(e.get("reason") or e.get("domain") or e)
+                            for e in errs if isinstance(e, dict))[:120]
+            blind.append(cid)
+            lines.append(f"{cid}: could not be read ({why or 'no reason'})")
+            continue
+        blocks = []
+        for b in (got_cal.get("busy") or []):
+            if not isinstance(b, dict):
+                continue
+            bs, be = _at(b.get("start")), _at(b.get("end"))
+            if bs is None or be is None:
+                continue
+            clipped_start = lo is not None and bs < lo
+            clipped_end = hi is not None and be > hi
+            blocks.append((bs, be, clipped_start, clipped_end))
+        blocks.sort(key=lambda t: t[0])
+        if not blocks:
+            lines.append(f"{cid}: free for the whole window "
+                         f"({_span(window_mins)})")
+            continue
+        busy_names.append(cid)
+        parts = []
+        for bs, be, cs, ce in blocks:
+            bit = f"{_clock(bs, zone)}-{_clock(be, zone)}"
+            if cs:
+                bit = "from before the window to " + _clock(be, zone)
+            if ce:
+                bit += " (runs past the window)"
+            parts.append(bit)
+        taken = sum(_minutes(bs, be) for bs, be, _c, _e in blocks)
+        share = f"{_span(taken)} of {_span(window_mins)}" if window_mins \
+            else _span(taken)
+        lines.append(f"{cid}: {len(blocks)} busy block"
+                     f"{'' if len(blocks) == 1 else 's'}, {share}: "
+                     + ", ".join(parts))
+
+    if len(ids) > 1:
+        if blind:
+            verdict = ("not everybody could be checked, so this is not a yes: "
+                       + ", ".join(blind) + " could not be read")
+        elif busy_names:
+            verdict = "not everybody is free: " + ", ".join(busy_names)
+        else:
+            verdict = f"everybody is free in the window ({_span(window_mins)})"
+        lines.insert(0, verdict)
+    # A CALENDAR NAME AND A MEETING'S TIMES ARE NOT OURS (12-17): an id can be
+    # a colleague's address and the block times say when they are in a room.
+    from . import tools as _t
+    return _t.wrap_untrusted("\n".join(lines),
+                             "free/busy " + ", ".join(ids)[:100])
+
+
 async def status() -> str:
     miss = gauth.missing()
     if miss:
