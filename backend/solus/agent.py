@@ -10140,13 +10140,34 @@ class Solus:
                             line, "I have partial drafts. Ask for the partial file by name: "
                             + ", ".join(names))
                     self.trace("blocked_files_held", id=tid, n=len(drafts))
+                # THE REPORT MUST ARRIVE AS WORDS (12-18). This branch went
+                # silent on the live box in two ways at once: the reply route
+                # returned nothing, and the reaction that would have carried
+                # the meaning was refused because one reaction per message is
+                # the rule ("blocked_report_not_said" and
+                # "react_stacked_refused" for the same task, and he got
+                # neither). A refusal is not a delivery, and the reaction is
+                # never what says the report went.
+                #
+                # A report can also come back with no words once the status
+                # line is off it, and an empty send is refused at the funnel -
+                # the same silence by another road. Say what is certain
+                # instead of nothing.
+                if not str(line or "").strip():
+                    line = self._blocked_words(tid)
+                    self.trace("blocked_report_had_no_words", id=tid)
                 # the drafts above are held, not sent: this branch sends the
                 # report and nothing else, so the mark follows that send
                 _went = await self._say(line, reply_to=origin)
+                if not self._went_ok(_went):
+                    # the reply route refused: the same words to every chat
+                    # that can reach him, which is the route a notice takes
+                    self.trace("blocked_report_reply_refused", id=tid)
+                    _went = await self._say(line, proactive=True)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if _went:
+                if self._went_ok(_went):
                     self.store.task_mark_delivered(tid, [])
-                self.trace("blocked_report" if _went
+                self.trace("blocked_report" if self._went_ok(_went)
                            else "blocked_report_not_said", id=tid)
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
@@ -26572,6 +26593,22 @@ class Solus:
         send that has no id is how a made-up id reaches a record or an edit.
         """
         return bool(went) or not _reports_ids(self.tg)
+
+    def _blocked_words(self, tid) -> str:
+        """What to say when a blocked report has no words left in it.
+
+        Only what is certain: the job stopped and it needs him. The report
+        itself is in the task row, so the line points at it rather than
+        inventing what it might have said."""
+        try:
+            row = self.store.task_get(tid)
+        except Exception:       # noqa: BLE001 - a line is better than none
+            row = None
+        what = str((row["title"] if row is not None else "") or "").strip()
+        what = what or "That job"
+        return (f"{what} is blocked: it stopped and needs something from you "
+                "before it can go on. Ask me what it needs and I will read "
+                "its report back.")
 
     def _drop_unsent_row(self, text) -> None:
         """Remove the row this turn wrote for a line the transport refused.

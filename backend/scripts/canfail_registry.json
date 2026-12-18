@@ -453,5 +453,19 @@
   "find": "_REL_DAY = r\"day after tomorrow|tomorrow|next week\"",
   "replace": "_REL_DAY = r\"day after tomorrow|next week\"",
   "test": "tests/test_day_fact_next_weekday.py::test_tomorrow_is_stored_as_the_date_it_names"
+ },
+ {
+  "name": "a blocked report whose reply route refuses is said anyway",
+  "file": "backend/solus/agent.py",
+  "find": "                if not self._went_ok(_went):\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
+  "replace": "                if False:\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
+  "test": "tests/test_a_blocked_report_is_never_silent.py::test_a_blocked_report_survives_a_reply_route_that_refuses"
+ },
+ {
+  "name": "a blocked report with no words left is still said",
+  "file": "backend/solus/agent.py",
+  "find": "                if not str(line or \"\").strip():\n                    line = self._blocked_words(tid)\n                    self.trace(\"blocked_report_had_no_words\", id=tid)",
+  "replace": "                if False:\n                    line = self._blocked_words(tid)\n                    self.trace(\"blocked_report_had_no_words\", id=tid)",
+  "test": "tests/test_a_blocked_report_is_never_silent.py::test_a_report_that_is_only_its_status_line_is_still_said"
  }
 ]
