@@ -184,7 +184,9 @@ def test_create_posts_both_boundaries_and_reports_what_was_saved(rec):
     assert body["start"] == {"dateTime": "2026-12-17T15:00",
                              "timeZone": "Asia/Calcutta"}
     assert body["summary"] == "Dentist"
-    assert r.calls[0]["params"]["sendUpdates"] == "all"
+    # NO EMAIL TO THE GUESTS UNLESS HE ASKS (main 12-18): this used to be
+    # "all", which meant a create reached people because nobody said otherwise
+    assert r.calls[0]["params"]["sendUpdates"] == "none"
     assert "created" in out and "saved start" in out
     assert "duration: 15 minutes" in out
 
@@ -389,3 +391,38 @@ def test_freebusy_needs_a_window():
     with pytest.raises(gcal.CalError) as e:
         run(gcal.calendar_freebusy({"time_min": "2026-12-17T15:00"}, Ctx()))
     assert "time_min and time_max" in str(e.value), str(e.value)
+
+
+# ---- who gets emailed: the default, and the card that says it --------------
+
+def test_a_write_does_not_email_the_guests_unless_asked(rec):
+    """THE DEFAULT IS SILENCE (main 12-18). An invite that reaches other people
+    because he did not think to say notify=none is the dangerous direction."""
+    r = rec([ev(), ev()])          # the create, then the read-back
+    run(gcal.calendar_manage(
+        {"action": "create", "summary": "Dentist", "start": "2026-12-17T15:00",
+         "end": "2026-12-17T16:00", "attendees": ["ana@x.com"]}, Ctx()))
+    assert r.calls[0]["params"]["sendUpdates"] == "none", r.calls[0]
+
+
+def test_asking_for_notify_all_sends_it(rec):
+    r = rec([ev(), ev()])
+    run(gcal.calendar_manage(
+        {"action": "create", "summary": "Dentist", "start": "2026-12-17T15:00",
+         "end": "2026-12-17T16:00", "attendees": ["ana@x.com"],
+         "notify": "all"}, Ctx()))
+    assert r.calls[0]["params"]["sendUpdates"] == "all", r.calls[0]
+
+
+def test_a_typo_in_notify_is_silent_not_loud():
+    """A typo must not be the difference between a quiet change and an email
+    to every guest."""
+    assert gcal._notify({}) == "none"
+    assert gcal._notify({"notify": "nope"}) == "none"
+    assert gcal._notify({"notify": "all"}) == "all"
+    assert gcal._notify({"notify": "externalOnly"}) == "externalOnly"
+
+
+def test_the_card_says_whether_the_guests_are_emailed():
+    assert gcal.notify_words({}) == " (no email to the guests)"
+    assert gcal.notify_words({"notify": "all"}) == ", and email the guests"
