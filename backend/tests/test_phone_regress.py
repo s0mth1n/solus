@@ -1009,7 +1009,11 @@ def test_forced_final_on_errors_states_no_unverified_count(tmp_path):
     async def go(ctx, model_text):
         async def chat(msgs, **kw):
             return {"content": model_text}
-        fake = SimpleNamespace(trace=lambda *a, **k: None, _chat=chat)
+        # THE FAKE CARRIES WHAT THE CODE WRITES THROUGH (12-18): _forced_final
+        # records the reason it stopped on the task row, through _kv_set, so a
+        # fake without it raised AttributeError before any assertion ran.
+        fake = SimpleNamespace(trace=lambda *a, **k: None, _chat=chat,
+                               _kv_set=lambda *a, **k: None)
         return await Solus._forced_final(
             fake, [], ctx, "errors", 74, steps=15, cap=40, last_tool="plan_update")
     # no rows read: the model's invented tally is dropped
