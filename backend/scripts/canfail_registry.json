@@ -49,10 +49,10 @@
     "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_version_this_build_does_not_read_is_refused"
   },
   {
-    "name": "a claim of a background job needs the tool that starts one",
+    "name": "a claim of a background job is backed by nothing",
     "file": "backend/solus/agent.py",
-    "find": "_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM,\n                    _JOB_CLAIM)",
-    "replace": "_ACTION_PATTERNS = (_LINK_CLAIM, _FILE_CLAIM, _MESSAGE_CLAIM, _SAVE_CLAIM)",
+    "find": "        rows = self._job_rows()\n        ids = [a or b for a, b in _JOB_ID.findall(sentence or \"\")]\n        if ids:\n            return all(i in rows for i in ids)\n        return bool(rows)",
+    "replace": "        return True",
     "test": "tests/test_a_claim_of_a_job_that_never_started.py"
   },
   {
@@ -817,5 +817,19 @@
     "find": "    return _shape_split(text, limit)",
     "replace": "    return _shape_split(text, limit)[:1]",
     "test": "tests/test_delivery_never_loses.py::test_a_long_answer_arrives_whole"
+  },
+  {
+    "name": "the stated-value check compares his words against the row unnormalised",
+    "file": "backend/solus/store.py",
+    "find": "    return \" \".join(out.split())",
+    "replace": "    return \" \".join(str(value or \"\").lower().split())",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_date_the_composer_rewrote_is_not_missing"
+  },
+  {
+    "name": "the stated-value check calls every value held",
+    "file": "backend/solus/store.py",
+    "find": "    if want in hay:\n        return True",
+    "replace": "    if True:\n        return True",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_value_the_store_does_not_hold_is_still_missing"
   }
 ]
