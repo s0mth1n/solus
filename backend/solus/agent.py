@@ -1823,10 +1823,10 @@ class Solus:
         # noise; ten minutes in it is information, and the elapsed figure is
         # what makes each later one new. progress_cap bounds how many a single
         # task may send before it goes quiet until the result.
-        self.progress_after = 600                # seconds to the first line
-        self.progress_every = 600                # seconds between them after
-        self.progress_cap = 3                    # lines in the fast phase
-        self.progress_hourly = 3600              # then one an hour, no cap
+        self.progress_after = PROGRESS_FIRST_AFTER_S    # first line
+        self.progress_every = (PROGRESS_SECOND_AFTER_S
+                               - PROGRESS_FIRST_AFTER_S)  # the second
+        self.progress_cap = PROGRESS_LINES_MAX          # then quiet
         self._clock = time.time                  # the clock the elapsed uses
         self._queue_base_delay = 15              # rate-limit retry backoff
         self._queued: set[asyncio.Task] = set()  # parked rate-limited turns
@@ -32718,15 +32718,18 @@ class Solus:
         return None
 
     async def _progress_watch(self, task_id: int, title: str) -> None:
-        """A long task's progress lines, spaced and capped (main 12-17).
+        """A long task's progress lines: one at fifteen minutes, one at an
+        hour, then nothing until the result (12-19, #221).
 
         One ask produced three messages - the start line, a nudge four minutes
         later saying the same thing again, and the result - and the middle one
-        carried nothing. So the first line waits ten minutes, each later one
-        carries a new elapsed figure, and a single task sends at most
-        progress_cap of them. After the cap it is quiet until the result: a
-        fourth "still going" line is the noise this exists to avoid, not
-        information.
+        carried nothing, so the lines were spaced and capped (main 12-17).
+        Then the rule was written down: the worker reports once, and the chat
+        says nothing in between. The owner's own history is the exception that
+        shapes it - he asks "are you still working" after about half an hour,
+        and does not want to have to ask - so a long job gets two lines, at
+        PROGRESS_FIRST_AFTER_S and PROGRESS_SECOND_AFTER_S, and silence after
+        that.
         """
         try:
             delay = float(self.progress_after)
@@ -32737,18 +32740,12 @@ class Solus:
                 await self._progress_nudge(task_id, title)
                 delay = float(getattr(self, "progress_every", delay))
             self.trace("progress_cap_reached", id=task_id)
-            # HOURLY FROM HERE (main 12-17): a task that has run two hours
-            # should say so twice, not once at thirty minutes and then nothing.
-            # The elapsed figure is what makes each hourly line new, so this
-            # phase has no cap - the number is the information, and a task that
-            # is still going after two hours is the one case where a line an
-            # hour is the least it can say.
-            _hourly = float(getattr(self, "progress_hourly", 3600) or 3600)
-            while True:
-                await asyncio.sleep(_hourly)
-                if not self._task_running(task_id):
-                    return
-                await self._progress_nudge(task_id, title, delay=0)
+            # NOTHING AFTER THE CAP (12-19, #221). The hourly phase that ran
+            # from here sent a line an hour for as long as a task lived, which
+            # is narration the rule does not allow and he does not want: two
+            # lines carry a long job, and a third is noise. The wait is the
+            # result's.
+            return
         except asyncio.CancelledError:
             pass
 
@@ -38975,6 +38972,16 @@ _MILESTONE_LINE = re.compile(r"^\s*[^\n]{3,140},\s*(?:researching|"
 # must arrive as its own message. An answer folded into an edit of a message
 # he has already read can be missed entirely, which is worse than two
 # messages: both of these notify him and both are true.
+# ONE REPORT PER JOB, WITH TWO LINES FOR A LONG ONE (12-19, #221). VISION
+# says the chat says nothing in between; the owner's own history says silence
+# is what costs him - he asks "are you still working" after about half an
+# hour, sometimes sooner, and has said more than once that he does not want to
+# have to ask. So a long job gets a line at fifteen minutes, a second at an
+# hour, and nothing after that until its result. The two numbers are the whole
+# decision, so they live here and nowhere else.
+PROGRESS_FIRST_AFTER_S = 900.0        # 15 minutes
+PROGRESS_SECOND_AFTER_S = 3600.0      # 60 minutes, then quiet
+PROGRESS_LINES_MAX = 2
 _PROGRESS_RECEIPT_S = 30.0
 
 
