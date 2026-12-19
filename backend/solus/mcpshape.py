@@ -197,7 +197,7 @@ def _shell_command_payload(args: list[str]) -> str | None:
         index += 1 + int("O" in chars or "o" in chars)
     return args[index] if found_c and index < len(args) else None
 
-def _su_command_payload(args: list[str]) -> str | None:
+def su_command_payload(args: list[str]) -> str | None:
     """The -c / --command string of a su / runuser argv, which may follow the user name."""
     index = 0
     while index < len(args):
@@ -221,6 +221,7 @@ def _su_command_payload(args: list[str]) -> str | None:
                 break
     return None
 
+# the old private name, kept for the callers that read it that way
 def carried_payloads(argv: list[str]) -> list[str]:
     """The literal command strings this argv would run as code, verb first.
 
@@ -245,7 +246,7 @@ def carried_payloads(argv: list[str]) -> list[str]:
         words = args[1:] if args and args[0] == "--" else args
         return [" ".join(words)] if words else []
     if base in ("su", "runuser"):
-        payload = _su_command_payload(args)
+        payload = su_command_payload(args)
         return [payload] if payload else []
     return []
 

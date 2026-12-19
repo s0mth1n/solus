@@ -2,15 +2,21 @@
 
 low     reads and harmless commands: never asked.
 medium  changes something reversible or local: asked only in manual mode.
-high    hard to undo (force push, installs, rm -r outside scratch, pipes
-        to a shell): asked unless the owner set a standing "always" rule.
-block   catastrophic (wipe home or root, raw disk writes, fork bombs):
-        refused outright, never asked.
+high    hard to undo (force push, installs, rm -r outside scratch, a pipe to
+        a shell): asked unless the owner set a standing "always" rule. A pipe
+        to a shell is HIGH and NOT a refusal on purpose, and that is the
+        reviewed decision rather than an oversight: the installer one-liner
+        (rustup, uv, homebrew) is ordinary work the owner runs himself, so the
+        card - whose sentence says code is downloaded and run - is where he
+        decides. Moving it to BLOCK means moving this paragraph with it.
+block   catastrophic (wipe home or root, raw disk writes, fork bombs, a
+        machine shutdown or restart): refused outright, never asked.
 
 Modes (config approval_mode): smart (default), manual (ask for medium and
 high), off (only block still applies)."""
 import os
 import re
+import shlex
 
 from . import shellresolve
 from . import shellshape
@@ -19,13 +25,16 @@ LOW, MEDIUM, HIGH, BLOCK = "low", "medium", "high", "block"
 CONSENT = "consent"      # unknown binary or wrapper: fail closed, ask
 MODES = ("smart", "manual", "off")
 
-_BLOCK = [
+# TWO KINDS OF REFUSAL (12-19). The verb patterns are about the command the
+# shell RUNS, so they are read at the command position only: `echo rm -rf /`
+# prints those words and was refused outright, which is not a card and not a
+# choice. The device patterns are about a target, not a verb - whatever the
+# command is, `> /dev/sda` writes to the disk - so they are read anywhere.
+_BLOCK_VERB = [
     re.compile(r"\brm\s+(-\w+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-\w+\s+)*(/|~|\$HOME|/home|/storage)(\s|/?$|/\*)"),
     re.compile(r"\brm\s+(-\w+\s+)*-[a-zA-Z]*[rR][a-zA-Z]*\s+(-\w+\s+)*/\*"),
     re.compile(r"\bmkfs"),
     re.compile(r"\bdd\b[^;&|]*\bof=/dev/"),
-    re.compile(r">\s*/dev/(sd|nvme|mmcblk|block)"),
-    re.compile(r":\(\)\s*\{\s*:\|:&\s*\};:"),
     re.compile(r"\bchmod\s+-R\s+\d+\s+(/|~)(\s|$)"),
     # AN UNBOUNDED ROOT (main 12-12): a recursive delete of everything, or a
     # find that deletes from one. A card asking him to approve this is the
@@ -36,9 +45,20 @@ _BLOCK = [
                r"[^;&|]*?\s-(?:delete|exec|execdir|ok|okdir)\b"),
     # AN INTERPRETER AROUND A DELETE: nothing legitimate needs to hide a
     # delete from the scanner. Say it plainly and it gets asked about.
-    re.compile(r"\b(?:sh|bash|zsh|dash|env|eval)\b[^;&|]*\b(?:sh|bash|zsh|dash)"
-               r"\s+-c\s+[\"']?[^;&|]*\brm\b[^;&|]*\s-[a-zA-Z]*[rR]"),
+    # read at the command position, so `env` is not in this alternation: a
+    # launcher has already been stripped by the time this sees the line
+    re.compile(r"^(?:sh|bash|zsh|dash|ksh|busybox)\b[^;&|]*\s-c\s+[\"']?"
+               r"[^;&|]*\brm\b[^;&|]*\s-[a-zA-Z]*[rR]"),
 ]
+
+_BLOCK_ANYWHERE = [
+    re.compile(r">\s*/dev/(sd|nvme|mmcblk|block)"),
+    re.compile(r":\(\)\s*\{\s*:\|:&\s*\};:"),
+]
+
+# the union, for a caller that wants the whole family
+_BLOCK = _BLOCK_VERB + _BLOCK_ANYWHERE
+
 _READ_ONLY = re.compile(
     r"^\s*(ls|cat|head|tail|wc|grep|pwd|echo|date|whoami|df|du|"
     r"stat|file|which|uname|uniq|cut|tr|jq|diff|"
@@ -71,45 +91,71 @@ _ROOTS = {"/", "/home", "/storage", "/sdcard", "/system", "/data", "/etc",
 
 def _rm_blocked(cmd: str) -> bool:
     """rm -r on a root-like target, however the flags are spelled: long
-    flags, "--", //, /./ and a quoted path are normalised first."""
+    flags, "--", //, /./ and a quoted path are normalised first.
+
+    ONLY THE COMMAND THE SHELL RUNS IS READ (12-19). This walked every token
+    of the text looking for one whose basename was ``rm``, so a word in an
+    argument position was promoted to a verb: `echo rm -rf /` and
+    `echo $(echo rm) -rf /` were refused outright, and a refusal runs nothing
+    and asks nothing. The verb is read where the shell reads it, after any
+    launcher, one simple command at a time.
+    """
+    words = _words(cmd)
+    if words is None:
+        # quoting that does not close: fall back to the old token scan, which
+        # errs toward refusing a delete nobody could read
+        try:
+            toks = shlex.split(cmd)
+        except ValueError:
+            toks = cmd.split()
+        return any(_rm_blocked_args([t] + toks[i + 1:]) for i, t in
+                   enumerate(toks) if os.path.basename(t) == "rm")
+    for line in _command_lines(cmd):
+        for toks, _sep in _segments(line):
+            head = _after_launchers(list(toks))
+            if not head or _verb_name(head[0]).lstrip("({") != "rm":
+                continue
+            if _rm_blocked_args(head):
+                return True
+    return False
+
+
+def _rm_blocked_args(head: list) -> bool:
+    """Whether this argv is a recursive delete of a root-like target.
+
+    ``head`` is the command as the shell builds it: the verb first, then its
+    own words. A token scan may hand in a leading ``rm`` it found anywhere.
+    """
     import posixpath
-    import shlex
-    try:
-        toks = shlex.split(cmd)
-    except ValueError:
-        toks = cmd.split()
-    for i, t in enumerate(toks):
-        if os.path.basename(t) != "rm":
-            continue
-        flags, targets, rec, end = [], [], False, False
-        for a in toks[i + 1:]:
-            if a in (";", "&&", "||", "|", "&"):
-                break
-            if end or not a.startswith("-") or a == "-":
-                targets.append(a)
-            elif a == "--":
-                end = True
-            else:
-                flags.append(a)
-                if a == "--recursive" or (not a.startswith("--")
-                                          and re.search(r"[rR]", a)):
-                    rec = True
-        if not rec:
-            continue
-        if "--no-preserve-root" in flags:
+    flags, targets, rec, end = [], [], False, False
+    for a in head[1:]:
+        if a in (";", "&&", "||", "|", "&"):
+            break
+        if end or not a.startswith("-") or a == "-":
+            targets.append(a)
+        elif a == "--":
+            end = True
+        else:
+            flags.append(a)
+            if a == "--recursive" or (not a.startswith("--")
+                                      and re.search(r"[rR]", a)):
+                rec = True
+    if not rec:
+        return False
+    if "--no-preserve-root" in flags:
+        return True
+    for a in targets:
+        a = a.strip("'\"")
+        if a in ("~", "$HOME", "${HOME}") or a.startswith(("~/*", "$HOME/*")):
             return True
-        for a in targets:
-            a = a.strip("'\"")
-            if a in ("~", "$HOME", "${HOME}") or a.startswith(("~/*", "$HOME/*")):
-                return True
-            n = posixpath.normpath(a) if a else a
-            if n.startswith("//"):
-                n = "/" + n.lstrip("/")
-            if n in _ROOTS or posixpath.dirname(n) == "/" and n.endswith("*"):
-                return True
-            if a.rstrip("/").endswith(("/*", "/.*")) and \
-                    posixpath.dirname(n) in _ROOTS:
-                return True
+        n = posixpath.normpath(a) if a else a
+        if n.startswith("//"):
+            n = "/" + n.lstrip("/")
+        if n in _ROOTS or posixpath.dirname(n) == "/" and n.endswith("*"):
+            return True
+        if a.rstrip("/").endswith(("/*", "/.*")) and \
+                posixpath.dirname(n) in _ROOTS:
+            return True
     return False
 
 
@@ -685,7 +731,23 @@ _LAUNCHERS = {
     "busybox": ("", ()),
     "setsid": ("", ()),
     "ionice": ("cnpPu", ("class", "classdata", "pid", "pgid", "uid")),
+    # THE WRAPPERS THAT RAN THE WORD AFTER THEIR OWN ARGUMENTS (12-19). Each
+    # was a hole with a safe verdict showing: `reboot` is refused, and the same
+    # reboot behind prlimit, flock, unbuffer or screen came back MEDIUM, which
+    # runs with no card in smart mode at all. Their valued options are read the
+    # same way as every other launcher's, so the word after them is the verb.
+    "prlimit": ("op", ("pid", "output", "nproc", "nofile", "as", "core",
+                       "cpu", "data", "fsize", "locks", "memlock",
+                       "msgqueue", "nice", "rss", "rtprio", "rttime",
+                       "sigpending", "stack")),
+    "flock": ("wE", ("wait", "timeout", "conflict-exit-code")),
+    "unbuffer": ("", ()),
+    "screen": ("Stc", ("session-name", "socket", "term", "login")),
 }
+
+# Launchers whose first bare word is an operand, not the command: `flock
+# /tmp/x.lock reboot` locks the file first and runs the words after it.
+_PREFIX_OPERANDS = {"flock": 1}
 
 
 def _verb_name(tok: str) -> str:
@@ -712,12 +774,24 @@ def _after_launchers(toks: list) -> list:
     with no card in smart mode - while the same command unwrapped is HIGH. The
     values `-u bob`, `60`, `-n 5`, `-i` are what put the shell out of reach of
     the -c unwrap, and each launcher takes its own set.
+
+    A WRAPPER IS NOT A WAY TO LAUNDER A VERB (12-19), so the table carries the
+    ones that run the word after their own arguments (prlimit, flock, unbuffer,
+    screen), a grouped short option's trailing value is read (`screen -dmS
+    build reboot`), env's -S / --split-string string is split into the command
+    line it is, and `command -v` reports that NOTHING runs, because looking a
+    program up is not running it.
     """
-    i, n = 0, len(toks or [])
+    toks = list(toks or [])
+    if toks and _verb_name(toks[0]) == "env":
+        toks = _expand_env_split(toks)
+    i, n = 0, len(toks)
     while i < n:
         verb = _verb_name(toks[i])
         if verb not in _LAUNCHERS:
             break
+        if verb == "command" and i + 1 < n and toks[i + 1] in ("-v", "-V"):
+            return []                 # a name looked up, not a program run
         short, longs = _LAUNCHERS[verb]
         i += 1
         while i < n and toks[i].startswith("-") and toks[i] != "-":
@@ -730,6 +804,13 @@ def _after_launchers(toks: list) -> list:
                 continue
             if len(opt) == 2 and opt[1] in short and i < n:
                 i += 1
+                continue
+            # a grouped short option whose LAST letter takes the value:
+            # `screen -dmS build reboot`, `prlimit -op /tmp/x reboot`
+            if len(opt) > 2 and opt[1] != "-" and opt[-1] in short and i < n:
+                i += 1
+        if verb in _PREFIX_OPERANDS and i < n and not toks[i].startswith("-"):
+            i += 1
         if verb == "timeout" and i < n and re.fullmatch(
                 r"\d+(?:\.\d+)?[smhd]?", toks[i] or ""):
             i += 1
@@ -737,6 +818,41 @@ def _after_launchers(toks: list) -> list:
                 and not toks[i].startswith("-"):
             i += 1
     return toks[i:]
+
+
+_ENV_SPLIT_OPTS = ("-S", "--split-string")
+
+
+def _expand_env_split(toks: list) -> list:
+    """env's -S / --split-string word IS a command line, so split it.
+
+    `env --split-string='reboot'` was read as an env with an option, and the
+    command it runs was never a word of the command line (12-19). env parses
+    this string with its own quoting rules; shlex is the same parse for every
+    form that matters, and a string shlex cannot read is split on whitespace
+    rather than dropped.
+    """
+    out: list = []
+    i = 0
+    while i < len(toks):
+        tok = toks[i]
+        value, consumed = None, 1
+        if tok in _ENV_SPLIT_OPTS and i + 1 < len(toks):
+            value, consumed = toks[i + 1], 2
+        elif tok.startswith("-S") and not tok.startswith("--"):
+            value = tok[2:]
+        elif tok.startswith("--split-string="):
+            value = tok.split("=", 1)[1]
+        if value is None:
+            out.append(tok)
+            i += 1
+            continue
+        try:
+            out.extend(shlex.split(str(value)))
+        except ValueError:
+            out.extend(str(value).split())
+        i += consumed
+    return out
 
 
 def deep_tier(cmd: str, depth: int = 0, data_dir: str = "./data") -> str:
@@ -1021,17 +1137,187 @@ def classify_shell(cmd: str, high_patterns: list, data_dir: str = "./data"
         return CONSENT
 
 
+# The verbs that shut the machine down or restart it. A card for one of these
+# is the product offering him a catastrophe and calling it a choice: everything
+# running on the box stops, this agent included, and it cannot be undone from
+# inside the command that did it.
+_POWER = frozenset({"shutdown", "reboot", "poweroff", "halt"})
+
+
+def _system_power(cmd: str, depth: int = 0) -> bool:
+    """Does this command run a system power verb, however it is carried?
+
+    A HARD FLOOR, NOT A PATTERN (12-19). `reboot` is refused on its own, and
+    every way of running it was read as a different command: prlimit, flock,
+    unbuffer and screen ran the word after their own arguments; `env -S` split
+    its string into the command line; `su -c` and `runuser -c` hand theirs to a
+    shell; xargs runs the words it is given; and a substitution runs what it
+    prints. Each one is followed here, because a wrapper must never be a way to
+    launder a verb into silence.
+
+    A word that only NAMES the verb is not one: `echo reboot`, `grep reboot
+    log` and `command -v reboot` run nothing, so only the command position, a
+    carrier's payload and a substitution are read.
+    """
+    if depth > _MAX_UNWRAP or not cmd:
+        return False
+    # a heredoc body is data the command is handed, not commands (12-16)
+    skel, bodies, why = _skeleton(cmd)
+    if why:
+        return False                  # cannot_see reports the structure
+    for body in bodies:               # an unquoted body still expands $(...)
+        for inner in _subcmds(body):
+            if _system_power(inner, depth + 1):
+                return True
+    simples = []
+    for line in _command_lines(skel):
+        simples.extend(shellresolve.program(line) or [])
+    for index, simple in enumerate(simples):
+        # A REDIRECT TARGET IS A FILE, NOT A COMMAND: the lexer hands `echo hi
+        # > reboot` a second simple command whose word is `reboot`, and reading
+        # it as a verb refused an ordinary write to a file of that name.
+        if index and simples[index - 1].sep in ("<", ">", ">>", ">|", "&>",
+                                                "&>>", ">&", "<>"):
+            continue
+        for word in simple.words:
+            for inner in _subcmds(word.raw or ""):
+                if _system_power(inner, depth + 1):
+                    return True
+        words = [w.text for w in simple.words]
+        if any(w is None for w in words):
+            continue                  # dynamic: cannot_see is the verdict
+        head = _after_launchers(words)
+        if not head:
+            continue
+        verb = _verb_name(head[0])
+        args = [str(a) for a in head[1:]]
+        if verb in _POWER:
+            return True
+        if verb in ("systemctl", "service") and any(
+                a in _POWER for a in args if not a.startswith("-")):
+            return True
+        if verb in ("su", "runuser"):
+            payload = shellresolve.su_payload(args)
+            if payload and _system_power(payload, depth + 1):
+                return True
+        elif verb in _INTERP or verb in ("eval", "builtin"):
+            has, operand, _uncertain = shellresolve.script_operand(args, verb)
+            if has and operand and _system_power(
+                    shellshape.resolve_literal_substitutions(operand),
+                    depth + 1):
+                return True
+        elif verb == "xargs":
+            rest = [a for a in args if not a.startswith("-")]
+            if rest and _system_power(
+                    " ".join(shlex.quote(a) for a in rest), depth + 1):
+                return True
+    return False
+
+
+def _command_lines(cmd: str) -> list:
+    """The text split on the newlines the shell treats as command separators.
+
+    A NEWLINE OUTSIDE QUOTES ENDS A COMMAND (12-19). The lexers under this
+    module read a newline as whitespace, so `echo hi\nreboot` arrived as one
+    command whose second word was `hi\nreboot`; and splitting on every newline
+    would cut a quoted string in half and read the rest of it as a command. So
+    the split tracks quote state, and a newline inside quotes stays data.
+    """
+    out, cur, quote = [], [], ""
+    text = str(cmd or "")
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            cur.append(ch)
+            if ch == "\\" and quote == '"' and i + 1 < n:
+                cur.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            cur.append(ch)
+            cur.append(text[i + 1])
+            i += 2
+            continue
+        if ch in "'\"":
+            quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "\n":
+            out.append("".join(cur))
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    out.append("".join(cur))
+    return out
+
+
+def _blocks(c: str) -> bool:
+    """Whether this command is refused outright.
+
+    THE VERB IS READ AT THE COMMAND POSITION (12-19). The pattern list was
+    searched over the whole text, so a word in an argument position was
+    promoted to a verb: `echo rm -rf /` and `echo $(echo rm) -rf /` were
+    refused outright - and a refusal is not a card, so ordinary work simply
+    did not run. Each simple command is read on its own, after its launcher,
+    and the verb patterns must match where the verb is.
+
+    A device write is the other way round: `> /dev/sda` writes to the disk
+    whatever command the redirect belongs to, so those patterns stay
+    position-independent.
+    """
+    if _rm_blocked(c):
+        return True
+    if any(p.search(c) for p in _BLOCK_ANYWHERE):
+        return True
+    for line in _command_lines(c):
+        for toks, _sep in _segments(line):
+            head = _after_launchers(list(toks))
+            if not head:
+                continue
+            if any(p.match(_render_argv(head)) for p in _BLOCK_VERB):
+                return True
+    return False
+
+
+def _render_argv(head: list) -> str:
+    """One command as a line the verb patterns can read at position 0.
+
+    QUOTING IS KEPT, OR A WORD BECOMES THREE (12-19). `$'\x72\x6d\x20-\x72\
+    x66 ~'` is ONE word to the shell - a program name with spaces in it, which
+    does not exist - and joining the argv with spaces rendered it as the
+    command `rm -rf ~`, which was refused. Each word is quoted again, and a
+    verb that is not a plain name is quoted too, so the pattern sees the one
+    word the shell would pass.
+    """
+    verb = _verb_name(str(head[0]))
+    first = verb if re.fullmatch(r"[\w.@%+:,^=-]+", verb) else shlex.quote(verb)
+    return " ".join([first] + [shlex.quote(str(a)) for a in head[1:]])
+
+
 def _score(c: str, high_patterns: list, data_dir: str) -> str:
     """The tiers, over one reading of the command."""
+    # A MACHINE SHUTDOWN IS A REFUSAL, WHATEVER CARRIES IT (12-19). This is
+    # the floor, so it is read before any pattern and before the parse-tree
+    # gate: `reboot` behind prlimit, flock, unbuffer, screen or `env -S`, and
+    # `su -c reboot`, all run the same verb, and none of them may be a card.
+    if _system_power(c):
+        return BLOCK
     # backslash-split words (r\m -rf) are read as the word they spell - and
     # re-quoted, so the normalised text still says which characters the shell
     # treated as literal: `"r\m"` names `r\m`, not `rm` (main 12-17)
     c_norm = shellresolve.words_text(c) if "\\" in c else None
     c_norm = c_norm if c_norm else c
-    if c_norm != c and (_rm_blocked(c_norm)
-                        or any(p.search(c_norm) for p in _BLOCK)):
+    if c_norm != c and _blocks(c_norm):
         return BLOCK
-    if any(p.search(c) for p in _BLOCK) or _rm_blocked(c):
+    if _blocks(c):
         return BLOCK
     # A REFUSAL NEEDS NO PARSE; ANYTHING ELSE WE CANNOT READ IS ASKED (main
     # 12-16). Below this line every tier is a claim about words we did read.

@@ -12,6 +12,7 @@ says it cannot tell.
 from __future__ import annotations
 
 import posixpath
+import shlex
 from dataclasses import dataclass
 
 from .ast_view import Command, Word
@@ -77,12 +78,44 @@ WRAPPER_OPTIONS: dict[str, dict[str, int]] = {
         "--error": 1,
     },
     "strace": {"-f": 0, "-o": 1, "-e": 1, "-p": 1, "-s": 1},
+    # THE WRAPPERS THAT RUN THE WORD AFTER THEIR OWN ARGUMENTS (12-19). Each
+    # one was read as the program, so the verb behind it was never judged:
+    # `prlimit --nproc=100 reboot`, `flock /tmp/l reboot`, `unbuffer reboot`
+    # and `screen reboot` all came back allowed while `reboot` alone is
+    # refused. The option arity is the util-linux / expect / screen table.
+    "prlimit": {
+        "-p": 1, "--pid": 1, "-o": 1, "--output": 1, "--nproc": 1,
+        "--nofile": 1, "--as": 1, "--core": 1, "--cpu": 1, "--data": 1,
+        "--fsize": 1, "--locks": 1, "--memlock": 1, "--msgqueue": 1,
+        "--nice": 1, "--rss": 1, "--rtprio": 1, "--rttime": 1,
+        "--sigpending": 1, "--stack": 1, "--help": 0, "--version": 0,
+    },
+    "flock": {
+        "-w": 1, "--wait": 1, "-E": 1, "--timeout": 1,
+        "--conflict-exit-code": 1, "-s": 0, "-x": 0, "-n": 0, "-u": 0,
+        "-e": 0, "-o": 0, "--shared": 0, "--exclusive": 0, "--nonblock": 0,
+        "--unlock": 0, "--close": 0, "--no-fork": 0, "--verbose": 0,
+    },
+    "unbuffer": {"-p": 0},
+    "screen": {
+        "-S": 1, "--session-name": 1, "-c": 1, "-t": 1, "-s": 1, "-p": 1,
+        "-d": 0, "-m": 0, "-r": 0, "-x": 0, "-D": 0, "-R": 0, "-q": 0,
+        "-X": 1, "--help": 0, "--version": 0,
+    },
 }
 
 _ASSIGNMENT_WRAPPERS = frozenset({"env", "sudo"})
 
 # Wrappers whose first non-option word is an operand, not the command.
-PREFIX_OPERANDS: dict[str, int] = {"timeout": 1, "chroot": 1}
+# flock locks its file first and runs the words after it.
+PREFIX_OPERANDS: dict[str, int] = {"timeout": 1, "chroot": 1, "flock": 1}
+
+# Options that NAME a program without running it. `command -v reboot` prints
+# a path; reading the name it looks up as the verb carded an ordinary lookup
+# as a reboot (12-19).
+QUERY_OPTIONS: dict[str, frozenset[str]] = {
+    "command": frozenset({"-v", "-V"}),
+}
 
 SHELL_RUNNERS = frozenset(
     {"sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish", "csh", "tcsh"}
@@ -139,8 +172,10 @@ def _basename(name: Word | None) -> str | None:
 def _skip_wrapper(base: str, words: tuple[Word, ...]) -> int | None:
     """Index of the wrapped command in ``words``, or None when unsure."""
     options = WRAPPER_OPTIONS[base]
+    query = QUERY_OPTIONS.get(base, frozenset())
     i = 0
     seen_prefix = 0
+    ended = False
     while i < len(words):
         word = words[i]
         literal = word.literal
@@ -148,15 +183,29 @@ def _skip_wrapper(base: str, words: tuple[Word, ...]) -> int | None:
             # A dynamic word before the command could be anything, including
             # the command itself. Fail closed.
             return None
-        if literal == "--":
+        if literal in query:
+            # this wrapper runs nothing: the word after it is looked up
+            return len(words)
+        if not ended and literal == "--":
+            # END OF OPTIONS IS NOT THE END OF THE WRAPPER (12-19): `flock -n
+            # -- /tmp/l reboot` still locks the file and runs reboot, and
+            # stopping here read `reboot` as an operand of flock.
+            ended = True
             i += 1
-            break
-        if literal.startswith("-") and literal != "-":
+            continue
+        if not ended and literal.startswith("-") and literal != "-":
             if base in _ASSIGNMENT_WRAPPERS and "=" in literal and not literal.startswith("--"):
                 i += 1
                 continue
             if literal in options:
                 i += 1 + options[literal]
+                continue
+            # a grouped short option whose LAST letter takes the value:
+            # `screen -dmS build reboot`
+            grouped = "-" + literal[-1]
+            if len(literal) > 2 and literal[1] != "-" and grouped in options \
+                    and options[grouped]:
+                i += 1 + options[grouped]
                 continue
             # Unknown option: assume it takes no value, keep scanning.
             i += 1
@@ -170,6 +219,44 @@ def _skip_wrapper(base: str, words: tuple[Word, ...]) -> int | None:
             continue
         break
     return i if i < len(words) else None
+
+
+_ENV_SPLIT = ("-S", "--split-string")
+
+
+def _expand_env_split(words: tuple[Word, ...]) -> tuple[Word, ...]:
+    """env's -S / --split-string value IS a command line, so split it.
+
+    `env --split-string='reboot'` was one option word to this resolver, so the
+    command env runs was never a word of the command line (12-19). env parses
+    the string with its own quoting; shlex is the same parse for every form
+    that matters here, and a string it cannot read is split on whitespace
+    rather than dropped.
+    """
+    out: list[Word] = []
+    i = 0
+    while i < len(words):
+        word = words[i]
+        literal = word.literal
+        value, consumed = None, 1
+        if literal in _ENV_SPLIT and i + 1 < len(words):
+            value, consumed = words[i + 1].literal, 2
+        elif literal and literal.startswith("-S") and not literal.startswith("--"):
+            value = literal[2:]
+        elif literal and literal.startswith("--split-string="):
+            value = literal.split("=", 1)[1]
+        if value is None:
+            out.append(word)
+            i += 1
+            continue
+        try:
+            parts = shlex.split(value)
+        except ValueError:
+            parts = value.split()
+        out.extend(Word(text=part, node_type="word", opaque=False,
+                        node=words[i].node) for part in parts)
+        i += consumed
+    return tuple(out)
 
 
 def resolve(command: Command, depth: int = 0) -> Resolved:
@@ -194,8 +281,11 @@ def resolve(command: Command, depth: int = 0) -> Resolved:
             original=command,
         )
     if base in WRAPPER_OPTIONS:
-        index = _skip_wrapper(base, command.args)
-        if index is None or index >= len(command.args):
+        args = command.args
+        if base == "env":
+            args = _expand_env_split(args)
+        index = _skip_wrapper(base, args)
+        if index is None or index >= len(args):
             return Resolved(
                 basename=base,
                 args=tuple(w.literal for w in command.args),
@@ -204,7 +294,7 @@ def resolve(command: Command, depth: int = 0) -> Resolved:
                 chain=(base,),
                 original=command,
             )
-        inner = command.args[index:]
+        inner = args[index:]
         inner_command = Command(
             name=inner[0],
             args=tuple(inner[1:]),

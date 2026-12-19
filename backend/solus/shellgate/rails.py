@@ -630,6 +630,43 @@ def _rail_privilege(
     return None
 
 
+def _rail_system_power(
+    program: Program, resolved: list[tuple[Command, Resolved]], ctx: Context
+) -> Decision | None:
+    """A shutdown or a restart, however it is spelled or carried (12-19).
+
+    ONE TABLE, NOT TWO: the four verbs live in risk._POWER, because the same
+    floor has to hold when the gate is not installed at all, and a second copy
+    here is how the two answers drift apart. Imported at call time because
+    risk imports this package on its own approval path.
+    """
+    from ..risk import _POWER
+
+    for command, res in resolved:
+        base = res.basename or ""
+        if base in _POWER:
+            return decision(
+                REFUSE,
+                "system-power",
+                "This shuts the machine down or restarts it, so everything "
+                "running on it stops, including this agent, and nothing it was "
+                "doing finishes.",
+                detail=base,
+            )
+        if base in {"systemctl", "service"}:
+            verbs = [a for a in res.args if a and not a.startswith("-")]
+            if verbs and verbs[0] in _POWER:
+                return decision(
+                    REFUSE,
+                    "system-power",
+                    "This shuts the machine down or restarts it, so everything "
+                    "running on it stops, including this agent, and nothing it "
+                    "was doing finishes.",
+                    detail=f"{base} {verbs[0]}",
+                )
+    return None
+
+
 def _rail_system_control(
     program: Program, resolved: list[tuple[Command, Resolved]], ctx: Context
 ) -> Decision | None:
@@ -831,6 +868,9 @@ RAILS = (
     _rail_find_actions,
     _rail_raw_disk_op,
     _rail_fetch_to_exec,
+    # before privilege: `sudo reboot` is both, and the shutdown is the effect
+    # the owner has to be told about (12-19)
+    _rail_system_power,
     _rail_privilege,
     _rail_system_control,
     _rail_permission_change,

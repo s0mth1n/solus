@@ -54,7 +54,7 @@ import re
 import shlex
 from dataclasses import dataclass, field
 
-from . import shelllex, shellshape
+from . import mcpshape, shelllex, shellshape
 
 # A shell runner: a command whose script operand is a nested shell program.
 SHELL_RUNNERS = frozenset({"sh", "bash", "dash", "zsh", "ksh", "ash"})
@@ -413,7 +413,14 @@ def _lines(cmd: str, depth: int, out: list[str]) -> str:
     if simples is None:
         return "the command cannot be lexed within its budget"
     why = ""
-    for simple in simples:
+    for index, simple in enumerate(simples):
+        # A REDIRECT TARGET IS A FILE, NOT A COMMAND (12-19): the lexer hands
+        # `echo hi > reboot` a second simple command whose word is `reboot`,
+        # and rendering it as a command made an ordinary write to a file of
+        # that name read as a reboot.
+        if index and simples[index - 1].sep in ("<", ">", ">>", ">|", "&>",
+                                                "&>>", ">&", "<>"):
+            continue
         resolved = resolve(simple)
         if resolved.basename is None:
             why = why or ("a command name in this command is built at run "
@@ -456,7 +463,27 @@ def _lines(cmd: str, depth: int, out: list[str]) -> str:
             rest = [a for a in args[start:] if a is not None]
             if rest:
                 why = _lines(" ".join(rest), depth + 1, out) or why
+        elif verb in ("su", "runuser"):
+            # A CARRIER'S -c IS CODE, NOT AN ARGUMENT (12-19): `su -c reboot`
+            # and `runuser -c 'systemctl poweroff'` run the words they are
+            # handed, and reading only the carrier's name carded a machine
+            # shutdown where the bare verb is refused.
+            payload = su_payload([a for a in args if a is not None])
+            if payload:
+                why = _lines(shellshape.resolve_literal_substitutions(payload),
+                             depth + 1, out) or why
     return why
+
+
+def su_payload(args) -> str | None:
+    """The command string su / runuser runs with -c, wherever it sits.
+
+    One table, not two: ``mcpshape.su_command_payload`` already reads the
+    util-linux option set (the user name may come before the flag, `-c` may be
+    grouped, the value may be the next word or the rest of the flag), and the
+    spawn-shape check and the tier check must agree about what runs.
+    """
+    return mcpshape.su_command_payload([str(a) for a in args or () if a is not None])
 
 
 def canonical(cmd: str) -> tuple[str, str]:
