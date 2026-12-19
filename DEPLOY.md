@@ -88,6 +88,9 @@ It never prints a key or a token, only whether one is set.
 - `solus-ctl logs` - `journalctl -u solus -f`. That is the log location.
 - `solus-ctl restart` / `status`.
 
+The after-install checklist, and how to run the tests and the rehearsal on
+the box without mistaking it for the code: docs/VPS-READINESS.md.
+
 ## Where things live
 
 | what | where |
