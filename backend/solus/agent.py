@@ -33345,7 +33345,7 @@ class Solus:
         release both used to read as "this box has no renderer" (12-20).
         """
         from . import docgen
-        why = docgen.why_unavailable()
+        why = docgen.why_unavailable_short()
         return f" ({why})" if why else ""
 
     def _worker_proc_on(self) -> bool:

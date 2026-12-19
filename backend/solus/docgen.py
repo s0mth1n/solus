@@ -30,8 +30,23 @@ except Exception as _e:      # no renderer on this box: a known condition
 
 def why_unavailable() -> str:
     """The import failure behind available() being False, or "" when there
-    is a renderer. One line, for the message a caller gives."""
+    is a renderer. The whole thing, for the trace and the log."""
     return _WHY
+
+
+def why_unavailable_short(limit: int = 120) -> str:
+    """The same reason, cut to one line for a chat sentence.
+
+    A sentence he reads is not a log. An ImportError arrives with a module
+    path, sometimes a chained cause and a stack, and a chat bubble is the
+    wrong place for machinery - so the first line, capped, and the full text
+    stays in the trace where it belongs. One function rather than a cap
+    repeated at each caller, so the two sentences cannot drift.
+    """
+    first = (_WHY.splitlines() or [""])[0].strip()
+    if len(first) > limit:
+        first = first[:max(0, limit - 3)].rstrip() + "..."
+    return first
 
 
 def available() -> bool:

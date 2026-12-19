@@ -38,3 +38,55 @@ def test_a_working_renderer_has_no_reason_to_give():
         import pytest
         pytest.skip("this box has no renderer, so there is nothing to assert")
     assert docgen.why_unavailable() == ""
+
+
+def test_the_sentence_gets_one_capped_line_and_the_log_gets_it_all(monkeypatch):
+    """A chat bubble is not a log: the reason he reads is the first line,
+    capped, and the whole text stays available for the trace."""
+    import builtins
+    import importlib
+
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name == "fpdf" or name.startswith("fpdf."):
+            raise ImportError(
+                "No module named 'fpdf'\n  File \"x\", line 1\n"
+                + "y" * 400)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    reloaded = importlib.reload(docgen)
+    try:
+        short = reloaded.why_unavailable_short()
+        # the first line is short here, so it comes through whole
+        assert short == "ImportError: No module named 'fpdf'", short
+        assert "\n" not in short
+        # the full text, stack and all, is still there for the log
+        assert "y" * 400 in reloaded.why_unavailable()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(docgen)
+
+
+def test_a_long_first_line_is_capped(monkeypatch):
+    import builtins
+    import importlib
+
+    real_import = builtins.__import__
+
+    def failing(name, *args, **kwargs):
+        if name == "fpdf" or name.startswith("fpdf."):
+            raise ImportError("ImportError: " + "y" * 400)
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", failing)
+    reloaded = importlib.reload(docgen)
+    try:
+        short = reloaded.why_unavailable_short()
+        assert len(short) <= 120, len(short)
+        assert short.endswith("..."), short
+        assert "y" * 400 in reloaded.why_unavailable()
+    finally:
+        monkeypatch.undo()
+        importlib.reload(docgen)
