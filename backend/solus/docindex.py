@@ -145,12 +145,63 @@ def index_document(store, path: str, document: str = "") -> dict:
             "pages": len(pages), "error": ""}
 
 
+
+# ---- the file a question names (12-19) ------------------------------------
+# "in the kitchen notes, when does the engineer come" was answered from every
+# file, so the passage from the file he named led and the one that answered
+# came second. Each passage carries its own file name, so nothing was
+# misattributed - but a question aimed at one file should prefer it.
+def named_documents(store, question: str) -> list:
+    """The indexed documents the question names, in the order it names them.
+
+    A name counts when the file name, or its stem when it is long enough to be
+    a word rather than a fragment, appears in the question."""
+    q = " ".join(str(question or "").lower().split())
+    if not q:
+        return []
+    try:
+        rows = store.db.execute(
+            "SELECT DISTINCT document FROM document_chunks").fetchall()
+    except Exception:      # noqa: BLE001 - no index, nothing to name
+        return []
+    found = []
+    for r in rows:
+        name = str(r["document"] or "")
+        low = name.lower()
+        stem = low.rsplit(".", 1)[0]
+        if not low:
+            continue
+        if low in q:
+            found.append((q.index(low), name))
+        elif len(stem) >= 4 and stem in q:
+            found.append((q.index(stem), name))
+    found.sort()
+    return [n for _at, n in found]
+
+
+def prefer_named(store, question: str, rows: list) -> list:
+    """The rows for a question that names a file: that file's first.
+
+    The others are kept - a named file with nothing to say must not leave the
+    question unanswered - and marked so the renderer can say they are from
+    another file."""
+    named = named_documents(store, question)
+    if not named or not rows:
+        return rows
+    first = [r for r in rows if r.get("document") in named]
+    rest = [r for r in rows if r.get("document") not in named]
+    for r in rest:
+        r["other_file"] = True
+    return first + rest
+
+
 def cite(hit: dict, width: int = 160) -> str:
     """One line naming the passage and where it is: document, page, text."""
     text = " ".join(str(hit.get("text") or "").split())
     if len(text) > width:
         text = text[:width].rstrip() + "..."
-    return f"{hit.get('document')} page {hit.get('page')}: {text}"
+    mark = " [another file]" if hit.get("other_file") else ""
+    return f"{hit.get('document')} page {hit.get('page')}{mark}: {text}"
 
 
 # ---------------------------------------------------------------- backfill

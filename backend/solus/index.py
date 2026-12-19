@@ -76,15 +76,20 @@ def status(cfg) -> str:
 def retrieve(store, cfg, query: str, k: int = 5) -> list[dict]:
     """The passages for a question: the word index, or both halves when an
     embedder is configured. One place decides, so no caller can drift."""
+    from . import docindex as _docindex
     name = configured(cfg)
     if not name or name not in _registry():
-        return list(store.search_documents(query, limit=k) or [])
+        return _docindex.prefer_named(
+            store, query, list(store.search_documents(query, limit=k) or []))
     try:
-        return hybrid(store, query, embed=_registry()[name], k=k, model=name)
+        return _docindex.prefer_named(
+            store, query,
+            hybrid(store, query, embed=_registry()[name], k=k, model=name))
     except EmbedderUnavailable:
         # THE QUESTION STILL GETS AN ANSWER: a configured embedder that
         # cannot run here is a degraded half, not a broken one
-        return list(store.search_documents(query, limit=k) or [])
+        return _docindex.prefer_named(
+            store, query, list(store.search_documents(query, limit=k) or []))
 
 
 def _ensure(store) -> None:

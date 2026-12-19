@@ -114,6 +114,7 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
     configured. With none configured the answer is exactly the rows
     store.search_documents returned before this existed."""
     from . import index as _index
+    from . import docindex as _docindex
     q = fts_query(question)
     if not q:
         return []
@@ -125,7 +126,8 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
         # embedder's fallback either.
         if cfg is not None:
             return list(_index.retrieve(store, cfg, q, k=limit) or [])
-        return list(store.search_documents(q, limit=limit) or [])
+        return list(_docindex.prefer_named(
+            store, question, list(store.search_documents(q, limit=limit) or [])))
     except Exception:            # noqa: BLE001 - an index that cannot answer
         return []
 
@@ -234,9 +236,38 @@ def answer(store, question: str, claims: list | None = None,
     rather than from memory.
     """
     if not claims:
-        return {"question": question,
-                "passages": passages(store, question, limit=limit, cfg=cfg),
-                "grounded": [], "refused": []}
+        got = passages(store, question, limit=limit, cfg=cfg)
+        out = {"question": question, "passages": got,
+               "grounded": [], "refused": []}
+        # A FILE THE QUESTION NAMES THAT HAS NOTHING TO SAY (12-19): its
+        # passage led and the one that answered came second, with nothing
+        # saying which was which. The named file still comes first, but when
+        # it is silent about the question that is said plainly rather than
+        # left for him to notice.
+        from . import docindex as _docindex
+        named = _docindex.named_documents(store, question)
+        if named:
+            out["named"] = named
+            # "answered" means the named file says something about the part of
+            # the question that is not its own name: a passage that came back
+            # only because it carries the file's name words is not an answer
+            asked = words(question)
+            for n in named:
+                asked -= words(n)
+            named_hits = [p for p in got if p.get("document") in named]
+            other_hits = [p for p in got if p.get("document") not in named]
+            mine, theirs = set(), set()
+            for p in named_hits:
+                mine |= (asked & words(p.get("text") or ""))
+            for p in other_hits:
+                theirs |= (asked & words(p.get("text") or ""))
+            out["named_answered"] = bool(mine) or not asked
+            # the words another file carries and the named one does not: what
+            # the named file is silent about, when it is silent
+            if asked and named_hits and other_hits and len(theirs) > len(mine):
+                out["named_silent_on"] = sorted(theirs - mine,
+                                            key=lambda w: question.lower().find(w))[:3]
+        return out
     ok, no = [], []
     for c in claims:
         got = ground(store, c, question=question, limit=limit, cfg=cfg)
@@ -261,6 +292,14 @@ def said(result: dict) -> str:
         if not ps:
             return ("Nothing in the files he gave me answers that. /docs lists "
                     "what I can search.")
+        lead = ""
+        if result.get("named") and not result.get("named_answered"):
+            lead = ("%s says nothing about that. The passage below is from "
+                    "another file.\n" % ", ".join(result["named"]))
+        elif result.get("named_silent_on"):
+            lead = ("%s does not mention %s. The passage below is from "
+                    "another file.\n" % (", ".join(result["named"]),
+                                          ", ".join(result["named_silent_on"])))
         # ONE RENDERER (12-17): /docs renders a passage with docindex.cite,
         # which marks a cut with "..."; this path cut at 160 with no mark, so
         # the same question asked in chat and asked through the documents
@@ -274,4 +313,6 @@ def said(result: dict) -> str:
         lines = [_wrap(_docindex.cite(p),
                        f"passage from {p.get('document') or 'a document'}")
                  for p in ps[:3]]
+        if lead:
+            lines.insert(0, lead.rstrip("\n"))
     return "\n".join(lines)
