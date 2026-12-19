@@ -95,6 +95,10 @@ def test_the_default_config_loads_no_plugin_even_with_files_present(tmp_path):
         assert not [t for t in app._extra_tools
                     if t["function"]["name"].startswith("plugin__")]
         assert not [n for n in tools._IMPLS if n.startswith("plugin__")]
+        # and the loader's own entry point says the same with no names given:
+        # an empty list is no plugins, never "whatever is in the folder"
+        assert plugins.register(app) is None and app.plugins is None
+        assert _log(tmp_path, "rec") == []
     finally:
         srv.stop()
 
@@ -261,6 +265,8 @@ def test_a_plugin_tool_is_refused_when_tool_allowed_would_refuse_it(tmp_path):
 def test_a_plugin_cannot_take_a_name_that_is_already_a_tool():
     with pytest.raises(ValueError):
         tools.register_plugin_tool("shell", "mine now", {}, lambda a: "")
+    with pytest.raises(ValueError):     # outside the plugin__ shape
+        tools.register_plugin_tool("brand_new_tool", "", {}, lambda a: "")
     with pytest.raises(ValueError):
         tools.register_plugin_tool("plugin__x__y", "", {}, lambda a: "")
         tools.register_plugin_tool("plugin__x__y", "", {}, lambda a: "")
