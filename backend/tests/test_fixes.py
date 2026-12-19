@@ -5738,12 +5738,35 @@ def test_json_config_with_env_and_no_yaml(tmp_path, monkeypatch):
 
 
 def test_lock_works_without_fcntl(tmp_path, monkeypatch):
-    import sys
+    """A host without fcntl starts, unlocked, and says so (12-19).
+
+    THE TEST STUBBED THE WRONG THING. It set sys.modules["fcntl"] = None,
+    which cannot reach dirlock's own module-level binding once the module is
+    imported, so the second call took a real flock on a DIFFERENT data dir and
+    legitimately returned a token. The failure read as "a second lock was
+    handed out" when it was a lock on another directory - and the product was
+    right both times.
+
+    The contract it pinned is also the old one. acquire_lock used to answer
+    None when fcntl was missing; since main 12-19 a host without flock runs
+    UNLOCKED AND SAYS SO - dirlock.claim returns a token with fd None and
+    unlocked set, which is what health and the doctor read - because refusing
+    to start leaves him with nothing at all on a host that cannot flock.
+
+    So this asks for the property, stubbing the binding the code actually
+    reads: the claim is still granted, it holds no descriptor, it names the
+    reason, and it never pretends to be a lock.
+    """
+    from solus import dirlock
     from solus.__main__ import acquire_lock
-    fd = acquire_lock(str(tmp_path / "a"))
-    assert fd is not None
-    monkeypatch.setitem(sys.modules, "fcntl", None)
-    assert acquire_lock(str(tmp_path / "b")) is None
+    first = acquire_lock(str(tmp_path / "a"))
+    assert first is not None and first["fd"] is not None, first
+    monkeypatch.setattr(dirlock, "fcntl", None)
+    tok = acquire_lock(str(tmp_path / "b"))
+    assert tok is not None, "a host without fcntl must still start"
+    assert tok["fd"] is None, tok          # no descriptor: nothing is locked
+    assert tok["unlocked"], tok            # and it says why
+    assert "fcntl" in tok["unlocked"], tok
 
 
 def test_embed_start_stop_and_refusals(tmp_path, monkeypatch):
