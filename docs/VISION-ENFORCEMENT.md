@@ -2,6 +2,8 @@
 
 Companion to `docs/VISION-AUDIT.md`. The audit asked "does the code do this". This asks a different question: **if the rule flipped tomorrow, would anything go red?**
 
+**Correction, 12-19, after the first pass was checked against the whole suite.** The first version of this file was built from the 45 test files that were to hand, not all 1,099, and it called four rules prose that the suite already holds: 14 (`test_fixes.py::test_a_later_turn_reads_the_artefact_it_delivered`, `::test_reg262_control_...`), 25 (the worker tests red when the loop is made to stop after its first step), 40 (`test_fixes.py:16160`, "I have not checked that in this answer"), and 74's naming half (`test_dg2_fixes.py::test_sb1_blocked_job_names_the_missing_login`). They are enforced and are counted as such below. Two rules are genuinely unpinned (35, 65) and one has a half with no test (74's "the others keep going"). The lesson is the audit's own: a search over a subset answers "did I find it", not "is it there".
+
 A rule is **enforced** when a test or a doc marker fails the day the behaviour changes. It is **prose** when it is true today, or false today, and the build would stay green either way. Prose splits two ways: what a claim marker plus a test could hold, and what only a person can judge.
 
 The distinction matters because VISION.md carries no claim markers and `docs_truth.py` does not open it (#23), so for VISION's own rules the only enforcement that can exist is a test.
@@ -10,13 +12,13 @@ The distinction matters because VISION.md carries no claim markers and `docs_tru
 
 | bucket | count |
 |---|---|
-| enforced today (something goes red) | **60** |
-| prose a marker + test could hold | **23** |
+| enforced today (something goes red) | **63** |
+| prose a marker + test could hold | **20** |
 | prose only a human can judge | **3** |
 
-Of the 23 prose-but-checkable, 9 are rules the audit found partial or absent (07, 09, 22, 32, 43, 44, 63, 85, 86) and 14 are rules the code does hold today with nothing pinning them. Four rules are enforced in part and prose in part (03, 12, 34, 67); they sit in the enforced table with the uncovered half named, so nothing is counted twice.
+Of the 20 prose-but-checkable, 9 are rules the audit found partial or absent (07, 09, 22, 32, 43, 44, 63, 85, 86) and 11 are rules the code does hold today with nothing pinning them. Four rules are enforced in part and prose in part (03, 12, 34, 67); they sit in the enforced table with the uncovered half named, so nothing is counted twice.
 
-## Enforced today (60)
+## Enforced today (63)
 
 Each line names what goes red. Where the enforcement covers only part of the rule, the uncovered part is named.
 
@@ -43,6 +45,9 @@ Each line names what goes red. Where the enforcement covers only part of the rul
 | 29 | The quantity-word correction rule | `test_fact_dedupe.py`, `test_c2_regress.py` |
 | 30 | The safe side is the default | `test_fact_dedupe.py`, `test_supersede_candidates.py` |
 | 31 | Standing, not pinned | `test_memory_standing.py` (3) |
+| 14 | A follow-up about a delivered document is answered from it | `test_fixes.py::test_a_later_turn_reads_the_artefact_it_delivered`, `::test_reg262_control_the_front_is_not_handed_the_last_artefact_for_a_new_ask` |
+| 25 | It carries work through to done | the worker tests red when the loop is forced to stop after its first step (`test_delegate_dedupe.py`, `test_worker_process.py`, `test_short_of_the_ask.py`) |
+| 40 | A delegated answer carries no "I checked" marker | `test_fixes.py:16160` ("I have not checked that in this answer") |
 | 33 | Honest about what it checked | `test_an_answer_cannot_claim_a_check_it_did_not_do.py`, `test_a_reason_only_if_we_checked.py` |
 | 34 | One chain checks every reply | front: `test_a_front_sentence_needs_a_row_in_this_turn.py`; the **delegated path is not** tested |
 | 36 | An unusable fetch is removed and the address named | `test_unreadable_deliverable_is_not_grounded.py` |
@@ -83,7 +88,7 @@ Each line names what goes red. Where the enforcement covers only part of the rul
 | 82 | Asking which running job to stop is legitimate | `test_dg_fixes.py::test_bare_stop_with_two_running_asks_which` |
 | 84 | A secret is asked for through a secure form | `test_secret_link_needs_a_public_origin.py` |
 
-## Prose a marker + test could hold (23)
+## Prose a marker + test could hold (20)
 
 Each line says what the marker would name and what the test would assert.
 
@@ -94,12 +99,9 @@ Each line says what the marker would name and what the test would assert.
 | 07 | "What can you do?" gets a plain answer | prompt line only (`prompts.py:42`), no test | `test=` a turn that answers from `capabilities()` in plain words and lists no commands |
 | 09 | A row is done only when its text holds something usable | the emptiness bounce is tested; the content claim is not | `test=` a short reply with no figure, no action and no reason is bounced (and rule 09 narrowed to short replies) |
 | 13 | Long prose is not bounced | no test feeds long prose through the bounce branch | `test=` a 200-word explanation with no figure is delivered unchanged |
-| 14 | A follow-up about a delivered document is answered from it | `test_documents_answer.py` drives the tool, not a follow-up turn | `test=` a follow-up after a delivered PDF is answered from its rows and asks him nothing the document holds |
 | 22 | An ambiguous steer gets a scope question | the code deliberately folds instead (`agent.py:16139`) | `test=` a steer naming neither job returns a question (only if the rule is kept; otherwise delete the rule) |
-| 25 | It carries work through to done | the loop tests cover silence, not multi-step completion | `test=` a three-step ask is not closed after step one |
 | 32 | The floor refuses four kinds of text | two of the four are refused nowhere | `test=` small talk and a conditional instruction are both refused, alongside the two that already are |
 | 35 | The order of the checks is a rule | no test asserts the order | `test=` a later guard cannot withdraw what an earlier one added (the ordering tuple at `agent.py:12630`) |
-| 40 | A delegated answer carries no "I checked" marker | no test pins the wording per path | `test=` a delegated delivery says "in this answer" and never the front wording |
 | 43 | A vague order is acted on at its likeliest reading, named | only referents are resolved (`agent.py:16401`, `:17152`) | `test=` a misspelt order is acted on and the reading named (or the rule narrowed to referents) |
 | 44 | A decision is kept as a ledger entry | no ledger exists | `test=` a decision in conversation leaves a row with its why and its message id |
 | 49 | Settings exist only for safety limits and preferences | nothing enumerates the config surface | `config=` markers per key with a test that every key is a limit or a preference |
@@ -123,6 +125,6 @@ Each line says what the marker would name and what the test would assert.
 
 ## What this means for the fold
 
-- 60 of 86 are already held by something. Those are the ones a claim marker on VISION.md can be written for today, with no new tests: the marker just points at the test that already exists.
-- 23 need a test before a marker can be honest. Seven of them (14, 25, 35, 40, 49, 65, 74) are rules the audit marked "done" - the code is right and nothing pins it, which is the cheapest work in this list.
+- 63 of 86 are already held by something. Those are the ones a claim marker on VISION.md can be written for today, with no new tests: the marker just points at the test that already exists.
+- 20 need a test before a marker can be honest. Two are genuinely unpinned rules the code already holds (35, 65), one has a half with no test (74), and the rest need a decision or a guard first.
 - 3 need a decision from him first, and one of those (78) is a contradiction inside the file rather than a gap.
