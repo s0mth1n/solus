@@ -2675,6 +2675,18 @@ class Solus:
             tid = row["id"]
             if row["status"] == "running" and tid in live:
                 continue
+            # A ROW ALREADY SET ASIDE HAS HAD ITS ONE LINE (main 12-19). Live,
+            # this sweep ended the loop the delivery sweep was stuck in by
+            # calling a task whose answer was the word "hi" "finished without
+            # an answer" and closing it - a second, different account of the
+            # same failure, after the first one had already been given. The
+            # delivery record says the result was neither delivered nor
+            # retried, and that record is the whole of what he is owed.
+            try:
+                if self.store.kv_get(f"dead_letter:{tid}"):
+                    continue
+            except Exception:       # noqa: BLE001 - the file is the record
+                pass
             try:
                 if self.store.kv_get(f"silence_told:{tid}"):
                     self._mark_delivered(tid)
@@ -2833,6 +2845,20 @@ class Solus:
             self.trace("delivery_sweep_rows_failed", err=type(e).__name__)
             rows = []
         for row in rows:
+            # SET ASIDE IS SET ASIDE, AND THE CHECK COMES FIRST (main 12-19).
+            # This guard used to sit AFTER the "a send began" branch, so the
+            # one case that needed it was the one it could never stop: a
+            # marker whose outcome was lost was set aside and its notice said,
+            # the row stayed undelivered, and the next pass took the same
+            # branch again - seven entries, eleven copies of one sentence for
+            # one result, each copy recorded as a successful delivery. The
+            # record is consulted before anything decides, so a failure that
+            # has been set aside is not looked at twice.
+            try:
+                if self.store.kv_get(f"dead_letter:{row['id']}"):
+                    continue
+            except Exception:       # noqa: BLE001 - the file is the record
+                pass
             try:
                 _fin = row["finished"]
             except (IndexError, KeyError):
@@ -2858,15 +2884,6 @@ class Solus:
                     "a send began and its outcome was never recorded",
                     uncertain=True)
                 continue
-            # SET ASIDE IS SET ASIDE (12-18). A delivery that has used up its
-            # passes is not swept again, whatever the reason it failed: the
-            # loop that ran for hours on his box was this line missing.
-            try:
-                if self.store.kv_get(f"dead_letter:{row['id']}"):
-                    continue
-            except Exception:       # noqa: BLE001 - the file is the record
-                pass
-
             _r = {"task_id": row["id"],
                   "ok": row["status"] == "done", "text": text,
                   "files": files, "caveat": "", "verbatim": False}
@@ -3394,8 +3411,22 @@ class Solus:
         Three records, because they answer different questions: a line in
         data/dead-letter.jsonl a person can read without the app, a kv row the
         code can read to stop sweeping it, and one trace. The text is kept, so
-        "I could not deliver this" can still be followed by reading it back."""
+        "I could not deliver this" can still be followed by reading it back.
+
+        ONCE, AND ONCE IS A PROPERTY OF THE RECORD, NOT OF A COUNTER (main
+        12-19). Live, one lost send produced seven entries and eleven copies of
+        one sentence, because each pass wrote the entry again and said the
+        notice again. The record is the guard: a task that already has one is
+        not set aside a second time and is not spoken for a second time,
+        whoever calls this and however often.
+        """
         tid = row["id"]
+        try:
+            if self.store.kv_get(f"dead_letter:{tid}"):
+                self.trace("dead_letter_repeat_skipped", id=tid)
+                return
+        except Exception:           # noqa: BLE001 - an unreadable record is
+            pass                    # not permission to write a second one
         try:
             text = str(row["result"] or "")
         except Exception:           # noqa: BLE001
@@ -11072,10 +11103,15 @@ class Solus:
                 # failure; and the task was closed either way, which left the
                 # delivery sweep nothing to retry.
                 _went = await self._say(_line, reply_to=origin)
+                # THE LEG THAT REACHES HIM, NOT THE ID IT HANDS BACK (12-19):
+                # an app-origin answer returns 0 because the app has no
+                # transport id, and reading that as "not said" left the task
+                # undelivered and the sweep retrying a line he had.
+                _said_asis = self._said_ok(_went)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if tid and _went:
+                if tid and _said_asis:
                     self._mark_delivered(tid, [])
-                self.trace("say_as_is" if _went else "say_as_is_not_said",
+                self.trace("say_as_is" if _said_asis else "say_as_is_not_said",
                            id=tid, chars=len(_line))
                 return
             _shrug = _referent_shrug(str(res.get("text") or ""))
@@ -11096,22 +11132,24 @@ class Solus:
                     _line = _clean_visible(
                         (_kept.rstrip() + "\n\n" + _q).strip(), self._search)
                     _went = await self._say(_line, reply_to=origin)
+                    _said_kept = self._said_ok(_went)
                     self._react_pick(origin, reacts.UNCLEAR)
-                    if tid and _went:
+                    if tid and _said_kept:
                         self._mark_delivered(tid, [])
                     # the trace moves after the send so it can say which
                     # happened: it records that the report was kept, which is
                     # decided above, and whether the words went, which is not
                     self.trace("referent_shrug_kept_report", id=tid,
                                ref=_shrug[:40], kept=len(_kept),
-                               said=bool(_went))
+                               said=bool(_said_kept))
                     return
                 _went = await self._say(_q, reply_to=origin)
+                _said_ask = self._said_ok(_went)
                 self._react_pick(origin, reacts.UNCLEAR)
-                if tid and _went:
+                if tid and _said_ask:
                     self._mark_delivered(tid, [])
                 self.trace("referent_shrug_asked", id=tid, ref=_shrug[:40],
-                           said=bool(_went))
+                           said=bool(_said_ask))
                 return
             _br = (self.store.db.execute(
                 "SELECT status FROM tasks WHERE id=?", (tid,)).fetchone()
@@ -11851,10 +11889,16 @@ class Solus:
                 # is the only writer of its row (add_message drops the
                 # duplicate when the words did go beside it)
                 self.store.add_message(CHAT_SESSION, "assistant", line)
-            # WHAT "SAID" MEANS ON THIS PATH (12-17): not _mid alone. A voice
-            # note returns no mid because it is not a text row, so a test (or a
-            # guard) written against _mid calls a spoken answer nothing.
-            _said = bool(_spoke or _mid)
+            # WHAT "SAID" MEANS ON THIS PATH (12-17, 12-19): not _mid alone. A
+            # voice note returns no mid because it is not a text row, and an
+            # app-origin answer answers 0 because the app has no transport id to
+            # give - so a caller reading the raw value called lines that reached
+            # him unsaid. THE LEG IS ASKED, NOT THE NUMBER (main 12-19): live,
+            # task 55 sent "hi" to his app, `_say` answered 0, this line read
+            # that as nothing went, the row stayed undelivered with its send
+            # marker standing, and the sweep retried a delivery that had already
+            # landed. `_said_ok` asks the question the rest of this file asks.
+            _said = bool(_spoke) or (not _line_held and self._said_ok(_mid))
             # what the ask already said, so a second worker's result can be
             # compared against it instead of discarded (live 12-09)
             import json as _json
@@ -11975,6 +12019,16 @@ class Solus:
                 self.trace("deliver_step", id=tid, step="marked_held",
                            files=len(sent_files))
             else:
+                # A REFUSED SEND IS A FACT, NOT A DOUBT (main 12-19). The
+                # marker means "a send began and its outcome was never
+                # recorded"; a channel that refused the line recorded its
+                # outcome, so the marker must go or the next sweep calls a
+                # definite failure unknowable - one notice and no retries, on a
+                # transient fault. Only a send that may have landed without
+                # saying so keeps it standing.
+                if not self._send_ambiguous():
+                    self._delivery_started_clear(tid)
+                    self.trace("deliver_started_failed", id=tid)
                 self.trace("deliver_step", id=tid, step="not_marked",
                            said=False, files=len(sent_files))
 
@@ -28487,6 +28541,31 @@ class Solus:
         # transport that has since sent something else
         return _said
 
+    def _said_ok(self, went) -> bool:
+        """_say's answer, read as "did this line reach him".
+
+        _say returns the transport id, and that one value covers three
+        different outcomes: a real id (it went), 0 (a leg with no id to give -
+        the app - or a refusal, which `last_legs` tells apart), None (a line
+        held for the morning) and False (refused before the transport was
+        called). Only a send that actually happened may be asked of the
+        transport's own legs: asking about one that was never attempted reads
+        the PREVIOUS send's answer, which is the shape the blocked-report fix
+        closed one layer up. So the two no-send answers are answered here,
+        without looking at any transport state.
+        """
+        if went is None or went is False:
+            return False
+        return self._went_ok(went)
+
+    def _send_ambiguous(self) -> bool:
+        """Whether the last send may have landed without saying so.
+
+        The transport records the doubt itself (a timeout, a read that died
+        after the request went): a send in that state is not a send that
+        failed, and retrying it is how one report becomes two."""
+        return bool(getattr(self.tg, "_last_ambiguous", False))
+
     def _went_ok(self, went) -> bool:
         """Whether a send answered him, for a caller holding only _say's value.
 
@@ -31484,10 +31563,24 @@ class Solus:
             self._progress_watch(task_id, title))
 
     def _task_reopen(self, task_id: int) -> None:
-        """An interrupted task with a checkpoint runs again."""
+        """An interrupted task with a checkpoint runs again.
+
+        A SET-ASIDE RECORD DOES NOT SURVIVE A NEW RUN (main 12-19). The
+        dead-letter row, the pass count and the send marker all describe the
+        run that failed; a row that runs again has a new send to account for,
+        and leaving them behind would silence the new run's failure and
+        dead-letter it on its first bad pass. The state change clears them,
+        which is the rule every suppression in this file follows.
+        """
         self.store.db.execute(
             "UPDATE tasks SET status='running' WHERE id=?", (task_id,))
         self.store.db.commit()
+        for _k in ("dead_letter", "deliver_tries", "deliver_started"):
+            try:
+                self.store.kv_del(f"{_k}:{task_id}")
+            except Exception:       # noqa: BLE001 - a reopen never fails here
+                pass
+        self.__dict__.get("_deliver_tries", {}).pop(task_id, None)
 
     CKPT_MSG_CAP = _ckptmod.MAX_CONTENT   # per-message chars in a saved tree
 

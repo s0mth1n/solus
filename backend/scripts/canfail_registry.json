@@ -7,6 +7,13 @@
     "test": "tests/test_sessions.py::test_new_command_keeps_the_live_chat"
   },
   {
+    "name": "a URL where a file belongs is read as an upload source",
+    "file": "backend/solus/egress.py",
+    "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
+    "replace": "        if False:\n            return False",
+    "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
+  },
+  {
     "name": "a bare tree is read as though it were a checkpoint",
     "file": "backend/solus/agent.py",
     "find": "                ckpt, why = self._ckpt_read(task_id)\n                if ckpt is None:",
@@ -35,18 +42,18 @@
     "test": "tests/test_upgrade.py::test_a_record_from_a_process_that_is_gone_is_not_this_code"
   },
   {
-    "name": "a bundled ask's note is refused with the reminder",
-    "file": "backend/solus/tools.py",
-    "find": "            _dictated = _note_beside_the_ask(_own, text)\n            if not _dictated:",
-    "replace": "            _dictated = \"\"\n            if not _dictated:",
-    "test": "tests/test_a_bundled_ask_keeps_its_note.py::test_a_whole_message_offered_as_a_fact_is_stored_as_the_note"
-  },
-  {
     "name": "a bundled ask's ack names a note it never kept",
     "file": "backend/solus/tools.py",
     "find": "    text = \" \".join(str(note or \"\").split())[:200]\n    if len(text.split()) < 2:\n        return False",
     "replace": "    text = \" \".join(str(note or \"\").split())[:200]\n    return True",
     "test": "tests/test_a_bundled_ask_keeps_its_note.py::test_the_ack_keeps_the_note_it_names"
+  },
+  {
+    "name": "a bundled ask's note is refused with the reminder",
+    "file": "backend/solus/tools.py",
+    "find": "            _dictated = _note_beside_the_ask(_own, text)\n            if not _dictated:",
+    "replace": "            _dictated = \"\"\n            if not _dictated:",
+    "test": "tests/test_a_bundled_ask_keeps_its_note.py::test_a_whole_message_offered_as_a_fact_is_stored_as_the_note"
   },
   {
     "name": "a card never expires",
@@ -70,11 +77,11 @@
     "test": "tests/test_resume_refuses_bad_checkpoint.py::test_a_version_this_build_does_not_read_is_refused"
   },
   {
-    "name": "a job acknowledgement is not backed by an unrelated job row",
-    "file": "backend/solus/agent.py",
-    "find": "        return \"start_command\" in (acts or ())",
-    "replace": "        return True  # mutation: any job row backs the acknowledgement",
-    "test": "tests/test_an_acknowledgement_is_not_a_job.py::test_an_acknowledgement_with_no_id_is_not_backed_by_some_other_job"
+    "name": "a claim's figure matches whatever number the page states",
+    "file": "backend/solus/figures.py",
+    "find": "    if claim.value != src.value:\n        return False",
+    "replace": "    if False:  # mutation: any number matches any other\n        return False",
+    "test": "tests/test_a_figure_is_checked_against_its_source.py::test_a_price_the_page_does_not_state_is_refused_not_carried"
   },
   {
     "name": "a cleanup signals a pid it never started",
@@ -112,6 +119,13 @@
     "test": "tests/test_a_compaction_test_sets_a_window.py::test_every_compaction_test_sets_a_window"
   },
   {
+    "name": "a curl is no longer a network verb",
+    "file": "backend/solus/shellrun.py",
+    "find": "        elif verb in _NET_VERBS:\n            if _prints_and_exits(rest):\n                continue\n            return True",
+    "replace": "        elif False:\n            if _prints_and_exits(rest):\n                continue\n            return True",
+    "test": "tests/test_shell_network_gate.py::test_a_curl_shaped_command_with_no_card_is_refused"
+  },
+  {
     "name": "a delegated turn streams the model text to the app as it lands",
     "file": "backend/solus/agent.py",
     "find": "                if getattr(self, \"_delegated_this_turn\", False):\n                    return      # the task's own report is the answer now",
@@ -131,6 +145,13 @@
     "find": "            if not self._kv_set(f\"delivery_sending:{row['id']}\", str(now)):",
     "replace": "            if not (self._kv_set(f\"delivery_sending:{row['id']}\", str(now)) or True):",
     "test": "tests/test_a_flag_that_cannot_be_written.py::test_a_claim_that_cannot_be_written_does_not_speak_or_use_up_a_pass"
+  },
+  {
+    "name": "a delivery is set aside again on every pass",
+    "file": "backend/solus/agent.py",
+    "find": "        tid = row[\"id\"]\n        try:\n            if self.store.kv_get(f\"dead_letter:{tid}\"):\n                self.trace(\"dead_letter_repeat_skipped\", id=tid)\n                return",
+    "replace": "        tid = row[\"id\"]\n        try:\n            if False and self.store.kv_get(f\"dead_letter:{tid}\"):\n                self.trace(\"dead_letter_repeat_skipped\", id=tid)\n                return",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_one_lost_outcome_is_one_notice_and_one_entry"
   },
   {
     "name": "a delivery that keeps failing is set aside instead of swept forever",
@@ -154,6 +175,20 @@
     "test": "tests/test_tool_policy_deny.py::test_a_denied_tool_is_refused_with_every_group_on"
   },
   {
+    "name": "a fact from the web is stored as confirmed",
+    "file": "backend/solus/store.py",
+    "find": "        if trust in (\"web\", \"peer\") or source == \"whatsapp_import\":\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "replace": "        if False:\n            status = \"tentative\"       # nothing from outside is auto-confirmed",
+    "test": "tests/test_memory_trust.py::test_trust_tags_and_web_never_confirmed"
+  },
+  {
+    "name": "a fact said in an earlier year is not told with its year",
+    "file": "backend/solus/decay.py",
+    "find": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who} in {month} {when.tm_year}\"",
+    "replace": "    if time.localtime(now).tm_year != when.tm_year:\n        return f\"{who}\"",
+    "test": "tests/test_memory_age.py::test_a_price_is_marked_with_when_he_said_it"
+  },
+  {
     "name": "a failed delivery takes the start line with it",
     "file": "backend/solus/agent.py",
     "find": "            # the same rule on this route: a result that never reached him\n            # does not get to cancel the line that said the work had started\n            await self._ack_after_failed_delivery(\n                (res or {}).get(\"task_id\"))",
@@ -168,11 +203,32 @@
     "test": "tests/test_worker_tool_failed_not_done.py::test_a_failed_step_never_recovered_is_named_and_kept_on_the_record"
   },
   {
+    "name": "a failed tool call counts as this turn's record",
+    "file": "backend/solus/agent.py",
+    "find": "                (f\"msg={int(mid)}\", f\"msg={int(mid)} %\")).fetchall()\n        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict\n            return acts, False\n        for r in rows:\n            if r[\"ok\"]:\n                acts.add(str(r[\"action\"]))",
+    "replace": "                (f\"msg={int(mid)}\", f\"msg={int(mid)} %\")).fetchall()\n        except Exception:       # noqa: BLE001 - an unreadable record is not a verdict\n            return acts, False\n        for r in rows:\n            if True:\n                acts.add(str(r[\"action\"]))",
+    "test": "tests/test_a_front_sentence_needs_a_row_in_this_turn.py::test_a_failed_tool_call_does_not_back_the_sentence"
+  },
+  {
+    "name": "a failed write is counted and no hook is told",
+    "file": "backend/solus/store.py",
+    "find": "        self._write_fails = int(getattr(self, \"_write_fails\", 0) or 0) + 1\n        hook = getattr(self, \"write_fail_hook\", None)",
+    "replace": "        self._write_fails = int(getattr(self, \"_write_fails\", 0) or 0) + 1\n        hook = None",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_a_failed_write_is_traced_not_swallowed"
+  },
+  {
     "name": "a family name the turn did not offer still runs",
     "file": "backend/solus/tools.py",
     "find": "    if name.startswith(FRONT_FAMILIES):\n        return schema_names is None or name in schema_names",
     "replace": "    if name.startswith(FRONT_FAMILIES):\n        return True      # MUTATION: a family name runs whatever the turn offered",
     "test": "tests/test_the_door_matches_the_offer.py::test_a_family_name_the_turn_did_not_offer_is_refused"
+  },
+  {
+    "name": "a first attempt the transport refused counts as a duplicate",
+    "file": "backend/solus/agent.py",
+    "find": "                    and self._went_ok(_prev[1]):",
+    "replace": "                    and True:",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_line_whose_first_attempt_was_refused_is_not_suppressed"
   },
   {
     "name": "a form upload is invisible to the upload rule",
@@ -182,11 +238,32 @@
     "test": "tests/test_upload_sources_forms.py::test_a_form_upload_is_refused_like_an_upload_file"
   },
   {
+    "name": "a job acknowledgement is not backed by an unrelated job row",
+    "file": "backend/solus/agent.py",
+    "find": "        return \"start_command\" in (acts or ())",
+    "replace": "        return True  # mutation: any job row backs the acknowledgement",
+    "test": "tests/test_an_acknowledgement_is_not_a_job.py::test_an_acknowledgement_with_no_id_is_not_backed_by_some_other_job"
+  },
+  {
     "name": "a key removed from config is resurrected by the record",
     "file": "backend/solus/llm.py",
     "find": "            if name in names and _num(until) > now:\n                self._setaside[name] = _num(until)",
     "replace": "            if _num(until) > now:\n                self._setaside[name] = _num(until)",
     "test": "tests/test_pool_state_survives_restart.py::test_a_key_removed_from_config_is_not_resurrected"
+  },
+  {
+    "name": "a line the app took is read from the id it hands back, not from the leg",
+    "file": "backend/solus/agent.py",
+    "find": "            _said = bool(_spoke) or (not _line_held and self._said_ok(_mid))",
+    "replace": "            _said = bool(_spoke or _mid)",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_a_result_the_app_took_is_delivered_not_retried"
+  },
+  {
+    "name": "a long answer is sent as its first part only",
+    "file": "backend/solus/telegram.py",
+    "find": "    return _shape_split(text, limit)",
+    "replace": "    return _shape_split(text, limit)[:1]",
+    "test": "tests/test_delivery_never_loses.py::test_a_long_answer_arrives_whole"
   },
   {
     "name": "a long message is elided from the front only",
@@ -238,6 +315,13 @@
     "test": "tests/test_redact_wide.py::test_a_private_key_block_never_leaves_the_device"
   },
   {
+    "name": "a recall answer is not capped",
+    "file": "backend/solus/store.py",
+    "find": "        cap = limit or self.RECALL_LINES",
+    "replace": "        cap = limit or 10 ** 6",
+    "test": "tests/test_recall_cap.py::test_a_long_answer_is_capped_and_says_how_many_are_left"
+  },
+  {
     "name": "a receipt fires when the live flag is absent",
     "file": "backend/solus/agent.py",
     "find": "        return live != \"\"",
@@ -250,6 +334,13 @@
     "find": "        if not self._went_ok(_went):\n            self.trace(\"brief_not_sent\"",
     "replace": "        if False:\n            self.trace(\"brief_not_sent\"",
     "test": "tests/test_a_send_that_failed_is_not_recorded_as_sent.py::test_a_refused_brief_does_not_spend_the_day"
+  },
+  {
+    "name": "a refused send is left looking like one whose outcome was never recorded",
+    "file": "backend/solus/agent.py",
+    "find": "                if not self._send_ambiguous():\n                    self._delivery_started_clear(tid)\n                    self.trace(\"deliver_started_failed\", id=tid)",
+    "replace": "                if False:\n                    self._delivery_started_clear(tid)\n                    self.trace(\"deliver_started_failed\", id=tid)",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_a_refused_send_is_a_retry_not_an_unknowable_one"
   },
   {
     "name": "a reminder he set is held by quiet hours",
@@ -266,6 +357,20 @@
     "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_report_whose_origin_cannot_be_replied_to_still_reaches_him"
   },
   {
+    "name": "a report with nothing to attach says nothing about a document",
+    "file": "backend/solus/agent.py",
+    "find": "                    if (_substantive and not _pdfdrops and not _reads_as_failure",
+    "replace": "                    if (False and _substantive and not _pdfdrops and not _reads_as_failure",
+    "test": "tests/test_delivery_note.py::test_a_report_with_nothing_to_attach_says_so_in_its_own_words"
+  },
+  {
+    "name": "a retry after a doubt goes out with no marker",
+    "file": "backend/solus/telegram.py",
+    "find": "                    body[key] = f\"{cls.DUP_MARK}\\n{body[key]}\"",
+    "replace": "                    body[key] = body[key]",
+    "test": "tests/test_a_redelivery_that_may_duplicate_is_marked.py::test_a_retry_after_a_doubt_carries_the_marker"
+  },
+  {
     "name": "a retry clears the duplicate memory for its ask",
     "file": "backend/solus/agent.py",
     "find": "        _seen = self.__dict__.get(\"_said_recently\") or {}\n        _gone = [k for k in _seen\n                 if len(k) > self._DUP_KEY_ORIGIN\n                 and str(k[self._DUP_KEY_ORIGIN]) == str(origin)]",
@@ -280,11 +385,53 @@
     "test": "tests/test_egress.py::test_a_search_engine_on_a_private_address_is_refused"
   },
   {
+    "name": "a send that raises inside app_secret_saved leaves no record",
+    "file": "backend/solus/agent.py",
+    "find": "        except Exception as e:      # noqa: BLE001\n            self.trace(\"line_unsaid\", where=\"app_secret_saved\", what=\"_say\", err=type(e).__name__)",
+    "replace": "        except Exception as e:      # noqa: BLE001\n            pass",
+    "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
+  },
+  {
+    "name": "a set-aside delivery is swept again",
+    "file": "backend/solus/agent.py",
+    "find": "            try:\n                if self.store.kv_get(f\"dead_letter:{row['id']}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass\n            try:\n                _fin = row[\"finished\"]",
+    "replace": "            try:\n                if False and self.store.kv_get(f\"dead_letter:{row['id']}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass\n            try:\n                _fin = row[\"finished\"]",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_one_lost_outcome_is_one_notice_and_one_entry"
+  },
+  {
+    "name": "a stated value that did not land is recorded and only counted",
+    "file": "backend/solus/agent.py",
+    "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "replace": "                    if False:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "test": "tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_named_not_counted"
+  },
+  {
+    "name": "a store that cannot save says so on every failure",
+    "file": "backend/solus/agent.py",
+    "find": "        if n != self.STORE_FAIL_LINE_AT:\n            return",
+    "replace": "        if n < 1:\n            return",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_three_failures_say_one_line_and_the_line_is_not_repeated"
+  },
+  {
+    "name": "a store written by a newer build opens instead of being refused",
+    "file": "backend/solus/store.py",
+    "find": "        if _found > _mig.CURRENT:\n            raise _mig.TooNew(_found)",
+    "replace": "        if False:\n            raise _mig.TooNew(_found)",
+    "test": "tests/test_open_an_older_store.py::test_a_newer_store_is_refused_before_any_schema_runs"
+  },
+  {
     "name": "a subject with its own verb gets a second copula",
     "file": "backend/solus/agent.py",
     "find": "        if _FINITE_VERB.search(subject):",
     "replace": "        if False:  # mutation: his verb is ignored and a copula is added",
     "test": "tests/test_time_fact_subject.py::test_a_verb_subject_is_not_given_a_second_copula"
+  },
+  {
+    "name": "a suppressed line hands the caller the earlier send's id",
+    "file": "backend/solus/agent.py",
+    "find": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return 0",
+    "replace": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return _prev[1] or 0",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
   },
   {
     "name": "a tool result that answers no call in the tree is accepted",
@@ -299,13 +446,6 @@
     "find": "        armed = self.__dict__.pop(\"_turn_acks\", None) or []\n        if not armed:\n            return\n",
     "replace": "        self.__dict__.pop(\"_turn_acks\", None)\n        return\n",
     "test": "tests/test_a_turn_cannot_end_armed_and_silent.py::test_a_turn_that_ends_with_an_armed_line_sends_it"
-  },
-  {
-    "name": "a URL where a file belongs is read as an upload source",
-    "file": "backend/solus/egress.py",
-    "find": "        if re.match(r\"^[a-zA-Z][a-zA-Z0-9+.-]*://\", source):\n            return False",
-    "replace": "        if False:\n            return False",
-    "test": "tests/test_upload_sources_forms.py::test_a_url_where_a_file_belongs_is_not_a_source"
   },
   {
     "name": "a verification claim with no read in the record is replaced",
@@ -378,11 +518,25 @@
     "test": "tests/test_upload_sources_forms.py::test_a_data_argument_is_not_read_as_a_file"
   },
   {
+    "name": "execute no longer takes the store's lock",
+    "file": "backend/solus/store.py",
+    "find": "        with self._lock:\n            try:\n                cur = self._raw.execute(sql, *args)",
+    "replace": "        if True:\n            try:\n                cur = self._raw.execute(sql, *args)",
+    "test": "tests/test_a_slow_write_does_not_stop_another_writer.py::test_execute_takes_the_guard_lock"
+  },
+  {
     "name": "his own words are dropped from the summary",
     "file": "backend/solus/compact.py",
     "find": "    words = _his_words(middle)\n    if words:",
     "replace": "    words = []\n    if words:  # mutation: no verbatim section",
     "test": "tests/test_compaction_keeps_his_words.py::test_his_sentence_reaches_the_model_after_a_compaction"
+  },
+  {
+    "name": "memory_pin is no longer offered to the front",
+    "file": "backend/solus/tools.py",
+    "find": "               \"memory_list\", \"memory_pin\",",
+    "replace": "               \"memory_list\",",
+    "test": "tests/test_memory_surface.py::test_pin_is_a_tool_and_review_is_a_command"
   },
   {
     "name": "next monday is computed as the day after it",
@@ -406,6 +560,27 @@
     "test": "tests/test_egress_loop.py::test_reading_a_page_does_not_freeze_the_loop_while_it_resolves"
   },
   {
+    "name": "recency is a flat bonus again, so a fresh mention beats the answer",
+    "file": "backend/solus/store.py",
+    "find": "            scored.append((0.5 * rel + 0.3 * rec * rel + 0.2 * tw, -i, r))",
+    "replace": "            scored.append((0.5 * rel + 0.3 * rec + 0.2 * tw, -i, r))",
+    "test": "tests/test_recall_best_match.py::test_the_row_that_answers_the_question_is_served_first"
+  },
+  {
+    "name": "resuming an archive that is already live restores it a second time",
+    "file": "backend/solus/store.py",
+    "find": "    def session_is_live(self, key: str, live: str = \"chat\") -> bool:\n        \"\"\"True only when every row from this archive is already live.",
+    "replace": "    def session_is_live(self, key: str, live: str = \"chat\") -> bool:\n        return False\n        \"\"\"True only when every row from this archive is already live.",
+    "test": "tests/test_restore_twice.py::test_resume_session_twice_is_idempotent"
+  },
+  {
+    "name": "silence from the steer judge is taken as an amendment again",
+    "file": "backend/solus/agent.py",
+    "find": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])",
+    "replace": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])\n                return True",
+    "test": "tests/test_a_silent_steer_judge_is_new_work.py::test_a_silent_judge_does_not_swallow_a_new_ask"
+  },
+  {
     "name": "the address check holds the event loop",
     "file": "backend/solus/egress.py",
     "find": "        why, host, declared, answers = await asyncio.to_thread(\n            check_addresses, target, allowed)",
@@ -413,11 +588,32 @@
     "test": "tests/test_egress_loop.py::test_the_fetch_does_not_freeze_the_loop_while_it_resolves"
   },
   {
+    "name": "the ambiguous-artifact line says its line and never closes the task",
+    "file": "backend/solus/agent.py",
+    "find": "                _went = await self._say(line, reply_to=origin)\n                self._react_pick(origin, reacts.FAILED, failure=True)\n                if self._went_ok(_went):\n                    self._mark_delivered(tid, [])",
+    "replace": "                _went = await self._say(line, reply_to=origin)\n                self._react_pick(origin, reacts.FAILED, failure=True)",
+    "test": "tests/test_a_delivery_line_that_speaks_once.py::test_the_ambiguous_artifact_line_speaks_once_and_closes_the_task"
+  },
+  {
     "name": "the app boots and never points the egress record at the data dir",
     "file": "backend/solus/agent.py",
     "find": "        try:\n            _egress.configure_log(cfg.data_dir)\n        except Exception:                 # noqa: BLE001 - never block boot\n            pass",
     "replace": "        pass  # mutation: the wiring removed",
     "test": "tests/test_egress_durable_record.py::test_the_app_s_boot_is_what_points_the_record_at_the_data_dir"
+  },
+  {
+    "name": "the app leg of a send writes no delivery row",
+    "file": "backend/solus/mirror.py",
+    "find": "            _did = self._ledger_open(\"card\" if buttons is not None else \"text\",\n                                     text)\n",
+    "replace": "            _did = None     # mutation: the app leg leaves no row\n",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_a_send_the_app_took_leaves_a_delivery_row"
+  },
+  {
+    "name": "the cap-blindness warning is said once per state",
+    "file": "backend/solus/agent.py",
+    "find": "            if (self.store.kv_get(\"cap_blind_warned\") or \"\") == key:",
+    "replace": "            if False:",
+    "test": "tests/test_cost17.py::test_warning_sent_once_per_state_and_on_change"
   },
   {
     "name": "the clock in a day statement is dropped again",
@@ -448,6 +644,20 @@
     "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_the_count_survives_a_restart"
   },
   {
+    "name": "the dropped value goes back to him unredacted",
+    "file": "backend/solus/agent.py",
+    "find": "                        _phrase = (self.store.redact_text(_phrase)\n                                   if _phrase else \"\")",
+    "replace": "                        _phrase = _phrase",
+    "test": "tests/test_stated_not_stored_speaks.py::test_the_phrase_goes_out_through_redact_text"
+  },
+  {
+    "name": "the duplicate window is not the configured one",
+    "file": "backend/solus/agent.py",
+    "find": "                    and _now - _prev[0] < DUPLICATE_WINDOW_S \\",
+    "replace": "                    and _now - _prev[0] < 1e9 \\",
+    "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_the_same_sentence_a_minute_later_is_not_a_duplicate"
+  },
+  {
     "name": "the egress record is never written to disk",
     "file": "backend/solus/egress.py",
     "find": "    _append_line(entry)",
@@ -460,6 +670,13 @@
     "find": "            os.chmod(_LOG_PATH, 0o600)",
     "replace": "            os.chmod(_LOG_PATH, 0o644)",
     "test": "tests/test_egress_durable_record.py::test_the_file_is_created_0600"
+  },
+  {
+    "name": "the empty-delivery line goes out and the task stays open",
+    "file": "backend/solus/agent.py",
+    "find": "            if tid and self._went_ok(_went):\n                # the message went out, so the row is delivered: without\n                # this the silence sweep spoke for the same task again\n                # twenty seconds later with a different cause (REG-265)\n                self._mark_delivered(tid, [])",
+    "replace": "            if False:\n                self._mark_delivered(tid, [])",
+    "test": "tests/test_a_delivery_line_that_speaks_once.py::test_the_empty_delivery_line_speaks_once_and_closes_the_task"
   },
   {
     "name": "the failure streak is lost, so the ladder restarts at its first rung",
@@ -495,6 +712,20 @@
     "find": "    if deny_reason(name) is not None:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
     "replace": "    if False:\n        # BEFORE the dispatcher branch: delegate_task is answered without a\n        # schema, so a deny below this line would never be read for it.\n        return False",
     "test": "tests/test_tool_policy_deny.py::test_the_front_door_refuses_a_name_it_answers_itself"
+  },
+  {
+    "name": "the front's default groups leave people out again",
+    "file": "backend/solus/tools.py",
+    "find": "    return set(TOOLSETS) - {\"settings\", \"admin\"}",
+    "replace": "    return set(TOOLSETS) - {\"settings\", \"admin\", \"people\"}",
+    "test": "tests/test_front_can_send.py::test_a_front_turn_sees_the_send_tools"
+  },
+  {
+    "name": "the gate's timeout plugin is no longer declared",
+    "file": "backend/requirements-dev.txt",
+    "find": "pytest-xdist\npytest-timeout",
+    "replace": "pytest-xdist",
+    "test": "tests/test_gate_env.py::test_gate_plugin_flags_are_declared_and_importable"
   },
   {
     "name": "the inflight field is not held to the tree it describes",
@@ -567,6 +798,13 @@
     "test": "tests/test_retry_after_finite.py::test_a_nan_or_infinite_retry_after_is_not_a_wait"
   },
   {
+    "name": "the row a newer value superseded is never put back for the conflict pass",
+    "file": "backend/solus/store.py",
+    "find": "        rows = rows + self._superseding_siblings(rows)",
+    "replace": "        rows = list(rows)",
+    "test": "tests/test_gate_code_value.py::test_a_question_that_names_the_old_code_is_told_it_was_replaced"
+  },
+  {
     "name": "the row dedupe has a floor that does not need the row",
     "file": "backend/solus/store.py",
     "find": "        if role == \"assistant\" and isinstance(content, str) and session:\n            last = self._said_mem.get(session)\n            if (last and last[0] == content and time.time() - last[1] < 5\n                    and self._line_is_still_on_top(last[2], session)):\n                self._log_line(\"row_dedupe_from_memory\",\n                               session=str(session)[:20])\n                return None",
@@ -574,11 +812,25 @@
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_the_dedupe_has_a_floor_that_does_not_need_the_row"
   },
   {
+    "name": "the shell-on line tells the model to ask for a group instead of delegating",
+    "file": "backend/solus/prompts.py",
+    "find": "     \"Shell is on. A command or background-job ask is a delegate_task.\",",
+    "replace": "     \"Shell is on. A command or background-job ask is a use_toolsets call.\",",
+    "test": "tests/test_a_command_ask_is_a_delegate_task.py::test_with_the_shell_on_a_command_ask_is_a_delegate_task"
+  },
+  {
     "name": "the silence sweep picks up a state nothing can check",
     "file": "backend/solus/agent.py",
     "find": "                    _ck, _why = self._ckpt_read(tid)\n                    if _ck is None:",
     "replace": "                    _ck, _why = self._ckpt_read(tid)\n                    if False:  # mutation: sweep resumes regardless",
     "test": "tests/test_resume_refuses_bad_checkpoint.py::test_the_sweep_refuses_it_instead_of_picking_it_up"
+  },
+  {
+    "name": "the silence sweep speaks for a row already set aside",
+    "file": "backend/solus/agent.py",
+    "find": "            try:\n                if self.store.kv_get(f\"dead_letter:{tid}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass",
+    "replace": "            try:\n                if False and self.store.kv_get(f\"dead_letter:{tid}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass",
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_the_silence_sweep_leaves_a_set_aside_row_alone"
   },
   {
     "name": "the spawn-shape check is off, so a shell server is accepted",
@@ -593,6 +845,20 @@
     "find": "the line never will.\"\"\"\n        if task_id is None:",
     "replace": "the line never will.\"\"\"\n        return\n        if task_id is None:",
     "test": "tests/test_fixes.py::test_a_resumed_task_that_answers_first_never_sends_the_start_line"
+  },
+  {
+    "name": "the stated-value check calls every value held",
+    "file": "backend/solus/store.py",
+    "find": "    if want in hay:\n        return True",
+    "replace": "    if True:\n        return True",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_value_the_store_does_not_hold_is_still_missing"
+  },
+  {
+    "name": "the stated-value check compares his words against the row unnormalised",
+    "file": "backend/solus/store.py",
+    "find": "    return \" \".join(out.split())",
+    "replace": "    return \" \".join(str(value or \"\").lower().split())",
+    "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_date_the_composer_rewrote_is_not_missing"
   },
   {
     "name": "the stop counts a command it never confirmed dead",
@@ -614,6 +880,13 @@
     "find": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = await self.stop_all()",
     "replace": "            names = [_clip(t[\"title\"], 50)\n                     for t in self.store.running_tasks()]\n            n = 1  # the reply says stopped, nothing is stopped",
     "test": "tests/test_stop_stops_the_work.py::test_the_running_worker_is_actually_cancelled"
+  },
+  {
+    "name": "the store says it can be written without trying",
+    "file": "backend/solus/store.py",
+    "find": "        try:\n            self.kv_set(\"write_probe\", str(time.time()))\n            self.kv_del(\"write_probe\")\n        except Exception:           # noqa: BLE001 - the answer is the return\n            return False\n        return True",
+    "replace": "        return True",
+    "test": "tests/test_a_store_that_cannot_write_is_visible.py::test_the_store_answers_whether_it_can_be_written"
   },
   {
     "name": "the store says it cannot save once, on the orphaned path",

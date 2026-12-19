@@ -26,6 +26,56 @@ class MirrorTG:
     def __getattr__(self, name):
         return getattr(self._real, name)
 
+    def _ledger_store(self):
+        """The store that owns the delivery ledger, or None.
+
+        The app leg has no transport of its own, so it borrows the real one's
+        store. A wrapper built without one records nothing rather than raising
+        into a send."""
+        store = getattr(self._real, "_store", None)
+        if store is None:
+            store = self.__dict__.get("_store")
+        return store
+
+    def _ledger_open(self, kind: str, text: str) -> int | None:
+        """A row for this send, written before it happens.
+
+        THE APP LEG IS A SEND PATH AND IT HAD NO ROW (main 12-19). Live, task
+        55's answer went to his app at 04:35:21 - the trace has `deliver_step
+        step "send" len 2 head "Hi"` and then `step "sent"` - and the
+        delivery ledger has nothing between 04:06 and 04:36:23. The row is
+        written by the real transport's own obligation code, which this branch
+        never reaches: an app-origin reply is answered by the app alone. So the
+        one leg that reaches him when he writes in the app was invisible to the
+        ledger that answers "was he told?", and the sweep read a send that
+        happened as a send that never began."""
+        store = self._ledger_store()
+        if store is None:
+            return None
+        summary = (str(text or "").strip().split("\n")[0][:120]
+                   or "(app message)")
+        try:
+            return store.delivery_add("app", kind, summary)
+        except Exception:       # noqa: BLE001 - never block a send
+            return None
+
+    def _ledger_settle(self, did, landed: bool, error: str = "") -> None:
+        """Say how the send ended. A refused send is recorded as refused, not
+        as sent: a row that says sent for a line the app never took is the same
+        defect wearing the other coat."""
+        store = self._ledger_store()
+        if not did or store is None:
+            return
+        try:
+            if landed:
+                store.delivery_sent(did)
+            else:
+                store.delivery_attempt(did,
+                                       error or "the app did not take it",
+                                       None)
+        except Exception:       # noqa: BLE001 - never block a send
+            pass
+
     def _emit(self, type_, **kw) -> bool:
         """True when the app took the event, False when it did not.
 
@@ -62,6 +112,9 @@ class MirrorTG:
         if reply_to is not None and reply_to < 0:
             # the owner wrote in the app: the answer stays in the app
             _APP_ORIGIN.set(True)
+            # THE ROW EXISTS BEFORE THE SEND, on this leg too (main 12-19)
+            _did = self._ledger_open("card" if buttons is not None else "text",
+                                     text)
             if buttons is None:
                 _app = self._emit("reply", text=text)
             else:
@@ -69,6 +122,8 @@ class MirrorTG:
                 # the app must show, never a silent drop
                 _app = self._emit("approval", text=text,
                                   buttons=[str(b[0]) for b in buttons])
+            self._ledger_settle(_did, bool(_app),
+                                "the app stream did not take it")
             # his own app turn: the app is the only leg this line has, and it
             # is the leg that reaches him
             # HE WROTE IN THE APP, SO THE APP IS THE LEG THAT REACHES HIM
