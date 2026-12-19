@@ -114,6 +114,49 @@ def _prune_old_results(messages: list, keep_tail: int = 6,
     return out
 
 
+def _prune_to_budget(msgs: list, total: int, budget: int,
+                     stub_chars: int = 160) -> tuple:
+    """Tool output gives way before anything else, oldest first, and the
+    newest batch of results is the token-budget tail that never does.
+
+    THE NEWEST RESULT WAS THE FIRST THING CUT (12-19). The count-based prune
+    above leaves the last six messages alone whatever they weigh, and on an
+    8k window three rounds of a 20k-character page is already over. What came
+    next was dropping whole turns and then _shrink_big, which cuts the largest
+    string and on a tie the newest: measured on a worker loop, the result the
+    model had just asked for came back a quarter of its size while an older
+    page sat beside it whole, and one step later the drop took the newest
+    result out of the request entirely. Hermes context_compressor prunes old
+    tool output to a stub before it summarises or drops anything; this is
+    that order on the send path, with the tail kept by what it is (the batch
+    being answered) rather than by a message count. The owner's words are
+    not touched here: only tool results are stubbed."""
+    last_call = max((i for i, m in enumerate(msgs)
+                     if m.get("role") == "assistant" and m.get("tool_calls")),
+                    default=-1)
+    out = list(msgs)
+    for i, m in enumerate(out):
+        if total <= budget:
+            break
+        if i >= last_call or m.get("role") != "tool":
+            continue
+        c = m.get("content")
+        if not isinstance(c, str) or len(c) <= stub_chars + 60:
+            continue
+        before = _msg_tokens(m)
+        size = len(c)
+        if c.startswith("[old result pruned, "):
+            # already stubbed once: keep the marker's size, shorten the head
+            size = c[len("[old result pruned, "):].split(" ", 1)[0]
+            c = c.split("] ", 1)[1] if "] " in c else c
+        m = dict(m)
+        m["content"] = (f"[old result pruned, {size} chars] "
+                        + " ".join(c[:stub_chars].split()))
+        out[i] = m
+        total += _msg_tokens(m) - before
+    return out, total
+
+
 # a provider with no declared window still gets trimmed: unknown must not
 # mean unlimited, or a long chat ends in a provider "context too long" error
 DEFAULT_CONTEXT = 32000
@@ -141,6 +184,8 @@ def _fit_messages(messages: list, tools: list | None, reserve: int,
         return messages, 0
     pruned = _prune_old_results(messages)
     ptotal = sum(_msg_tokens(m) for m in pruned)
+    if ptotal > budget:
+        pruned, ptotal = _prune_to_budget(pruned, ptotal, budget)
     if ptotal <= budget:
         return (pruned if pruned != messages else messages), 0
     messages, total = pruned, ptotal

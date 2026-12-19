@@ -82,8 +82,47 @@ def _elide_middle(text: str, limit: int) -> str:
     return text[:head] + " [...] " + text[-tail:]
 
 
+_CHECKPOINT = "[earlier steps, summarised to fit the context;"
+
+
+def _carried_words(note: str) -> list:
+    """The verbatim section of an earlier checkpoint, as the quoted messages
+    it holds (newest first, as written)."""
+    at = note.find(VERBATIM_HEADING)
+    if at < 0:
+        return []
+    body = note[at + len(VERBATIM_HEADING):]
+    end = body.find(OVERRIDE_LINE)
+    body = body[:end] if end >= 0 else body
+    out = []
+    for block in re.split(r"\n\s*\n", body.strip()):
+        lines = [ln[2:] if ln.startswith("> ") else ln.lstrip(">")
+                 for ln in block.splitlines()]
+        text = "\n".join(lines).strip()
+        if text:
+            out.append(text)
+    return out
+
+
+def _without_words(note: str) -> str:
+    """An earlier checkpoint minus its verbatim section, which code carries
+    forward by itself (_his_words), so the summariser's budget goes to the
+    Facts it has to merge."""
+    at = note.find(VERBATIM_HEADING)
+    return note[:at].rstrip() if at >= 0 else note
+
+
 def _his_words(middle: list) -> list:
-    """The real user messages of the compacted region, newest first."""
+    """The real user messages of the compacted region, newest first.
+
+    HIS WORDS SURVIVE A SECOND COMPACTION TOO (12-19). A worker on an 8k
+    window compacts every few steps, and from the second pass on the middle
+    begins with the previous checkpoint. That note is synthetic, so it was
+    skipped, and the verbatim section it carried went with it: measured, an
+    owner note with a condition ("when the fare is above Rs 9,000 ... ask me
+    first") was in the first checkpoint and gone from the transcript by the
+    second. The quoted words of an earlier checkpoint are older than every
+    message after it, so they go after them, under the same budget."""
     out, used = [], 0
     for m in reversed(middle):
         if not isinstance(m, dict) or m.get("role") != "user":
@@ -92,6 +131,15 @@ def _his_words(middle: list) -> list:
         if not isinstance(c, str) or not c.strip():
             continue
         text = c.strip()
+        if text.startswith(_CHECKPOINT):
+            for said in _carried_words(text):
+                room = VERBATIM_BUDGET_CHARS - used
+                if room <= 40:
+                    break
+                piece = _elide_middle(said, min(VERBATIM_MSG_MAX, room))
+                out.append("> " + piece.replace("\n", "\n> "))
+                used += len(piece)
+            continue
         if text.startswith(_SYNTHETIC_PREFIXES):
             continue
         room = VERBATIM_BUDGET_CHARS - used
@@ -198,10 +246,16 @@ def render(middle: list, cap: int = 9000, *, capped_worker: bool = False) -> str
         # Redact before cutting, while delimited secrets still match whole.
         if capped_worker:
             c = redact(c)
-            if role == "user" and c.startswith(
-                    "[earlier steps, summarised to fit the context;"):
-                previous = c
-                continue
+        # THE PREVIOUS CHECKPOINT IS NOT A 500-CHARACTER USER LINE (12-19).
+        # On the proactive path it was rendered like any other message and cut
+        # at 500 characters, and its Facts sit after Goal and Done: measured,
+        # the second summary's prompt never saw a PNR the first one kept, so
+        # a summariser could only drop it. Iterative compaction updates the
+        # previous summary (Hermes context_compressor does the same), so it
+        # gets its own reserved room on every path, not only after a 400.
+        if role == "user" and c.startswith(_CHECKPOINT):
+            previous = _without_words(c)
+            continue
         for tc in m.get("tool_calls") or []:
             f = tc.get("function") or {}
             by_id[tc.get("id")] = f.get("name", "?")
