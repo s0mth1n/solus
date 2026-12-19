@@ -845,7 +845,35 @@ mem_mb=$(awk '/MemTotal/{printf "%d", $2/1024}' /proc/meminfo 2>/dev/null || ech
 # under a test root the swapfile and fstab are that root's, never the host's
 swapfile="${ROOT}/swapfile"
 fstab="${ROOT}/etc/fstab"
-if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
+# ACTIVE SWAP IS WHAT THE KERNEL SAYS, NOT WHAT IS ON DISK (12-19). This step
+# called a host swapped because a file existed at $swapfile. The box had a
+# 1 GiB /swapfile dated 12-16 that was in no /proc/swaps at all, so it had no
+# swap while a rehearsal installed into it, and the deploy was OOM-killed
+# twice. A file on disk is a leftover, not swap: the active areas are read
+# from /proc/swaps, and a test root stages its own table with SOLUS_SWAPS_FILE
+# so a case never depends on the host it runs on.
+swaps_file="${SOLUS_SWAPS_FILE:-/proc/swaps}"
+swap_mb=0
+if [ -r "$swaps_file" ]; then
+  swap_mb=$(awk 'NR > 1 { s += $3 } END { printf "%d", s / 1024 }' \
+    "$swaps_file" 2>/dev/null || echo 0)
+fi
+case "${swap_mb:-0}" in
+  ''|*[!0-9]*) swap_mb=0 ;;
+esac
+if [ "$swap_mb" -gt 0 ]; then
+  printf '  %s MB RAM, %s MB swap active: nothing to do\n' \
+    "${mem_mb:-?}" "$swap_mb"
+elif [ -e "$swapfile" ]; then
+  # A SWAPFILE THAT IS NOT ENABLED IS A WARNING, NOT A PASS (12-19). The file
+  # is there and the box still has no swap; saying "present" here is how the
+  # box above went into a deploy with none.
+  printf '  WARNING: %s is on disk but no swap is active, so this box has none\n' \
+    "$swapfile"
+  printf '  enable it with: swapon %s\n' "$swapfile"
+  printf '  and add "%s none swap sw 0 0" to %s so it survives a reboot\n' \
+    "$swapfile" "$fstab"
+elif [ "${mem_mb:-0}" -lt 1500 ]; then
   step 2/9 "1 GB swapfile (${mem_mb} MB RAM, no swap yet)"
   # A swapfile is a nicety, not a requirement: on a ZFS root (or an overlay
   # that refuses holes) fallocate and swapon fail, and failing the whole
@@ -886,8 +914,8 @@ if [ "${mem_mb:-0}" -lt 1500 ] && [ ! -e "$swapfile" ]; then
     fi
   fi
 else
-  printf '  %s MB RAM, swap %s: nothing to do\n' "${mem_mb:-?}" \
-    "$([ -e "$swapfile" ] && echo present || echo absent)"
+  printf '  %s MB RAM, no swap active: nothing to do at this size\n' \
+    "${mem_mb:-?}"
 fi
 
 # --------------------------------------------------------------- 3. the user

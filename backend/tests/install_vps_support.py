@@ -183,7 +183,15 @@ def _repo(tmp_path, with_package=False, health="degraded", problem="",
 
 def _env(tmp_path, repo, bin_dir, **extra):
     env = dict(os.environ)
+    # THE SWAP STEP READS THE KERNEL'S ACTIVE SET (12-19), so a test root
+    # stages its own table: an empty one unless the case says otherwise. Without
+    # this a case about creating a swapfile would pass or fail on whether the
+    # machine running the suite happens to have swap.
+    swaps = tmp_path / "swaps"
+    if not swaps.exists():
+        swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n")
     env.update({
+        "SOLUS_SWAPS_FILE": str(swaps),
         "PATH": f"{bin_dir}:{env['PATH']}",
         "SOLUS_ROOT": str(tmp_path / "root"),
         "SOLUS_REPO": str(repo),

@@ -994,3 +994,76 @@ def test_the_sandbox_proof_script_compiles():
     missing = {n for n in names if n in ("tempfile", "shutil", "json", "time",
                                          "os", "sys")}
     assert missing <= imported, sorted(missing - imported)
+
+
+def _swap_step_out(tmp_path, repo, name, swapfile_mb=None,
+                   active_rows=""):
+    """Run the install with step 2 staged and return its output.
+
+    A 512 MB host shim puts step 2 on its small-host path anywhere, and the
+    ZFS swapon shims make the create attempt fail the way a ZFS root does, so
+    every case here is about what the step SAYS rather than what the host can
+    do. The active swap table is the case's own (SOLUS_SWAPS_FILE), because
+    that is what the installer now reads.
+    """
+    d = tmp_path / name
+    d.mkdir()
+    bin_dir = d / "fakebin"
+    bin_dir.mkdir()
+    _small_host_shim(bin_dir)
+    _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "systemctl", "#!/bin/sh\nexit 0\n")
+    swaps = d / "swaps"
+    swaps.write_text("Filename\tType\tSize\tUsed\tPriority\n" + active_rows)
+    if swapfile_mb is not None:
+        root = d / "root"
+        root.mkdir()
+        (root / "swapfile").write_bytes(b"\0" * 1024)
+    env = _env(tmp_path, repo, bin_dir, SOLUS_ROOT=str(d / "root"),
+               SOLUS_SWAPS_FILE=str(swaps))
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=180)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_the_swap_step_reads_active_swap_not_a_file_on_disk(tmp_path):
+    """A /swapfile on disk is not swap (12-19).
+
+    The box had a 1 GiB /swapfile dated 12-16 that was in no /proc/swaps at
+    all. Step 2 called that "swap present: nothing to do", so the box went
+    into a deploy with no swap and the rehearsal was OOM-killed twice on it.
+    Three states, three different true sentences, and none of them may claim
+    a swap area the kernel does not have.
+    """
+    # 1. no swapfile, no active swap: the step tries to make one (the ZFS
+    #    shims refuse it, so it says so and carries on)
+    repo = _repo(tmp_path)
+    rc, out = _swap_step_out(tmp_path, repo, "none")
+    assert rc == 0, out[-1500:]
+    assert "no swap" in out and "continuing without it" in out, out[-1500:]
+    assert "nothing to do" not in out, out[-1500:]
+    assert "WARNING" not in out, out[-1500:]
+
+    # 2. a swapfile on disk, not enabled: a warning that names the file, says
+    #    the box has none, and says what to do about it
+    rc, out2 = _swap_step_out(tmp_path, repo, "idle", swapfile_mb=1)
+    assert rc == 0, out2[-1500:]
+    assert "WARNING" in out2, out2[-1500:]
+    assert "is on disk but no swap is active" in out2, out2[-1500:]
+    assert "swapon" in out2, out2[-1500:]
+    assert "1 GB swapfile on" not in out2, out2[-1500:]
+    assert "nothing to do" not in out2, out2[-1500:]
+
+    # 3. swap active: the size the kernel reports, and nothing to do
+    rc, out3 = _swap_step_out(
+        tmp_path, repo, "on", active_rows="/swapfile file 1048576 0 -2\n")
+    assert rc == 0, out3[-1500:]
+    assert "1024 MB swap active" in out3, out3[-1500:]
+    assert "nothing to do" in out3, out3[-1500:]
+    assert "WARNING" not in out3, out3[-1500:]
+    assert "no swap" not in out3, out3[-1500:]
+
+    # and the three states do not read as one another
+    assert len({out.split("swap for a small host", 1)[1].split("\n")[1],
+                out2.split("swap for a small host", 1)[1].split("\n")[1],
+                out3.split("swap for a small host", 1)[1].split("\n")[1]}) == 3
