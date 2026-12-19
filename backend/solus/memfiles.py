@@ -56,9 +56,18 @@ def clean(text: str) -> str:
 
 
 def read(data_dir: str, which: str) -> str:
-    """The file's text; empty when missing or unreadable. Never raises,
-    bad bytes are replaced, and a runaway file is cut at twice its cap."""
-    key = _name(which)
+    """The file's text; empty when missing, unreadable, or not one of the five.
+    Never raises, bad bytes are replaced, and a runaway file is cut at twice
+    its cap.
+
+    AN UNKNOWN NAME IS THE EMPTY ANSWER, NOT A RAISE (issue #182): the promise
+    is "never raises", and read() is what a page render and a prompt build call
+    with a name they got from somewhere else. The strict check stays where a
+    typo would create a file instead of read one - write() and path_of()."""
+    try:
+        key = _name(which)
+    except MemFileError:
+        return ""
     try:
         with open(path_of(data_dir, key), "rb") as f:
             raw = f.read(MAX_CHARS[key] * 8)
