@@ -112,13 +112,30 @@ sys.exit(prepush.main(sys.argv[1:]))
 ''' % os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
-def _git(root: str, args: list) -> str:
+class GitUnavailable(RuntimeError):
+    """git could not be run at all, so a check that uses it never ran.
+
+    THE DIFFERENCE THIS EXISTS FOR (issue #185): _git answered "" both when git
+    ran and printed nothing and when git could not run at all. A prepush check
+    that never executed was therefore indistinguishable from one that ran and
+    found nothing, which is the one outcome a gate must never report."""
+
+
+def _run(root: str, args: list):
+    """(returncode, stdout) for a git command, or GitUnavailable."""
     try:
         res = subprocess.run(["git"] + args, cwd=root, capture_output=True,
                              text=True, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return res.stdout if res.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError) as e:
+        raise GitUnavailable(str(e) or type(e).__name__) from e
+    return res.returncode, res.stdout
+
+
+def _git(root: str, args: list) -> str:
+    """git's output, or "" when it ran and said nothing useful. A git that
+    cannot run raises rather than answering empty: see GitUnavailable."""
+    code, out = _run(root, args)
+    return out if code == 0 else ""
 
 
 def commits_being_pushed(root: str, stdin_text: str) -> list:
@@ -205,8 +222,11 @@ def changed_paths(root: str, commits: list) -> list:
     if not commits:
         return []
     oldest = commits[-1]
-    base = _git(root, ["rev-parse", "--verify", "--quiet",
-                       "%s^" % oldest]).strip()
+    # exit 1 here is a real answer ("there is no parent"), not a failure to
+    # run, so this one goes through _run: the two must not be conflated
+    code, out = _run(root, ["rev-parse", "--verify", "--quiet",
+                            "%s^" % oldest])
+    base = out.strip() if code == 0 else ""
     if not base:
         base = _git(root, ["hash-object", "-t", "tree", "/dev/null"]).strip()
     return _git(root, ["diff", "--name-only", "%s..%s"
@@ -290,8 +310,28 @@ def docs_step(root: str, commits: list, changed: list,
 
 
 def review(root: str, stdin_text: str = "", now: float | None = None) -> dict:
-    """What this push would add, split into blocking and advisory."""
+    """What this push would add, split into blocking and advisory.
+
+    A GIT THAT CANNOT RUN IS NOT A CLEAN PUSH (issue #185): the whole review
+    needs git, so when it cannot run this answers with a blocking finding that
+    says the push was not reviewed, and render() says the same in its first
+    line rather than falling through to "nothing to push"."""
     started = time.time()
+    try:
+        return _review(root, stdin_text, started, now)
+    except GitUnavailable as e:
+        return {"commits": [], "advisory": [], "files": [], "docs": {},
+                "seconds": round((now if now is not None else time.time())
+                                 - started, 2),
+                "git_error": str(e),
+                "blocking": [{"class": "the push was not reviewed",
+                              "path": "git", "line": 0, "severity": "high",
+                              "cost": "git could not be run (%s), so nothing "
+                                      "in this push was reviewed" % e}]}
+
+
+def _review(root: str, stdin_text: str, started: float,
+            now: float | None) -> dict:
     commits = commits_being_pushed(root, stdin_text)
     lines = added_lines(root, commits)
     by_file = {}
@@ -337,6 +377,11 @@ def review(root: str, stdin_text: str = "", now: float | None = None) -> dict:
 
 
 def render(got: dict) -> str:
+    if got.get("git_error"):
+        # NOT "nothing to push": that sentence is a claim the review never
+        # earned (issue #185).
+        return ("Solus review: NOT RUN - git could not be run (%s). This push "
+                "was not reviewed." % got["git_error"])
     if not got["commits"]:
         return ("Solus review: nothing to push (no commits in this push). "
                 "%.2fs" % got["seconds"])
