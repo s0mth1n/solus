@@ -548,8 +548,13 @@ FRONT_TOOLS = [
         "says nothing, and the same page again says nothing. Minimum interval "
         "30 minutes. Default on fire: alert the owner. If 'action' is given, "
         "also start that task automatically (e.g. 'compare the new price "
-        "against other shops').",
+        "against other shops'). 'ignore': phrases whose lines never count "
+        "(';'-separated, e.g. 'Sponsored'); 'focus': a phrase, only the "
+        "lines around it are watched (e.g. 'Rent'). Clocks, 'x minutes "
+        "ago' and visitor counters are ignored on their own.",
         {"url": {"type": "string"},
+         "ignore": {"type": "string"},
+         "focus": {"type": "string"},
          "topic": {"type": "string"},
          "mode": {"type": "string",
                   "enum": ["changed", "contains", "condition", "topic"]},
@@ -13069,12 +13074,27 @@ async def _watch_add(args, ctx, app):
         if not granted:
             return ("denied: the owner did not approve the watch action; "
                     "the watch was not set")
+    from . import pagewatch
+    # bounded at the gate: a long list must not grow the row (12-19)
+    ignore = pagewatch.phrases(args.get("ignore"))
+    focus = " ".join(str(args.get("focus") or "").split())[
+        :pagewatch.FOCUS_MAX]
     wid = ctx.store.watch_add(
         url, mode, pattern or None, every, time.time() + 60, action=action,
         cooldown_seconds=max(int(args.get("cooldown_minutes") or 0), 0) * 60,
         fire_each=bool(args.get("fire_each")),
         kind="topic" if mode == "topic" else "url",
-        topic=topic or None)
+        topic=topic or None, ignore_text=";".join(ignore) or None,
+        focus_text=focus or None)
+    if mode == "condition":
+        # SAY HOW IT WILL BE JUDGED (12-19): by a rule read from his words,
+        # with no model call, or by the light model when the words do not
+        # read as one. He can tell a mis-read rule from the first reply.
+        _r = pagewatch.rule(pattern)
+        judged = (f"; checked by rule: {pagewatch.describe(_r)}" if _r
+                  else "; judged by the light model each check")
+    else:
+        judged = ""
     if card and app is not None:
         # THE ID GOES WHERE HE IS LOOKING (main 12-17): the card he tapped
         # is the thing that armed this watch, so the handle belongs on that
@@ -13121,7 +13141,12 @@ async def _watch_add(args, ctx, app):
             return (f"error: I will not fetch {url} - {said}. "
                     "The watch was not set")
         body = resp.text
-        if mode == "contains" and pattern:
+        if int(getattr(resp, "status_code", 200) or 200) >= 400:
+            # an error page is not the baseline: the first good read is
+            body = None
+        if body is None:
+            pass
+        elif mode == "contains" and pattern:
             if pattern.lower() in body.lower():
                 note = (f'; note: the page already contains "{pattern}"'
                         " right now")
@@ -13130,18 +13155,24 @@ async def _watch_add(args, ctx, app):
                 ctx.store.watch_update(wid, state="0",
                                        next_due=time.time() + 60)
         elif mode == "changed":
-            from .agent import _page_text
-            text = _page_text(body)
-            h = hashlib.sha256(text.encode()).hexdigest()[:16]
+            # the same view and fingerprint the checks use, so the first
+            # check compares like with like (12-19)
+            text = "\n".join(pagewatch.view(body, ignore, focus))
+            h = hashlib.sha256(
+                pagewatch.fingerprint(text).encode()).hexdigest()[:16]
             ctx.store.watch_update(wid, state=h, next_due=time.time() + 60,
-                                   last_text=text[:20000], last_status=200)
+                                   last_text=text[:pagewatch.TEXT_MAX],
+                                   last_status=200)
             note = "; current page captured as the baseline"
     except Exception:
         pass                  # a failed baseline: the first tick sets it
     return (f"watch set (id {wid}): {url} ({mode}"
             + (f" '{pattern}'" if pattern else "")
             + f", every {every // 60}min)"
-            + (f"; on fire: {action}" if action else "") + note)
+            + (f"; on fire: {action}" if action else "") + judged
+            + (f"; watching only around '{focus}'" if focus else "")
+            + (f"; ignoring lines with: {', '.join(ignore)}" if ignore else "")
+            + note)
 
 
 def _watch_stop(args, ctx, app):

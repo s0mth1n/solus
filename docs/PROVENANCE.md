@@ -47,6 +47,7 @@ stays idea-only forever, from public docs alone.
 | Missed-slot catch-up with grace clamp + late status | Hermes missed-fire handling | MIT | idea | - | planned | planned |
 | One-shots deactivate after outcome, refire once on boot | OpenClaw | MIT | idea | - | planned | planned |
 | Watch baseline at save; 'changed' hashes extracted text | Nod; changedetection.io | Apache-2.0 / MIT | idea | - | planned | planned |
+| Watch ignore/focus phrases and plain-words conditions (number below/above, text appears/disappears) judged by rule, clocks and counters masked out of the hash (12-19) | changedetection.io ignore text, include filters and conditions (the mechanism as described on docs/COMPARISON.md row 42; no code read or copied) | Apache-2.0 | idea | - | solus/pagewatch.py | tests/test_watch_noise_conditions.py |
 | Permanent-request class (404/409/413/422/400) with no retry/cooldown; retired-model 24h bench | LiteLLM; nanobot NON_FALLBACK; OpenClaw | MIT / MIT / MIT | idea | - | planned | planned |
 | Durable result delivery (delivered flag + boot sweep re-deliver) | OpenClaw announce; Hermes admission recovery | MIT | idea | - | planned | planned |
 | Group observe mode (rolling in-memory buffer, untrusted-wrapped) | Hermes observe_unmentioned_group_messages | MIT | idea | - | planned | planned |

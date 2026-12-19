@@ -838,7 +838,9 @@ CREATE TABLE IF NOT EXISTS watches (
   topic TEXT,                     -- the search words, for kind=topic
   last_text TEXT,                 -- the text the last hash was taken from, so
                                   -- a change can say WHAT changed
-  last_status INTEGER NOT NULL DEFAULT 0
+  last_status INTEGER NOT NULL DEFAULT 0,
+  ignore_text TEXT,               -- phrases whose lines are skipped, ';'-joined
+  focus_text TEXT                 -- only the lines around this phrase count
 );
 CREATE TABLE IF NOT EXISTS search_cache (
     qkey TEXT PRIMARY KEY,
@@ -11507,14 +11509,16 @@ class Store:
     def watch_add(self, url: str, mode: str, pattern, every_seconds: int,
                   next_due: float, action=None, cooldown_seconds: int = 0,
                   fire_each: bool = False, kind: str = "url",
-                  topic=None) -> int:
+                  topic=None, ignore_text=None, focus_text=None) -> int:
         cur = self.db.execute(
             "INSERT INTO watches"
             " (url, mode, pattern, every_seconds, next_due, action,"
-            "  cooldown_seconds, fire_each, kind, topic)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "  cooldown_seconds, fire_each, kind, topic, ignore_text,"
+            "  focus_text)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (url, mode, pattern, every_seconds, next_due, action,
-             int(cooldown_seconds), 1 if fire_each else 0, kind, topic))
+             int(cooldown_seconds), 1 if fire_each else 0, kind, topic,
+             ignore_text, focus_text))
         self.db.commit()
         return cur.lastrowid
 
