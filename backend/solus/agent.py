@@ -1509,6 +1509,28 @@ def _reports_ids(tg) -> bool:
     return bool(getattr(tg, "has_message_ids", True))
 
 
+class _Went(int):
+    """A send's own answer: the transport id, and whether it reached him.
+
+    THE LEGS TRAVEL WITH THE VALUE (12-19). Which leg took a send used to be
+    read back off the transport (`tg.last_legs`), a dict that describes the
+    LAST send, so a caller asking about a value that came from no send at all
+    got the previous line's answer. Live 12-19: a blocked report for an app
+    request skipped the fallback and was marked delivered because the turn's
+    ack had been an app reply and `_went_ok(0)` read that ack's legs. The
+    answer now travels inside the value, so no caller can read another send's,
+    and a bare int carries no claim about a delivery at all.
+
+    It is an int because `_went` is also the id a caller edits, replies to or
+    stores: every one of those keeps working unchanged. (No `__slots__`: an
+    int subtype has no fixed layout to put a slot in.)
+    """
+    def __new__(cls, value, reaches_him):
+        got = int.__new__(cls, int(value or 0))
+        got.reaches_him = bool(reaches_him)
+        return got
+
+
 def _removed_words(old: str, new: str) -> list:
     """The phrases a strip would have taken out of a text, whole.
 
@@ -3313,11 +3335,25 @@ class Solus:
         tried again twenty seconds later - 80 times. That is not a transient
         failure and no amount of retrying makes it one: the id cannot be
         replied to, so the report has to go out on a route that can reach him
-        (the proactive fan-out) or be set aside on the first failure."""
+        (the proactive fan-out) or be set aside on the first failure.
+
+        AN APP ID IS REPLYABLE WHERE THE APP IS (12-19). `int(origin) > 0`
+        read every negative id as a synthetic counter with no message behind
+        it, and on the deployed box that meant every blocked report for an
+        app request took the notice route - which did not speak in the app
+        either. With the app api on, `tg` is MirrorTG and its negative branch
+        emits the line into app_history, the leg he is actually reading, so
+        the id is replyable and the report belongs in the conversation it
+        answers. Without the app api there is no such leg and the 12-18
+        judgement stands: the notice route, or set aside on the first
+        failure."""
         try:
-            return int(origin) > 0
+            n = int(origin)
         except (TypeError, ValueError):
             return False
+        if n > 0:
+            return True
+        return n < 0 and bool(getattr(self, "appapi", None))
 
     def _delivery_owed_to_him(self, row) -> bool:
         """Whether this delivery was owed to him, or is a row from elsewhere.
@@ -11132,24 +11168,42 @@ class Solus:
                     self.trace("blocked_report_had_no_words", id=tid)
                 # the drafts above are held, not sent: this branch sends the
                 # report and nothing else, so the mark follows that send
+                #
+                # A PASS THAT SENT NOTHING HAS NO ANSWER TO INHERIT (12-19).
+                # This used to set `_went = 0` and ask `_went_ok(0)`, which
+                # read the transport's `last_legs` - the previous send's
+                # answer. Live on the deployed box: the turn's ack was an app
+                # reply, so `_went_ok(0)` came back True, the fallback below
+                # never ran, the row was marked delivered and the report he
+                # needed ("I could not read this file") was never said. The
+                # attempt and its answer are now two facts, and only a send
+                # that happened can say it reached him.
+                _said = False
                 if self._replyable_origin(origin):
                     _went = await self._say(line, reply_to=origin)
+                    _said = self._went_ok(_went)
+                    if not _said:
+                        self.trace("blocked_report_reply_refused", id=tid)
                 else:
                     # AN ID THAT CANNOT BE REPLIED TO IS NOT A FAILURE TO
-                    # RETRY (12-18): a synthetic id from /v1/message has no
-                    # chat message behind it, so a reply to it fails every
-                    # time. Go straight to the route that can reach him.
+                    # RETRY (12-18): a synthetic id from /v1/message with no
+                    # app behind it has no message to reply to, so a reply to
+                    # it fails every time. Go straight to the route that can
+                    # reach him.
                     self.trace("blocked_report_origin_unreplyable", id=tid)
-                    _went = 0
-                if not self._went_ok(_went):
-                    # the reply route refused: the same words to every chat
-                    # that can reach him, which is the route a notice takes
-                    self.trace("blocked_report_reply_refused", id=tid)
+                if not _said:
+                    # the reply route refused, or there is none: the same
+                    # words to every chat that can reach him, which is the
+                    # route a notice takes - and on a box whose front door is
+                    # the app, that route speaks in the app too
                     _went = await self._say(line, proactive=True)
+                    _said = self._went_ok(_went)
+                    self.trace("blocked_report_fallback" if _said
+                               else "blocked_report_fallback_failed", id=tid)
                 self._react_pick(origin, reacts.FAILED, failure=True)
-                if self._went_ok(_went):
+                if _said:
                     self._mark_delivered(tid, [])
-                self.trace("blocked_report" if self._went_ok(_went)
+                self.trace("blocked_report" if _said
                            else "blocked_report_not_said", id=tid)
                 return
             if tid and origin and self.store.kv_get(f"ask_said:{origin}"):
@@ -28189,7 +28243,7 @@ class Solus:
             # and it is worse than the warning it was carrying. A card is
             # not empty when its buttons are the message.
             self.trace("empty_send_refused", where=str(kw.get("where") or "")[:40])
-            return 0
+            return _Went(0, False)
         # a line is about to land, so the photo turn's "reading it" note is
         # no longer news: it is dropped here, at the one place a text leaves,
         # rather than in each branch that answers (see _photo_wait_note)
@@ -28259,9 +28313,10 @@ class Solus:
                 # the same fact as above: a transport with no ids answers 0 for
                 # a notice the app did take, and a notice with no row is a
                 # notice nothing can answer for later
-                if n or not _reports_ids(self.tg):
+                _okp = self._legs_said(n)
+                if _okp:
                     self._record_said(text)
-                return n
+                return _Went(n, _okp)
         # the claim guard is one of outgoing's registered guards now, applied
         # in the pipeline above with the ids, the date conflict and the score.
         # Calling it here as well ran it twice per text, which the once-per-
@@ -28369,8 +28424,13 @@ class Solus:
                            sent=False, card=bool(kw.get("buttons")),
                            text=str(text or "")[:60])
                 if kw.get("buttons"):
-                    return _prev[1] or 0
-                return 0
+                    # the earlier card is still live and its id is the handle
+                    # he answers it with; it reached him, so this says so
+                    return _Went(_prev[1] or 0, True)
+                # the same words for the same ask already went out and
+                # reached him (the guard above only suppresses a line that
+                # landed), so this is a delivery, with no id of its own
+                return _Went(0, True)
             _seen[_dk] = (_now, None)
         except Exception as e:      # noqa: BLE001 - never lose a reply
             self.trace("duplicate_guard_failed", err=type(e).__name__)
@@ -28381,12 +28441,19 @@ class Solus:
             except Exception as e:      # noqa: BLE001 - never lose the reply
                 self.trace("turn_sending_mark_failed", err=str(e)[:120])
         _went = await self.tg.send(text, reply_to=reply_to, **kw)
+        # THE SEND'S OWN ANSWER, READ ONCE AND CARRIED (12-19): the legs are
+        # read here, immediately after the send that wrote them, and travel in
+        # the value from this line on - into the duplicate mark below as well,
+        # because a mark holding a bare int cannot say whether the line it
+        # stands for ever reached him, and a suppression that cannot tell
+        # stops suppressing.
+        _said = _Went(_went, self._legs_said(_went))
         try:
             _k2 = (str(kw.get("chat_id") or ""), str(text or ""),
                    str(reply_to if reply_to is not None
                        else (guard_key if guard_key is not None else "")))
             if _k2 in self.__dict__.get("_said_recently", {}):
-                self._said_recently[_k2] = (time.time(), _went)
+                self._said_recently[_k2] = (time.time(), _said)
         except Exception:      # noqa: BLE001
             pass
         if _went:
@@ -28396,7 +28463,7 @@ class Solus:
         # answer and stays the only thing a mid is ever read from; `_ok` says
         # this turn answered, and it is true when the transport reports it has
         # no ids at all - a line the app took, with no id to give for it.
-        _ok = self._told_him(_went)
+        _ok = _said.reaches_him
         if _ok and _record:
             self._record_said(text, card=bool(kw.get("buttons")),
                               mid=(_went if _went else None))
@@ -28415,7 +28482,10 @@ class Solus:
                     self._turn_row = None
         except Exception as e:          # noqa: BLE001 - never lose the reply
             self.trace("turn_close_failed", err=str(e)[:120])
-        return _went
+        # THE ANSWER TRAVELS WITH THE VALUE (12-19): every caller downstream
+        # asks _went_ok, and it must be able to answer without consulting a
+        # transport that has since sent something else
+        return _said
 
     def _went_ok(self, went) -> bool:
         """Whether a send answered him, for a caller holding only _say's value.
@@ -28444,6 +28514,34 @@ class Solus:
         leg this asks about - except on a transport that reports no ids at all
         (app-only), where the app IS the front door and it is the only leg
         there is.
+
+        THE ANSWER COMES FROM THE VALUE, NOT FROM THE TRANSPORT (12-19). This
+        used to read `self.tg.last_legs`, which describes whatever send
+        happened LAST, so a caller asking about a value that came from no send
+        got another send's answer: live 12-19, `_went_ok(0)` after an app
+        reply read that reply's legs, the blocked report's fallback was
+        skipped and the row was marked delivered with nothing said. `_say`
+        puts the answer inside the value it returns, and a bare int is not
+        evidence of a delivery at all - which is the direction that cannot
+        record an intention as a fact.
+        """
+        ok = getattr(went, "reaches_him", None)
+        if ok is not None:
+            return bool(ok)
+        # A CALLER THAT HANDS IN True IS STATING A SEND WENT (12-19): the
+        # route paths pass the flag they already decided ("this line spoke"),
+        # and that is a claim about a send, not a value from no send at all.
+        # Everything else that is not a _Went came from no send, so it is not
+        # evidence of a delivery.
+        return went is True
+
+    def _legs_said(self, went) -> bool:
+        """Whether the send that JUST returned `went` reached him.
+
+        THE ONE PLACE THAT READS THE TRANSPORT'S LEGS (12-19). It is called
+        immediately after a send, inside the funnel, and its answer goes into
+        the value `_say` returns. A read of `last_legs` anywhere else is a
+        read of some other send's legs, which is the defect this replaced.
         """
         legs = getattr(self.tg, "last_legs", None)
         if isinstance(legs, dict) and legs:

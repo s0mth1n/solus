@@ -16,8 +16,8 @@
   {
     "name": "a blocked report whose reply route refuses is said anyway",
     "file": "backend/solus/agent.py",
-    "find": "                if not self._went_ok(_went):\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
-    "replace": "                if False:\n                    # the reply route refused: the same words to every chat\n                    # that can reach him, which is the route a notice takes\n                    self.trace(\"blocked_report_reply_refused\", id=tid)\n                    _went = await self._say(line, proactive=True)",
+    "find": "                if not _said:\n                    # the reply route refused, or there is none: the same\n                    # words to every chat that can reach him, which is the\n                    # route a notice takes - and on a box whose front door is\n                    # the app, that route speaks in the app too\n                    _went = await self._say(line, proactive=True)",
+    "replace": "                if False:  # mutation: a refused reply gets no fallback\n                    # the reply route refused, or there is none: the same\n                    # words to every chat that can reach him, which is the\n                    # route a notice takes - and on a box whose front door is\n                    # the app, that route speaks in the app too\n                    _went = await self._say(line, proactive=True)",
     "test": "tests/test_a_blocked_report_is_never_silent.py::test_a_blocked_report_survives_a_reply_route_that_refuses"
   },
   {
@@ -261,8 +261,8 @@
   {
     "name": "a report whose origin cannot be replied to is not replied to",
     "file": "backend/solus/agent.py",
-    "find": "                if self._replyable_origin(origin):\n                    _went = await self._say(line, reply_to=origin)\n                else:",
-    "replace": "                if True:\n                    _went = await self._say(line, reply_to=origin)\n                else:",
+    "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
+    "replace": "        return n < 0  # mutation: an app id is replied to with no app behind it",
     "test": "tests/test_a_delivery_that_cannot_be_said_is_set_aside.py::test_a_report_whose_origin_cannot_be_replied_to_still_reaches_him"
   },
   {
@@ -667,8 +667,8 @@
   {
     "name": "a suppressed line hands the caller the earlier send's id",
     "file": "backend/solus/agent.py",
-    "find": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return 0",
-    "replace": "                if kw.get(\"buttons\"):\n                    return _prev[1] or 0\n                return _prev[1] or 0",
+    "find": "                # the same words for the same ask already went out and\n                # reached him (the guard above only suppresses a line that\n                # landed), so this is a delivery, with no id of its own\n                return _Went(0, True)",
+    "replace": "                # mutation: hand the caller the earlier send's id\n                return _Went(_prev[1] or 0, True)",
     "test": "tests/test_a_line_is_not_said_twice_for_the_same_ask.py::test_a_suppressed_line_returns_nothing_and_leaves_no_row"
   },
   {
@@ -880,5 +880,12 @@
     "find": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])",
     "replace": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])\n                return True",
     "test": "tests/test_a_silent_steer_judge_is_new_work.py::test_a_silent_judge_does_not_swallow_a_new_ask"
+  },
+  {
+    "name": "an app origin's blocked report is routed away from the app again",
+    "file": "backend/solus/agent.py",
+    "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
+    "replace": "        return False  # mutation: an app id is unreplyable again",
+    "test": "tests/test_a_blocked_report_reaches_the_app_it_came_from.py::test_a_blocked_report_for_an_app_request_lands_in_the_conversation"
   }
 ]

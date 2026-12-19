@@ -108,6 +108,32 @@ class MirrorTG:
             return -1
         return 0
 
+    async def send_proactive(self, text, skip_chat=None, trace=None, **kw):
+        """A notice nobody asked for goes to the app as well as the transport.
+
+        THE FALLBACK WAS HALF A FALLBACK (12-19). This method did not exist
+        here, so `__getattr__` handed the call straight to the real transport
+        and the app leg was never emitted. On a box whose front door is the
+        app, a blocked report "delivered by the notice route" reached Telegram
+        and left the conversation he was reading empty - which is how the same
+        live defect had a second way to stay silent. A notice is a front-door
+        message like any other, and the legs are recorded so the caller can
+        ask which leg took it (`_legs_said` reads them immediately after).
+        """
+        from .telegram import outgoing_text
+        _app = self._emit("proactive",
+                          text=outgoing_text(strip_placeholders(text)))
+        n = await self._real.send_proactive(text, skip_chat=skip_chat,
+                                            trace=trace, **kw)
+        _real_ids = bool(getattr(self._real, "has_message_ids", True))
+        if _app:
+            # the app took it, so the app is a leg that reaches him
+            self.last_legs = {"app": True, "real": bool(n), "reaches": "app"}
+        else:
+            self.last_legs = {"app": False, "real": bool(n),
+                              "reaches": "real" if _real_ids else "app"}
+        return n
+
     async def edit_message(self, message_id, text, **kw):
         """An in-place edit is a message the app cannot see (main 12-17).
 
