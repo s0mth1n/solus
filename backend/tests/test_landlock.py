@@ -428,7 +428,9 @@ def test_node_starts_under_the_wall(tmp_path):
     work = tmp_path / "work"
     work.mkdir()
     rules = landlock.allow_list(None, str(work))
-    rules.append(landlock.rule(wasm.runtime_tree(node), "exec"))
+    tree = wasm.runtime_tree(node)
+    if tree:
+        rules.append(landlock.rule(tree, "exec"))
     import subprocess
     p = subprocess.run([node, "-e", "console.log('node ok')"], cwd=str(work),
                        timeout=30, capture_output=True, text=True,

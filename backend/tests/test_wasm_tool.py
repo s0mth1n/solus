@@ -93,3 +93,78 @@ def test_the_runtimes_own_prefix_is_in_the_floors_wall(tmp_path):
     inside.mkdir()
     wall = wasm.runtime_wall(str(links / "node"), str(here), str(inside))
     assert str(tmp_path / "opt" / "node9") not in {r["path"] for r in wall}
+
+
+def _fake_node(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("#!/bin/sh\n")
+    return str(path)
+
+
+def test_a_node_kept_loose_in_home_opens_no_tree(tmp_path, monkeypatch):
+    """WHY (main 12-19, review of PR #76): a node binary that is not inside a
+    bin/ folder used to give its OWN folder as the runtime tree, so ~/node
+    (or ~/bin/node, whose bin/'s parent is home) put the whole home folder in
+    the floor's wall - ~/.ssh/id_*, ~/.git-credentials and ~/.netrc, the files
+    allow_list keeps out on purpose. covers_store only guards the data dir,
+    so nothing caught it. No tree is allowed for either shape."""
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / ".ssh").mkdir()
+    (home / ".ssh" / "id_ed25519").write_text("secret\n")
+    monkeypatch.setenv("HOME", str(home))
+    here = tmp_path / "here"
+    here.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    loose = _fake_node(home / "node")
+    in_bin = _fake_node(home / "bin" / "node")
+    links = tmp_path / "usrlocal" / "bin"
+    links.mkdir(parents=True)
+    (links / "node").symlink_to(in_bin)
+    for exe in (loose, in_bin, str(links / "node")):
+        assert wasm.runtime_tree(exe) == "", exe
+        wall = wasm.runtime_wall(exe, str(here), str(data))
+        paths = {r["path"] for r in wall}
+        assert str(home) not in paths, (exe, sorted(paths))
+        assert not any(str(home).startswith(p.rstrip("/") + "/")
+                       for p in paths if p != "/"), (exe, sorted(paths))
+
+
+def test_a_tree_that_holds_home_or_etc_is_refused(tmp_path, monkeypatch):
+    """A tree that CONTAINS the home folder is as bad as the home folder,
+    and so is one that is / or holds /etc. Compared on resolved paths and on
+    a "/" boundary, so /home/me2 is not mistaken for inside /home/me."""
+    root = tmp_path / "box"
+    home = root / "home" / "me"
+    home.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    assert wasm.runtime_tree(_fake_node(root / "bin" / "node")) == ""
+    assert wasm.runtime_tree(_fake_node(root / "home" / "bin" / "node")) == ""
+    assert wasm.runtime_tree("/etc/bin/node") == ""
+    assert wasm._too_wide("/")
+    assert wasm._too_wide("/etc")
+    assert wasm._too_wide(str(home))
+    assert wasm._too_wide(str(root))
+    # a sibling whose name merely starts with the home folder's is fine
+    sibling = root / "home" / "me2"
+    assert wasm.runtime_tree(_fake_node(sibling / "bin" / "node")) == str(
+        sibling)
+
+
+def test_an_ordinary_install_tree_is_still_allowed(tmp_path, monkeypatch):
+    """The layouts PR #76 was for keep working: /opt/node-vX/bin/node, and
+    nvm's ~/.nvm/versions/node/vX/bin/node (inside home, not home itself)."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    assert wasm.runtime_tree("/opt/node-v22.11.0/bin/node") == \
+        "/opt/node-v22.11.0"
+    nvm = home / ".nvm" / "versions" / "node" / "v22.11.0"
+    assert wasm.runtime_tree(_fake_node(nvm / "bin" / "node")) == str(nvm)
+    here = tmp_path / "here"
+    here.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    wall = wasm.runtime_wall(str(nvm / "bin" / "node"), str(here), str(data))
+    assert (str(nvm), "exec") in {(r["path"], r["access"]) for r in wall}
