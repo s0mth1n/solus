@@ -11,6 +11,7 @@ flatter itself: a skip read as a pass, an edited scenario still counted, and
 a red run still recording proofs.
 """
 import json
+import re
 
 from evals import parity
 
@@ -108,3 +109,63 @@ def test_prove_keeps_a_skip_as_a_skip(tmp_path):
     parity.prove(res, {"C5": _green}, str(gate_path))
     written = json.loads(gate_path.read_text(encoding="utf-8"))
     assert written["C5"] == {"skip": "why"}, written
+
+
+def _section(out: str, status: str) -> str:
+    """The block of the report that lists one status: its heading line and the
+    indented id lines under it - so an assertion reads only what that block says.
+    The headings come after the summary line; the per-id lines above it also
+    start with the status, so they are not searched."""
+    lines = out.splitlines()
+    top = next((i for i, ln in enumerate(lines)
+                if "PARITY checks pass" in ln), len(lines))
+    for i, ln in enumerate(lines):
+        if i > top and ln.startswith(status + " "):
+            block = [ln]
+            for nxt in lines[i + 1:]:
+                if not nxt.startswith(" "):    # its ids are indented
+                    break
+                block.append(nxt)
+            return "\n".join(block)
+    return ""
+
+
+def test_unproven_means_no_proof_and_stale_means_a_proof_that_moved():
+    """Row 134: the gate must not read two different facts as one. A proof
+    that exists and no longer matches the check is STALE, carrying both
+    fingerprints, whether or not the proof recorded one; UNPROVEN is only
+    the absence of a proof. Both are counted, and neither as a pass."""
+    old = "deadbeefdead"
+    gate = {
+        # proved, and the check moved under the recorded fingerprint
+        "C6": {"fingerprint": old, "proof": "abc1234: PASS"},
+        # proved, but the proof predates fingerprints: still a proof
+        "C5": {"proof": "fed4321: PASS"},
+        # C9 has no entry: never proved
+    }
+    checks = {"C5": _green, "C6": _green, "C9": _green}
+    res = parity.run(only="C", timeout=5.0, checks=checks, gate=gate)
+    by = {r["id"]: r for r in res}
+    now = parity.fingerprint(_green)
+
+    assert by["C6"]["status"] == "STALE", by["C6"]
+    assert old in by["C6"]["detail"] and now in by["C6"]["detail"], by["C6"]
+    assert by["C5"]["status"] == "STALE", by["C5"]
+    assert now in by["C5"]["detail"], by["C5"]
+    assert "fed4321" in by["C5"]["detail"], by["C5"]
+    assert by["C9"]["status"] == "UNPROVEN", by["C9"]
+    assert old not in by["C9"]["detail"] and now not in by["C9"]["detail"], \
+        by["C9"]
+
+    out = parity.report(res)
+    total = re.search(r"^(\d+) of (\d+) PARITY checks pass", out, re.M)
+    assert total and total.group(1) == "0", out
+    assert re.search(r"\b2 stale\b", out), out
+    assert re.search(r"\b1 unproven\b", out), out
+    stale, unproven = _section(out, "STALE"), _section(out, "UNPROVEN")
+    assert "C5" in stale and "C6" in stale and "C9" not in stale, stale
+    assert "C9" in unproven and "C5" not in unproven \
+        and "C6" not in unproven, unproven
+    # the UNPROVEN block must not describe a change: that is STALE's fact
+    for word in ("scenario", "changed", "moved", "->", old, now):
+        assert word not in unproven, (word, unproven)
