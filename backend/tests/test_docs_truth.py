@@ -164,11 +164,47 @@ def test_a_marker_written_for_a_table_row_parses(tmp_path):
     # and the needles have to come back whole or every row fails on a stray
     # backslash that was only ever there to protect the table
     doc = _doc(tmp_path, "| 9 | x | y | <!--claim: row_9 " + ESC + "| "
-                         "code=solus/store.py::superseded_by " + ESC + "| "
-                         "code=solus/store.py::def _owner_merge(self, live_row, "
-                         "new_text: str): --> |" + NL)
+                         "code=solus/store.py::def _owner_merge(self, "
+                         "live_row, new_text: str): " + ESC + "| "
+                         "code=solus/store.py::def search_documents(self "
+                         "--> |" + NL)
     res = list(DT.check([doc]))
     assert res[0]["status"] == "checked", res[0]["detail"]
+
+
+def test_a_marker_with_two_code_fields_checks_the_first_one(tmp_path):
+    """THE DEFECT (12-19): kinds was one value per kind, so a marker writing
+    code= twice kept only the second and the first could rot in the tree while
+    the doc still read as guarded. COMPARISON.md has 68 markers carrying more
+    than one literal field."""
+    doc = _doc(tmp_path, "a line <!--claim: two | "
+                         "code=solus/store.py::no_such_symbol_anywhere | "
+                         "code=solus/store.py::def search_documents(self "
+                         "-->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed", res[0]
+    assert "no_such_symbol_anywhere" in res[0]["detail"], res[0]
+
+
+def test_a_marker_with_two_code_fields_checks_the_second_one(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: two | "
+                         "code=solus/store.py::def search_documents(self | "
+                         "code=solus/store.py::no_such_symbol_anywhere "
+                         "-->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "failed", res[0]
+    assert "no_such_symbol_anywhere" in res[0]["detail"], res[0]
+
+
+def test_a_marker_with_two_good_code_fields_passes_and_names_both(tmp_path):
+    doc = _doc(tmp_path, "a line <!--claim: two | "
+                         "code=solus/store.py::def search_documents(self | "
+                         "code=solus/store.py::def add_message(self "
+                         "-->\n")
+    res = list(DT.check([doc]))
+    assert res[0]["status"] == "checked", res[0]
+    assert "search_documents" in res[0]["detail"], res[0]
+    assert "add_message" in res[0]["detail"], res[0]
 
 
 def test_the_real_docs_pass_today():

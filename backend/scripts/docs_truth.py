@@ -208,15 +208,120 @@ def _row(text: str, number: str):
     raise Fail(f"COMPARISON.md has no row {number}")
 
 
+def _literal_detail(kind: str, v: str) -> str:
+    """The tree's side of a code=/stub=/frozen= field, for one value."""
+    path, _, lit = v.partition("::")
+    if not lit:
+        # code=path:: names the file itself: it has to exist
+        _resolve(path)
+        return path
+    body = _read(path)
+    if lit not in body:
+        # CHANGED OR MISSING (row 135, 12-19): the same words as the
+        # audit's, from the audit's own function, so the two instruments
+        # cannot disagree on whether a moved anchor is a vanished thing
+        raise Fail(_audit().anchor_report(path, body, lit))
+    # A LITERAL MUST BE UNIQUE IN ITS FILE (gate 3, 12-17): "the file
+    # contains that text" was satisfied by a literal that appears seven
+    # times, so a claim could be backed by a line that has nothing to do
+    # with the row. The audit's prover already refuses this; the checker
+    # that reads every marker did not, and it is the one that runs over
+    # the whole board.
+    hits = body.count(lit)
+    if hits != 1:
+        first = body[:body.index(lit)].count("\n") + 1
+        raise Fail(f"{path} contains {lit!r} {hits} times (first at line "
+                   f"{first}), so it cannot back a claim: a literal must "
+                   f"appear exactly once")
+    return f"{path} has {lit[:40]}"
+
+
+def _missing_detail(v: str) -> str:
+    """The absent thing a missing= field says is absent, for one value."""
+    path, _, lit = v.partition("::")
+    if not lit:
+        # missing=path:: means the file itself is what is absent
+        try:
+            _resolve(path)
+        except Fail:
+            return f"{path} is not there"
+        raise Stale(f"{path} exists now, so the gap this claim "
+                    f"describes has closed: re-score the row and strike "
+                    f"the marker")
+    if lit in _read(path):
+        raise Stale(f"{path} now contains {lit!r}, so the gap this "
+                    f"claim describes has closed: re-score the row and "
+                    f"strike the marker")
+    return f"{path} has no {lit[:40]}"
+
+
+def _route_detail(v: str):
+    """Where a route= claim's thing would come from, or None if unverified.
+
+    A route is checkable when the app serves it: look for the literal in the
+    app's own request table rather than trusting the claim. A route that is
+    not there stays unverified, because "not yet" and "wrong" read the same
+    from outside."""
+    want = v.strip()
+    if want.startswith("/"):
+        for rel in ("backend/solus/appapi.py", "backend/solus/agent.py"):
+            try:
+                if want in _read(rel):
+                    return f"{want} is served"
+            except Fail:
+                continue
+    return None
+
+
+def _config_detail(v: str) -> str:
+    """One config= field: the dataclass has it, with that default."""
+    field, _, want = v.partition("=")
+    got = _config_default(field.strip())
+    if want and not _compare(got, want):
+        raise Fail(f"config {field.strip()} defaults to {got!r}, the "
+                   f"claim says {want.strip()!r}")
+    return f"{field.strip()}={got!r}"
+
+
+def _row_detail(doc: str, v: str, configs: list, texts: dict) -> str:
+    """One row= field: the row exists, and a built row that ships off says so."""
+    if os.path.basename(doc) != "COMPARISON.md":
+        raise Fail("row= is only for COMPARISON.md")
+    cells = _row(texts[doc], v)
+    solus = cells[2] if len(cells) > 2 else ""
+    built = says_built(solus)
+    off = False
+    field = ""
+    for c in configs:
+        field = c.partition("=")[0].strip()
+        off = _config_default(field) is False
+        if off:
+            break
+    if built and off and not OFF_PHRASE.search(" | ".join(cells)):
+        raise Fail(f"row {v} says the feature is built while "
+                   f"{field} defaults to off, and the row does not say "
+                   "so")
+    return (f"row {v}"
+            + (" (built, off by default, row says so)" if built and off
+               else ""))
+
+
 def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
-    """One marker: (ok, detail). Never raises for a doc fault; returns it."""
+    """One marker: (ok, detail). Never raises for a doc fault; returns it.
+
+    EVERY VALUE OF A KIND IS CHECKED (12-19). The fields were collected into
+    kind -> value, so a marker writing code= twice kept only the second one:
+    the first could rot in the tree while the doc still read as guarded, and
+    COMPARISON.md has rows carrying several code= fields. A kind holds every
+    value written for it now and each one is checked on its own.
+    """
     # a marker sits inside a markdown table row, so its own separators are
     # written \| : the pipes are escaped so the table does not grow a cell,
     # and this is the one place that puts them back
     body = body.replace("\\|", "|")
     parts = [p.strip() for p in body.split("|")]
     name = parts[0]
-    kinds = {}
+    kinds: dict = {}
     for p in parts[1:]:
         if not p:
             continue
@@ -227,141 +332,79 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
         if k not in KINDS:
             raise Fail(f"unknown marker kind {k!r} (one of "
                        + ", ".join(KINDS) + ")")
-        kinds[k] = v.strip()
+        kinds.setdefault(k, []).append(v.strip())
     if not kinds:
         raise Fail("marker names nothing checkable")
     if "unverified" in kinds:
-        return {"status": "unverified", "detail": kinds["unverified"][:200]}
-    out = {"status": "checked", "detail": ""}
+        return {"status": "unverified",
+                "detail": "; ".join(kinds["unverified"])[:200]}
+    details: list = []
     # STUB= AND FROZEN= NAME THE SAME SHAPE AS CODE= (12-17): the difference
     # is how the prover breaks the literal - a body stub or a value freeze -
     # not what the tree must contain, so the containment and uniqueness rules
     # are the same for all three.
-    _lit_kind = next((k for k in ("code", "stub", "frozen") if k in kinds), None)
-    if _lit_kind:
-        path, _, lit = kinds[_lit_kind].partition("::")
-        if not lit:
-            # code=path:: names the file itself: it has to exist
-            _resolve(path)
-            out["detail"] = path
-            return out
-        body = _read(path)
-        if lit not in body:
-            # CHANGED OR MISSING (row 135, 12-19): the same words as the
-            # audit's, from the audit's own function, so the two instruments
-            # cannot disagree on whether a moved anchor is a vanished thing
-            raise Fail(_audit().anchor_report(path, body, lit))
-        # A LITERAL MUST BE UNIQUE IN ITS FILE (gate 3, 12-17): "the file
-        # contains that text" was satisfied by a literal that appears seven
-        # times, so a claim could be backed by a line that has nothing to do
-        # with the row. The audit's prover already refuses this; the checker
-        # that reads every marker did not, and it is the one that runs over
-        # the whole board.
-        hits = body.count(lit)
-        if hits != 1:
-            first = body[:body.index(lit)].count("\n") + 1
-            raise Fail(f"{path} contains {lit!r} {hits} times (first at line "
-                       f"{first}), so it cannot back a claim: a literal must "
-                       f"appear exactly once")
-        out["detail"] = f"{path} has {lit[:40]}"
-    if "test" in kinds:
-        path, _, fn = kinds["test"].partition("::")
+    for kind in ("code", "stub", "frozen"):
+        for v in kinds.get(kind, []):
+            details.append(_literal_detail(kind, v))
+    for v in kinds.get("test", []):
+        path, _, fn = v.partition("::")
         src = _read(path)
         if fn and not re.search(r"(?:async\s+)?def\s+" + re.escape(fn)
                                 + r"\s*\(", src):
             raise Fail(f"the behaviour this claim names no longer exists: "
                        f"{path} has no {fn}")
-        out["detail"] = f"{path}" + (f"::{fn}" if fn else "")
-    if "file" in kinds:
-        _resolve(kinds["file"])
-        out["detail"] = kinds["file"]
-    if "missing" in kinds:
-        path, _, lit = kinds["missing"].partition("::")
-        if not lit:
-            # missing=path:: means the file itself is what is absent
-            try:
-                _resolve(path)
-            except Fail:
-                out["detail"] = f"{path} is not there"
-                return out
-            raise Stale(f"{path} exists now, so the gap this claim "
-                        f"describes has closed: re-score the row and strike "
-                        f"the marker")
-        if lit in _read(path):
-            raise Stale(f"{path} now contains {lit!r}, so the gap this "
-                        f"claim describes has closed: re-score the row and "
-                        f"strike the marker")
-        out["detail"] = f"{path} has no {lit[:40]}"
-    if "route" in kinds:
-        # a route is checkable when the app serves it: look for the literal in
-        # the app's own request table rather than trusting the claim. A route
-        # that is not there stays unverified, because "not yet" and "wrong"
-        # read the same from outside.
-        want = kinds["route"].strip()
-        if want.startswith("/"):
-            for rel in ("backend/solus/appapi.py", "backend/solus/agent.py"):
-                try:
-                    if want in _read(rel):
-                        out["detail"] = f"{want} is served"
-                        return out
-                except Fail:
-                    continue
-        return {"status": "unverified",
-                "detail": "route: " + kinds["route"][:200]}
-    if "config" in kinds:
-        field, _, want = kinds["config"].partition("=")
-        got = _config_default(field.strip())
-        if want and not _compare(got, want):
-            raise Fail(f"config {field.strip()} defaults to {got!r}, the "
-                       f"claim says {want.strip()!r}")
-        out["detail"] = f"{field.strip()}={got!r}"
-    if "row" in kinds:
-        if os.path.basename(doc) != "COMPARISON.md":
-            raise Fail("row= is only for COMPARISON.md")
-        cells = _row(texts[doc], kinds["row"])
-        solus = cells[2] if len(cells) > 2 else ""
-        built = says_built(solus)
-        off = False
-        if "config" in kinds:
-            field = kinds["config"].partition("=")[0].strip()
-            off = _config_default(field) is False
-        if built and off and not OFF_PHRASE.search(" | ".join(cells)):
-            raise Fail(f"row {kinds['row']} says the feature is built while "
-                       f"{field} defaults to off, and the row does not say "
-                       "so")
-        out["detail"] = (f"row {kinds['row']}"
-                         + (" (built, off by default, row says so)"
-                            if built and off else ""))
-    if "count" in kinds:
-        # A NUMBER IN PROSE IS A FIGURE LIKE ANY OTHER (12-19): row 104 said
-        # 168 fields, 165 of them defaulted while the dataclass had 172 and
-        # 169, and nothing caught it - config= checks one default by name and
-        # never the two figures the sentence states. count=fields recomputes
-        # them from the dataclass the row is describing, so the numbers move
-        # with the tree or the board fails.
-        if kinds["count"] != "fields":
-            raise Fail(f"unknown count target {kinds['count']!r}: the one "
-                       "this checker reads is count=fields")
-        if not name.startswith("row_"):
-            raise Fail("count= is for a row marker: it reads the figures in "
-                       "the row the marker names")
-        row_no = name.split("_")[1]
-        cell = " | ".join(_row(texts[doc], row_no))
-        m = re.search(r"(\d+) fields, (\d+) of them defaulted", cell)
-        if not m:
-            raise Fail(f"row {row_no} states no field count this checker can "
-                       "read: it wants 'N fields, M of them defaulted'")
-        fields = dataclasses.fields(_config())
-        total = len(fields)
-        defaulted = sum(1 for f in fields
-                        if f.default is not dataclasses.MISSING
-                        or f.default_factory is not dataclasses.MISSING)
-        if (int(m.group(1)), int(m.group(2))) != (total, defaulted):
-            raise Fail(f"row {row_no} says {m.group(1)} fields, "
-                       f"{m.group(2)} of them defaulted; the Config "
-                       f"dataclass has {total} and {defaulted}")
-        out["detail"] = f"Config has {total} fields, {defaulted} defaulted"
-    return out
+        details.append(f"{path}" + (f"::{fn}" if fn else ""))
+    for v in kinds.get("file", []):
+        _resolve(v)
+        details.append(v)
+    for v in kinds.get("missing", []):
+        details.append(_missing_detail(v))
+    for v in kinds.get("route", []):
+        served = _route_detail(v)
+        if served is None:
+            return {"status": "unverified", "detail": "route: " + v[:200]}
+        details.append(served)
+    for v in kinds.get("config", []):
+        details.append(_config_detail(v))
+    for v in kinds.get("row", []):
+        details.append(_row_detail(doc, v, kinds.get("config", []),
+                                   texts))
+    for v in kinds.get("count", []):
+        details.append(_count_detail(doc, name, v, texts))
+    return {"status": "checked", "detail": "; ".join(details)}
+
+
+def _count_detail(doc: str, name: str, target: str, texts: dict) -> str:
+    """A number in prose, recomputed from the thing it describes.
+
+    A NUMBER IN PROSE IS A FIGURE LIKE ANY OTHER (12-19): row 104 said 168
+    fields, 165 of them defaulted while the dataclass had 172 and 169, and
+    nothing caught it - config= checks one default by name and never the two
+    figures the sentence states. count=fields recomputes them from the
+    dataclass the row is describing, so the numbers move with the tree or the
+    board fails."""
+    if target != "fields":
+        raise Fail(f"unknown count target {target!r}: the one this checker "
+                   "reads is count=fields")
+    if not name.startswith("row_"):
+        raise Fail("count= is for a row marker: it reads the figures in the "
+                   "row the marker names")
+    row_no = name.split("_")[1]
+    cell = " | ".join(_row(texts[doc], row_no))
+    m = re.search(r"(\d+) fields, (\d+) of them defaulted", cell)
+    if not m:
+        raise Fail(f"row {row_no} states no field count this checker can "
+                   "read: it wants 'N fields, M of them defaulted'")
+    fields = dataclasses.fields(_config())
+    total = len(fields)
+    defaulted = sum(1 for f in fields
+                    if f.default is not dataclasses.MISSING
+                    or f.default_factory is not dataclasses.MISSING)
+    if (int(m.group(1)), int(m.group(2))) != (total, defaulted):
+        raise Fail(f"row {row_no} says {m.group(1)} fields, "
+                   f"{m.group(2)} of them defaulted; the Config "
+                   f"dataclass has {total} and {defaulted}")
+    return f"Config has {total} fields, {defaulted} defaulted"
 
 
 def check(docs=None) -> list:
