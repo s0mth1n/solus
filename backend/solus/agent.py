@@ -36496,6 +36496,20 @@ def _when_from_turn(turn: str):
     return None
 
 
+def _next_weekday_gap(target: int, today: int, said_next: bool) -> int:
+    """Days from today to the weekday he named (both Monday=0).
+
+    "NEXT" IS A WORD, NOT DECORATION (12-19). dates.py's convention, and the
+    hint the model is given, is that "next <weekday>" is the first such day
+    after today. The parser matched "next" and threw it away, so "next monday
+    at 9am" said at 8am on a Monday was set for that same morning while the
+    prompt told the model 2026-12-28. Today only counts without "next"."""
+    gap = (target - today) % 7
+    if said_next and gap == 0:
+        gap = 7
+    return gap
+
+
 class _WhenError(Exception):
     """A phrase that read fine and still cannot be used, with the reason.
 
@@ -36741,14 +36755,14 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # day uses a sensible hour, says which, and lets him correct it). A
     # bare day stays a question, handled in schedule_from_text.
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:in\s+the\s+)?"
         r"(morning|afternoon|evening|night|tonight|noon|midday|lunchtime)\b",
         w)
     if m:
-        target = (_WEEKDAYS[m.group(1)] - 1) % 7
-        days = (target - _wd()) % 7
-        due = _mk(days, _PART_OF_DAY_H[m.group(2)], 0)
+        target = (_WEEKDAYS[m.group(2)] - 1) % 7
+        days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
+        due = _mk(days, _PART_OF_DAY_H[m.group(3)], 0)
         if due <= _now:
             due += 7 * 86400
         return None, due, None
@@ -36770,16 +36784,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
     # one-off weekday: 'friday 8am', 'next friday 8:30pm' -> the nearest
     # future weekday at that time (today counts if the time is ahead)
     m = re.match(
-        r"(?:next\s+)?(monday|tuesday|wednesday|thursday|friday|"
+        r"(next\s+)?(monday|tuesday|wednesday|thursday|friday|"
         r"saturday|sunday)\s+(?:at\s+)?"
         r"(\d{1,2}(?:[:.h]\d{2})?\s*(?:am|pm)?)\s*$", w)
     if m:
-        hm = _clock_to_hm(m.group(2))
+        hm = _clock_to_hm(m.group(3))
         if hm:
             hh, mm = hm
             # cron dow (sun=0) -> tm_wday (mon=0)
-            target = (_WEEKDAYS[m.group(1)] - 1) % 7
-            days = (target - _wd()) % 7
+            target = (_WEEKDAYS[m.group(2)] - 1) % 7
+            days = _next_weekday_gap(target, _wd(), bool(m.group(1)))
             due = _mk(days, hh, mm)
             if due <= _now:
                 due += 7 * 86400
