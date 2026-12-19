@@ -4,6 +4,8 @@ Companion to `docs/VISION-AUDIT.md`. The audit asked "does the code do this". Th
 
 **Correction, 12-19, after the first pass was checked against the whole suite.** The first version of this file was built from the 45 test files that were to hand, not all 1,099, and it called four rules prose that the suite already holds: 14 (`test_fixes.py::test_a_later_turn_reads_the_artefact_it_delivered`, `::test_reg262_control_...`), 25 (the worker tests red when the loop is made to stop after its first step), 40 (`test_fixes.py:16160`, "I have not checked that in this answer"), and 74's naming half (`test_dg2_fixes.py::test_sb1_blocked_job_names_the_missing_login`). They are enforced and are counted as such below. Two rules are genuinely unpinned (35, 65) and one has a half with no test (74's "the others keep going"). The lesson is the audit's own: a search over a subset answers "did I find it", not "is it there".
 
+**Second pass, one mutation per rule where a mutation exists.** Six more collapsed: 01 (the boot refuses a box nobody can reach), 05 (flipping `phone_enabled` reds 5), 13 and 81 (making the bounce fire on a long line reds 1), 79 (`test_deliver_inner_pass.py` already asserts `said: False`), 83 (the same tests as 14). Four did not collapse and stay below: 63 (making the chat turn stream reds nothing), 67 (planting a key literal in the tree reds nothing), 9 (the bounce half reds, the content half has no code), 32 (removing the instruction refusal reds 1, the other two categories have no code).
+
 A rule is **enforced** when a test or a doc marker fails the day the behaviour changes. It is **prose** when it is true today, or false today, and the build would stay green either way. Prose splits two ways: what a claim marker plus a test could hold, and what only a person can judge.
 
 The distinction matters because VISION.md carries no claim markers and `docs_truth.py` does not open it (#23), so for VISION's own rules the only enforcement that can exist is a test.
@@ -12,13 +14,13 @@ The distinction matters because VISION.md carries no claim markers and `docs_tru
 
 | bucket | count |
 |---|---|
-| enforced today (something goes red) | **63** |
-| prose a marker + test could hold | **20** |
+| enforced today (something goes red) | **69** |
+| prose a marker + test could hold | **14** |
 | prose only a human can judge | **3** |
 
 Of the 20 prose-but-checkable, 9 are rules the audit found partial or absent (07, 09, 22, 32, 43, 44, 63, 85, 86) and 11 are rules the code does hold today with nothing pinning them. Four rules are enforced in part and prose in part (03, 12, 34, 67); they sit in the enforced table with the uncovered half named, so nothing is counted twice.
 
-## Enforced today (63)
+## Enforced today (69)
 
 Each line names what goes red. Where the enforcement covers only part of the rule, the uncovered part is named.
 
@@ -45,6 +47,12 @@ Each line names what goes red. Where the enforcement covers only part of the rul
 | 29 | The quantity-word correction rule | `test_fact_dedupe.py`, `test_c2_regress.py` |
 | 30 | The safe side is the default | `test_fact_dedupe.py`, `test_supersede_candidates.py` |
 | 31 | Standing, not pinned | `test_memory_standing.py` (3) |
+| 01 | One owner, not a team product | `test_one_front_door.py` (the boot refuses a box nobody can reach; its own docstring says the persona half is a product decision, not testable) |
+| 05 | Phone and desktop control left out | flipping `phone_enabled` to True reds 5 tests (`test_vps_defaults.py`, `test_capabilities_doc.py`) |
+| 13 | Long prose is not bounced | making the bounce fire on a long line reds 1 test (`test_empty_reply.py`, `test_ask_always_answers.py`, `test_no_lost_messages.py`) |
+| 79 | A silent schedule that produces a promise stays silent | `test_deliver_inner_pass.py` (asserts `schedule_silent_marked` with `said: False` and nothing sent) |
+| 81 | Long prose with no figure is not bounced | same test as 13 |
+| 83 | A follow-up about a delivered document needs no second check | same tests as 14 |
 | 14 | A follow-up about a delivered document is answered from it | `test_fixes.py::test_a_later_turn_reads_the_artefact_it_delivered`, `::test_reg262_control_the_front_is_not_handed_the_last_artefact_for_a_new_ask` |
 | 25 | It carries work through to done | the worker tests red when the loop is forced to stop after its first step (`test_delegate_dedupe.py`, `test_worker_process.py`, `test_short_of_the_ask.py`) |
 | 40 | A delegated answer carries no "I checked" marker | `test_fixes.py:16160` ("I have not checked that in this answer") |
@@ -88,17 +96,14 @@ Each line names what goes red. Where the enforcement covers only part of the rul
 | 82 | Asking which running job to stop is legitimate | `test_dg_fixes.py::test_bare_stop_with_two_running_asks_which` |
 | 84 | A secret is asked for through a secure form | `test_secret_link_needs_a_public_origin.py` |
 
-## Prose a marker + test could hold (20)
+## Prose a marker + test could hold (14)
 
 Each line says what the marker would name and what the test would assert.
 
 | # | rule | why nothing notices today | what would hold it |
 |---|---|---|---|
-| 01 | One owner, not a team product | no test asserts a second owner is refused | `config=allowed_users` plus a test that a second id in the config is refused or that no per-user routing exists |
-| 05 | Phone and desktop control left out | off-by-default is checked in CAPABILITIES.md, "left out" is not | `config=phone_enabled=False` already exists; add the marker to the VISION rule itself |
 | 07 | "What can you do?" gets a plain answer | prompt line only (`prompts.py:42`), no test | `test=` a turn that answers from `capabilities()` in plain words and lists no commands |
 | 09 | A row is done only when its text holds something usable | the emptiness bounce is tested; the content claim is not | `test=` a short reply with no figure, no action and no reason is bounced (and rule 09 narrowed to short replies) |
-| 13 | Long prose is not bounced | no test feeds long prose through the bounce branch | `test=` a 200-word explanation with no figure is delivered unchanged |
 | 22 | An ambiguous steer gets a scope question | the code deliberately folds instead (`agent.py:16139`) | `test=` a steer naming neither job returns a question (only if the rule is kept; otherwise delete the rule) |
 | 32 | The floor refuses four kinds of text | two of the four are refused nowhere | `test=` small talk and a conditional instruction are both refused, alongside the two that already are |
 | 35 | The order of the checks is a rule | no test asserts the order | `test=` a later guard cannot withdraw what an earlier one added (the ordering tuple at `agent.py:12630`) |
@@ -108,10 +113,7 @@ Each line says what the marker would name and what the test would assert.
 | 63 | Nothing streams | the app streams; the test proves the opposite | `test=` per surface: chat sends one message; the rule states which surface it means |
 | 65 | The same tool call twice says "already ran" | no test drives the repeat guard (`agent.py:34130`) | `test=` a repeated identical call returns the guard's line and runs once |
 | 74 | One job locked out does not stop the others | no test pins it | `test=` one blocked task plus one runnable task: the second finishes and the report names the first |
-| 79 | A silent schedule that produces a promise stays silent | no test drives a silent schedule to a promise | `test=` a silent schedule's promise sends nothing and its run history holds the row |
 | 80 | A job finishing with a clarifying question is delivered as written | same path as 12, and no test drives a job result that is only a question | same test as 12: a job result that is only a question reaches him verbatim |
-| 81 | Long prose with no figure is not bounced | same as 13 | same test as 13 |
-| 83 | A follow-up about a delivered document needs no second check | same as 14 | same test as 14 |
 | 85 | A job hands off a power its role lacks | absent; no roles exist | `test=` a job that needs a missing power produces its part and names the hand-off |
 | 86 | A shared key's exhaustion is reported with label, loss, reset and fallback | absent; only "all my models are rate-limited" | `test=` an exhausted key produces that four-part report and stops using it |
 
@@ -125,6 +127,6 @@ Each line says what the marker would name and what the test would assert.
 
 ## What this means for the fold
 
-- 63 of 86 are already held by something. Those are the ones a claim marker on VISION.md can be written for today, with no new tests: the marker just points at the test that already exists.
-- 20 need a test before a marker can be honest. Two are genuinely unpinned rules the code already holds (35, 65), one has a half with no test (74), and the rest need a decision or a guard first.
+- 69 of 86 are already held by something. Those are the ones a claim marker on VISION.md can be written for today, with no new tests: the marker just points at the test that already exists.
+- 14 need a test before a marker can be honest. Five are rules the code holds with nothing pinning them (9's content half, 32's two missing categories, 35, 65, 74's second half), six are rules nothing implements (7, 22, 43, 44, 85, 86), and three are prose about a surface or a setting (49, 63, 67).
 - 3 need a decision from him first, and one of those (78) is a contradiction inside the file rather than a gap.
