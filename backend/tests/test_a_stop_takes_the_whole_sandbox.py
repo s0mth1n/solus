@@ -128,6 +128,22 @@ def test_without_the_token_sweep_it_outlives_the_stop(tmp_path, monkeypatch):
             _kill(left)
 
 
+def _wait_marker(pid: int, marker: str, seconds: float = 15.0) -> bool:
+    """Wait for a freshly started child to be the process we started.
+
+    A Popen is not the command yet: between the fork and the exec,
+    /proc/<pid>/cmdline still holds the parent's command line, so asking
+    immediately is a race the loaded runner loses (measured on CI, run
+    50552016163: both tests below failed with "the stand-in did not start").
+    """
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        if _alive_pid(pid, marker):
+            return True
+        time.sleep(0.02)
+    return _alive_pid(pid, marker)
+
+
 def _alive_pid(pid: int, marker: str) -> bool:
     """Is this exact pid still running, with this marker in its command line?
 
@@ -154,7 +170,7 @@ def test_a_stop_does_not_signal_a_process_carrying_a_longer_token(tmp_path):
     other = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token + "0"],
                              start_new_session=True)
     try:
-        assert _alive_pid(other.pid, token + "0"), "the stand-in did not start"
+        assert _wait_marker(other.pid, token + "0"), "the stand-in did not start"
         bgjob.stop(jid, data_dir=data, grace=1.0)
         assert _alive_pid(other.pid, token + "0"), (
             "a stop of one job killed a process carrying a longer token: the "
@@ -182,7 +198,7 @@ def test_a_stop_sweeps_a_sandbox_whose_tracked_pid_is_already_gone(tmp_path):
     stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
                              start_new_session=True)
     try:
-        assert _alive_pid(stray.pid, token), "the stand-in did not start"
+        assert _wait_marker(stray.pid, token), "the stand-in did not start"
         bgjob.stop(jid, data_dir=data, grace=1.0)
         assert not _alive_pid(stray.pid, token), (
             "the stop swept nothing because the tracked pid was already dead, "
