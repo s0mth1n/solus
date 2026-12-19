@@ -33,17 +33,16 @@ in_quiet_window  # #82
 is_context_loss  # #82
 sanitize_command_for_display  # #82
 is_out_of_band  # #82
+literal_args  # #82 - defined in solus/shellgate/resolve.py, nothing calls it yet
+has_opaque_args  # #82 - defined in solus/shellgate/resolve.py, nothing calls it yet
 _why_introduced  # #82
 resolve_verdict  # #82
 _pin_of  # #82
-nearest  # #82
 needed  # #82
 _is_file  # #82
 _entry_text  # #82
 still_referenced  # #82
 offer_text  # #82
-literal_args  # #82
-has_opaque_args  # #82
 heredoc_body_spans  # #82
 strip_inert_heredoc_bodies  # #82
 scope_stopped  # #82
