@@ -6251,8 +6251,14 @@ class Store:
                 "INSERT OR REPLACE INTO memory_vec(id, emb) VALUES (?,?)",
                 (mid, packed))
             self.db.commit()
-        except Exception:
-            pass
+        except Exception as e:                         # noqa: BLE001
+            # A ROW WITH NO VECTOR IS INVISIBLE TO THE SEMANTIC LANE FOR GOOD:
+            # the memory is stored, recall cannot reach it through the vector
+            # path, and there is a row to look at, which is what makes this the
+            # quietest of the swallowed writes. It says so instead. A repair
+            # path is deliberately NOT invented here: a pending-id list nothing
+            # drains would be the same defect one layer along.
+            self._log_line("vec_add_failed", id=mid, err=type(e).__name__)
 
     def _vec_del(self, mid: int) -> None:
         if not self._vec_checked or not self._vec_ok:
@@ -7831,8 +7837,15 @@ class Store:
                     ch = True
             if ch:
                 self.kv_set("chat_summary_log", json.dumps(log))
-        except (ValueError, AttributeError, TypeError):
-            pass
+        except (ValueError, AttributeError, TypeError) as e:
+            # THE ONE PLACE A SECRET IS MOST LIKELY TO OUTLIVE ITS REMOVAL. A
+            # scrub that cannot run leaves the words in the summary log with no
+            # trace and no retry, so it is said twice: a line in the log, and a
+            # field in the report the caller reads back to him.
+            self._log_line("scrub_summary_log_failed", err=type(e).__name__,
+                           why=str(e)[:160])
+            rep["summary_log_error"] = (
+                f"the summary log could not be scrubbed: {type(e).__name__}")
         try:
             from . import memfiles
             d = self.data_dir
