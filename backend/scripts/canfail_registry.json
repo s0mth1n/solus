@@ -964,5 +964,12 @@
     "find": "    if mcp_on() and \"mcp\" not in got:",
     "replace": "    if \"mcp\" not in got:",
     "test": "tests/test_hook_coalesce.py::test_an_mcp_event_is_404_while_the_bridge_is_off"
+  },
+  {
+    "name": "the front runs a slow tool inline again",
+    "file": "backend/solus/agent.py",
+    "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
+    "replace": "        if False:  # mutation: a slow front call runs inline again",
+    "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
   }
 ]
