@@ -1190,6 +1190,17 @@ if [ "$DRY" != "1" ]; then
         # is on disk - which is precisely the file a killed checkout truncated.
         # checkout-index writes every file from the index and asks nothing, so
         # what ends up on disk is the commit and not a mixture of the two.
+        # A SKIP-WORKTREE BIT HIDES A FILE FROM BOTH (main 12-19): status
+        # does not look at it and checkout-index does not write it, so a file
+        # flagged that way stayed torn after "restored:". The flags are this
+        # run's to clear: the tree is the commit, not a mixture.
+        # LOWERCASE `s` IS STILL SKIP-WORKTREE (main 12-19): ls-files -v tags
+        # a file that is assume-unchanged as well with `s`, and a filter on `S`
+        # alone left that one torn. checkout-index -f writes assume-unchanged
+        # files, so only the skip-worktree bit has to go.
+        git -C "$PREFIX" ls-files -v | sed -n 's/^[Ss] //p' \
+          | git -C "$PREFIX" update-index --no-skip-worktree --stdin \
+          || die "the files in $PREFIX could not be cleared for a restore to ${new_rev:0:12}. Nothing was started."
         git -C "$PREFIX" checkout-index -a -f \
           || die "the files in $PREFIX could not be written from ${new_rev:0:12}. Nothing was started."
         printf '  restored: %s\n' "$(git -C "$PREFIX" rev-parse HEAD)"
