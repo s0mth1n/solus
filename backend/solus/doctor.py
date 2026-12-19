@@ -799,6 +799,52 @@ def poller_line(state: dict) -> str:
     return "poller: up, last poll " + str(ago) + "s ago"
 
 
+def records(app) -> dict:
+    """The two records that were written and never read (12-19, issue #192).
+
+    A record nobody reads is the same as no record at all on the day the
+    question it answers comes up: "did the WAL import run, and what did it
+    find?" and "why did that answer leave something out?". Both were kv rows
+    with a writer and no reader - `memory_import_last` from walimport, and
+    `rows_answer_dropped:last` whose `:n` sibling was only read to increment
+    it. They are read here, where the doctor and /status already look for
+    state that would otherwise exist only as a line in a log.
+
+    Nothing new is written and nothing is invented: absent, unparseable or a
+    store that cannot answer all read as None/0, so a status never raises.
+    """
+    store = getattr(app, "store", None)
+
+    def kv(key):
+        try:
+            return store.kv_get(key) if store is not None else None
+        except Exception:      # noqa: BLE001 - a status never raises
+            return None
+
+    def as_json(key):
+        raw = kv(key)
+        if not raw:
+            return None
+        try:
+            got = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        return got if isinstance(got, dict) else None
+
+    try:
+        drops = int(kv("rows_answer_dropped:n") or 0)
+    except (TypeError, ValueError):
+        drops = 0
+    return {
+        # how many answers had a sentence dropped for naming something the
+        # rows do not hold, and the last one (its head, its size, its time)
+        "rows_answer_dropped": {"count": drops,
+                                "last": as_json("rows_answer_dropped:last")},
+        # the last memory import: its file, what it found and when
+        "memory_import_last": as_json("memory_import_last"),
+    }
+
+
 def status(app) -> dict:
     cfg = app.cfg
     data = cfg.data_dir
@@ -848,6 +894,7 @@ def status(app) -> dict:
                     "disk_free_bytes": _free(data)},
         "heartbeat_minutes": cfg.heartbeat_minutes,
         "pollers": poller_state(app),
+        "records": records(app),
         "last_errors": last_errors(app),
     }
 

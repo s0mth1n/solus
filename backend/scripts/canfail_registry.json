@@ -964,5 +964,12 @@
     "find": "    if mcp_on() and \"mcp\" not in got:",
     "replace": "    if \"mcp\" not in got:",
     "test": "tests/test_hook_coalesce.py::test_an_mcp_event_is_404_while_the_bridge_is_off"
+  },
+  {
+    "name": "the doctor stops reading the two records",
+    "file": "backend/solus/doctor.py",
+    "find": "        \"records\": records(app),",
+    "replace": "        # mutation: the two records are written and never read again",
+    "test": "tests/test_two_records_have_a_reader.py::test_the_last_dropped_rows_answer_is_shown"
   }
 ]
