@@ -108,8 +108,9 @@ def test_a_spoken_summary_keeps_the_number(tmp_path, monkeypatch):
     app._test_transcript = "what time is my flight"
     _go(app, {"voice_file_id": "v6", "message_id": 56, "text": ""})
     # voice+text would normally speak only the first sentence; the number
-    # and the gate are in the reply, so the whole reply is spoken
-    assert calls[0]["text"] == long_.strip()
+    # and the gate are in the reply, so the whole reply is spoken - in
+    # pieces since #151, in order, all of it
+    assert " ".join(c["text"] for c in calls).split() == long_.split()
     assert "7:40" in calls[0]["text"] and "C12" in calls[0]["text"]
     srv.stop()
 

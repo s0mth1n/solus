@@ -42,6 +42,32 @@ CHUNK = 2000
 SHORT = 300          # at or under this a reply is spoken whole
 ONE_LINER = 220      # a short spoken gist, kept for callers that want one
 SPOKEN_MAX = 1200    # a spoken reply is cut here, at a sentence end
+# A long reply is spoken in pieces of about this size, sent as they are made
+# (#151, row 73): the first note reaches him while the rest is still being
+# synthesized, instead of after the whole reply has been. It is the same size
+# SHORT gives "spoken whole", so a reply that fits in one piece is one note.
+SPEECH_CHUNK = SHORT
+MAX_NOTES = 6        # pieces spoken before the rest of the words go as text
+# Both are DEFAULTS, not decisions: config.speech_chunk_chars and
+# config.speech_max_notes are his to set, and 0 notes means no limit.
+
+
+def chunk_chars(cfg) -> int:
+    """Characters per spoken piece: his setting, or the default."""
+    try:
+        value = int(getattr(cfg, "speech_chunk_chars", SPEECH_CHUNK))
+    except (TypeError, ValueError):
+        return SPEECH_CHUNK
+    return value if value > 0 else SPEECH_CHUNK
+
+
+def max_notes(cfg) -> int:
+    """Pieces spoken before the rest goes as text; 0 means every piece."""
+    try:
+        value = int(getattr(cfg, "speech_max_notes", MAX_NOTES))
+    except (TypeError, ValueError):
+        return MAX_NOTES
+    return value if value >= 0 else MAX_NOTES
 THREADS = 1          # onnxruntime threads: one core on a small host
 ENCODE_TIMEOUT = 30  # seconds for the wav -> opus step
 

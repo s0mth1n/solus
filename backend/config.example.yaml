@@ -286,6 +286,12 @@ providers:
 # voice_local_dir: /var/lib/solus/data/tts   # default <paths.data>/tts
 # voice_style: 0      # which of the model's speakers (0-9)
 # voice_speed: 1.0    # 1.0 is the model's own pace
+# A long reply is spoken in pieces and sent as they are made, so the first
+# note arrives while the rest is still being synthesized. Both numbers are
+# yours: the piece size, and how many pieces are spoken before the rest of
+# the words go out as text (0 = no limit, every piece is spoken).
+# speech_chunk_chars: 300
+# speech_max_notes: 6
 
 limits:
   workers: 4            # default cap of 4 background tasks; 0 = no fixed cap. Set 1 or more to cap;

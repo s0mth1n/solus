@@ -288,6 +288,12 @@ class Config:
     voice_local_dir: str = ""      # local voice model folder; "" = <data>/tts
     voice_style: int = 0           # which of the model's speakers to use
     voice_speed: float = 1.0       # 1.0 is the model's own pace
+    # A long voice reply is spoken in pieces, sent as they are made (#151).
+    # Neither number decides for him: both are his to set, and 0 on
+    # speech_max_notes means every piece is spoken.
+    speech_chunk_chars: int = 300  # characters per spoken piece; a reply that
+                                   # fits in one piece is one voice note
+    speech_max_notes: int = 6      # pieces spoken before the rest goes as text
     asr_language: str = ""         # BCP-47 hint sent with a voice note
     asr_prompt: str = ""           # "" = the built-in Hinglish hint
     voice_max_mb: int = 25         # a bigger voice note is refused before upload
@@ -855,6 +861,8 @@ def load(path: str) -> Config:
         voice_local_dir=str(raw.get("voice_local_dir") or ""),
         voice_style=int(raw.get("voice_style", 0) or 0),
         voice_speed=float(raw.get("voice_speed", 1.0) or 1.0),
+        speech_chunk_chars=int(raw.get("speech_chunk_chars", 300)),
+        speech_max_notes=int(raw.get("speech_max_notes", 6)),
         asr_language=str(raw.get("asr_language") or ""),
         asr_prompt=str(raw.get("asr_prompt") or ""),
         voice_max_mb=int(raw.get("voice_max_mb", 25)),

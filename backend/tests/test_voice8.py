@@ -182,10 +182,15 @@ def test_a_long_voice_reply_is_spoken_whole(tmp_path, monkeypatch):
     long_ = "Your flight is at six. " + "Gate details and a long list. " * 30
     app, srv, voices, synth = _voice_app(tmp_path, long_, monkeypatch)
     _go(app, {"voice_file_id": "v1", "message_id": 13, "text": ""})
-    # spoken whole, never a gist: the note says what the text would have said
-    assert synth == [long_.strip()[:len(synth[0])]]
+    # spoken whole, never a gist: the notes say what the text would have said.
+    # Since #151 a long reply is several notes, made and sent one at a time,
+    # so "whole" is the pieces joined in order - not one call (this asserted
+    # a single synthesize call, which is also what cut the reply at
+    # SPOKEN_MAX and dropped the rest in silence).
+    assert len(synth) > 1
+    assert " ".join(synth).split() == long_.split()
     assert synth[0].startswith("Your flight is at six.")
-    assert len(synth[0]) > 200
+    assert len(voices) == len(synth)
     srv.stop()
 
 
