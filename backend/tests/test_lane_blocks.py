@@ -127,4 +127,10 @@ def test_his_blocks_are_defined_once():
     assert text.count("def _his_blocks(self)") == 1
     # one definition, read once, inside the one builder every lane calls
     assert text.count("self._his_blocks()") == 1
-    assert text.count("self._system_parts(") == 3
+    # FOUR CALL SITES, AND THE FOURTH IS THE MEASUREMENT (12-19): the front
+    # lane, the quick lane, the worker path and the context-floor probe that
+    # builds the message only to measure how small it can get before the
+    # tools do not fit. The count is a guard against a lane growing its own
+    # builder again, so it names the number the tree actually has rather
+    # than the number it had when the guard was written.
+    assert text.count("self._system_parts(") == 4
