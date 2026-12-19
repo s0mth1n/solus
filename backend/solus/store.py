@@ -5410,6 +5410,21 @@ class Store:
             ).fetchall()]
         except sqlite3.OperationalError:
             rows = []
+        # A VALUE THAT LANDED IS HELD, WHEREVER IT LANDED (12-19, #27). The
+        # haystack was memory rows only, so "under 300 dollars" - a figure in
+        # the task row the turn started, handed to the worker - came back as
+        # a value the store does not hold, and he was told it was not kept. A
+        # constraint on work belongs to the job, not to memory, and a note or
+        # a reminder holds a value as surely as a fact row does. Same list the
+        # turn itself can read back; a value in none of them is still said.
+        for sql in ("SELECT title FROM tasks",
+                    "SELECT text FROM reminders",
+                    "SELECT text FROM daily_notes"):
+            try:
+                rows += [str(r[0] or "")
+                         for r in self.db.execute(sql).fetchall()]
+            except sqlite3.OperationalError:
+                pass
         norm_rows = [stated_norm(r) for r in rows]
         hay = " \n ".join(norm_rows)
         missing = [v for v in stated if not stated_held(v, norm_rows, hay)]

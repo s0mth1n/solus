@@ -37981,8 +37981,14 @@ def _stated_phrase(text: str, value: str, words: int = 8) -> str:
         at = [k for k, w in enumerate(ws) if v.lower() in w.lower()]
         c = at[0] if at else 0
         lo = max(0, c - words // 2)
-        ws = ws[lo:lo + words]
-        clause = " ".join(ws)
+        hi = lo + words
+        # A CUT CLAUSE SAYS IT WAS CUT (12-19, #27). With no mark the
+        # fragment read as a whole sentence he wrote - "I did not keep what
+        # you told me about 'best standing desks under 300 dollars and
+        # write'" ends mid-clause and looks like his sentence was wrong.
+        clause = (("..." if lo > 0 else "")
+                  + " ".join(ws[lo:hi])
+                  + ("..." if hi < len(ws) else ""))
     return clause
 
 
