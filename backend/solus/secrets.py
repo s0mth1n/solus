@@ -155,8 +155,38 @@ class SecretError(Exception):
     pass
 
 
+class NotBoundError(SecretError):
+    """The item exists and this page is a real http(s) origin, but the item
+    is not saved for it and has not been allowed on it (issue 100, piece 1).
+
+    Same sentence as before; the subclass only lets vaultgate tell this case
+    (which an owner's tap can answer) from an unknown name or a page with no
+    origin (which no tap can)."""
+
+    def __init__(self, msg: str, name: str = "", origin: str = ""):
+        super().__init__(msg)
+        self.name = name
+        self.origin = origin
+
+
 def has_placeholder(text) -> bool:
     return isinstance(text, str) and bool(_PH.search(text))
+
+
+def substitute(text, values: dict) -> str:
+    """Replace each placeholder in TEXT with values[NAME]. The caller has
+    already decided every name may fill here (browser._credential_for)."""
+    return _PH.sub(lambda m: str(values[m.group(1)]), text)
+
+
+def placeholder_names(text) -> list[str]:
+    """The item names TEXT refers to, in order, each once."""
+    out: list[str] = []
+    if isinstance(text, str):
+        for m in _PH.finditer(text):
+            if m.group(1) not in out:
+                out.append(m.group(1))
+    return out
 
 
 def resolve(text, url: str):
@@ -209,18 +239,29 @@ def resolve_origin(name: str, origin: str) -> str:
         raise SecretError(f"no secret named {name}")
     want = origins_of(name)
     have = (origin or "").rstrip("/").lower()
-    if not want or have not in want:
-        saved = ", ".join(want) or "no origin"
-        here = have or "not an http(s) page"
-        raise SecretError(
-            f"{name} was saved for {saved}, and this page is {here}. "
-            f"It only fills on the site it was saved for, so save it again "
-            f"for {here} to use it here.")
-    return str(ent["value"])
+    # AN ORIGIN HE ALWAYS-ALLOWED BY TAP COUNTS (issue 100, piece 1). It is a
+    # stored permission kept apart from the saved origins, so he can see it
+    # and revoke it (revoke_origin), and vaultgate writes a ledger row for
+    # each fill that uses it.
+    if have and have in want + granted_origins(name):
+        return str(ent["value"])
+    saved = ", ".join(want) or "no origin"
+    here = have or "not an http(s) page"
+    msg = (f"{name} was saved for {saved}, and this page is {here}. "
+           f"It only fills on the site it was saved for, so save it again "
+           f"for {here} to use it here.")
+    if have.startswith(("http://", "https://")):
+        raise NotBoundError(msg, name=name, origin=have)
+    raise SecretError(msg)
 
 
 def resolve_for_origin(text, origin: str):
     """Replace placeholders for a fill into a BROWSER page, exact origin only.
+
+    The browser paths now resolve through browser._credential_for ->
+    vaultgate.value_for -> resolve_origin, which adds the owner's tap for
+    another site (issue 100, piece 1); this stays as the synchronous,
+    no-tap form of the same exact-origin rule.
 
     THE ONE PLACE A BROWSER CREDENTIAL IS RESOLVED (12-17). browser_type on
     the accessibility path, browser_type on the selector path and the
@@ -315,6 +356,11 @@ def _register(value: str) -> None:
 def save(name: str, value: str, hosts: list, origins=None) -> None:
     """Write-only: the value is stored, never returned by any call.
 
+    A save over an existing name is a fresh binding: the hosts and origins
+    given here are the whole of it, and any origin the owner always-allowed
+    by tap for the old entry is dropped (generate, a change of the value,
+    keeps them).
+
     A value shorter than REDACT_MIN is refused rather than stored: the
     exact-match set the chat egress path masks with starts at that length, so
     a shorter one would be accepted here and then printed in clear there.
@@ -340,6 +386,15 @@ def save(name: str, value: str, hosts: list, origins=None) -> None:
             "covered where it appears in Telegram or WhatsApp output")
     store = dict(_load())
     ent = {"value": value, "hosts": hosts}
+    # A SAVE OVER AN EXISTING ITEM MOVES ITS REV ON (issue 100): a one-time
+    # reveal link is bound to the rev it was made for, and a rev that went
+    # back to an old number could let a stale link show a newer value.
+    _prev = store.get(name)
+    if isinstance(_prev, dict) and "rev" in _prev:
+        try:
+            ent["rev"] = int(_prev.get("rev") or 0) + 1
+        except (TypeError, ValueError):
+            pass
     # An explicit origin list, when the caller has one, is what the fill path
     # binds to. Without it the origins are derived from the hosts as https://
     # <host>, which is the safe reading: a plain-http page or another port is
@@ -355,6 +410,213 @@ def save(name: str, value: str, hosts: list, origins=None) -> None:
     # before the write: a value registered and not stored only over-masks.
     _register(value)
     _write(store)
+
+
+# ---- generated passwords (issue 100, piece 2) ---------------------------
+# A password Solus makes for him goes straight into this store and is shown
+# to him once, on a one-time page (consent kind "reveal"). The model is told
+# the NAME and nothing else, exactly as for a secret he typed himself.
+
+_GEN_LOWER = "abcdefghijkmnopqrstuvwxyz"
+_GEN_UPPER = "ABCDEFGHJKLMNPQRSTUVWXYZ"
+_GEN_DIGIT = "23456789"
+_GEN_SYMBOL = "-_.!@#%+="
+_GEN_MIN = 12
+_GEN_MAX = 128
+
+
+def _new_password(length: int) -> str:
+    """A random password from the stdlib CSPRNG with at least one lowercase
+    letter, uppercase letter, digit and symbol. Look-alikes (0/O, 1/l/I) are
+    left out because he may have to type it on a phone."""
+    import secrets as _rand
+    classes = (_GEN_LOWER, _GEN_UPPER, _GEN_DIGIT, _GEN_SYMBOL)
+    alphabet = "".join(classes)
+    chars = [_rand.choice(c) for c in classes]
+    chars += [_rand.choice(alphabet) for _ in range(length - len(chars))]
+    # a Fisher-Yates shuffle on the CSPRNG, so the guaranteed four are not
+    # always at the front
+    for i in range(len(chars) - 1, 0, -1):
+        j = _rand.randbelow(i + 1)
+        chars[i], chars[j] = chars[j], chars[i]
+    return "".join(chars)
+
+
+def generate(name: str, hosts=None, origins=None, length: int = 24) -> dict:
+    """Make a new password for NAME and store it. Returns metadata only.
+
+    A new item needs hosts (the same rule as save). An existing item is a
+    CHANGE: its value is replaced and the old one is gone from the store; its
+    hosts, origins, kind and any other keys stay unless new hosts are given
+    (new hosts replace hosts and origins only; origins always-allowed by tap
+    stay either way, until he revokes them).
+    Every write bumps `rev`, which is what a one-time reveal page is bound
+    to, so a link opened after a second change shows nothing.
+
+    The value is never in the return: {"name", "hosts", "rev", "changed"}."""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name or ""):
+        raise SecretError("bad name")
+    try:
+        length = int(length or 24)
+    except (TypeError, ValueError):
+        raise SecretError("length must be a whole number")
+    if length < max(_GEN_MIN, REDACT_MIN) or length > _GEN_MAX:
+        raise SecretError(f"length must be between "
+                          f"{max(_GEN_MIN, REDACT_MIN)} and {_GEN_MAX}")
+    new_hosts = [str(h).strip().lower().lstrip("*.") for h in hosts or []
+                 if str(h).strip()]
+    store = dict(_load())
+    old = store.get(name)
+    changed = isinstance(old, dict) and "value" in old
+    if changed:
+        ent = {k: v for k, v in old.items()}
+        if new_hosts:
+            ent["hosts"] = new_hosts
+            want = [str(o).strip().rstrip("/").lower()
+                    for o in (origins or []) if str(o).strip()]
+            if want:
+                ent["origins"] = want
+            else:
+                ent.pop("origins", None)
+    else:
+        if not new_hosts:
+            raise SecretError("list at least one host")
+        ent = {"hosts": new_hosts}
+        want = [str(o).strip().rstrip("/").lower() for o in (origins or [])
+                if str(o).strip()]
+        if want:
+            ent["origins"] = want
+    value = _new_password(length)
+    while changed and value == str(old.get("value") or ""):
+        value = _new_password(length)        # vanishingly rare, but certain
+    try:
+        rev = int((old or {}).get("rev") or 0) + 1 if changed else 1
+    except (TypeError, ValueError):
+        rev = 1
+    ent["value"] = value
+    ent["rev"] = rev
+    ent["generated"] = True
+    store[name] = ent
+    _register(value)                         # same order as save(): register
+    _write(store)                            # first, then write
+    return {"name": name, "hosts": list(ent.get("hosts") or []), "rev": rev,
+            "changed": bool(changed)}
+
+
+def rev_of(name: str) -> int:
+    ent = _load().get(name)
+    if not isinstance(ent, dict):
+        return 0
+    try:
+        return int(ent.get("rev") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def reveal_value(name: str, rev: int) -> str | None:
+    """The value of NAME, only while its rev is still `rev`.
+
+    FOR THE ONE-TIME REVEAL PAGE ONLY (consent.reveal). Nothing the model can
+    reach calls this: it exists so the page can show a generated password
+    once, and a link minted before a later change shows nothing at all."""
+    ent = _load().get(name)
+    if not isinstance(ent, dict) or "value" not in ent:
+        return None
+    try:
+        if int(ent.get("rev") or 0) != int(rev):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return str(ent["value"])
+
+
+# ---- origins allowed by a tap (issue 100, piece 1) ----------------------
+# When a fill asks for an item on a site it is not saved for, vaultgate sends
+# the owner a one-time /c/ link. "Always allow" lands here: the origin is
+# kept under the item's "granted" key, apart from its saved origins, with the
+# consent gate that granted it and when. It is visible (granted_of, listing's
+# allowed_by_tap, browser_vault list) and revocable (revoke_origin). Nothing
+# the model can call adds one: only consent.resolve on the owner's tap does.
+
+def _norm_origin(origin) -> str:
+    return str(origin or "").strip().rstrip("/").lower()
+
+
+def granted_of(name: str) -> list[dict]:
+    """The origins the owner always-allowed for NAME by tap, each as
+    {"origin", "gate", "at"}. Never the value."""
+    ent = _load().get(name)
+    if not isinstance(ent, dict):
+        return []
+    out = []
+    for g in ent.get("granted") or []:
+        if isinstance(g, dict) and g.get("origin"):
+            out.append({"origin": _norm_origin(g.get("origin")),
+                        "gate": str(g.get("gate") or ""),
+                        "at": g.get("at")})
+    return out
+
+
+def granted_origins(name: str) -> list[str]:
+    return [g["origin"] for g in granted_of(name)]
+
+
+def grant_origin(name: str, origin: str, gate_id: str = "") -> bool:
+    """Record ORIGIN as always allowed for NAME. Called by consent.resolve
+    when the owner taps Always allow, and from nowhere the model reaches.
+    False when the item is gone or the origin is not http(s)."""
+    import time as _t
+    have = _norm_origin(origin)
+    if not have.startswith(("http://", "https://")):
+        return False
+    store = dict(_load())
+    ent = store.get(name)
+    if not isinstance(ent, dict) or "value" not in ent:
+        return False
+    ent = dict(ent)
+    kept = [g for g in (ent.get("granted") or [])
+            if isinstance(g, dict) and _norm_origin(g.get("origin")) != have]
+    kept.append({"origin": have, "gate": str(gate_id or ""),
+                 "at": round(_t.time(), 3)})
+    ent["granted"] = kept
+    store[name] = ent
+    _write(store)
+    return True
+
+
+def revoke_origin(name: str, origin: str) -> bool:
+    """Take an always-allowed origin off NAME. True when one was removed.
+    Only narrows: an origin the item was SAVED for is not touched here."""
+    have = _norm_origin(origin)
+    store = dict(_load())
+    ent = store.get(name)
+    if not isinstance(ent, dict):
+        return False
+    old = [g for g in (ent.get("granted") or []) if isinstance(g, dict)]
+    kept = [g for g in old if _norm_origin(g.get("origin")) != have]
+    if len(kept) == len(old):
+        return False
+    ent = dict(ent)
+    if kept:
+        ent["granted"] = kept
+    else:
+        ent.pop("granted", None)
+    store[name] = ent
+    _write(store)
+    return True
+
+
+def approved_value(name: str) -> str:
+    """The value of NAME with no origin check.
+
+    FOR vaultgate.value_for ONLY, and only after it has consumed a one-time
+    approval the owner gave on the /c/ page for exactly this item on exactly
+    this origin (consent.consume, single use). Nothing else may call it: every
+    other path goes through resolve_origin, which checks the origin."""
+    ent = _load().get(name)
+    if not isinstance(ent, dict) or "value" not in ent:
+        raise SecretError(f"no secret named {name}")
+    return str(ent["value"])
 
 
 def delete(name: str) -> bool:
@@ -403,6 +665,16 @@ def short_values(limit: int = REDACT_MIN) -> int:
 
 
 def listing() -> list[dict]:
-    """Names and hosts only."""
-    return [{"name": n, "hosts": list(e.get("hosts") or [])}
-            for n, e in sorted(_load().items()) if isinstance(e, dict)]
+    """Names and hosts only, plus the origins he always-allowed by tap
+    (allowed_by_tap) when there are any, so that permission is never
+    invisible."""
+    out = []
+    for n, e in sorted(_load().items()):
+        if not isinstance(e, dict):
+            continue
+        row = {"name": n, "hosts": list(e.get("hosts") or [])}
+        tap = granted_origins(n)
+        if tap:
+            row["allowed_by_tap"] = tap
+        out.append(row)
+    return out

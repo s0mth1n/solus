@@ -217,7 +217,9 @@ def _consent_path(path: str) -> bool:
     # thing served under /f/ is the factor enrolment page, which is the one
     # route that shows an otpauth seed, so it belongs behind the same
     # token-only rule as the other two rather than the app's token.
-    return path.startswith(("/c/", "/s/", "/f/")) and len(path) > 3
+    # /r/ is the show-once page for a password Solus generated (issue 100):
+    # the link's token is its only credential, like the other three.
+    return path.startswith(("/c/", "/s/", "/f/", "/r/")) and len(path) > 3
 
 
 _CONSENT_CSS = (
@@ -997,6 +999,23 @@ class AppAPI:
                     "name=\"done\" value=\"1\"><button class=\"go\" "
                     "type=\"submit\">I have added it</button></form>")
             return _consent_page("Set up the authenticator", body)
+        if gate.get("kind") == "reveal":
+            # NOTHING IS SHOWN ON A GET (issue 100). Chat apps fetch a link
+            # to draw its preview, and a page that revealed on GET would be
+            # spent by the preview before he ever saw it. The value comes
+            # back only from the POST this button sends.
+            mins = max(0, int((float(gate.get("expires_at") or 0)
+                               - time.time()) // 60))
+            body = ("<p>Solus made a new password for <b>"
+                    f"{e(str(gate.get('secret_name') or ''))}</b>. It is "
+                    "already saved in Solus.</p>"
+                    "<p class=\"muted\">Press the button to see it. It is "
+                    "shown once: after that, or after "
+                    f"{mins} min, this link shows nothing.</p>"
+                    "<form method=\"post\"><input type=\"hidden\" "
+                    "name=\"show\" value=\"1\"><button class=\"go\" "
+                    "type=\"submit\">Show the password</button></form>")
+            return _consent_page("Your new password", body)
         if gate.get("kind") == "secret":
             hosts = ", ".join(gate.get("hosts") or [])
             body = ("<p>Save the secret <b>"
@@ -1019,6 +1038,31 @@ class AppAPI:
             return _consent_page("Save a secret", body)
         mins = max(0, int((float(gate.get("expires_at") or 0)
                            - time.time()) // 60))
+        from . import consent as _cv
+        if _cv.is_vault_use(gate) and not gate.get("needs_factor"):
+            # A SAVED ITEM ON A SITE IT IS NOT SAVED FOR (issue 100, piece
+            # 1). Same gate, same page, three answers: once, always, no.
+            name = e(str(gate.get("secret_name") or ""))
+            where = e(_cv.vault_origin(gate))
+            body = (f"<pre>{e(str(gate.get('summary') or ''))}</pre>"
+                    f"<p>Let Solus fill <b>{name}</b> on <b>{where}</b>?</p>"
+                    "<p class=\"muted\">Allow once lets this one fill "
+                    "through and remembers nothing. Always allow adds "
+                    f"{where} to {name} until you ask Solus to revoke it. "
+                    f"Expires in {mins} min · one use</p>"
+                    "<form method=\"post\"><input type=\"hidden\" "
+                    "name=\"decision\" value=\"approve\"><input "
+                    "type=\"hidden\" name=\"choice\" value=\"once\">"
+                    "<button class=\"go\" type=\"submit\">Allow once"
+                    "</button></form>"
+                    "<form method=\"post\"><input type=\"hidden\" "
+                    "name=\"decision\" value=\"approve\"><input "
+                    "type=\"hidden\" name=\"choice\" value=\"always\">"
+                    "<button type=\"submit\">Always allow</button></form>"
+                    "<form method=\"post\"><input type=\"hidden\" "
+                    "name=\"decision\" value=\"deny\"><button "
+                    "class=\"no\" type=\"submit\">Deny</button></form>")
+            return _consent_page("Use a saved item on another site?", body)
         _code_field = ""
         if gate.get("needs_factor"):
             # A TAP IS NOT ENOUGH FOR THIS ONE (row 56). The code comes from
@@ -1052,6 +1096,8 @@ class AppAPI:
             kind = "approve"
         elif url.path.startswith("/f/"):
             kind = "factor_enrol"
+        elif url.path.startswith("/r/"):
+            kind = "reveal"
         else:
             kind = "secret"
         parts = url.path.split("/", 2)
@@ -1078,6 +1124,36 @@ class AppAPI:
             raise _Bad(403, "cross-site request refused")
         form = parse_qs(body.decode("utf-8", "replace"),
                         keep_blank_values=True)
+        if kind == "reveal":
+            import html as _hr
+            r = consent.reveal(token, consent.Principal.link())
+            out = str(r.get("outcome") or "")
+            name = _hr.escape(str(r.get("name") or ""))
+            if out == "shown":
+                val = _hr.escape(str(r.get("value") or ""))
+                return await self._html(writer, 200, _consent_page(
+                    "Your new password",
+                    f"<p>The new password for <b>{name}</b>:</p>"
+                    f"<pre>{val}</pre>"
+                    "<p class=\"muted\">This is the only time it is "
+                    f"shown. It is saved in Solus under <b>{name}</b>, so "
+                    "Solus can fill it for you on its site; you do not need "
+                    "to keep a copy unless you want one.</p>"))
+            if out == "unknown":
+                return await self._html(writer, 404, _consent_page(
+                    "This link is not valid",
+                    "<p>The link is wrong, or it has already been used."
+                    "</p>"))
+            if out == "stale":
+                return await self._html(writer, 200, _consent_page(
+                    "This password changed again",
+                    f"<p>The password for <b>{name}</b> was changed after "
+                    "this link was made, so this link shows nothing. Ask "
+                    "Solus for a new link.</p>"))
+            return await self._html(writer, 200, _consent_page(
+                "Nothing to show",
+                "<p>This link was already used, or it ran out of time. "
+                "Ask Solus for a new link.</p>"))
         if kind == "factor_enrol":
             r = consent.resolve(token, True, consent.Principal.link())
             return await self._html(writer, 200, _consent_page(
@@ -1120,6 +1196,30 @@ class AppAPI:
                         await res
                 except Exception:          # noqa: BLE001 - the decision is
                     pass                       # recorded; never lose the page
+            if consent.is_vault_use(g) and out in ("approved", "denied"):
+                import html as _hv
+                vname = _hv.escape(str(g.get("secret_name") or ""))
+                vwhere = _hv.escape(consent.vault_origin(g))
+                if out == "denied":
+                    return await self._html(writer, 200, _consent_page(
+                        "Denied",
+                        f"<p>{vname} will not be filled on {vwhere}. "
+                        "Nothing was typed.</p>"))
+                if str(g.get("choice") or "") == "always":
+                    if not r.get("granted", True):
+                        return await self._html(writer, 200, _consent_page(
+                            "Not allowed",
+                            f"<p>{vname} could not be allowed on {vwhere} "
+                            "(it may have been deleted). Nothing was "
+                            "typed.</p>"))
+                    return await self._html(writer, 200, _consent_page(
+                        "Always allowed",
+                        f"<p>Always allowed: {vname} on {vwhere}. You can "
+                        "ask Solus to revoke it any time.</p>"))
+                return await self._html(writer, 200, _consent_page(
+                    "Allowed once",
+                    f"<p>Allowed once: {vname} on {vwhere}. Ask Solus to "
+                    "fill it again; after that one fill it asks again.</p>"))
             if out == "approved":
                 return await self._html(writer, 200, _consent_page(
                     "Approved",

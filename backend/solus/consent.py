@@ -44,7 +44,7 @@ from . import secrets as _vault
 
 SOURCES = ("agent", "telegram_button", "telegram_command", "app", "link",
            "system")
-KINDS = ("approve", "secret", "factor_enrol")
+KINDS = ("approve", "secret", "factor_enrol", "reveal")
 
 OPEN = "open"
 APPROVED = "approved"
@@ -332,7 +332,8 @@ def link(token: str, kind: str = "approve") -> str:
 
 
 def page_path(kind: str = "approve") -> str:
-    return {  "approve": "/c/", "secret": "/s/", "factor_enrol": "/f/"}[kind]
+    return {  "approve": "/c/", "secret": "/s/", "factor_enrol": "/f/",
+              "reveal": "/r/"}[kind]
 
 
 def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
@@ -352,11 +353,12 @@ def open_gate(kind: str, summary: str, *, digest: str = "", card: str = "",
     now = time.time()
     life = max(60, min(MAX_TTL, int(ttl or _ttl or DEFAULT_TTL)))
     name = str(secret_name or "").strip()
-    if kind == "secret":
+    if kind in ("secret", "reveal"):
         if not _NAME_OK.fullmatch(name):
             raise ConsentError("secret names are 1-40 chars of letters, "
                                "digits, dot, dash or underscore")
-        if not [h for h in (hosts or []) if str(h).strip()]:
+        if kind == "secret" and not [h for h in (hosts or [])
+                                     if str(h).strip()]:
             raise ConsentError("list at least one host the secret is for")
     hlist = [str(h).strip().lower().lstrip("*.") for h in (hosts or [])
              if str(h).strip()]
@@ -520,6 +522,9 @@ def resolve(token: str, decision, principal: Principal, *,
     want = APPROVED if yes else DENIED
     if choice not in ("once", "session", "always"):
         choice = "once" if yes else "deny"
+    vault = is_vault_use(row)
+    if vault and choice == "session":
+        choice = "once"          # a vault tap offers once or always, no more
     with _db() as conn:
         cur = conn.execute(
             "UPDATE gates SET state=?, choice=?, principal=?, reason=?, "
@@ -528,6 +533,8 @@ def resolve(token: str, decision, principal: Principal, *,
              json.dumps(principal.as_dict()), _clean(reason)[:300], now,
              str(row["id"]), OPEN, now))
         changed = cur.rowcount == 1
+    if changed and vault:
+        return _resolve_vault_use(row, yes, choice, principal, reason, now)
     if changed:
         _ledger(str(row["id"]), want, principal,
                 "approve" if yes else "deny", reason)
@@ -539,6 +546,118 @@ def resolve(token: str, decision, principal: Principal, *,
         st = EXPIRED
     return {"outcome": "expired" if st == EXPIRED else "already_answered",
             "gate": _pub(cur)}
+
+
+# ---- a saved item used on a site it is not saved for (issue 100, piece 1)
+# vaultgate opens an ordinary approve gate naming the item (secret_name) and
+# the target origin (hosts[0]); no other approve gate carries a secret_name,
+# so that is how one is told apart, with no schema change. The tap offers
+# Allow once, Always allow and Deny, and every answer is a ledger row that
+# says which item, which origin, which choice, and when (the row's ts).
+
+def is_vault_use(gate) -> bool:
+    """True for a gate vaultgate opened: kind approve with an item name."""
+    if gate is None:
+        return False
+    try:
+        return str(gate["kind"]) == "approve" and bool(
+            str(gate["secret_name"] or ""))
+    except (KeyError, IndexError, TypeError):
+        return False
+
+
+def vault_origin(gate) -> str:
+    try:
+        hosts = gate["hosts"]
+    except (KeyError, IndexError, TypeError):
+        return ""
+    if isinstance(hosts, str):
+        try:
+            hosts = json.loads(hosts or "[]")
+        except ValueError:
+            hosts = []
+    return str((hosts or [""])[0] or "")
+
+
+def vault_reason(name: str, origin: str, choice: str) -> str:
+    """The ledger line for one vault answer or use. item=, not secret=: the
+    redactor treats secret=<word> as an assignment and masks the name."""
+    return f"item={name} origin={origin} choice={choice}"
+
+
+def _resolve_vault_use(row, yes: bool, choice: str, principal: Principal,
+                       reason: str, now: float) -> dict:
+    gate_id = str(row["id"])
+    name = str(row["secret_name"])
+    origin = vault_origin(row)
+    line = vault_reason(name, origin, choice if yes else "deny")
+    if reason:
+        line += " note=" + str(reason)
+    _ledger(gate_id, APPROVED if yes else DENIED, principal,
+            "approve" if yes else "deny", line)
+    if not yes:
+        return {"outcome": DENIED, "gate": get(gate_id)}
+    if choice == "always":
+        # THE PERMISSION EXISTS THE MOMENT HE TAPS, not at the next fill: the
+        # origin goes onto the item as a stored, revocable grant and the gate
+        # is spent, so there is no approved gate left lying around for it.
+        ok = False
+        try:
+            ok = _vault.grant_origin(name, origin, gate_id)
+        except Exception:                  # noqa: BLE001 - say it, never pass
+            ok = False
+        with _db() as conn:
+            conn.execute("UPDATE gates SET state=? WHERE id=? AND state=?",
+                         (USED, gate_id, APPROVED))
+        if ok:
+            _ledger(gate_id, "granted", principal, "always",
+                    vault_reason(name, origin, "always"))
+        else:
+            _ledger(gate_id, "refused", principal, "grant_failed",
+                    vault_reason(name, origin, "always"))
+        return {"outcome": APPROVED, "gate": get(gate_id), "granted": ok}
+    # ALLOW ONCE: the fill has to run after he taps, so the approval gets a
+    # fresh window of the configured TTL from the tap rather than whatever was
+    # left of the link's. It is still one use (consume) and still fails
+    # closed when that window runs out.
+    with _db() as conn:
+        conn.execute("UPDATE gates SET expires_at=? WHERE id=? AND state=?",
+                     (now + (_ttl or DEFAULT_TTL), gate_id, APPROVED))
+    return {"outcome": APPROVED, "gate": get(gate_id)}
+
+
+def gates_for(digest: str, kind: str = "approve") -> list:
+    """Every gate of this kind opened for exactly this action, newest first.
+    Gates whose time ran out are expired first, so an OPEN one here is live."""
+    if not digest:
+        return []
+    try:
+        sweep()
+    except sqlite3.Error:                  # noqa: BLE001
+        pass
+    with _db() as conn:
+        rows = conn.execute(
+            "SELECT * FROM gates WHERE digest=? AND kind=? "
+            "ORDER BY created_at DESC LIMIT 50",
+            (str(digest), str(kind))).fetchall()
+    return [_pub(r) for r in rows]
+
+
+def note(gate_id: str, kind: str, decision: str = "", reason: str = ""
+         ) -> None:
+    """Add a ledger row against a gate, from this process (system). For
+    records that are not an answer: a use under a stored grant, a revoke."""
+    _ledger(str(gate_id or ""), str(kind), Principal.system(), decision,
+            reason)
+
+
+def expire(gate_id: str) -> bool:
+    """Close an open gate now, fail closed (used when its link never went
+    out, so the request is not left holding the pair)."""
+    row = _by_id(gate_id)
+    if row is None:
+        return False
+    return _expire(row)
 
 
 def record_channel_decision(card_id: str, granted: bool, choice: str = "",
@@ -583,9 +702,11 @@ def record_channel_decision(card_id: str, granted: bool, choice: str = "",
     return str(state(str(row["id"])))
 
 
-def consume(gate_id: str, digest: str = "") -> bool:
+def consume(gate_id: str, digest: str = "", reason: str = "",
+            decision: str = "") -> bool:
     """True only when this gate was approved, for exactly this action, and
-    is used now for the first time. Single use: a second call is False."""
+    is used now for the first time. Single use: a second call is False.
+    `reason`/`decision` go on the "used" ledger row."""
     row = _by_id(gate_id)
     if row is None or row["state"] != APPROVED:
         return False
@@ -601,7 +722,7 @@ def consume(gate_id: str, digest: str = "") -> bool:
                            (USED, str(gate_id), APPROVED))
         ok = cur.rowcount == 1
     if ok:
-        _ledger(str(gate_id), "used", Principal.system())
+        _ledger(str(gate_id), "used", Principal.system(), decision, reason)
     return ok
 
 
@@ -676,6 +797,74 @@ def submit_secret(token: str, value, hosts: list | None = None,
     _ledger(str(row["id"]), "secret_saved", principal, "saved")
     return {"outcome": "saved", "name": str(row["secret_name"]),
             "gate": get(str(row["id"]))}
+
+
+# ---- show once (issue 100, piece 2) ------------------------------------
+# A password Solus generated is shown to the owner on a one-time page and
+# nowhere else. Same tokens, same TTL, same ledger as the other kinds: the
+# gate holds the item's NAME and the digest of (name, rev), never the value.
+
+def open_reveal(name: str, rev: int, ttl: int | None = None,
+                hosts: list | None = None) -> dict:
+    """Open a one-time page that shows the current value of NAME once, and
+    only while the item is still at `rev`."""
+    name = str(name or "").strip()
+    if not _NAME_OK.fullmatch(name):
+        raise ConsentError("secret names are 1-40 chars of letters, digits, "
+                           "dot, dash or underscore")
+    try:
+        rev = int(rev)
+    except (TypeError, ValueError):
+        raise ConsentError("rev must be a whole number")
+    return open_gate("reveal", f"Show the new password for {name} once",
+                     digest=action_digest("reveal", name, rev),
+                     secret_name=name, hosts=list(hosts or []), ttl=ttl)
+
+
+def reveal(token: str, principal: Principal | None = None) -> dict:
+    """The page's POST. Spends the gate and returns the value ONCE.
+
+    {"outcome": "shown", "name", "value"} on the first spend only. Afterwards
+    already_answered; past the TTL expired; when the item changed again
+    since the link was made, "stale" and nothing is shown. The value is never
+    written to the gate, the ledger or an error."""
+    principal = principal or Principal.link()
+    if not isinstance(principal, Principal) or principal.source == "agent":
+        # the model asked for the password to be made; it must never be the
+        # one that opens it
+        return {"outcome": "self_approval_refused"}
+    row = _by_token(token)
+    if row is None or row["kind"] != "reveal":
+        return {"outcome": "unknown"}
+    name = str(row["secret_name"])
+    now = time.time()
+    with _db() as conn:
+        cur = conn.execute(
+            "UPDATE gates SET state=?, principal=?, decided_at=? "
+            "WHERE id=? AND state=? AND expires_at>?",
+            (USED, json.dumps(principal.as_dict()), now, str(row["id"]),
+             OPEN, now))
+        ok = cur.rowcount == 1
+    if not ok:
+        cur = _by_id(str(row["id"]))
+        st = str(cur["state"]) if cur is not None else ""
+        if cur is not None and st == OPEN:
+            _expire(cur, now)
+            st = EXPIRED
+        return {"outcome": "expired" if st == EXPIRED else "already_answered",
+                "name": name}
+    # the gate is spent before the value is read: a second open, or two at
+    # once, can only lose the race, never show the value twice
+    rev = _vault.rev_of(name)
+    value = None
+    if hmac.compare_digest(str(row["digest"] or ""),
+                           action_digest("reveal", name, rev)):
+        value = _vault.reveal_value(name, rev)
+    if value is None:
+        _ledger(str(row["id"]), "refused", principal, "stale")
+        return {"outcome": "stale", "name": name}
+    _ledger(str(row["id"]), "revealed", principal, "shown")
+    return {"outcome": "shown", "name": name, "value": value}
 
 
 # ---- reading the record -----------------------------------------------

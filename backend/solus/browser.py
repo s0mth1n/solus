@@ -1267,12 +1267,18 @@ BROWSER_TOOLS = [
         "should not inherit this page.", {}, []),
     _fn("browser_vault", "Fill a field on the open page from a saved "
         "credential without ever seeing it. action=list names the saved "
-        "items; action=fill types one into the field you name, only when the "
-        "page's origin is exactly the one the item is bound to. The result "
-        "says how many fields were filled and never the value.",
-        {"action": {"type": "string", "enum": ["list", "fill"]},
+        "items and any sites the owner always-allowed them on; action=fill "
+        "types one into the field you name when the page's origin is the one "
+        "the item is bound to or one he allowed. On any other site nothing "
+        "is typed: the owner is sent a one-time approval link (allow once or "
+        "always allow), and the same fill works after he taps it. "
+        "action=revoke (name, origin) takes back an always-allow when he "
+        "asks. The result says how many fields were filled and never the "
+        "value.",
+        {"action": {"type": "string", "enum": ["list", "fill", "revoke"]},
          "name": {"type": "string"},
-         "selector": {"type": "string"}}, ["action"]),
+         "selector": {"type": "string"},
+         "origin": {"type": "string"}}, ["action"]),
     _fn("browser_screenshot", "Save a PNG screenshot of the open page and "
         "return its file name.",
         {"full": {"type": "boolean"}}, []),
@@ -1550,7 +1556,7 @@ async def _ax_tool(name: str, args: dict, b, ax, out_dir: str):
         _raw = str(args.get("value", ""))
         try:
             _url = str((await ax._info()).get("url") or "")
-            value = _credential_for(_raw, _url)
+            value = await _credential_for(_raw, _url)
         except secrets.SecretError as e:
             return Fail(f"error: {e}")
         # THE PAGE CAN MOVE BETWEEN THE CHECK AND THE TYPING: ask again, so a
@@ -1584,18 +1590,75 @@ def _origin_of(url: str) -> str:
     return f"{parts.scheme}://{parts.hostname}{port}".lower()
 
 
-def _credential_for(text, url: str):
+def _is_consent_page(url: str) -> bool:
+    """True for a one-time consent page on this box's public origin (/c/,
+    /s/, /f/, /r/). The agent's browser never opens one: a tap there is the
+    owner's answer, and the thing that asked must not be able to give it -
+    an Always allow pressed by the agent would be a permission it granted
+    itself (issue 100, piece 1)."""
+    try:
+        from . import consent as _cns
+        base = _cns.base_url()
+    except Exception:                            # noqa: BLE001
+        base = ""
+    if not base:
+        return False
+    try:
+        u = urllib.parse.urlsplit(str(url or "").strip())
+        w = urllib.parse.urlsplit(base)
+    except ValueError:
+        return False
+    def _where(p):
+        try:
+            port = p.port
+        except ValueError:
+            port = None
+        scheme = (p.scheme or "").lower()
+        return ((p.hostname or "").rstrip("."),
+                port or {"http": 80, "https": 443}.get(scheme))
+    if not u.hostname or _where(u) != _where(w):
+        return False
+    path = urllib.parse.unquote(u.path or "")
+    root = (w.path or "").rstrip("/")
+    if root and not path.startswith(root + "/"):
+        return False
+    path = path[len(root):]
+    while "//" in path:
+        path = path.replace("//", "/")
+    return path.startswith(("/c/", "/s/", "/f/", "/r/"))
+
+
+async def _credential_for(text, url: str, cache: dict | None = None):
     """THE ONE BROWSER CREDENTIAL-FILL RESOLVER (12-17).
 
     Every path that types a saved value into a page - browser_type on the
     accessibility path, browser_type on the selector path and the whole-form
-    browser_fill - asks this, and it asks secrets for the exact origin the
-    page is on. browser_vault's fill is the reference behaviour: it already
-    refused any page that was not the origin the item was bound to, and the
-    other three were still on the host-only lookup. A non-placeholder value
-    passes through unchanged.
+    browser_fill - asks this, and it asks for the exact origin the page is
+    on. browser_vault's fill is the reference behaviour: it already refused
+    any page that was not the origin the item was bound to, and the other
+    three were still on the host-only lookup. A non-placeholder value passes
+    through unchanged.
+
+    ANOTHER SITE GOES THROUGH THE OWNER'S TAP (issue 100, piece 1): each
+    placeholder is resolved by vaultgate.value_for, which fills on a saved or
+    always-allowed origin, spends a one-time Allow he gave for exactly this
+    item here, or opens the /c/ gate and raises. `cache` holds what one call
+    already resolved, so a form that names the same item twice spends one
+    approval, not two.
     """
-    return secrets.resolve_for_origin(text, _origin_of(url))
+    if not isinstance(text, str) or not secrets.has_placeholder(text):
+        return text
+    origin = _origin_of(url)
+    if not origin:
+        raise secrets.SecretError(
+            "this page has no http(s) origin, so a saved credential cannot "
+            "be bound to it")
+    from . import vaultgate
+    got = cache if cache is not None else {}
+    for n in secrets.placeholder_names(text):
+        if n not in got:
+            got[n] = await vaultgate.value_for(n, origin)
+    return secrets.substitute(text, got)
 
 _FILL_JS = """(() => {
   const want = %s, sel = %s, val = %s;
@@ -1622,12 +1685,40 @@ async def _vault_tool(args: dict, b) -> str:
     so the page checks again. The result never carries the value."""
     action = str(args.get("action") or "")
     if action == "list":
-        items = [{"name": it["name"], "kind": secrets.kind_of(it["name"]),
-                  "origins": secrets.origins_of(it["name"])}
-                 for it in secrets.listing()]
+        items = []
+        for it in secrets.listing():
+            row = {"name": it["name"], "kind": secrets.kind_of(it["name"]),
+                   "origins": secrets.origins_of(it["name"])}
+            if it.get("allowed_by_tap"):
+                row["allowed_by_tap"] = list(it["allowed_by_tap"])
+            items.append(row)
         return _json_result(items=items)
+    if action == "revoke":
+        # REVOKING ONLY NARROWS (issue 100, piece 1), so the model may do it
+        # when he asks. Nothing here, or anywhere the model reaches, adds one.
+        name = str(args.get("name") or "")
+        origin = str(args.get("origin") or "").strip().rstrip("/").lower()
+        if not name or not origin:
+            return Fail("error: browser_vault revoke needs name and origin")
+        try:
+            gate = ""
+            for g in secrets.granted_of(name):
+                if g.get("origin") == origin:
+                    gate = str(g.get("gate") or "")
+            done = secrets.revoke_origin(name, origin)
+        except secrets.SecretError as e:
+            return Fail(f"error: {e}")
+        if done:
+            try:
+                from . import consent as _cns
+                if _cns.configured():
+                    _cns.note(gate, "revoked", "revoke",
+                              _cns.vault_reason(name, origin, "revoke"))
+            except Exception:                    # noqa: BLE001
+                pass
+        return _json_result(name=name, origin=origin, revoked=bool(done))
     if action != "fill":
-        return Fail("error: browser_vault takes action list or fill")
+        return Fail("error: browser_vault takes action list, fill or revoke")
     name = str(args.get("name") or "")
     sel = str(args.get("selector") or "")
     if not name or not sel:
@@ -1640,7 +1731,8 @@ async def _vault_tool(args: dict, b) -> str:
     if not origin:
         return Fail("error: the page has no http(s) origin to bind to")
     try:
-        value = secrets.resolve_origin(name, origin)
+        from . import vaultgate
+        value = await vaultgate.value_for(name, origin)
     except secrets.SecretError as e:
         return Fail(f"error: {e}")
     _remember_typed(b, value)
@@ -1676,6 +1768,10 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
     args = _ids_to_selectors(args)
     try:
         if name == "browser_open":
+            if _is_consent_page(str(args.get("url", ""))):
+                return Fail("error: that is one of the owner's one-time "
+                            "approval pages. The browser does not open "
+                            "those: only he answers them.")
             use = getattr(b, "use_site", None)
             if use is not None:
                 await use(str(args.get("url", "")))
@@ -1708,7 +1804,7 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             _raw = str(args["value"])
             try:
                 _url = str((await b.info()).get("url", "") or "")
-                _val = _credential_for(_raw, _url)
+                _val = await _credential_for(_raw, _url)
             except secrets.SecretError as e:
                 return Fail(f"error: {e}")
             # the origin is handed to the filler only when a credential was
@@ -1737,9 +1833,11 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
             _org = ""
             try:
                 _url = (await b.info()).get("url", "")
+                _seen: dict = {}
                 for f in clean:
                     _had = secrets.has_placeholder(f["value"])
-                    f["value"] = _credential_for(f["value"], _url)
+                    f["value"] = await _credential_for(f["value"], _url,
+                                                       _seen)
                     if _had and not _org:
                         _org = _origin_of(_url)
                     if isinstance(f["value"], str) and f["value"]:
