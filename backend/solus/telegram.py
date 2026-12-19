@@ -201,6 +201,10 @@ class Telegram:
     #: the longest one getUpdates may take end to end: the long poll asks for
     #: 30s, so this leaves room for the round trip and nothing else
     POLL_TOTAL_S = 45.0
+    #: 409s in a row ridden out before one is a death: after a restart the old
+    #: process's long poll can hold the bot for up to 30s, and the backoff
+    #: below covers that (5+10+15+20s) before a conflict is called real
+    POLL_CONFLICT_GRACE = 4
 
     def __init__(self, token: str, allowed_users: list[int], store=None,
                  pairing=None, unknown: str = "pair"):
@@ -218,6 +222,8 @@ class Telegram:
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
+        self._conflicts = 0           # 409s in a row on the long poll
+        self._poll_err_said = ""      # the poll failure already logged
         self._last_poll_ok = 0.0      # wall clock of the last answered poll
         # words a failed send kept: they go out again as soon as the
         # channel answers, with a line that says what happened (12-16).
@@ -668,11 +674,38 @@ class Telegram:
                                           connect=15.0),
                 ),
                 timeout=self.POLL_TOTAL_S)
-        except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError):
+        except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError) as e:
             self._fails += 1
+            # A REFUSAL THAT NEVER HEALS IS NOT A BLIP (12-19). Every failure
+            # used to be swallowed here in silence, so a revoked token or a
+            # second process on the same bot left no log line, the supervisor
+            # saw an empty round-trip every minute, and /status said "up".
+            # Each distinct cause is now logged once, and the two that waiting
+            # cannot fix are raised as deaths for the supervisor to count and
+            # report; it owns the wait, so nothing sleeps before the raise.
+            code = _api_error_code(e)
+            self._conflicts = self._conflicts + 1 if code == 409 else 0
+            cause = (f"HTTP {code}" if code else type(e).__name__)
+            if cause != self._poll_err_said:
+                self._poll_err_said = cause
+                print(f"[telegram] getUpdates failed ({cause}): "
+                      f"{str(e)[:200]}; retrying with backoff", flush=True)
+            if code in (401, 404):
+                raise RuntimeError(
+                    f"Telegram refused the bot token (HTTP {code}): check the "
+                    "token in solus.env") from None
+            if code == 409 and self._conflicts > self.POLL_CONFLICT_GRACE:
+                raise RuntimeError(
+                    "another process is polling this bot token (HTTP 409 "
+                    "Conflict): only one instance can run at a time") \
+                    from None
             # reconnect with backoff; a dead channel must never stay dead
             await asyncio.sleep(min(5 * self._fails, 60))
             return []
+        if self._poll_err_said:
+            print("[telegram] getUpdates is answering again", flush=True)
+        self._poll_err_said = ""
+        self._conflicts = 0
         self._fails = 0
         self._last_poll_ok = time.time()   # a dump states the poll's age
         self._note_poll()
@@ -2955,6 +2988,16 @@ NEVER_LEFT_SIGNS = (
     "temporary failure in name", "getaddrinfo", "certificate", "ssl",
     "unreachable", "network down", "network is down", "no route to host",
     "network is unreachable", "network unreachable")
+
+
+_API_CODE = _re.compile(r"""['"]error_code['"]:\s*(\d{3})""")
+
+
+def _api_error_code(exc: BaseException) -> int | None:
+    """The Bot API's error_code inside a failed call's words, or None for a
+    failure that never got an API answer (a timeout, a reset)."""
+    m = _API_CODE.search(str(exc or ""))
+    return int(m.group(1)) if m else None
 
 
 def retry_deadline(row: dict) -> float | None:
