@@ -27165,7 +27165,26 @@ class Solus:
             if force or getattr(self, "_soul_mtime", None) != m:
                 with open(path, encoding="utf-8") as f:
                     text = f.read(4000).strip()
-                self._soul_text = text or prompts.DEFAULT_SOUL.strip()
+                # SCANNED BEFORE IT REACHES THE PROMPT (row 5, 12-19): this
+                # read-and-inject path had no scan at all while the board row
+                # said Built, so an injection pattern in a context file went
+                # into every prompt. His own SOUL.md warns and still loads; a
+                # copy of the file the product ships is the product's text and
+                # is refused, because the shipped default is written to this
+                # same path on first run and must not inherit his standing
+                # from where it was copied to.
+                from .contextfiles import vet as _vet_context
+                v = _vet_context(text, "SOUL.md",
+                                 shipped=prompts.DEFAULT_SOUL)
+                if v["findings"]:
+                    self.trace("context_file_scanned", file="SOUL.md",
+                               origin=v["origin"], refused=v["refused"],
+                               patterns=",".join(v["findings"]),
+                               why=v["why"][:240])
+                if v["refused"]:
+                    self._soul_text = ""
+                else:
+                    self._soul_text = v["text"] or prompts.DEFAULT_SOUL.strip()
                 self._soul_mtime = m
         except OSError:
             self._soul_text = getattr(self, "_soul_text",
@@ -28111,7 +28130,9 @@ class Solus:
             system += "\n" + _art + "\n"
         if front:
             system += self._worker_note()
-        system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        _voice = self._soul()
+        if _voice:
+            system += "\nVoice (from SOUL.md):\n" + _voice + "\n"
         # THE TURN'S OWN VALUES GO AFTER THE HEAD (12-19). The block id and the
         # clock change on every message, so rendering them inside the rules cut
         # the byte-identical prefix to 301 characters and no provider could
