@@ -17,6 +17,8 @@ or comes back to the owner.
 
 ## How work moves (from 19 Dec)
 
+**Every instruction for an agent lives in one file: [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md).** It covers how to pick work, how to claim it, the commit identity, what every change owes a test, the `blocked` rule and the `question` rule. This section is the short version; where the two disagree, AGENT-WORKFLOW.md wins.
+
 Instinct doesn't wait for issues. **It takes the top unclaimed item in [BACKLOG.md](BACKLOG.md)**, claims it, builds it, opens a PR, and takes the next one.
 
 - **Claim:** if the item has an issue, comment "on it" and add the `in-progress` label. If not, open one titled as the item, labelled `in-progress`, and put its number on the backlog line in the PR.
