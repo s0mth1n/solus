@@ -8716,11 +8716,17 @@ def _wall_for(ctx, cwd: str):
     whether the wall that was asked for can be built.
     """
     from . import landlock as _landlock, unconfined as _unconf
+    from . import confinement as _conf, shellrun as _sr
     if _unconf.will_be_confined(ctx.cfg):
         return None, ""                    # the sandbox itself is in force
     if not bool(getattr(ctx.cfg, "shell_sandbox", True)):
         return None, ""                    # nothing was asked for to replace
-    if not _landlock.probe()["available"]:
+    # PROVED, NOT MERELY PRESENT (12-19): the ABI says the syscall is there,
+    # and a wall built from it has to stop a canary before this box may call
+    # the command confined. probe_wall() is that attempt, and the answer is
+    # cached per box.
+    if not _conf.prove("landlock", _sr.workspace_root(),
+                       str(getattr(ctx.cfg, "data_dir", "") or ""))["proven"]:
         return None, ""                    # no wall on this kernel either
     try:
         return _landlock.allow_list(ctx.cfg, cwd), ""

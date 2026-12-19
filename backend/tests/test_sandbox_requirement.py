@@ -37,8 +37,23 @@ def no_sandbox(monkeypatch):
     monkeypatch.setattr(shellrun, "_STATE", {}, raising=False)
 
 
-def test_a_required_box_refuses_instead_of_running(monkeypatch, tmp_path,
-                                                   no_sandbox):
+def test_a_required_box_refuses_when_no_rung_can_confine_it(monkeypatch,
+                                                           tmp_path,
+                                                           no_sandbox):
+    """A REQUIRED BOX IS SATISFIED BY ANY PROVEN RUNG, AND BY NOTHING LESS
+    (12-19). Landlock counts as confinement, so the ladder has to be taken
+    down entirely before this refusal is the answer - which is the box this
+    test is about."""
+    from solus import confinement, landlock, sandbox
+    monkeypatch.setattr(landlock, "probe",
+                        lambda: {"available": False, "abi": 0, "why": ""})
+    monkeypatch.setattr(confinement, "_run_landlock_probe",
+                        lambda: {"ruleset": "not attempted"})
+
+    def _no_firejail(*a, **k):
+        raise sandbox.SandboxError("launcher_missing", "firejail")
+    monkeypatch.setattr(sandbox, "resolve_launcher", _no_firejail)
+    confinement.reset()
     out = asyncio.run(tools.run_tool("shell", {"command": "echo hi"},
                                      _ctx(tmp_path, required=True)))
     assert out.startswith("exit 126"), out
@@ -46,26 +61,33 @@ def test_a_required_box_refuses_instead_of_running(monkeypatch, tmp_path,
     assert "\nhi" not in out, out
 
 
-def test_an_optional_box_runs_and_says_what_that_means(monkeypatch, tmp_path,
-                                                       no_sandbox):
-    """Nothing confines the command, and the note has to say so.
+def test_a_box_with_no_rung_left_refuses_instead_of_running(monkeypatch,
+                                                           tmp_path,
+                                                           no_sandbox):
+    """THE LAST RUNG RUNS THE COMMAND AND SAYS PLAINLY WHAT IT IS (12-19).
 
-    THE KERNEL DECIDES WHICH SENTENCE THIS BOX SAYS (12-17), so the test has
-    to decide the kernel: without this, a machine with landlock got the wall's
-    sentence and this one went red for a reason that has nothing to do with
-    the code under test. No wall is forced here, so the note must claim
-    nothing confines the command.
+    This test used to assert that the note was a parenthetical nobody had to
+    read. The rung is still a run, because refusing every command turns a
+    missing package into an agent that does not work, but the sentence now
+    names all three rungs and says what running unconfined means. The refusal
+    is the required box's answer, tested above.
     """
-    from solus import landlock
+    from solus import confinement, landlock, sandbox
     monkeypatch.setattr(landlock, "probe",
-                        lambda: {"available": False, "abi": 0})
+                        lambda: {"available": False, "abi": 0,
+                                 "why": "no landlock here"})
+
+    def _no_firejail(*a, **k):
+        raise sandbox.SandboxError("launcher_missing", "firejail")
+    monkeypatch.setattr(sandbox, "resolve_launcher", _no_firejail)
+    confinement.reset()
     out = asyncio.run(tools.run_tool("shell", {"command": "echo hi"},
                                      _ctx(tmp_path, required=False)))
     assert out.startswith("exit 0"), out
-    assert "hi" in out
-    assert "no sandbox" in out and "no network is withheld" in out, out
-    assert "nothing confines this command" in out, out
-    assert "landlock confines" not in out, out
+    assert "hi" in out, out
+    assert "no sandbox on this box" in out, out
+    assert "nothing confined this command" in out, out
+    assert "bubblewrap" in out and "landlock" in out and "firejail" in out, out
 
 
 def test_an_optional_box_with_a_wall_says_the_wall_is_what_confines_it(

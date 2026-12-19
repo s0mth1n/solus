@@ -116,9 +116,24 @@ def test_a_network_command_is_refused_when_no_sandbox_can_be_proven(
     # like a network command and get the sandbox refusal, which is an artefact
     # of the test, not a defect
     ctx.network_ok = False
-    # and a command that needs no network still runs on that box
-    ok = _tool("shell", {"command": "echo still-works"}, ctx)
-    assert "still-works" in ok
+    # AND A QUIET COMMAND STILL RUNS, ON THE LAST RUNG (12-19): it runs with
+    # nothing around it and the note says so, which is the difference between
+    # a product that works and one that refuses every command on a box with
+    # no bubblewrap, landlock or firejail.
+    from solus import confinement, landlock, sandbox as _sb
+    monkeypatch.setattr(landlock, "probe",
+                        lambda: {"available": False, "abi": 0, "why": ""})
+    monkeypatch.setattr(confinement, "_run_landlock_probe",
+                        lambda: {"ruleset": "not attempted"})
+
+    def _gone(*a, **k):
+        raise _sb.SandboxError("launcher_missing", "firejail")
+    monkeypatch.setattr(_sb, "resolve_launcher", _gone)
+    confinement.reset()
+    quiet = _tool("shell", {"command": "echo still-works"}, ctx)
+    assert "still-works" in quiet, quiet
+    assert "no sandbox on this box" in quiet, quiet
+    assert "nothing confined this command" in quiet, quiet
 
 
 def test_the_order_of_the_two_refusals_is_the_product_order(

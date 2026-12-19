@@ -23,6 +23,10 @@ import sys
 
 from . import mcpshape
 from . import sandbox as _sandbox
+# THE LADDER, NOT ONE BACKEND (12-19): bwrap, then landlock, then firejail,
+# then a refusal. confinement imports this module lazily inside its proofs, so
+# this is not a cycle.
+from . import confinement as _conf
 # the one exception a bind can be refused with, so the refusal is a type and
 # not a substring: landlock imports nothing from this package, so this is not
 # a cycle
@@ -1881,22 +1885,90 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
                      "will not find it)")
         note += _identity_note(ident)
         kw = {}
-    elif sandbox and must:
-        # the box promised confinement and cannot prove it: refuse, do not
-        # run the command unconfined and call it a day. When the reason is a
-        # config nobody could read, that is the sentence to say: the probe's
-        # own reason would name the wrong thing (main 12-16).
-        _why = str(require_sandbox_state().get("reason") or "") \
-            or sandbox_reason()
-        return 126, (" (refused: " + _why + "; this box runs "
-                     "shell commands only inside the sandbox, so nothing "
-                     "was run)")
+    elif sandbox:
+        # THE LADDER (12-19): bubblewrap could not prove itself here, so the
+        # next rungs are asked in order - landlock, then firejail - and when
+        # none of them confines, the command is REFUSED. The old answer was a
+        # note saying nothing confined it, and a note is not a wall: the box
+        # that read it still ran the command as the user that holds the keys.
+        # THE FOURTH RUNG IS NEVER CHOSEN ON A BOX THAT REQUIRES A SANDBOX
+        # (12-19): that box asked for confinement, so it gets the refusal. On
+        # any other box the command runs unconfined and the result says so,
+        # because a missing package must not become an agent that cannot run a
+        # single command.
+        pick = _conf.choose(workspace_root(), data_dir,
+                            allow_unconfined=not must)
+        if not pick.get("proven") and pick.get("rung") != _conf.UNCONFINED:
+            if must:
+                # the box promised confinement and has none: the sentence is
+                # about the promise, not about which rung was missing
+                # THE LADDER'S OWN SENTENCE, NOT BWRAP'S (12-19): on a box
+                # that requires confinement the reader needs to know all three
+                # were tried, not only that bubblewrap is missing.
+                _why = str(require_sandbox_state().get("reason") or "") \
+                    or str(pick.get("refusal") or "") or sandbox_reason()
+                return 126, (" (refused: " + _why + "; this box runs "
+                             "shell commands only inside the sandbox, so "
+                             "nothing was run)")
+            return 126, " (refused: " + str(pick.get("refusal") or "") + ")"
+        argv = [shell, "-c", cmd]
+        kw = {"cwd": cwd}
+        if pick.get("rung") == _conf.UNCONFINED:
+            # the honest rung: it ran, and nothing confined it
+            note = " (" + str(pick.get("note") or "") + ")"
+        elif pick.get("rung") == "landlock":
+            wall = list(landlock_allow or [])
+            _built_here = False
+            if not wall:
+                # NO CALLER-SUPPLIED WALL: build the same one the shell tool
+                # would have built, from the real allowlist, for this folder.
+                try:
+                    wall = _conf.landlock_rules(cwd, data_dir)
+                    _built_here = True
+                except _UnsafeWorkspace as e:
+                    return 126, f" (refused: {e})"
+            # A WALL THIS FUNCTION BUILT WITHHOLDS THE NETWORK BY DEFAULT
+            # (12-19): the bwrap path does it with a netns, so a wall that
+            # left TCP open would be a weaker confinement than the rung above
+            # it. A wall the CALLER built keeps the caller's own flag, which
+            # follows the approval its network rule already asked for.
+            landlock_deny_network = bool(landlock_deny_network) or (
+                _built_here and not allow_net)
+            net_bit = ("and denies its TCP connects (UDP is not covered: "
+                       "landlock has no rule for it)"
+                       if landlock_deny_network else
+                       "and its TCP connects are allowed for this approved "
+                       "call")
+            note = (" (no bubblewrap sandbox: " + sandbox_reason() +
+                    "; landlock confines this command to "
+                    + str(wall[0].get("path") or "its own folder")
+                    + ", " + net_bit + ")")
+        else:
+            # FIREJAIL (12-19): a real jail, and probe_firejail proved it
+            # confines before this branch was reachable.
+            argv = _conf.firejail_argv(cmd, cwd, shell, net=allow_net,
+                                       launcher=str(pick.get("launcher") or ""),
+                                       data_dir=data_dir)
+            note = (" (no bubblewrap sandbox: " + sandbox_reason() +
+                    "; firejail confines this command to its folder and "
+                    "hides the app's own files"
+                    + ("" if allow_net else ", with no network") + ")")
+        # the same identity rule as the bwrap path: never run the command as
+        # the user that holds the keys when a shell user can be used
+        ident = shell_identity()
+        if ident["can_drop"]:
+            argv = _exec_prefix(ident) + argv
+            note += _identity_note(ident)
+        elif ident["set"]:
+            note += " (NOT " + str(ident["why"]) + ")"
     else:
+        # NOTHING WAS ASKED FOR (the device profile): the host is the device,
+        # a reachable path runs, and the approval card governs it.
         argv = [shell, "-c", cmd]
         kw = {"cwd": cwd}
         if landlock_allow:
             wall = list(landlock_allow)
-        if sandbox and wall:
+        if wall:
             # A WALL IS NOT A SANDBOX, AND THE NOTE SAYS WHICH ONE IT HAS
             # (12-17): saying "nothing confines this command" next to a
             # landlock wall would be false in the other direction. Since the
@@ -1911,16 +1983,6 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
                     "; landlock confines this command to "
                     + str(wall[0].get("path") or "its own folder")
                     + ", " + net_bit + ")")
-        elif sandbox:
-            # AND THE NETWORK IS NOT WITHHELD THERE (main 12-16): the netns
-            # is what withholds it, so on a box that cannot prove a sandbox
-            # the command has the host's own network. Saying "no network" here
-            # was a claim the product cannot make, and a command the
-            # classifier calls quiet - a python3 one-liner - reached the
-            # network while the note talked about the sandbox.
-            note = (" (no sandbox: " + sandbox_reason() +
-                    "; no network is withheld and nothing confines this "
-                    "command, so its network is the host's own)")
         # no proven sandbox: do not run the command as the user that holds the
         # keys. setpriv drops to the shell user before the shell starts, so
         # nothing of the app's identity is left to inherit.

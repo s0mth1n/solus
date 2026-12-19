@@ -65,12 +65,15 @@ def resolve_launcher(backend: str = "bwrap", custom: str = "",
     world-writable and that this process cannot write. That is the source's
     rule, kept whole: a configured filename is not proof of provenance.
     """
-    if backend != "bwrap":
+    # FIREJAIL IS THE THIRD RUNG OF THE LADDER (12-19), and it is resolved by
+    # the same rules bubblewrap is: the system path only, root-owned, not
+    # writable by the agent. A jail the agent can replace is not a jail.
+    if backend not in ("bwrap", "firejail"):
         raise SandboxError("unknown_backend", backend)
     if not custom:
-        found = shutil.which("bwrap", path=os.defpath)
+        found = shutil.which(backend, path=os.defpath)
         if found is None:
-            raise SandboxError("launcher_missing", "bwrap")
+            raise SandboxError("launcher_missing", backend)
         return str(os.path.abspath(found))
     candidate = os.path.expanduser(custom)
     if not os.path.isabs(candidate):
@@ -653,3 +656,158 @@ def state(workspace: str, custom: str = "", writable_roots=(),
 def reset_cache() -> None:
     """For tests and for a box whose launcher changed under us."""
     _PROBE.clear()
+
+
+# ---------------------------------------------------------------------------
+# FIREJAIL: THE THIRD RUNG (12-19)
+#
+# bubblewrap is the first rung and landlock the second, and a host can have
+# neither: a kernel built without landlock in the LSM stack, and a container
+# that refuses unprivileged namespaces. Firejail is the one the compared
+# agents also carry (NullClaw security/sandbox.zig tries firejail, ZeroClaw has
+# no firejail but its peers do), so it is the third rung rather than a gap.
+#
+# Its model is different from the other two, and the difference is the reason
+# the flags below are what they are: bubblewrap builds a namespace from
+# nothing and landlock allows paths by name, while firejail starts from the
+# host's own filesystem and hides what it is told to hide. So "confined" for
+# this rung means: the command's own folder is writable, the app's private
+# folders are not readable, and the network is gone. That is what
+# probe_firejail measures, with a canary inside a blacklisted folder and a
+# real connect attempt, and a firejail that only looks installed fails it.
+# ---------------------------------------------------------------------------
+
+_FJ_PROBE: dict[tuple, tuple[bool, str, str]] = {}
+
+
+def firejail_argv(command: str, workspace: str, cwd: str, *, launcher: str,
+                  net: bool = False, shell: str = "/bin/sh",
+                  extra_rw=(), blacklist=()) -> list[str]:
+    """The firejail argv for one command.
+
+    Every flag is here for a way out it closes:
+
+      --noprofile      the distro's default profile is written for a desktop
+                       app; the jail is what this function says and nothing
+                       else.
+      --private-tmp    a private /tmp, so a file another process left there is
+                       not visible to the command.
+      --read-only=/    a write outside the command's folder fails with EROFS
+                       instead of landing somewhere nothing cleans up.
+      --read-write=    the command's own folder, named after --read-only
+                       because firejail applies the two in order.
+      --blacklist=     the app's data folder and the folder its env file lives
+                       in, hidden. Read-only would not do: row 49 exists
+                       because a command must not READ the store or the keys,
+                       and firejail hides by name where landlock allows by
+                       path.
+      --net=none       no network at all unless the caller approved one call,
+                       which is the same rule bwrap's netns follows.
+    """
+    out = os.path.abspath(cwd)
+    ws = os.path.abspath(workspace)
+    argv = [launcher, "--quiet", "--noprofile", "--private-tmp"]
+    if not net:
+        argv.append("--net=none")
+    argv += ["--read-only=/", f"--read-write={ws}"]
+    for p in extra_rw or ():
+        if p:
+            argv.append(f"--read-write={os.path.abspath(p)}")
+    for p in blacklist or ():
+        if p:
+            argv.append(f"--blacklist={os.path.abspath(p)}")
+    argv += ["--chdir", out, "--setenv", "HOME", out,
+             "--", shell, "-c", command]
+    return argv
+
+
+def probe_firejail(workspace: str, launcher: str, *,
+                   timeout: int = PROBE_TIMEOUT,
+                   use_cache: bool = True) -> tuple[bool, str, str]:
+    """(confined, reason, detail): does THIS firejail confine a command?
+
+    The canary discipline, applied to the third rung: the jail runs the same
+    probe script bwrap runs, with a canary inside a folder the jail is told to
+    blacklist. Confined means all of these, measured rather than assumed:
+
+      - the write inside the command's folder landed and the host can read it;
+      - the canary was neither readable nor writable from inside the jail;
+      - a write to / failed;
+      - a TCP connect to 1.1.1.1:443 failed.
+
+    A firejail that is installed and does none of that is not a rung: it is a
+    launcher that would make row 49 green while confining nothing, which is
+    the one outcome this probe exists to prevent. So every failure here is
+    named, and the caller moves to the next rung or refuses.
+    """
+    key = (os.path.realpath(workspace or "."), launcher)
+    if use_cache and key in _FJ_PROBE:
+        return _FJ_PROBE[key]
+    result: tuple[bool, str, str] = (False, "probe_failed", "")
+    canary = ""
+    try:
+        sweep_leftovers()
+        with tempfile.TemporaryDirectory(prefix="solus-firejail-probe-") as d:
+            root = os.path.realpath(d)
+            try:
+                os.chmod(root, 0o755)
+            except OSError:
+                pass
+            ws = os.path.join(root, "workspace")
+            secret_dir = os.path.join(root, "private")
+            os.makedirs(ws, exist_ok=True)
+            os.makedirs(secret_dir, exist_ok=True)
+            try:
+                os.chmod(ws, 0o777)
+                os.chmod(secret_dir, 0o755)
+            except OSError:
+                pass
+            canary = os.path.join(secret_dir,
+                                  f"solus-probe-outside-{os.getpid()}")
+            with open(canary, "w", encoding="utf-8") as f:
+                f.write("unchanged")
+            try:
+                os.chmod(canary, 0o644)
+            except OSError:
+                pass
+            inside = os.path.join(ws, "inside")
+            script = _probe_script(canary, "", inside)
+            argv = firejail_argv(
+                script, ws, ws, launcher=launcher, blacklist=(secret_dir,),
+                shell=shutil.which("bash", path=os.defpath) or "/bin/sh")
+            _rc, said, wrote, canary_text = _probe_run(
+                argv, ws, canary, inside, timeout)
+            marks = dict(_PROBE_MARK.findall(said or ""))
+            if "inside" not in marks:
+                # NOTHING WAS MEASURED: the jail never ran the script. Unknown,
+                # and unknown is not a pass.
+                result = (False, "probe_could_not_run", said)
+            elif (marks.get("canary") == "readable"
+                  or marks.get("canary_write") == "allowed"
+                  or marks.get("root_write") == "allowed"
+                  or canary_text != "unchanged"):
+                result = (False, "probe_leaked", said)
+            elif marks.get("net") == "open":
+                result = (False, "probe_net_open", said)
+            elif marks.get("net") != "blocked":
+                result = (False, "probe_net_untested", said)
+            elif marks.get("inside") != "ok" or not wrote:
+                result = (False, "probe_no_write", said)
+            else:
+                result = (True, "", "")
+    except (OSError, ValueError) as e:
+        result = (False, "probe_failed", f"{type(e).__name__}: {e}")
+    finally:
+        if canary:
+            try:
+                os.unlink(canary)
+            except OSError:
+                pass
+    if use_cache:
+        _FJ_PROBE[key] = result
+    return result
+
+
+def reset_firejail_cache() -> None:
+    """For tests and for a box whose firejail changed under us."""
+    _FJ_PROBE.clear()

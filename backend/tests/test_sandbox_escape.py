@@ -96,7 +96,29 @@ def test_the_real_sandbox_passes_the_probe():
     assert st["launcher"] and st["launcher"] != "bwrap"
 
 
+
+
+def _no_ladder(monkeypatch):
+    """No rung of the confinement ladder is available on this box (12-19).
+
+    These tests are about what happens when NOTHING can confine the command,
+    so the ladder has to be taken down: landlock and firejail are the other
+    two rungs, and a box that has them is a box that confines.
+    """
+    from solus import confinement, landlock, sandbox as sb
+    monkeypatch.setattr(landlock, "probe",
+                        lambda: {"available": False, "abi": 0, "why": ""})
+    monkeypatch.setattr(confinement, "_run_landlock_probe",
+                        lambda: {"ruleset": "not attempted"})
+
+    def _gone(*a, **k):
+        raise sb.SandboxError("launcher_missing", "firejail")
+    monkeypatch.setattr(sb, "resolve_launcher", _gone)
+    confinement.reset()
+
+
 def test_require_refuses_instead_of_running_unconfined(monkeypatch):
+    _no_ladder(monkeypatch)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})
@@ -110,6 +132,7 @@ def test_require_refuses_instead_of_running_unconfined(monkeypatch):
 
 
 def test_without_require_it_runs_and_says_there_is_no_sandbox(monkeypatch):
+    _no_ladder(monkeypatch)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "launcher_missing", "launcher": ""})

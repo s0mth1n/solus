@@ -95,10 +95,30 @@ def test_start_pins_probe_no_write_through_start(tmp_path, monkeypatch):
     assert "did not hold" not in note
 
 
+
+
+def _no_ladder(monkeypatch):
+    """A box with no confinement rung at all (12-19): bubblewrap, landlock and
+    firejail all unavailable, so "this box cannot confine a job" is the fact
+    these tests are about. Without this, a box where landlock proves confines
+    the job and the refusal is rightly not the answer."""
+    from solus import confinement, landlock, sandbox as sb
+    monkeypatch.setattr(landlock, "probe",
+                        lambda: {"available": False, "abi": 0, "why": ""})
+    monkeypatch.setattr(confinement, "_run_landlock_probe",
+                        lambda: {"ruleset": "not attempted"})
+
+    def _gone(*a, **k):
+        raise sb.SandboxError("launcher_missing", "firejail")
+    monkeypatch.setattr(sb, "resolve_launcher", _gone)
+    confinement.reset()
+
+
 def test_a_required_sandbox_refuses_the_job_instead_of_running_it(
         tmp_path, monkeypatch):
     """shell_sandbox_required was accepted by start() and never read, so the
     setting refused a command in the turn and let a job run unconfined."""
+    _no_ladder(monkeypatch)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "probe_no_write",
@@ -107,7 +127,11 @@ def test_a_required_sandbox_refuses_the_job_instead_of_running_it(
                       cwd=str(tmp_path), require=True)
     assert rec.get("refused"), rec
     assert "didn't start" in rec["refused"]
-    assert "scratch folder" in rec["refused"]
+    # THE LADDER'S OWN SENTENCE (12-19): on a box where all three rungs were
+    # tried, the refusal names them rather than only bubblewrap's label -
+    # "the sandbox cannot write its own scratch folder" is a bubblewrap fact
+    # and says nothing about the two rungs under it.
+    assert "bubblewrap" in rec["refused"] and "landlock" in rec["refused"], rec
     assert "Nothing was started" in rec["refused"]
     # THE REFUSAL CARRIES THE REASON, NOT THE NOTE'S SENTENCE (main 12-16).
     # "Ran without the sandbox ... so this job did not run confined. Nothing
@@ -125,6 +149,7 @@ def test_the_tool_returns_the_refusal_to_him(tmp_path, monkeypatch):
     from test_core import make_app
     app, srv = make_app(tmp_path, [])
     app.cfg.shell_sandbox_required = True
+    _no_ladder(monkeypatch)
     monkeypatch.setattr(shellrun, "sandbox_state",
                         lambda: {"state": "unavailable",
                                  "reason": "probe_no_write",

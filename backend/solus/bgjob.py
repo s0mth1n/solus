@@ -266,6 +266,40 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
             # than keeping the identity that holds the keys.
             argv = shellrun._exec_prefix(_ident) + _bwrap
             _confined = True
+    _rung = "bwrap" if _confined else ""
+    if not argv and sandbox:
+        # THE LADDER, FOR A JOB TOO (12-19). A job runs the same shell the turn
+        # does, so a box whose bwrap cannot prove itself gets landlock or
+        # firejail here, and a box with none of the three does not start the
+        # job at all: a detached command outlives the turn and has no card to
+        # approve, so it is the last place that may fail open.
+        from . import confinement as _conf
+        _pick = _conf.choose(shellrun.workspace_root(), data_dir,
+                             allow_unconfined=not require)
+        if _pick.get("rung") == _conf.UNCONFINED:
+            # A JOB ON A BOX WITH NOTHING TO CONFINE IT (12-19): it runs, and
+            # the record and the note say plainly that nothing confined it.
+            argv = [shell, "-c", wrapped]
+            _rung = _conf.UNCONFINED
+        elif _pick.get("proven"):
+            _rung = str(_pick.get("rung") or "")
+            if _rung == "firejail":
+                _extra = [] if _dropping else [logs]
+                argv = shellrun._exec_prefix(_ident) + _conf.firejail_argv(
+                    wrapped, cwd, shell, net=net,
+                    launcher=str(_pick.get("launcher") or ""),
+                    data_dir=data_dir, extra_rw=_extra)
+            else:
+                argv = [shell, "-c", wrapped]
+        elif require:
+            return {"refused": ("I didn't start that: this box runs commands "
+                                "only inside the sandbox, and a background "
+                                "job cannot be shown on a card first. "
+                                + _cap(str(_pick.get("refusal") or ""))
+                                + " Nothing was started.")}
+        else:
+            return {"refused": ("I didn't start that: "
+                                + str(_pick.get("refusal") or ""))}
     if not argv:
         argv = [shell, "-c", wrapped]
     env = shellrun.scrub_env()
@@ -278,11 +312,26 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # all when it was false, so a job that ran with my own access read exactly
     # like one that did not. The state is asked once, here, because the box can
     # change between the job and the question about it.
+    # THE WALL IS BUILT BEFORE THE REFUSAL IS DECIDED (12-19): a folder that
+    # covers the app's own data folder makes the landlock rung unusable for
+    # this job, so the rung has to be settled before "is anything confining
+    # this job" is answered. With the box requiring confinement the rung goes
+    # back to none and the refusal below is the answer; without it, the
+    # honest last rung runs the job and the record says nothing confined it.
+    _wall = None if _confined else (landlock_allow or None)
+    if _rung == "landlock" and not _wall:
+        from . import confinement as _conf2, landlock as _ll
+        try:
+            _wall = _conf2.landlock_rules(cwd, data_dir)
+        except _ll.UnsafeWorkspace:
+            _rung = "" if require else _conf2.UNCONFINED
+            if _rung == _conf2.UNCONFINED:
+                argv = [shell, "-c", wrapped]
     _raw = str(_st.get("reason") or "")
     _why = "" if _confined else (
         "off" if not sandbox else (_raw or shellrun.sandbox_kind()
                                    or "could_not_run"))
-    if require and not _confined:
+    if require and not (_confined or _rung):
         # SHELL_SANDBOX_REQUIRED HOLDS FOR A JOB TOO (main 12-16). The
         # parameter was taken and never read, so a setting he made refused a
         # command in the turn and let a background job run with my own access.
@@ -297,7 +346,6 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
     # and has no card, so a job that cannot be sandboxed is exactly the case a
     # filesystem wall exists for. The wall is recorded beside the sandbox flag
     # so the note can say which confinement the job had.
-    _wall = None if _confined else (landlock_allow or None)
     rows[jid] = {"id": jid, "command": command, "cwd": os.path.abspath(cwd),
                  "log": log_path, "exit_file": exit_path,
                  # THE OWNER, SO THE ROW CAN CLOSE (live 12-19): a job with
@@ -307,6 +355,11 @@ def start(command: str, *, data_dir: str, cwd: str, sandbox: bool = True,
                  "started": time.time(), "status": "starting",
                  "start_mark": True,
                  "token": token, "sandboxed": _confined,
+                 # WHICH RUNG CONFINED IT (12-19): "sandboxed" means bwrap,
+                 # "landlocked" means the wall, and "confinement" names the
+                 # ladder's answer so a row never says "not sandboxed" about a
+                 # job firejail is holding.
+                 "confinement": _rung,
                  "landlocked": bool(_wall),
                  "sandbox_reason": _why}
     _write_registry(data_dir, rows)          # BEFORE the process exists

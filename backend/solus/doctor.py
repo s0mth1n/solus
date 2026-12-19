@@ -215,6 +215,13 @@ _REASON_WORDS = {
                                   "has to write is not writable by the user "
                                   "the shell runs as",
     "probe_no_write": "the sandbox could not write its own scratch folder",
+    # THE FIREJAIL RUNG'S OWN LABELS (12-19). It is the third rung, so its
+    # failures reach the same line a bubblewrap failure reaches, and a raw
+    # token there is the one thing this map exists to prevent.
+    "probe_net_open": "firejail was installed and the command still reached "
+                      "the network",
+    "probe_net_untested": "firejail's jail could not be measured for the "
+                          "network, so it is not known to withhold it",
     "probe_timeout": "the sandbox did not answer in time",
     "probe_failed": "the sandbox could not be started",
     "probe_launcher_failed": "the sandbox cannot start on this host",
