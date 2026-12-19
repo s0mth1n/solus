@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 21 * * *"   # nightly, 03:00 IST
+
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r backend/requirements.txt
+      - name: every marked claim in the docs holds
+        run: backend/scripts/docs-check.sh
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - name: the suite
+        working-directory: backend
+        run: python -m pytest -q -n 4 -p no:randomly --junitxml=junit.xml tests || true
+      - name: no failure that is not already known
+        working-directory: backend
+        run: python scripts/ci_compare.py junit.xml tests/ci_known_red.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit
+          path: backend/junit.xml
