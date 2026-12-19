@@ -9172,7 +9172,8 @@ def _wall_for(ctx, cwd: str):
                        str(getattr(ctx.cfg, "data_dir", "") or ""))["proven"]:
         return None, ""                    # no wall on this kernel either
     try:
-        return _landlock.allow_list(ctx.cfg, cwd), ""
+        return _landlock.allow_list(ctx.cfg, cwd,
+                                    extra_rw=_conf.his_folder()), ""
     except _landlock.UnsafeWorkspace as e:
         return None, str(e)
 
