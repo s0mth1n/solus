@@ -73,8 +73,9 @@ tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
 tests/test_wasm_tool.py::test_a_module_runs_and_returns_its_value
 tests/test_wasm_tool.py::test_a_module_with_no_such_export_says_so
 tests/test_zz_impls_reached.py::test_every_registered_impl_is_reached_by_a_test
-# Red only on the CI runner, measured 19 Dec on a clean checkout at 68a6530a:
-# every one of these passes here and fails there. WHY it fails there is the
+# Red only on the CI runner. MEASURED ON: Linux 7.3.4 x86_64, Python 3.10.12,
+# 2026-12-19, clean checkout at 68a6530a - every one of these passes on that
+# box and fails on the runner. WHY it fails there is the
 # classification on #85, not a measurement of mine - poppler/pdftotext missing
 # for the PDF and render paths, a box difference for the rest. Not a place to
 # put a failure that reproduces here: those are red for reasons of the code.
@@ -107,8 +108,9 @@ tests/test_rows.py::test_a_document_is_rendered_from_rows_we_hold
 tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_for_reads
 tests/test_wall_follows_the_profile.py::test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines
 
-# The product, not the box: this one passes on Python 3.10 and fails on the
-# runner's 3.11, so the front message's bytes depend on the interpreter. Blessed
+# The product, not the box: passes on Python 3.10.12 and fails on the runner's
+# 3.11, so the front message's bytes depend on the interpreter. MEASURED ON:
+# Linux 7.3.4 x86_64, Python 3.10.12, 2026-12-19, clean checkout at 68a6530a. Blessed
 # only to keep the job readable - the cause and the fix are #247, and the line
 # comes off when it passes on both.
 tests/test_front_message_unchanged.py::test_the_front_message_is_byte_identical_to_the_capture
