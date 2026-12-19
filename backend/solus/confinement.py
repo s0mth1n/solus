@@ -297,9 +297,16 @@ def unconfined_note(tried) -> str:
             why = why[len(name):].lstrip(" :")
         parts.append(f"{name} {why}" if why else name)
     said = "; ".join(parts) or "no confinement was available"
+    # NO IDENTITY CLAIM HERE (12-19). This sentence used to say "it ran as the
+    # user that holds the keys", and shellrun appends its own identity clause
+    # from the identity the command really had - so on a box where the shell
+    # user drop works the result read "it ran as the user that holds the keys
+    # ... (runs as solus-shell)", two clauses that contradict each other in
+    # one string. Who it ran as is one fact, it is measured at launch, and
+    # _identity_note is where it is said. This rung says what it does know:
+    # nothing confined the command, and the network was the host's own.
     return ("no sandbox on this box (" + said + "): nothing confined this "
-            "command, it ran as the user that holds the keys, and its network "
-            "is the host's own")
+            "command, and its network is the host's own")
 
 
 def refusal(tried) -> str:

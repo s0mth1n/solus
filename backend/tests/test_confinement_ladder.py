@@ -253,7 +253,12 @@ def test_the_last_rung_runs_unconfined_and_says_so(monkeypatch, tmp_path):
     assert rc == 0 and "hi" in out, (rc, out)
     assert "no sandbox on this box" in note, note
     assert "nothing confined this command" in note, note
-    assert "ran as the user that holds the keys" in note, note
+    assert "its network is the host's own" in note, note
+    # NO IDENTITY CLAIM IN THIS SENTENCE (12-19): who the command ran as is
+    # measured at launch and said by the identity note, which is why the two
+    # clauses used to contradict each other on a box that drops to a shell
+    # user. This one says what it knows.
+    assert "holds the keys" not in note, note
     for word in ("bubblewrap", "landlock", "firejail"):
         assert word in note, (word, note)
 
@@ -276,3 +281,40 @@ def test_the_doctor_style_line_says_which_rung(monkeypatch, tmp_path):
     got = confinement.choose(str(tmp_path), str(tmp_path))
     assert got["proven"] is False
     assert "none of them confined a canary" in confinement.line(got), got
+
+
+def test_the_unconfined_note_and_the_identity_note_never_disagree(
+        monkeypatch, tmp_path):
+    """ONE FACT, ONE CLAUSE (12-19).
+
+    The unconfined rung's sentence used to carry its own identity claim ("it
+    ran as the user that holds the keys") while shellrun appended the identity
+    the command really had, so a box where the drop to the shell user works
+    produced "... it ran as the user that holds the keys ... (runs as
+    solus-shell)" - two clauses contradicting each other in one string.
+    Integration measured it by handing shell_identity a droppable identity.
+    Who the command ran as is one fact, measured at launch, and the identity
+    note is where it is said.
+    """
+    _no_bwrap(monkeypatch)
+    _no_landlock(monkeypatch)
+    _no_firejail(monkeypatch)
+    monkeypatch.setattr(shellrun, "shell_identity",
+                        lambda *a, **k: {"can_drop": True, "set": True,
+                                         "user": "solus-shell", "uid": 996,
+                                         "gid": 989, "why": ""})
+    # the drop itself is faked out: this test is about the sentence, and a
+    # real setpriv to a uid that may not exist on the test box would fail the
+    # command for a reason that has nothing to do with the note
+    monkeypatch.setattr(shellrun, "drops", lambda ident=None: True)
+    monkeypatch.setattr(shellrun, "_exec_prefix", lambda *a, **k: [])
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    rc, note, out = _go("echo hi", str(ws), str(tmp_path / "data"))
+    assert rc == 0 and "hi" in out, (rc, out)
+    # the identity clause says who it really ran as, once
+    assert "runs as solus-shell" in note, note
+    assert note.count("solus-shell") == 1, note
+    # and the rung's own clause makes no claim about identity at all
+    assert "holds the keys" not in note, note
+    assert "nothing confined this command" in note, note
