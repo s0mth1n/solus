@@ -998,7 +998,11 @@ WORKER_TOOLS = [
         ["query"]),
     _fn("web_fetch", "Fetch a page and return readable text.",
         {"url": {"type": "string"},
-         "readable": {"type": "boolean"}}, ["url"]),
+         "readable": {"type": "boolean"},
+         "focus": {"type": "string",
+                   "description": "what you are looking for on the page; "
+                                  "on a long page the passages about it "
+                                  "are kept"}}, ["url"]),
     _fn("web_research",
         "Research a question across several pages in one call: it searches, "
         "reads the top pages, and returns the passages that answer the "
@@ -3521,15 +3525,7 @@ def _bounded_preview(text: str, budget: int, app=None,
     preview file was read as one page kept, three times over)."""
     if len(text) <= budget:
         return text
-    fname = None
-    try:
-        d = os.path.join(app.cfg.data_dir, "previews")
-        os.makedirs(d, exist_ok=True)
-        fname = os.path.join(d, f"{kind}-{int(time.time() * 1000)}.txt")
-        with open(fname, "w") as fh:
-            fh.write(text)
-    except (OSError, AttributeError):
-        fname = None
+    fname = _save_preview(text, app, kind)
     # A MARKER THE MODEL CANNOT IMITATE (COMPARISON copy candidates: Hermes
     # agent/compression_marker.py). A bare "[TRUNCATED]" was imitated into new
     # tool calls and written to disk in their tree; ours now carries
@@ -3542,6 +3538,94 @@ def _bounded_preview(text: str, budget: int, app=None,
     head_n = int(inner * 0.75)
     tail_n = inner - head_n
     return text[:head_n] + mark + text[-tail_n:]
+
+
+def _save_preview(text: str, app, kind: str):
+    """Write the whole text under data/previews; the path, or None."""
+    try:
+        d = os.path.join(app.cfg.data_dir, "previews")
+        os.makedirs(d, exist_ok=True)
+        fname = os.path.join(d, f"{kind}-{int(time.time() * 1000)}.txt")
+        with open(fname, "w") as fh:
+            fh.write(text)
+        return fname
+    except (OSError, AttributeError):
+        return None
+
+
+def _focused_preview(text: str, budget: int, focus: str, app=None,
+                     kind: str = "page") -> str:
+    """A long page cut around what was asked, not just its head (12-19).
+
+    The 75/25 head-and-tail cut keeps a manual's contents page and its
+    footer and drops the paragraph the question was about whenever that sits
+    in the middle - which on a long page is where it usually sits. With a
+    focus, the lines that carry its words (weighted the way search results
+    are, so a weekday or a month counts less than a model name) are kept with
+    a line either side, beside a shorter head and tail, and every gap gets
+    the elision marker with its real counts. A focus that matches nothing
+    falls back to the plain head-and-tail cut, and so does one whose words
+    sit only in the part the head already keeps. Row 66 names Hermes
+    web_tools_truncate as the peer here; this is built from that row's
+    description, not from its code."""
+    if len(text) <= budget or not (focus or "").strip():
+        return _bounded_preview(text, budget, app, kind)
+    weights = ask_weights(focus)
+    lines = text.split("\n")
+    starts, pos = [], 0
+    for ln in lines:
+        starts.append(pos)
+        pos += len(ln) + 1
+    hits = []
+    for i, ln in enumerate(lines):
+        low = ln.lower()
+        sc = sum(v for k, v in weights.items() if k in low)
+        if sc:
+            hits.append((-sc, i))
+    if not hits:
+        return _bounded_preview(text, budget, app, kind)
+    fname = _save_preview(text, app, kind)
+    note = f"full text saved to {fname}" if fname else ""
+    n = len(text)
+    room = budget - 5 * len(elide.marker(n, n, note))  # gaps cost markers
+    head_n, tail_n = int(room * 0.2), int(room * 0.1)
+    left = room - head_n - tail_n
+    spans = [(0, head_n), (n - tail_n, n)]
+    for _sc, i in sorted(hits):
+        a = starts[max(0, i - 1)]
+        b = min(n, starts[min(len(lines) - 1, i + 1)]
+                + len(lines[min(len(lines) - 1, i + 1)]))
+        if any(a >= x and b <= y for x, y in spans):
+            continue                          # already kept
+        if b - a > left:
+            a, b = starts[i], min(n, starts[i] + len(lines[i]))
+            if b - a > left:
+                b = a + max(0, left)
+        if b <= a or len(spans) >= 6:
+            break
+        spans.append((a, b))
+        left -= b - a
+        if left <= 0:
+            break
+    if len(spans) == 2:                       # every hit was in the head
+        return _bounded_preview(text, budget, app, kind)
+    spans[0] = (0, head_n + max(0, left))     # what the hits left, to the head
+    spans.sort()
+    merged = []
+    for a, b in spans:
+        if merged and a <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    out, prev = [], 0
+    for a, b in merged:
+        if a > prev:
+            out.append("\n" + elide.marker(a - prev, n, note) + "\n")
+        out.append(text[a:b])
+        prev = b
+    if prev < n:
+        out.append("\n" + elide.marker(n - prev, n, note) + "\n")
+    return "".join(out)
 
 
 def _scratch(ctx) -> str | None:
@@ -5746,8 +5830,103 @@ async def _web_search_core(args, ctx, app):
     return out
 
 
+def _search_block(label: str, lines: list, note: str, lead: str = "") -> str:
+    """One search answer: the rank note first (the weak gate reads the first
+    two lines), then any lead line, then the snippets in their wrapper.
+
+    A SNIPPET IS A PAGE'S WORDS (12-17): the header says so in prose, but the
+    prompt's own rule keys on the <untrusted> wrapper, so the body carries it
+    too. A title or snippet is attacker-chosen, and it is what an injected ask
+    reaches for first."""
+    return ((note + "\n") if note else "") + ((lead + "\n") if lead else "") \
+        + SEARCH_SNIPPETS_PRE \
+        + wrap_untrusted("\n".join(lines),
+                         f"search snippets for {label}"[:120])
+
+
+_OPERATOR = re.compile(
+    r"(?i)(?:^|\s)-?(?:site|filetype|intitle|inurl|before|after):\S+")
+_QWORDS = frozenset("what when where which whose whom is are was were a an "
+                    "of in on at to do did there any".split())
+
+
+def _rescue_query(query: str) -> str:
+    """The broader query to try once when every engine came back empty, or
+    '' when there is nothing to broaden (12-19).
+
+    Operators and quotes go first, since an exact phrase or a site: filter is
+    the usual reason a real topic finds nothing; a long question is then cut
+    to its content words. One reworded query, once, never a loop. Row 65
+    names Hermes web_tools + rescue as the peer; built from that row's
+    description, not from its code."""
+    q = _OPERATOR.sub(" ", query or "")
+    q = re.sub(r"[\"\u201c\u201d]", " ", q)
+    q = re.sub(r"(?:^|\s)-\w+", " ", q)                # excluded terms
+    words = [w.strip("?,.!;:") for w in q.split()]
+    words = [w for w in words if w]
+    if len(words) > 4:
+        words = [w for w in words if len(w) > 1
+                 and w.lower() not in _STOP and w.lower() not in _QWORDS][:6]
+    broad = " ".join(words)
+    if not broad or broad.lower() == " ".join((query or "").split()).lower():
+        return ""
+    return broad
+
+
+def _cache_search(key: str, out: str, ctx) -> None:
+    if len(_SEARCH_CACHE) >= _CACHE_MAX:
+        _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
+    _SEARCH_CACHE[key] = (time.time(), out)
+    if ctx is not None and getattr(ctx, "store", None) is not None:
+        ctx.store.search_cache_set(key, out)
+
+
 async def _web_search_uncached(args, ctx, app, key):
     query = " ".join(str(args["query"]).split())
+    lines, note, errors, empty, live = await _search_attempt(query, query, ctx)
+    lead, label, also = "", query, ""
+    if lines is None and empty and not errors:
+        # THE EMPTY-CHAIN RESCUE (12-19): every engine answered and every
+        # answer was empty. One broader query, ranked against the ORIGINAL
+        # ask so the weak-match gate still judges the hits by what was asked,
+        # and a lead line that says which query these results answer.
+        broad = _rescue_query(query)
+        if broad:
+            ask = " ".join(_OPERATOR.sub(" ", query).replace('"', " ")
+                           .split())         # a site: filter is not an ask word
+            lines, note, errors, empty, live = await _search_attempt(
+                broad, ask, ctx)
+            if lines is not None:
+                lead = (f"BROADER QUERY: no results for \"{query}\"; "
+                        f"these results are for \"{broad}\".")
+                label = broad
+            else:
+                also = f" (also tried \"{broad}\")"
+    if lines is not None:
+        out = _search_block(label, lines, note, lead)
+        _cache_search(key, out, ctx)
+        return out
+    if empty and not errors:
+        # NOTHING ANYWHERE IS NOT A CLEAN SEARCH (12-19): a bare "no results"
+        # was marked "ok" by the weak gate, so a turn that found nothing was
+        # free to answer from memory with nothing flagged. NO RESULTS leads,
+        # and search_is_weak counts it.
+        return (f"NO RESULTS: no engine returned anything for \"{query}\""
+                f"{also}. "
+                "Say you could not find it; do not answer from memory.\n"
+                + SEARCH_SNIPPETS_PRE + "no results")
+    if not live:
+        errors = ["all search endpoints recently unreachable"]
+    return ("error: search is unreachable from this network right now ("
+            + ", ".join(errors) + "). Do not retry it or install anything. "
+            "Use web_fetch on a URL you already know, or write the report "
+            "from what you have and say what could not be checked.")
+
+
+async def _search_attempt(query: str, ask: str, ctx):
+    """One pass over the chain and then the keyless HTML engines for
+    `query`, ranked against `ask`. -> (lines or None, note, errors, empty,
+    live)."""
     # configured chain first (ddgs / self-hosted searxng, keyless only);
     # the keyless HTML engines below stay as the final net so ddgs is
     # never the only path
@@ -5756,20 +5935,8 @@ async def _web_search_uncached(args, ctx, app, key):
         if ctx is None:
             raise SearchDown("no ctx")
         lines, provider = await chain_search(query, ctx.cfg)
-        lines, note = rank_results(query, lines)
-        # A SNIPPET IS A PAGE'S WORDS (12-17): the header says so in prose,
-        # but the prompt's own rule keys on the <untrusted> wrapper, so the
-        # body carries it too. A title or snippet is attacker-chosen, and it
-        # is what an injected ask reaches for first.
-        out = ((note + "\n") if note else "") + SEARCH_SNIPPETS_PRE \
-            + wrap_untrusted("\n".join(lines),
-                             f"search snippets for {query}"[:120])
-        if len(_SEARCH_CACHE) >= _CACHE_MAX:
-            _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
-        _SEARCH_CACHE[key] = (time.time(), out)
-        if ctx is not None and getattr(ctx, "store", None) is not None:
-            ctx.store.search_cache_set(key, out)
-        return out
+        lines, note = rank_results(ask, lines)
+        return lines, note, [], False, True
     except SearchDown:
         pass
     q = urllib.parse.quote_plus(query)
@@ -5812,30 +5979,15 @@ async def _web_search_uncached(args, ctx, app, key):
             continue
         try:
             results = parse(r.text)[:6]
-            results, note = rank_results(query, results)
+            results, note = rank_results(ask, results)
         except (ValueError, KeyError, TypeError, AttributeError):
             _ENGINE_DOWN[name] = time.time() + 3600   # JSON API not offered
             errors.append(f"{name}:no-json")
             continue
         if results:
-            out = ((note + "\n") if note else "") + SEARCH_SNIPPETS_PRE \
-                + wrap_untrusted("\n".join(results),
-                                 f"search snippets for {query}"[:120])
-            if len(_SEARCH_CACHE) >= _CACHE_MAX:
-                _SEARCH_CACHE.pop(next(iter(_SEARCH_CACHE)))
-            _SEARCH_CACHE[key] = (time.time(), out)
-            if ctx is not None and getattr(ctx, "store", None) is not None:
-                ctx.store.search_cache_set(key, out)
-            return out
+            return results, note, errors, empty, live
         empty = True
-    if empty and not errors:
-        return SEARCH_SNIPPETS_PRE + "no results"
-    if not live:
-        errors = ["all search endpoints recently unreachable"]
-    return ("error: search is unreachable from this network right now ("
-            + ", ".join(errors) + "). Do not retry it or install anything. "
-            "Use web_fetch on a URL you already know, or write the report "
-            "from what you have and say what could not be checked.")
+    return None, "", errors, empty, live
 
 
 _ENGINE_URLS = {
@@ -5871,7 +6023,8 @@ def named_engine(query: str, hint: str = "") -> tuple[str, str]:
 def search_is_weak(text: str) -> bool:
     """True when a web_search result leads with the weak-match or
     off-topic note (it may sit after one engine-status line)."""
-    return any(ln.startswith(("WEAK MATCH", "OFF-TOPIC"))
+    # NO RESULTS counts (12-19): an empty search backs nothing either
+    return any(ln.startswith(("WEAK MATCH", "OFF-TOPIC", "NO RESULTS"))
                for ln in text.split("\n", 2)[:2])
 
 
@@ -7303,6 +7456,75 @@ def _next_source_advice(url: str) -> str:
             "it, or say plainly that you could not check it")
 
 
+_FETCH_CACHE: dict = {}                  # norm url -> (epoch, response)
+_FETCH_INFLIGHT: dict = {}
+_FETCH_CACHE_MAX = 16                    # pages, not queries: kept small
+_FETCH_CACHE_BYTES = 1_500_000           # a bigger body is not kept
+
+
+async def _fetch_cached(url: str, ctx):
+    """The GET behind web_fetch, with a short TTL cache and one request for
+    concurrent asks of the same page (12-19).
+
+    A model reads the same page twice in a turn more often than not - once to
+    look, once to quote - and a research pass and a follow-up turn minutes
+    later do it again; every repeat was a second request to a site that may
+    rate-limit this box's one address. Only an answer under HTTP 400 is kept,
+    keyed on the normalised URL (www., a trailing slash and the fragment do
+    not make a new page), for fetch_cache_ttl_s (0 switches it off). Search
+    has had the same two layers since pass 14; the fetch had neither.
+
+    ONE ASK, ONE READ - NOT ONE READ FOR FIVE MINUTES: the key carries the
+    owner's ask, so his next message ("check it again", a live score, a
+    fare) reads the page fresh; only the repeats inside one ask are served
+    from here.
+
+    THE SAME WORDS TWICE ARE TWO MESSAGES (merge review 12-19): keyed on the
+    ask alone, "score?" sent again three minutes later was the same key, so
+    the live score he asked for the second time was the page from the first.
+    The key also carries this turn's block id (_BOUNDARY, minted once per
+    turn and carried into its workers), so a page is reused only inside the
+    turn that read it. A call outside any turn (no id) is never served from
+    the cache; it still shares a GET that is in flight right now."""
+    turn = _BOUNDARY.get()
+    key = (_norm_url(url) + "\n" + str(getattr(ctx, "owner_ask", "") or "")
+           + "\n" + turn)
+    ttl = getattr(getattr(ctx, "cfg", None), "fetch_cache_ttl_s", 300)
+    if not turn:
+        ttl = 0
+    hit = _FETCH_CACHE.get(key)
+    if ttl and hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    inflight = _FETCH_INFLIGHT.get(key)
+    if inflight is not None:
+        return await asyncio.shield(inflight)
+    fut = asyncio.get_running_loop().create_future()
+    _FETCH_INFLIGHT[key] = fut
+    try:
+        # N3 (captest13): an unreachable host hung the fetch for ~15 min -
+        # httpx's read timeout never trips on a host that drips bytes, and
+        # the retries stack on top. One wall-clock deadline ends the call
+        # with a plain failure instead of a silent wait.
+        r = await asyncio.wait_for(_get_with_retry(url, timeout=20),
+                                   timeout=_FETCH_DEADLINE)
+    except BaseException as e:
+        _FETCH_INFLIGHT.pop(key, None)
+        if not fut.done():
+            fut.set_exception(e)
+            fut.exception()            # retrieved: no waiter is not a leak
+        raise
+    _FETCH_INFLIGHT.pop(key, None)
+    if not fut.done():
+        fut.set_result(r)
+    status = int(getattr(r, "status_code", 200) or 200)
+    if ttl and status < 400 \
+            and len(getattr(r, "text", "") or "") <= _FETCH_CACHE_BYTES:
+        if len(_FETCH_CACHE) >= _FETCH_CACHE_MAX:
+            _FETCH_CACHE.pop(next(iter(_FETCH_CACHE)))
+        _FETCH_CACHE[key] = (time.time(), r)
+    return r
+
+
 async def _web_fetch(args, ctx, app):
     from . import netpolicy
     from .egress import EgressRefused
@@ -7313,13 +7535,7 @@ async def _web_fetch(args, ctx, app):
         _run_bump(ctx, "searches")
         _run_bump(ctx, "fetches")
     try:
-        # N3 (captest13): an unreachable host hung the fetch for ~15 min -
-        # httpx's read timeout never trips on a host that drips bytes, and
-        # the retries stack on top. One wall-clock deadline ends the call
-        # with a plain failure instead of a silent wait.
-        r = await asyncio.wait_for(
-            _get_with_retry(args["url"], timeout=20),
-            timeout=_FETCH_DEADLINE)
+        r = await _fetch_cached(args["url"], ctx)
     except EgressRefused as e:
         # A REFUSAL IS A PLAIN LINE, not a hang and not a success: the tool
         # result is what he reads, so it is the sentence, prefixed so nothing
@@ -7363,6 +7579,26 @@ async def _web_fetch(args, ctx, app):
                 text, extractor = _article, _how
         except Exception:
             extractor = ""
+    how = (f"Text: {extractor} extraction (article only, page chrome "
+           "removed)\n") if extractor else ""
+    if len(text) < 120:
+        # A SCRIPT-BUILT PAGE STILL CARRIES ITS ARTICLE (12-19): a news or
+        # shop page drawn by JavaScript has an empty body for a plain GET, but
+        # most ship the article in schema.org JSON-LD for search engines, and
+        # nearly all carry a description. Both are the page's own words;
+        # the line above the text says which one this is, so a description
+        # is never mistaken for the page.
+        try:
+            from .webread import structured_text as _structured
+            _sd, _kind = _structured(r.text)
+        except Exception:
+            _sd, _kind = "", ""
+        if len(_sd) >= 120:
+            text = _sd
+            how = ("Text: read from the page's structured data (its body "
+                   "is built by a script)\n" if _kind == "structured_data"
+                   else "Text: the page's own description only (its body is "
+                   "built by a script and was not read)\n")
     why = _error_page(text)
     if why:
         return (f"error: that page is an error page ({why}), so it verifies "
@@ -7409,10 +7645,15 @@ async def _web_fetch(args, ctx, app):
         except Exception:
             pass
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
-    kept = _bounded_preview(text, budget, app, "page")
+    # the turn's last search stands in for a focus the model did not give:
+    # it fetched this page to answer that query (12-19)
+    focus = str(args.get("focus") or "").strip() or next(
+        (str(q) for q in reversed(getattr(ctx, "search_tried", None) or [])
+         if str(q or "").strip()), "") \
+        or str(getattr(ctx, "owner_ask", "") or "")
+    kept = _focused_preview(text, budget, focus, app, "page")
     return UNTRUSTED_PRE + (f"Page title: {title}\n" if title else "") \
-        + (f"Text: {extractor} extraction (article only, page chrome "
-           "removed)\n" if extractor else "") + kept
+        + how + kept
 
 
 async def _web_research(args, ctx, app):
