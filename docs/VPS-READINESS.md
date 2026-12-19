@@ -89,8 +89,8 @@ these classes:
   `/var/lib/solus-work` (owned by root after that run), is then unwritable for a later run
   as a normal user, and for the shell user.
 - **process-sensing tests.** Tests that read process or host state:
-  `test_alive_age_is_this_process.py` depended on the xdist worker's age (fix in
-  PR #113, open). The install and rehearsal tests reded on a shallow clone or
+  `test_alive_age_is_this_process.py` depended on the xdist worker's age (fixed
+  by PR #113, merged). The install and rehearsal tests reded on a shallow clone or
   a box with a `systemd-run` binary but no running systemd. PR #48 (merged)
   makes the upgrade and rollback rehearsal tests skip naming what the box lacks
   (the old revision, bubblewrap) and shims `systemd-run` in the step-9 tests.
@@ -103,18 +103,14 @@ these classes:
 
 On a deployed box `/var/lib/solus-work` is the **live** shell workspace. Since
 0d60aa0 (12-19) `tests/conftest.py` pins `SOLUS_WORKSPACE_ROOT` for the whole
-session to a path that cannot be created, so most tests cannot reach it. Two
-holes are still open on current main:
-
-- conftest keeps a `SOLUS_WORKSPACE_ROOT` that is already set. A shell that
-  sourced `/etc/solus/solus.env` exports `/var/lib/solus-work`, and the suite
-  then uses the live folder.
-- `tests/test_shell_identity_claims.py::test_a_missing_workspace_folder_is_said_in_the_box_line`
-  clears the variable and calls `boxreport.collect`, whose sandbox check calls
-  `shellrun.ensure_workspace()`, which creates `/var/lib/solus-work` when the
-  user may (root). PR #83 (open) fixes that test and adds a guard that refuses
-  any test write under `/var/lib/solus-work`, `/var/lib/solus`, `/opt/solus`
-  and `/etc/solus`.
+session to a path that cannot be created, so most tests cannot reach it.
+PR #83 (merged 12-19) fixed the test that cleared the variable and created the
+folder as root, and added `tests/host_guard.py`, which fails any test that
+writes under `/var/lib/solus-work`, `/var/lib/solus`, `/opt/solus` or
+`/etc/solus`. One gap stays: conftest keeps a `SOLUS_WORKSPACE_ROOT` that is
+already set, so a shell that sourced `/etc/solus/solus.env` (which exports
+`/var/lib/solus-work`) points the suite at the live folder, and the guard then
+fails those tests instead of letting them write there.
 
 So: run the suite on a box where `/var/lib/solus-work` is not the live one (a
 spare VPS or a laptop), never as root, and with `SOLUS_WORKSPACE_ROOT` unset.
