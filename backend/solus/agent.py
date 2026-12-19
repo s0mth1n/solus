@@ -636,11 +636,29 @@ def shell_action_key(command: str) -> str:
 # call to the same tool is covered and a different tool is not. What a rule
 # may never cover is a tool that sends, posts, pays, moves money, deletes or
 # acts on a device: those keep the card every time, and the card says why.
-_TOOL_NEVER_SAVE = re.compile(
-    r"(?i)(?:^|[_:\-.])(send|post|publish|pay|purchase|buy|order|book|"
-    r"delete|remove|destroy|drop|truncate|transfer|upload|sms|call|dial|"
-    r"tap|click|type|install|uninstall|invite|share|reply|comment|"
-    r"refund|open)(?:[_:\-.]|$)")
+# THE VERB, IN EVERY SPELLING A TOOL NAME USES (#233 review, 12-19). The
+# first cut matched only snake and kebab shapes, so mcp__slack__sendMessage and
+# mcp__x__executeShell walked straight past the guard that exists for exactly
+# them. The name is split into words - punctuation AND camelCase humps - and
+# any word in this set refuses the rule.
+_TOOL_NEVER_SAVE_WORDS = frozenset((
+    "send", "sent", "post", "publish", "pay", "payment", "purchase", "buy",
+    "order", "book", "delete", "remove", "destroy", "drop", "truncate",
+    "transfer", "upload", "sms", "call", "dial", "tap", "click", "type",
+    "install", "uninstall", "invite", "share", "reply", "comment", "refund",
+    "open", "execute", "exec", "shell", "run", "write", "create", "update",
+    "move", "rename", "kill", "launch", "start", "stop",
+))
+
+
+def _tool_name_words(name: str) -> list:
+    """The words in a tool name: split on punctuation and on camelCase humps,
+    so mcp__slack__sendMessage reads as slack, send, message."""
+    out = []
+    for chunk in re.split(r"[^A-Za-z0-9]+", str(name or "")):
+        out.extend(re.findall(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+",
+                              chunk))
+    return [w.lower() for w in out if w]
 
 
 def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
@@ -651,9 +669,9 @@ def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
         return "", "there is no tool to name"
     if name.startswith("phone_"):
         return "", "it acts on his phone"
-    m = _TOOL_NEVER_SAVE.search(name)
-    if m:
-        return "", "it can " + m.group(1)
+    for w in _tool_name_words(name):
+        if w in _TOOL_NEVER_SAVE_WORDS:
+            return "", "it can " + w
     k = (str(key or "") or ("tool:" + name)).strip()
     if len(k) > 80:
         return "", "its name is too long to key a rule on"
@@ -36379,6 +36397,11 @@ class Solus:
                             "with shorter arguments.")
                 self.trace("approval_gate", task=task_id, tool=name,
                            granted=granted)
+                # THE CARD IS ANSWERED, SO THE KEY IS SPENT (#233 review): a
+                # "you can always do that without asking" an hour later must
+                # not write a rule for whichever risky tool was carded last.
+                self._standing_key = ""
+                self._standing_key_why = ""
                 if not granted:
                     n = self._denials[task_id] = self._denials.get(
                         task_id, 0) + 1

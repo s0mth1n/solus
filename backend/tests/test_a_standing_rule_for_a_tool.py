@@ -75,6 +75,22 @@ def test_tool_standing_key_refuses_every_acting_tool():
 
 # ---- plain words ----------------------------------------------------------
 
+def test_a_camel_case_name_is_refused_too():
+    """The guard has to read the name the way the server spells it (#233
+    review): the first cut matched snake and kebab only, so every one of these
+    walked past the rule that exists for exactly them."""
+    for name in ("mcp__slack__sendMessage", "mcp__gmail__sendEmail",
+                 "mcp__x__deleteMessage", "mcp__x__executeShell",
+                 "mcp__drive__uploadFile", "mcp__bank__payInvoice",
+                 "chat_postMessage", "deleteFile"):
+        k, why = agent_mod.tool_standing_key(name, "mcp:x:y")
+        assert k == "" and why, name
+    # and a read tool in the same spelling is still savable
+    k, why = agent_mod.tool_standing_key("mcp__slack__readMessages",
+                                         "mcp:slack:readMessages")
+    assert (k, why) == ("mcp:slack:readMessages", "")
+
+
 def _say(app, text):
     sent = []
 
@@ -86,14 +102,16 @@ def _say(app, text):
 
 
 def test_plain_words_write_the_same_rule_the_button_would(tmp_path):
+    """The phrase is read while the card is still open, so the key is live.
+    The card itself is tested above; what is under test here is the words."""
     app, srv = _gate_app(tmp_path)
-    asked = []
-    app._ask_approval = _deny(asked)
-    _call(app, "mcp__mail__lookup", {})          # the card he is answering
+    app._standing_key = "mcp:mail:lookup"
+    app._standing_key_why = ""
     handled, sent = _say(app, "you can always run that one without asking")
     assert handled and sent and "won't ask" in sent[0]
     assert app.store.rule_allows("mcp:mail:lookup")
-    asked.clear()
+    asked = []
+    app._ask_approval = _deny(asked)
     assert "done" in _call(app, "mcp__mail__lookup", {})
     assert not asked                             # and it really is skipped
     srv.stop()
@@ -101,10 +119,26 @@ def test_plain_words_write_the_same_rule_the_button_would(tmp_path):
 
 def test_plain_words_cannot_save_a_send_tool(tmp_path):
     app, srv = _gate_app(tmp_path)
-    asked = []
-    app._ask_approval = _deny(asked)
-    _call(app, "mcp__mail__send_mail", {})
+    app._standing_key = ""
+    app._standing_key_why = "it can send"
     handled, sent = _say(app, "always send it without asking me")
     assert handled and sent and "can't stop asking" in sent[0]
     assert not app.store.rule_allows("mcp:mail:send_mail")
+    srv.stop()
+
+
+def test_a_later_standing_phrase_cannot_inherit_an_earlier_tool(tmp_path):
+    """The remembered key is spent when the card is answered (#233 review):
+    "you can always do that without asking" said later must not write a rule
+    for whichever risky tool happened to be carded before it."""
+    app, srv = _gate_app(tmp_path)
+
+    async def allow(tid, summary, key, **kw):
+        return True
+    app._ask_approval = allow
+    assert "done" in _call(app, "mcp__mail__lookup", {})
+    assert getattr(app, "_standing_key", "") == ""
+    handled, sent = _say(app, "you can always run that one without asking")
+    assert not handled and not sent          # nothing to grant, nothing said
+    assert not app.store.rule_allows("mcp:mail:lookup")
     srv.stop()
