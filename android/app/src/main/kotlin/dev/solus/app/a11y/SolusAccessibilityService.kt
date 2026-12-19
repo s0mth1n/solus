@@ -16,6 +16,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import dev.solus.app.Prefs
 import dev.solus.app.SecureStore
+import dev.solus.core.DozeExemption
 import dev.solus.core.ProjectionPlan
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.CountDownLatch
@@ -82,6 +83,10 @@ class SolusAccessibilityService : AccessibilityService() {
                     else -> put(k, JsonPrimitive(v.toString()))
                 }
             }
+            // B19 (12-19): the OS's own answer, read now; left out when it could not be read,
+            // so the agent never sees exempt unless Android said so.
+            DozeExemption.reportValue(Doze.state(this@SolusAccessibilityService))
+                ?.let { put("battery_exempt", JsonPrimitive(it)) }
         }
         "arm" -> buildJsonObject {
             // the agent says when the next work is due; null or a past time
