@@ -24,6 +24,14 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from solus.config import Config  # noqa: E402
 from solus.llm import Provider  # noqa: E402
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _provider_keys(monkeypatch):
+    """The provider key this file names is set here, not inherited from
+    the shell (tests/test_test_env_hygiene.py, 12-19)."""
+    monkeypatch.setenv("K1", "x")
 
 
 def _product_cfg(tmp_path):

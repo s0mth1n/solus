@@ -120,9 +120,6 @@ _UNREADABLE_NOTES = (
     ("(could not read:", "could not read"),
 )
 
-#: the prefix every refusal from solus/untrusted.py carries
-_REFUSED = "(refused:"
-
 
 def unreadable_reason(extracted: str) -> str:
     """Why this extraction is a note rather than content, or "" when it is

@@ -57,8 +57,15 @@ def _requirements() -> set:
                 else ln.strip().lstrip("#").strip()
             m = re.match(r"([A-Za-z0-9_.\-]+)", ln or "")
             if m:
-                names.add(m.group(1).lower())
+                names.add(_canon(m.group(1)))
     return names
+
+
+def _canon(name: str) -> str:
+    """A distribution name the way pip compares it (PEP 503): case and runs
+    of - _ . do not matter. tree-sitter is declared and the module is
+    tree_sitter; without this the gate called the declaration missing (12-19)."""
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 def _local_names() -> set:
@@ -120,7 +127,7 @@ def test_every_third_party_import_is_declared():
         if not mod or mod in stdlib or mod in local:
             continue
         pkg = ALIAS.get(mod, mod).lower()
-        if pkg in declared:
+        if _canon(pkg) in declared:
             continue
         missing.append(f"{os.path.relpath(path, BACKEND)} imports {mod}, "
                        f"no {pkg} in {' or '.join(REQ)}")
