@@ -789,9 +789,28 @@ def _append_line(entry: dict) -> None:
     import json as _json
     import logging
     import time as _time
-    line = _json.dumps(dict(entry, ts=int(_time.time())),
-                       separators=(",", ":"), ensure_ascii=False) + "\n"
-    data = line.encode("utf-8")
+    # THE DUMPS IS INSIDE THE PROMISE (issue #182): it sat outside the try, so a
+    # value json cannot serialise raised TypeError straight through "never
+    # raises" - and record() calls this before the connect, so one exotic value
+    # in a `why` broke the very request this function exists to survive.
+    try:
+        line = _json.dumps(dict(entry, ts=int(_time.time())),
+                           separators=(",", ":"), ensure_ascii=False) + "\n"
+        data = line.encode("utf-8")
+    except (TypeError, ValueError):
+        # The fields that identify the call are strings; the part that will not
+        # encode is dropped and the line says so, so the record still exists.
+        _STATS["log_unserialisable"] = _STATS.get("log_unserialisable", 0) + 1
+        try:
+            safe = {k: v for k, v in entry.items()
+                    if isinstance(v, (str, int, float, bool)) or v is None}
+            safe["ts"] = int(_time.time())
+            safe["unserialisable"] = True
+            line = _json.dumps(safe, separators=(",", ":"),
+                               ensure_ascii=False) + "\n"
+            data = line.encode("utf-8")
+        except (TypeError, ValueError):
+            return
     try:
         parent = os.path.dirname(_LOG_PATH)
         if parent:
