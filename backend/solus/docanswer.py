@@ -187,7 +187,16 @@ def ground(store, claim: str, question: str = "", limit: int = 8,
     text = best.get("text") or ""
     have = words(text)
     gone = _fig.missing(mine, _fig.figures(text))
-    missing = [w for w in sorted(want - have) if w not in unit_words]
+    # a word the claim's own figure carries ("thirty" in "thirty days",
+    # "pounds" in "412.50 pounds") is the figure's word: the figure check
+    # above is what decides whether the page states it, so naming it again as
+    # a missing word would report the same thing twice and refuse a true
+    # sentence for a spelling the figure already covers
+    fig_words = set()
+    for f in mine:
+        fig_words |= words(f.text)
+    missing = [w for w in sorted(want - have)
+               if w not in unit_words and w not in fig_words]
     # support is what the passage shares with the claim: its words, and a
     # figure it states exactly. A claim that is nothing but a figure it
     # states ("412.50 pounds" against a page writing "£412.50") is supported
