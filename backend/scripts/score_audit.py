@@ -1214,6 +1214,36 @@ def head(short: bool = True) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def marker_counts(rows: list, raw: dict | None = None) -> dict:
+    """Markers on the table, and how many sit on rows that carry weight."""
+    out = {"markers": 0, "rows": 0, "on_scored": 0, "on_unscored": 0}
+    for r in rows:
+        ms = markers_of((raw or {}).get(r[0], ""))
+        if not ms:
+            continue
+        out["markers"] += len(ms)
+        out["rows"] += 1
+        if (weight_of(r[FIT]) or 0) > 0:
+            out["on_scored"] += len(ms)
+        else:
+            out["on_unscored"] += len(ms)
+    return out
+
+
+def marker_sentence(rows: list, raw: dict | None = None) -> str:
+    """The clause that counts markers, written from the table.
+
+    THE SAME DEFECT AS THE COMPLETION HEAD (main 12-19): this clause was typed
+    once and lanes have been adding markers ever since, so it read 157 across
+    135 with 106 on scored rows while the file held 158 with 127. A count that
+    a person types is a count that stops being true quietly.
+    """
+    c = marker_counts(rows, raw)
+    return ("there are %d claim markers across %d rows, of which %d sit on "
+            "scored rows and %d on rows that carry no weight"
+            % (c["markers"], c["rows"], c["on_scored"], c["on_unscored"]))
+
+
 def completion_sentence(rows: list, raw: dict | None = None,
                         at: str | None = None) -> str:
     """The board's completion line, with the head it was computed at.
@@ -2070,7 +2100,15 @@ def main() -> int:
                   "expected one", file=sys.stderr)
             return 2
         lines[hit[0]] = want
-        open(DOC, "w", encoding="utf-8").write("\n".join(lines))
+        body = "\n".join(lines)
+        body2, n = re.subn(
+            r"there are \d+ claim markers across \d+ rows, of which \d+ sit "
+            r"on scored rows and \d+ on rows that carry no weight",
+            marker_sentence(rows_c, raw_c), body, count=1)
+        if n != 1:
+            print("the marker clause is missing or changed shape", file=sys.stderr)
+            return 2
+        open(DOC, "w", encoding="utf-8").write(body2)
         print(want)
         return 0
     dirty_before = tree_dirty()
