@@ -147,52 +147,124 @@ def _module_constants(tree):
     return consts
 
 
-def _inserts(path):
-    tree = ast.parse(path.read_text(encoding="utf-8"))
+def _paths_on_syspath(node, file_dir, consts):
+    """(paths, unfolded) for one expression put on sys.path.
+
+    A constant expression folds to one path. A list, tuple or `[...] + sys.path`
+    is every element it adds. Anything else is unfolded, and the caller fails.
+    """
+    folded = _fold(node, file_dir, consts)
+    if folded is not None:
+        return [folded], False
+    if _is_syspath(node):
+        return [], False      # `[...] + sys.path` adds nothing of its own
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, left_missed = _paths_on_syspath(node.left, file_dir, consts)
+        right, right_missed = _paths_on_syspath(node.right, file_dir, consts)
+        return left + right, left_missed or right_missed
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        vals, unfolded = [], False
+        for elt in node.elts:
+            v = _fold(elt, file_dir, consts)
+            if v is None:
+                unfolded = True
+            else:
+                vals.append(v)
+        return vals, unfolded
+    return [], True
+
+
+def _is_syspath(node):
+    return ast.unparse(node) == "sys.path"
+
+
+def _syspath_mutations(tree):
+    """Every way this file puts something on sys.path.
+
+    `insert` is one; `append`, `extend` and `sys.path[0:0] = [...]` do the same
+    job, and a guard that knows only the spelling someone happened to write is
+    the defect it exists to prevent. So the construct is not the interesting
+    part: anything that mutates sys.path is read the same way, and whatever it
+    puts there is folded to a path.
+    """
+    consts = _module_constants(tree)
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
+        if isinstance(node, ast.Call):
+            f = node.func
+            if isinstance(f, ast.Attribute) and f.attr in (
+                    "insert", "append", "extend") and _is_syspath(f.value):
+                if node.args:
+                    arg = node.args[-1] if f.attr == "insert" else node.args[0]
+                    yield node, arg, consts
             continue
-        f = node.func
-        if not (isinstance(f, ast.Attribute) and f.attr == "insert"):
-            continue
-        if not isinstance(f.value, ast.Attribute):
-            continue
-        if ast.unparse(f.value) != "sys.path":
-            continue
-        if node.args:
-            yield node, node.args[-1], _module_constants(tree)
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if _is_syspath(target):
+                    yield node, node.value, consts
+                elif isinstance(target, ast.Subscript) and _is_syspath(target.value):
+                    yield node, node.value, consts
+
+
+def _files_to_check():
+    """Every test file, and every conftest.py in the tree.
+
+    A conftest sets up the whole session, so a blind spot there is worse than
+    one in a test file - the repo root conftest is checked first for that
+    reason. `.venv`, `node_modules` and `.git` are skipped: they are not ours
+    to lint and walking them costs more than the guard is worth.
+    """
+    skip = {".git", ".venv", "venv", "node_modules", "__pycache__", "runs"}
+    root_conftest = BACKEND.parent / "conftest.py"
+    if root_conftest.exists():
+        yield root_conftest
+    for dirpath, dirnames, filenames in os.walk(BACKEND):
+        dirnames[:] = [d for d in dirnames if d not in skip]
+        for name in filenames:
+            if name == "conftest.py" or (
+                    name.endswith(".py") and "tests" in dirpath):
+                yield pathlib.Path(dirpath) / name
 
 
 def test_no_test_puts_the_package_directory_on_the_path():
     bad, unfolded = [], []
-    for path in sorted(TESTS.glob("*.py")):
-        for node, arg, consts in _inserts(path):
+    for path in _files_to_check():
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, UnicodeDecodeError):
+            continue
+        for node, arg, consts in _syspath_mutations(tree):
             where = "%s:%d" % (path.name, node.lineno)
-            verdict, _ = _is_package_dir(arg, path.parent, consts)
-            if verdict is True:
+            paths, missed = _paths_on_syspath(arg, path.parent, consts)
+            if any(os.path.normpath(v) == os.path.normpath(str(PKG_DIR))
+                   for v in paths):
                 bad.append(where)
-            elif verdict is None and where not in UNFOLDABLE_ALLOWED:
+            elif missed and where not in UNFOLDABLE_ALLOWED:
                 unfolded.append("%s (%s)" % (where, ast.unparse(arg)[:70]))
     assert not bad, (
         "these put the package directory itself on sys.path, so any package "
-        "module can shadow a same-named module: " + ", ".join(bad))
+        "module can shadow a same-named module: " + ", ".join(sorted(set(bad))))
     assert not unfolded, (
         "these put an expression on sys.path that this guard cannot fold to a "
         "path, so it cannot tell whether it is the package directory. Write it "
         "as a constant join of __file__, or add the line to "
-        "UNFOLDABLE_ALLOWED with a reason: " + ", ".join(unfolded))
+        "UNFOLDABLE_ALLOWED with a reason: "
+        + ", ".join(sorted(set(unfolded))))
 
 
-def _hits(source, name="test_probe.py"):
+def _hits(source):
+    """What the guard decides for each sys.path mutation in `source`:
+    True (the package directory), False (something else), None (cannot tell)."""
     tree = ast.parse(source)
-    file_dir = TESTS
-    consts = _module_constants(tree)
     out = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
-                and node.func.attr == "insert" and node.args:
-            verdict, folded = _is_package_dir(node.args[-1], file_dir, consts)
-            out.append(verdict)
+    for node, arg, consts in _syspath_mutations(tree):
+        paths, missed = _paths_on_syspath(arg, TESTS, consts)
+        if any(os.path.normpath(v) == os.path.normpath(str(PKG_DIR))
+               for v in paths):
+            out.append(True)
+        elif missed:
+            out.append(None)
+        else:
+            out.append(False)
     return out
 
 
@@ -209,6 +281,12 @@ def test_the_check_catches_every_spelling_of_the_same_path():
         'sys.path.insert(0, f"{BACKEND}/solus")',
         'sys.path.insert(0, os.path.dirname(__file__) + "/../solus")',
         'sys.path.insert(0, str(Path(__file__).parent.parent / "solus"))',
+        # the same path by other constructs: the guard reads the mutation, not
+        # the spelling
+        'sys.path.append(os.path.join(BACKEND, "solus"))',
+        'sys.path.extend(["/tmp", os.path.join(BACKEND, "solus")])',
+        'sys.path[0:0] = [os.path.join(BACKEND, "solus")]',
+        'sys.path = [os.path.join(BACKEND, "solus")] + sys.path',
     ]
     prelude = ('import os, sys\nfrom pathlib import Path\n'
                'BACKEND = Path(__file__).resolve().parents[1]\n')
