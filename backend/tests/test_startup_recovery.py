@@ -43,14 +43,29 @@ def test_truncated_db_opens_or_is_set_aside_never_crashes(tmp_path):
     with open(p, "r+b") as f:
         f.truncate(size // 2)
     st = Store(d)                       # must not raise
+    # THE NAME PROMISES ONE OF TWO OUTCOMES, SO SAY WHICH (#167): the store
+    # opened and answered, or the damaged file was set aside. A store that
+    # did neither used to pass, because the only check was "no exception".
     try:
         st.db.execute("SELECT count(*) FROM memory").fetchone()
+        opened = True
     except Exception:
-        # damage showed up on first use: the next boot recovers
-        st.close()
-        st = Store(d)
-        st.db.execute("SELECT count(*) FROM memory").fetchone()
+        opened = False
+    aside = bool(st.recovered_from)
     st.close()
+    assert opened or aside, (
+        "the truncated store neither opened nor was set aside")
+    # WHAT THIS TEST GUARDS, SAID PLAINLY (#167): on this box SQLite opens a
+    # half-truncated database and answers, so the branch below is the one
+    # that runs and the one this test pins - a truncation that started
+    # raising or losing the store reds here. The set-aside path is guarded
+    # by test_zeroed_header_is_set_aside, which produces damage SQLite cannot
+    # open and asserts recovered_from. If a box ever takes the set-aside
+    # branch here, the assert below says so instead of passing quietly.
+    assert opened, (
+        "this box set the truncated store aside rather than opening it: "
+        "check recovered_from here before trusting the branch this test "
+        "pins")
 
 
 def test_zeroed_header_is_set_aside(tmp_path):
@@ -72,3 +87,11 @@ def test_stale_wal_and_shm_files_do_not_block_start(tmp_path):
     st = Store(d)
     st.db.execute("SELECT 1").fetchone()
     st.close()
+    # THE JUNK IS THE POINT (#167): a store that opened while leaving the
+    # stale files in place would pass the call above and pay for it on every
+    # start after this one.
+    for name in ("solus.db-wal", "solus.db-shm"):
+        path = os.path.join(d, name)
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                assert b"junk" not in fh.read(), name + " was left as it was"
