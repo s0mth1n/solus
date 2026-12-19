@@ -838,5 +838,12 @@
     "find": "    if claim.value != src.value:\n        return False",
     "replace": "    if False:  # mutation: any number matches any other\n        return False",
     "test": "tests/test_a_figure_is_checked_against_its_source.py::test_a_price_the_page_does_not_state_is_refused_not_carried"
+  },
+  {
+    "name": "silence from the steer judge is taken as an amendment again",
+    "file": "backend/solus/agent.py",
+    "find": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])",
+    "replace": "                self.trace(\"steer_judge_empty_again\", task=task[\"id\"])\n                return True",
+    "test": "tests/test_a_silent_steer_judge_is_new_work.py::test_a_silent_judge_does_not_swallow_a_new_ask"
   }
 ]

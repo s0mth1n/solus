@@ -10,6 +10,10 @@ vanished ask he cannot even find.
 
 Narrowed, not overturned: the retry with room stays (that is what 12-15 added),
 and a judge that says AMEND with content still amends.
+
+What the last assertion counts moved on 12-19 and the defect did not: the ack
+used to end "I'll send you the result when it's done", and that promise was
+taken out by the owner's ruling (29019ba5). A line per ask is still the pin.
 """
 import asyncio
 import os
@@ -71,10 +75,19 @@ def test_a_silent_judge_does_not_swallow_a_new_ask(tmp_path, monkeypatch):
         origins = [r[1] for r in rows]
         assert sorted(origins) == [1, 2, 3], (
             "an ask never became a task: %r" % (origins,))
-        lines = [str(b) for k, b in app.tg.sent
-                 if k == "text" and "send you the result" in str(b)]
-        assert len(lines) == 3, lines
-        assert len(set(lines)) == 3, lines
+        lines = [str(b) for k, b in app.tg.sent if k == "text"]
+        # ONE LINE PER ASK, IN TODAY'S WORDS (12-19). This counted texts
+        # holding "send you the result" until 12-19 01:59, when the owner's
+        # ruling took that promise out of the ack (29019ba5): it promised a
+        # result before anything was tried, so a turn that ended in a refusal
+        # had broken it in the same breath. What the defect was about is
+        # unchanged - every ask gets a line of its own - so the line is
+        # computed from the function the product sends with, and the wording
+        # can move again without the defect coming back unseen.
+        acks = [A._ack_line(a) for a in asks]
+        assert len(set(acks)) == 3, acks
+        for ack in acks:
+            assert lines.count(ack) == 1, (ack, lines)
     finally:
         srv.stop()
 
