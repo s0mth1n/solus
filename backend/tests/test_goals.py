@@ -732,3 +732,55 @@ def test_a_goals_window_with_no_clock_does_not_read_the_boxs(tmp_path, monkeypat
     with pytest.raises(AttributeError) as e:
         g.add("write a short book")
     assert "_local_now" in str(e.value), str(e.value)
+
+
+def test_a_hook_file_cannot_be_written_in_a_repo_where_hooks_fire(hooks_live):
+    """The protected-paths case, made to fire (issue #214).
+
+    The done-when named "the hook cases in tests/test_goals.py"; there are
+    none - the only hook-adjacent thing in this file is the protected-path
+    list, so that is what this covers. `protect.is_protected_path` is a
+    predicate on a string, and a predicate proves nothing about a write. Here
+    it is a real repository whose hooks actually run, with a pre-commit hook
+    already in it: the write tool must refuse to touch the hook file, the
+    file's bytes must be unchanged afterwards, and the hook must still fire
+    on the next commit.
+    """
+    import os
+    import subprocess
+
+    from solus import tools as T
+
+    root = str(hooks_live)
+
+    class Cfg:
+        data_dir = root
+
+    class Ctx:
+        cfg = Cfg()
+        files = []
+
+        def data_path(self, p):
+            return os.path.abspath(os.path.join(root, p))
+    ctx = Ctx()
+
+    hook = os.path.join(root, ".git", "hooks", "pre-commit")
+    before = open(hook, encoding="utf-8", errors="replace").read()
+
+    out = T._write_file({"path": ".git/hooks/pre-commit",
+                         "content": "#!/bin/sh\nexit 0\n"}, ctx, None)
+    assert out.startswith("denied"), out
+    assert open(hook, encoding="utf-8", errors="replace").read() == before, \
+        "the write tool changed a hook file it said it refused"
+
+    # and the hook it protected still fires
+    marker = os.path.join(root, "ran")
+    if os.path.exists(marker):
+        os.unlink(marker)
+    with open(os.path.join(root, "c.txt"), "w", encoding="utf-8") as f:
+        f.write("x")
+    subprocess.run(["git", "-C", root, "add", "c.txt"], check=True,
+                   capture_output=True, text=True)
+    subprocess.run(["git", "-C", root, "commit", "-q", "-m", "x"], check=True,
+                   capture_output=True, text=True)
+    assert os.path.exists(marker), "the protected hook did not fire"
