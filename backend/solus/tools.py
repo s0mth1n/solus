@@ -17,6 +17,9 @@ import secrets
 import stat
 
 from .carddisplay import escape_unsafe as _display_path
+# the secret-name rule in words, from the module that enforces it (row 33):
+# the schema and the refusal are one sentence, so they cannot drift apart
+from .consent import NAME_RULE as _SECRET_NAME_RULE
 import re
 import sqlite3
 import time
@@ -678,7 +681,10 @@ WORKER_TOOLS = [
         "secret a short NAME and the hosts it is for. You never see the "
         "value: once he saves it, write {{secret:NAME}} where it belongs and "
         "the code fills it in on those hosts only.",
-        {"name": {"type": "string"},
+        {"name": {"type": "string", "description": _SECRET_NAME_RULE +
+                   ". Name it the way he would say it but joined up: "
+                   "hdfc_netbanking, not \"HDFC netbanking\". This is the "
+                   "name you write later as {{secret:NAME}}."},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "why": {"type": "string"}}, ["name", "hosts"]),
     _fn("generate_password", "Make a strong new password for a login and "
@@ -687,7 +693,8 @@ WORKER_TOOLS = [
         "NAME needs hosts. An existing NAME is a change and the old value is "
         "gone, so when changing a site's password fill its current-password "
         "field with {{secret:NAME}} BEFORE calling this.",
-        {"name": {"type": "string"},
+        {"name": {"type": "string", "description": _SECRET_NAME_RULE +
+                   ". An existing name changes that item's password."},
          "hosts": {"type": "array", "items": {"type": "string"}},
          "length": {"type": "integer"},
          "why": {"type": "string"}}, ["name"]),
