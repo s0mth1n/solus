@@ -146,3 +146,57 @@ def test_the_wait_hands_the_handle_lock_back_while_it_polls(tmp_path,
     assert seen, "the wait never slept, so nothing was measured"
     assert not any(seen), "the handle lock was still held during a poll"
     assert marker.read_text().strip() == "--upgrade"     # and it still ran
+
+
+def test_a_second_update_during_the_wait_does_not_start_a_second_run(
+        tmp_path, monkeypatch):
+    """Main 12-20, on the lock hand-back: the wait releases the handle lock so
+    the next message gets through, and "/update now" is a message. So a second
+    ask lands inside the first one's wait - and without a marker it would start
+    a second run: two pulls, two installs, two restarts, where the window it
+    replaced was milliseconds.
+
+    The second ask is sent from inside the first poll, which is where a real
+    one arrives now that the lock is handed back.
+    """
+    import asyncio as _asyncio
+
+    from solus import update as update_mod
+
+    marker = tmp_path / "ran.txt"
+    prefix = _install(tmp_path, marker)
+    app, said, asked = _app(tmp_path, monkeypatch, prefix)
+    app._approve_answer = True
+    _running(app, "a long job")
+    _fast(monkeypatch, cap=10.0)
+
+    runs = []
+    monkeypatch.setattr(update_mod, "run",
+                        lambda: runs.append(1) or {"ok": True, "said": "done"},
+                        raising=False)
+    monkeypatch.setattr(update_mod, "summary", lambda r: "Updated.",
+                        raising=False)
+
+    real = app.store.running_tasks
+    looks = {"n": 0}
+
+    def finishing():
+        looks["n"] += 1
+        return real() if looks["n"] < 4 else []
+    app.store.running_tasks = finishing
+
+    real_sleep = _asyncio.sleep
+    fired = {"done": False}
+
+    async def spy(d):
+        if not fired["done"]:
+            fired["done"] = True
+            # the message that gets through because the lock was handed back
+            await app._command("/update now", {"message_id": 22})
+        await real_sleep(d)
+    monkeypatch.setattr(agent_mod.asyncio, "sleep", spy)
+
+    assert run(app._command("/update now", {"message_id": 21})) is True
+    assert fired["done"] is True            # the second ask did land mid-wait
+    assert len(runs) == 1                   # and it started nothing
+    assert any("already waiting" in s for s in said)

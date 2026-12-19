@@ -22813,53 +22813,71 @@ class Solus:
             # to the upgrade; he did not say yes to losing the job that is
             # running. So it waits for quiet, saying what it is waiting for,
             # and past the cap it asks rather than cutting the task off.
-            busy = self.store.running_tasks()
-            if busy:
-                await self._say("Waiting for " + _busy_names(busy)
-                                + " to finish before the box restarts. I will "
-                                "start the update as soon as it is done.")
-                waited = 0.0
-                while waited < _UPDATE_WAIT_CAP:
-                    # THE WAIT MUST NOT WEDGE THE LANE (main 12-19). This turn
-                    # holds the handle lock, and messages are handled strictly
-                    # in arrival order behind it: ten minutes of holding it
-                    # while a job finishes is the hang this feature exists to
-                    # prevent. So the lock is handed back for each poll and
-                    # taken again after it, the same way a turn parked on a
-                    # card gives it up (see _ask_approval's cell).
-                    _cell = _LOCK_HELD.get()
-                    _gave = False
-                    if _cell and _cell["held"] and self._handle_lock.locked():
-                        _cell["held"] = False
-                        self._handle_lock.release()
-                        _gave = True
-                    try:
-                        await asyncio.sleep(_UPDATE_WAIT_POLL)
-                    finally:
-                        if _gave:
-                            await self._handle_lock.acquire()
-                            if _cell is not None:
-                                _cell["held"] = True
-                    waited += _UPDATE_WAIT_POLL
-                    if not self.store.running_tasks():
-                        break
+            # ONE UPDATE AT A TIME (12-20). The wait hands the handle lock
+            # back so the next message gets through - and "/update now" is a
+            # message. Without a marker the second ask starts a second run:
+            # two pulls, two installs, two restarts, where the window it
+            # replaces was milliseconds. So the wait marks itself, and a
+            # second ask is told what it is waiting for instead of starting.
+            if getattr(self, "_update_pending", False):
+                _busy = self.store.running_tasks()
+                _what = (" for " + _busy_names(_busy) + " to finish"
+                         if _busy else "")
+                await self._say("An update is already waiting" + _what
+                                + ". I will start it as soon as it is done; "
+                                "nothing else was started.")
+                return True
+            self._update_pending = True
+            try:
                 busy = self.store.running_tasks()
                 if busy:
-                    _cut = await self._ask_approval(
-                        item.get("message_id") or 0,
-                        "Update now? " + _busy_names(busy) + " is still "
-                        "running, and the restart will end it.",
-                        "", label="Update", kind="update")
-                    if not _cut:
-                        await self._say("Not updating. " + _busy_names(busy)
-                                        + " is still running; nothing was "
-                                        "changed.")
-                        return True
-            await self._say("Updating. I will report when it is done; the box "
-                            "restarts, so a short silence is expected.")
-            result = await asyncio.to_thread(update_mod.run)
-            await self._say(update_mod.summary(result))
-            return True
+                    await self._say("Waiting for " + _busy_names(busy)
+                                    + " to finish before the box restarts. I will "
+                                    "start the update as soon as it is done.")
+                    waited = 0.0
+                    while waited < _UPDATE_WAIT_CAP:
+                        # THE WAIT MUST NOT WEDGE THE LANE (main 12-19). This turn
+                        # holds the handle lock, and messages are handled strictly
+                        # in arrival order behind it: ten minutes of holding it
+                        # while a job finishes is the hang this feature exists to
+                        # prevent. So the lock is handed back for each poll and
+                        # taken again after it, the same way a turn parked on a
+                        # card gives it up (see _ask_approval's cell).
+                        _cell = _LOCK_HELD.get()
+                        _gave = False
+                        if _cell and _cell["held"] and self._handle_lock.locked():
+                            _cell["held"] = False
+                            self._handle_lock.release()
+                            _gave = True
+                        try:
+                            await asyncio.sleep(_UPDATE_WAIT_POLL)
+                        finally:
+                            if _gave:
+                                await self._handle_lock.acquire()
+                                if _cell is not None:
+                                    _cell["held"] = True
+                        waited += _UPDATE_WAIT_POLL
+                        if not self.store.running_tasks():
+                            break
+                    busy = self.store.running_tasks()
+                    if busy:
+                        _cut = await self._ask_approval(
+                            item.get("message_id") or 0,
+                            "Update now? " + _busy_names(busy) + " is still "
+                            "running, and the restart will end it.",
+                            "", label="Update", kind="update")
+                        if not _cut:
+                            await self._say("Not updating. " + _busy_names(busy)
+                                            + " is still running; nothing was "
+                                            "changed.")
+                            return True
+                await self._say("Updating. I will report when it is done; the box "
+                                "restarts, so a short silence is expected.")
+                result = await asyncio.to_thread(update_mod.run)
+                await self._say(update_mod.summary(result))
+                return True
+            finally:
+                self._update_pending = False
         if cmd == "/schedules":
             # every job, paused ones included: a job that stopped itself at
             # the daily fire cap left the listing altogether, so chat had no
