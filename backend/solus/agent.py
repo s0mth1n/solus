@@ -18588,6 +18588,27 @@ class Solus:
             return
         if text and not item.get("edited") \
                 and not item.get("document_file_id") \
+                and len(self.store.running_tasks()) == 1 \
+                and not (_STOP_PLAIN.match(text) or _PAUSE_PLAIN.match(text)
+                         or _RESUME_PLAIN.match(text) or _CLOCK_Q.match(text)
+                         or _STATUS_PLAIN.match(text)):
+            # THE STEER IS ASKED BEFORE A COMMAND PATH CLAIMS THE MESSAGE
+            # (12-19, #57). The gate below this one runs after _plain_command,
+            # so a message a command path claims - a pending pick, a verbosity
+            # word, a fragment of a burst - was never offered to the judge at
+            # all, and the work it started answered him in the wrong words.
+            # The four instant reads stay where they are: stop, pause, resume,
+            # the clock and status are deterministic and must not wait on a
+            # model call, which is the rule they exist for. One running task
+            # only: with two, the "which task is that for?" question and the
+            # answer that follows it belong to the existing gate, and asking
+            # here would route the same note twice.
+            item["_steer_checked"] = True
+            if await self._maybe_steer(text, item.get("message_id")):
+                self._mark(item, "steer_before_command")
+                return
+        if text and not item.get("edited") \
+                and not item.get("document_file_id") \
                 and await self._plain_command(text, item):
             self._mark(item, "plain_command")
             return
@@ -18632,6 +18653,7 @@ class Solus:
                 # its own turn below (never dropped)
                 await self._maybe_steer_cards(text)
             if not item.get("document_file_id") \
+                    and not item.get("_steer_checked") \
                     and await self._maybe_steer(text, item["message_id"]):
                 return
             if _ACK_ONLY.match(text) and not self.pending_approvals \
