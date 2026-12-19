@@ -141,7 +141,7 @@ def test_two_outward_taps_are_each_asked():
     assert len(asked) == 2 and len(pt.sock.taps) == 2
 
 
-# ---- numbers: own number vs other numbers
+# ---- numbers: his own number, and other people's
 
 OTHER = "+91 98765 43210"
 OWN = "+91 90000 00001"
@@ -175,6 +175,34 @@ def test_texting_another_number_needs_approval_at_the_send_tap(number):
                                            "snapshot_id": snap})
     res = run(go())
     assert asked and res.startswith("blocked")
+    assert pt.sock.taps == []
+
+
+def test_texting_his_own_number_is_gated_like_any_other():
+    """There is no own-number exemption to test: the gate is the risk of the
+    tap, not who receives it. `OWN` sat in this file unused, under a heading
+    that promised an own-number case, which is how a value can look tested
+    when nothing reads it. This makes the heading true by pinning what the
+    code actually does, so an exemption added later has to say so out loud
+    and this test is what it has to change."""
+    asked = []
+
+    async def approve(summary, level):
+        asked.append(summary)
+        return False
+    pt = _phone(["To", "Send"], approve)
+
+    async def go():
+        tree = await pt.call("phone_tree", {})
+        snap = tree.split("snapshot ")[1].split()[0]
+        refs = {m.group(2): m.group(1) for m in re.finditer(
+            r'^(e\d+) \w+ "(.*?)"', tree, re.M)}
+        await pt.call("phone_text", {"text": OWN})
+        return await pt.call("phone_tap", {"ref": refs["Send"],
+                                           "snapshot_id": snap})
+    res = run(go())
+    assert asked, "his own number was not gated at all"
+    assert res.startswith("blocked")
     assert pt.sock.taps == []
 
 
