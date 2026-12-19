@@ -17,12 +17,19 @@ The message is misleading: it is not disk (/dev/shm empty, hundreds of GB
 free), it is the namespace limit of the host. The test's own failure text
 says it: `exit 0 (no sandbox: the sandbox could not start (bwrap: ...))`.
 
-## tests/test_rollback_rehearsal.py::test_a_rollback_keeps_his_data_and_still_answers
+## tests/test_rollback_rehearsal.py and tests/test_upgrade_rehearsal.py
 
-`solus.rehearsal.run_rollback_rehearsal` builds a virtualenv from the source
-tree and refuses the tree it is given here, reporting `source: <path>` and
-`ok: false`. It also needs yaml and httpx and up to 300s, so it is a
-rehearsal rather than a unit test. Run it on a box, not in CI-in-a-sandbox.
+Both install the older revision `solus.rehearsal.OLD_REV` first, and that
+revision is frozen history with two needs of its own: it has to be in the
+checkout (a shallow clone does not have it; `git fetch --unshallow`), and its
+preflight refuses to start without bubblewrap (the landlock fallback came
+later). Where either is missing the tests now skip and the reason names it,
+from `rehearsal.old_rev_needs()`; the rehearsals themselves stop at a FAIL that
+says the same. Before 12-19 a shallow clone surfaced as "Remote branch
+rehearsal-old not found" from the install, and the upgrade rehearsal then
+crashed with FileNotFoundError on the prefix that install never made. They
+also need yaml and httpx and up to 300s, so they are rehearsals rather than
+unit tests.
 
 ## tests/test_mcp_oauth.py (and the MCP SDK path)
 
