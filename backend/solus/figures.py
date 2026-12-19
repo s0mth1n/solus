@@ -93,7 +93,20 @@ _DATE_PATS = (
                        + _MON + r"\.?(?:\s*,?\s*(\d{4}))?(?!\d)", re.I)),
     ("my", re.compile(_MON + r"\.?\s+(\d{4})(?!\d)", re.I)),
     ("slash", re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{2,4})(?!\d)")),
+    # A DATE WITH NO YEAR (12-19): "03/03" against a page saying "3 March" was
+    # refused, because the slash form above requires a year and no figure was
+    # read at all. Both orders are kept, the same either-order rule the full
+    # slash form uses, so a match on either one carries the claim.
+    ("dm", re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})(?![\d/])")),
 )
+
+# "1/2 cup" is a fraction, not a date: a bare d/m followed by a measure word is
+# not read as a date. Bounded on purpose - the alternative is every fraction in
+# a recipe becoming the second of March.
+_FRACTION_AFTER = re.compile(
+    r"^\s*(?:cups?|tsp|tbsp|teaspoons?|tablespoons?|oz|ounces?|lb|lbs|pounds?|"
+    r"grams?|g|kg|ml|litres?|liters?|miles?|km|metres?|meters?|inches?|ft|feet|"
+    r"hours?|minutes?|seconds?|percent)\b", re.I)
 
 # a number as written: groups of three may be separated by , . or a space
 # (1,299 / 1.299 / 1 299), and a decimal may follow either separator
@@ -112,11 +125,16 @@ _BEFORE = re.compile(
     r"\b(usd|eur|gbp|inr|jpy|cny|rub|krw|try|brl|aud|cad|sgd|hkd|nzd|"
     r"chf|sek|nok|dkk|zar|aed|sar|mxn|php|idr|myr|thb|vnd|pln|czk|ils|"
     r"egp|ngn|kes|bdt|pkr|lkr|npr|uah))\s*$", re.I)
+# A CURRENCY NAMED IN A LONGER FORM (12-19): "pounds sterling" was read as
+# the figure "pounds" plus a leftover word "sterling" the page had to carry, so
+# a true sentence was refused against a page saying "pounds". The qualifier is
+# part of the currency now, the way the country word in "US dollars" already is.
 _AFTER_CUR = re.compile(
     r"^\s*(?:(us|canadian|australian|singapore|hong\s+kong|new\s+zealand|"
     r"indian|british)\s+)?"
     r"(dollars?|rupees?|euros?|pounds?|yen|yuan|won|rubles?|roubles?|"
-    r"francs?|dirhams?|riyals?|pesos?|ringgit|baht|dong|zloty|shekels?)\b",
+    r"francs?|dirhams?|riyals?|pesos?|ringgit|baht|dong|zloty|shekels?)\b"
+    r"(?:\s+(sterling))?",
     re.I)
 _AFTER_CODE = re.compile(
     r"^\s*\b(usd|eur|gbp|inr|jpy|cny|rub|krw|try|brl|aud|cad|sgd|hkd|"
@@ -388,6 +406,16 @@ def _date_figures(s: str, spans: list, out: list) -> None:
             elif kind == "my":
                 mo = _MONTH_NO[g[0][:3].lower()]
                 dates = ((int(g[1]), mo, None),)
+            elif kind == "dm":                      # no year: either order
+                a, b = int(g[0]), int(g[1])
+                if _FRACTION_AFTER.match(s[m.end():m.end() + 20]):
+                    continue
+                cand = []
+                if 1 <= a <= 31 and 1 <= b <= 12:
+                    cand.append((None, b, a))       # 19/12
+                if 1 <= b <= 31 and 1 <= a <= 12:
+                    cand.append((None, a, b))       # 12/19
+                dates = tuple(dict.fromkeys(cand))
             else:                                   # slash: either order
                 a, b = int(g[0]), int(g[1])
                 y = int(g[2])
