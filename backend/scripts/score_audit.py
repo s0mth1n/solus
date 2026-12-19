@@ -483,6 +483,147 @@ def _literal_present(path: str, literal: str) -> bool:
     return literal in src
 
 
+# A MOVED ANCHOR IS NOT A VANISHED THING (row 135, 12-19): row 2's marker held
+# `async def compact_midturn(self, msgs: list, win: int) -> list:`, the patch
+# grew a keyword-only tail, and the audit said the file "does not contain" it
+# while the function stood a few thousand lines down. "Signature changed" and
+# "gone" mean opposite things about the product, so a literal check that
+# misses looks for the symbol the literal starts with before it says MISSING.
+# A changed anchor still fails: the marker no longer names what is in the file.
+_DEF_HEAD = re.compile(r"\s*(?:async\s+)?def\s+([A-Za-z_]\w*)\b")
+_CLASS_HEAD = re.compile(r"\s*class\s+([A-Za-z_]\w*)\b")
+# a statement a marker can anchor on: a dotted name called, assigned or
+# annotated - `self._flush(x)`, `CAP = 3`, `workers: int = 4`. A name followed
+# by anything else (`cmd == "/x"`, prose, SQL) has no symbol to fall back on.
+_SYM_HEAD = re.compile(r"\s*([A-Za-z_][\w.]*\w)\s*(\(|:|=(?!=))")
+_NOT_A_SYMBOL = {"return", "await", "if", "elif", "else", "for", "while",
+                 "with", "raise", "assert", "import", "from", "yield", "not",
+                 "and", "or", "lambda", "try", "except", "finally", "del",
+                 "pass", "global", "nonlocal", "self", "match", "case", "def",
+                 "class", "async"}
+
+
+def anchor_head(literal: str):
+    """(kind, symbol, pattern) for the symbol a literal is anchored to, or None.
+
+    `def name(` and `class Name` anchor on the name, whatever follows it (and
+    `async` or not); a call, assignment or annotation anchors on the dotted
+    name it opens with, and only where that name starts a statement the same
+    way - `os.environ.get` in the middle of a line is not the thing a marker
+    points at. Anything else (a sentence, a bare word) has no symbol apart
+    from itself, so a miss on it is simply MISSING.
+    """
+    m = _DEF_HEAD.match(literal)
+    if m:
+        name = m.group(1)
+        return ("def", f"def {name}(", re.compile(
+            r"(?m)^[ \t]*(?:async\s+)?def\s+" + re.escape(name) + r"\s*\("))
+    m = _CLASS_HEAD.match(literal)
+    if m:
+        name = m.group(1)
+        return ("class", f"class {name}", re.compile(
+            r"(?m)^[ \t]*class\s+" + re.escape(name) + r"\b"))
+    m = _SYM_HEAD.match(literal)
+    if m and len(m.group(1)) >= 3 and m.group(1) not in _NOT_A_SYMBOL:
+        sym, op = m.group(1), m.group(2)
+        tail = r"\s*\(" if op == "(" else r"\s*[:=](?!=)"
+        return ("symbol", sym, re.compile(
+            r"(?m)^[ \t]*" + re.escape(sym) + tail))
+    return None
+
+
+def text_anchored(literal: str) -> bool:
+    """Whether a literal carries text past its symbol: a parameter list, a
+    value, a whole statement. Those break on a parameter being added or a
+    default moving while the symbol stands - the class row 135 measured."""
+    got = anchor_head(literal)
+    if got is None:
+        return False
+    kind, sym, _pat = got
+    lit = literal.strip()
+    if kind == "def":
+        return not re.fullmatch(r"(?:async\s+)?def\s+\w+\s*\(?", lit)
+    if kind == "class":
+        return not re.fullmatch(r"class\s+\w+", lit)
+    return True
+
+
+def _found_statement(src: str, i: int, kind: str) -> str:
+    """The text that now stands where an anchor's symbol is: a def or class
+    up to the colon that ends its header, anything else to the end of line."""
+    lines = src[i:].split("\n")
+    take = [lines[0]]
+    if kind in ("def", "class"):
+        for ln in lines[1:15]:
+            if take[-1].split("#")[0].rstrip().endswith(":"):
+                break
+            take.append(ln)
+    got = re.sub(r"\s+", " ", " ".join(take)).strip()
+    got = got.replace("( ", "(").replace(" )", ")").replace(" ,", ",")
+    return got if len(got) <= 160 else got[:157] + "..."
+
+
+def anchor_found(src: str, literal: str):
+    """(found, places) when the literal's symbol is in the source with other
+    text after it, or None when the symbol is gone too. `found` is the place
+    whose text shares the longest opening with the literal."""
+    got = anchor_head(literal)
+    if got is None:
+        return None
+    kind, _sym, pat = got
+    hits = [m.start() for m in pat.finditer(src)]
+    if not hits:
+        return None
+    want = re.sub(r"\s+", " ", literal.strip())
+
+    def shared(i):
+        s = _found_statement(src, i, kind)
+        n = 0
+        while n < min(len(s), len(want)) and s[n] == want[n]:
+            n += 1
+        return n
+    best = max(hits, key=shared)
+    return _found_statement(src, best, kind), len(hits)
+
+
+def anchor_report(path: str, src: str, literal: str) -> str:
+    """Why a literal check failed, as CHANGED (the symbol stands with another
+    tail: say what was expected and what is there) or MISSING (it is gone)."""
+    got = anchor_found(src, literal)
+    if got is not None:
+        found, places = got
+        more = (f" ({places} places carry {anchor_head(literal)[1]!r}; the "
+                "closest is shown)" if places > 1 else "")
+        return (f"{path}: anchor CHANGED - expected {literal!r}, found "
+                f"{found!r}{more}; the symbol is still there, so re-point "
+                "the marker rather than call the thing gone")
+    head = anchor_head(literal)
+    either = f", and no {head[1]!r} either" if head else ""
+    return f"{path}: anchor MISSING - does not contain {literal!r}{either}"
+
+
+def anchor_counts(text: str) -> tuple:
+    """(text-anchored literals, all code/stub/frozen literals, rows holding a
+    text-anchored one) over the board's markers: how much of the column is
+    anchored to text rather than to a symbol (row 135's companion count)."""
+    n = total = 0
+    rows_hit = set()
+    for line in text.splitlines():
+        c = cells(line)
+        if len(c) != COLS or not c[0].isdigit():
+            continue
+        for m in markers_of(line):
+            for spec in m.get("code", []) + m.get("stub", []) + m.get("frozen", []):
+                _path, _, literal = spec.partition("::")
+                if not literal:
+                    continue
+                total += 1
+                if text_anchored(literal):
+                    n += 1
+                    rows_hit.add(c[0])
+    return n, total, sorted(rows_hit, key=int)
+
+
 def resolve_marker(m: dict, test_cache: dict,
                    run_tests: bool) -> tuple:
     """(reasons the claim fails, reasons the row is out of date).
@@ -517,7 +658,7 @@ def resolve_marker(m: dict, test_cache: dict,
                 bad.append(f"{path} unreadable")
             else:
                 if literal not in src:
-                    bad.append(f"{path} does not contain {literal!r}")
+                    bad.append(anchor_report(path, src, literal))
     for f in m.get("file", []):
         if _repo_path(f) is None:
             bad.append(f"{f} is not in the tree (token absent, not capability absent)")
@@ -2079,7 +2220,17 @@ def main() -> int:
                          "the commit whose table the figures describe, so a "
                          "run before the commit names a table that does not "
                          "have them yet and the guard reds")
+    ap.add_argument("--anchors", action="store_true",
+                    help="count the code=, stub= and frozen= literals that "
+                         "carry text past their symbol (a parameter list or "
+                         "a whole statement), so break on a signature change "
+                         "while the symbol stands, then stop")
     a = ap.parse_args()
+    if a.anchors:
+        n, total, rows_hit = anchor_counts(open(DOC, encoding="utf-8").read())
+        print(f"{n} of {total} code/stub/frozen literals carry text past "
+              f"their symbol, on {len(rows_hit)} rows")
+        return 0
     if a.completion:
         # THE HEAD IN THAT SENTENCE IS GENERATED, NOT TYPED (main 12-19): the
         # line named a sha a person wrote, so it went stale the first time

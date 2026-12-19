@@ -190,3 +190,27 @@ def test_a_stale_marker_fails_the_process(tmp_path):
     res = list(DT.check([doc]))
     assert res[0]["status"] == "stale"
     assert DT.main(["--doc", str(doc)]) == 1
+
+
+def test_a_moved_anchor_fails_as_changed_and_a_gone_one_as_missing(tmp_path):
+    """Row 135: the checker that reads every marker says the same as the
+    audit (12-19). A literal whose symbol is still in the file under another
+    signature fails as CHANGED, naming what it expected and what it found; a
+    symbol that is gone fails as MISSING. Both fail the run."""
+    src = tmp_path / "m.py"
+    src.write_text("def compact(msgs: list, win: int, *, capped: bool = False"
+                   ") -> list:\n    return msgs\n", encoding="utf-8")
+    doc = _doc(tmp_path, "a <!--claim: moved | code=" + str(src)
+               + "::def compact(msgs: list, win: int) -> list: -->" + NL
+               + "b <!--claim: gone | code=" + str(src)
+               + "::def vanished(x): -->" + NL)
+    res = {r["claim"]: r for r in DT.check([doc])}
+    assert res["moved"]["status"] == "failed"
+    moved = res["moved"]["detail"]
+    assert "CHANGED" in moved and "MISSING" not in moved, moved
+    assert "win: int) -> list:" in moved and "capped: bool = False" in moved
+    assert res["gone"]["status"] == "failed"
+    gone = res["gone"]["detail"]
+    assert "MISSING" in gone and "CHANGED" not in gone, gone
+    assert "def vanished(x):" in gone
+    assert DT.main(["--doc", str(doc)]) == 1

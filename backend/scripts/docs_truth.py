@@ -21,7 +21,10 @@ doc), so it sits next to the words it is about:
     <!--claim: row_28 | route=a spreadsheet tool that does not exist yet -->
 
 Kinds:
-  code=<path>::<literal>   the file exists and contains that text
+  code=<path>::<literal>   the file exists and contains that text. A miss
+                           reads CHANGED when the symbol the literal opens
+                           with is still there under another tail, and
+                           MISSING only when it is gone; both fail
   test=<path>[::<name>]    the file exists and defines that test
   file=<path>              the path exists
   config=<field>=<value>   solus.config.Config has that field with that default
@@ -115,6 +118,25 @@ class Stale(Exception):
 
 class Fail(Exception):
     pass
+
+
+_AUDIT = None
+
+
+def _audit():
+    """scripts/score_audit.py, loaded from beside this file: it owns the one
+    reading of a literal that missed (CHANGED or MISSING)."""
+    global _AUDIT
+    if _AUDIT is None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "_score_audit_for_docs_truth",
+            os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "score_audit.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _AUDIT = mod
+    return _AUDIT
 
 
 def _config_default(field: str):
@@ -212,7 +234,10 @@ def check_claim(doc: str, name: str, body: str, texts: dict) -> dict:
             return out
         body = _read(path)
         if lit not in body:
-            raise Fail(f"{path} no longer contains {lit!r}")
+            # CHANGED OR MISSING (row 135, 12-19): the same words as the
+            # audit's, from the audit's own function, so the two instruments
+            # cannot disagree on whether a moved anchor is a vanished thing
+            raise Fail(_audit().anchor_report(path, body, lit))
         # A LITERAL MUST BE UNIQUE IN ITS FILE (gate 3, 12-17): "the file
         # contains that text" was satisfied by a literal that appears seven
         # times, so a claim could be backed by a line that has nothing to do
