@@ -197,6 +197,25 @@ def test_a_pinned_peer_outside_the_policy_is_refused_inside_it_runs(tmp_path):
     assert s == 403 and _refused(p, "policy")
 
 
+def test_a_tool_the_chat_turn_door_hides_is_refused_before_any_card(tmp_path):
+    """tool_allowed alone says yes to the admin block, need_access and the
+    shell with the switch off; the door run_tool reads for a model's call
+    (tool_offered) says no. A peer must meet that door at submit, not after
+    the owner has already been asked to approve something that cannot run."""
+    from solus import a2a
+    ran, cards = [], []
+    g = gateway(tmp_path, ran=ran, cards=cards)
+    g.cfg.shell_enabled = False
+    for i, name in enumerate(("memory_file", "skills_admin", "need_access",
+                              "shell", "start_command")):
+        assert tools.tool_allowed(
+            name, a2a.chat_turn_ctx(g.cfg, g.store, "calbot")), name
+        s, p = run(g.submit(hdr(), env(name, task=f"h{i}")))
+        assert s == 403, (name, p)
+        assert name in _refused(p, "policy")
+    assert ran == [] and cards == []
+
+
 def test_the_owners_deny_list_is_named_in_the_refusal(tmp_path):
     ran = []
     g = gateway(tmp_path, ran=ran)

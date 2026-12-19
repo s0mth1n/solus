@@ -16,7 +16,9 @@ nothing past it:
   body is parsed into anything; an unpinned peer never reaches the parser.
 - THE SAME POLICY GATE A CHAT TURN PASSES. Every tool a peer names goes
   through `tools.tool_allowed` with the context a front turn builds (the
-  front's default groups, the owner's deny list first). Anything that is not
+  front's default groups, the owner's deny list first), and then through
+  `tools.tool_offered`, the door run_tool reads for a model's call (the
+  admin block, the shell switch, worker-only tools). Anything that is not
   on the small read-only list below is treated as mutating and waits for an
   approval card addressed to the owner; nothing runs until he says yes.
 - A REFUSAL THAT NAMES ITS REASON, with a kind: "policy" (the owner's rules
@@ -260,6 +262,12 @@ class Gateway:
                         f"({pat})")
             return (f"tool {name} is outside the owner's tool policy for a "
                     "chat turn")
+        if not tools.tool_offered(name, ctx):
+            # the door run_tool reads for a model's call: the admin block,
+            # the shell switch, worker-only tools. tool_allowed alone passes
+            # those, so the owner would be carded for a call that can't run
+            return (f"tool {name} is not one a chat turn is given here, so "
+                    "it is outside the owner's tool policy")
         return ""
 
     def _summary(self, rec: dict) -> str:

@@ -336,12 +336,12 @@ class Config:
     worker_timeout: int = 1800   # hard cap on one task, seconds
     llm_max_concurrent: int = 0  # in-flight model calls; 0 = no cap (the learned pace guards the rate)
     app_api: bool = False        # serve the app interface on loopback
-    # --- key gateway (solus/gateway.py): the one owner of the model keys ---
     # --- agent-to-agent requests (solus/a2a.py, row 79): OFF unless
     # a2a.enabled is true, and even then only peers pinned in a2a.peers
     # ({name, pin}, pin = sha256 of the peer's key) get past the door ---
     a2a_enabled: bool = False
     a2a_peers: list = field(default_factory=list)
+    # --- key gateway (solus/gateway.py): the one owner of the model keys ---
     gateway_enabled: bool = False   # serve the OpenAI-compatible key pool
     gateway_host: str = "127.0.0.1"
     gateway_port: int = 8788
