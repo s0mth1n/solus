@@ -68,12 +68,21 @@ done, this file is the only place they live.
 - **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
 - **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.
 - **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.
+- **A tool can be switched off by name or by glob,** and the refusal names the pattern that did it.
+- **A deny list only ever takes capability away.** There is no allow list unless the owner asks for one, because an empty allow list opens on an edit.
+- **Each job writes in its own folder,** so two jobs running at once cannot see each other's files.
+- **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.
+- **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.
+- **Nothing outside the working folder is sent,** and no path reaches a spoken line.
+- **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.
 
 ### Trust
 
 - **It asks only when the choice is really the owner's.** That means money, messages to other people, things that can't be undone, or a genuine preference. Small choices it settles itself and mentions.
 - **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
 - **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
+- **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.
+- **Secrets are redacted everywhere:** before anything reaches the model, in the logs, in commits, and in anything published.
 
 ### Decided not to guard
 
@@ -90,6 +99,17 @@ re-opening it by accident.
 ### Learning
 
 Nothing is filed here yet.
+
+### Not built yet
+
+These are behaviour solus is supposed to have and does not have yet. The
+owner's instruction behind them: everything Instinct can do, solus should be
+able to do as well. They are the target, not a description of the product
+today, and they are kept here so the work has something to build against.
+
+- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link.
+- **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
+- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
 
 ## Design rules
 

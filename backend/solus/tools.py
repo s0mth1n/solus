@@ -3715,7 +3715,7 @@ def _focused_preview(text: str, budget: int, focus: str, app=None,
 
 
 def _scratch(ctx) -> str | None:
-    """A worker's per-task scratch folder (SANDBOX-BEHAVIOUR S7): parallel
+    """A worker's per-task scratch folder (VISION.md, Doing: each job writes in its own folder): parallel
     workers can never see or touch each other's files. None for the
     front: the owner's own chat keeps the shared out/."""
     tid = getattr(ctx, "task_id", None)
