@@ -109,21 +109,15 @@ def pages_of(path: str) -> list:
     the honest answer for a file with no pages rather than inventing them."""
     lower = str(path).lower()
     if lower.endswith(".pdf"):
-        try:
-            from pypdf import PdfReader
-        except ImportError:
-            return []
-        try:
-            reader = PdfReader(str(path))
-        except Exception:      # noqa: BLE001 - a broken file is no pages
-            return []
-        out = []
-        for i, page in enumerate(reader.pages):
-            try:
-                out.append((i + 1, page.extract_text() or ""))
-            except Exception:  # noqa: BLE001
-                out.append((i + 1, ""))
-        return out
+        # THE INDEX IS NOT A SECOND PARSER (12-19). This walked pypdf here, in
+        # the agent's own process, on the same file read_document had just
+        # been handed - so the containment read_document got was undone one
+        # line later by the index. It asks the same child for the pages, under
+        # the same rlimits, and a file the child refuses indexes as nothing
+        # rather than being opened here.
+        from . import untrusted
+        pages, _note = untrusted.extract_all_pages(str(path))
+        return [(int(n), str(t)) for n, t in pages]
     try:
         with open(str(path), "r", encoding="utf-8", errors="replace") as f:
             return [(1, f.read())]

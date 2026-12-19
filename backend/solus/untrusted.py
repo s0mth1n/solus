@@ -18,6 +18,15 @@ numbers are stated so they can be argued with:
             what stands, and `isolation()` says which one was in force instead
             of pretending they are the same.
 
+EVERY FORMAT GOES THROUGH THAT CHILD, PDF INCLUDED (12-19). PDF was the one
+reader that parsed here, in the agent's own process, because it answers with
+page numbers and a page window rather than one blob of text. A hostile PDF - a
+deep object graph, a decompression bomb, a page count in the millions - could
+therefore take the agent's memory, CPU or time with it, while a .docx of the
+same shape was contained and killed. The child now answers with the window and
+the page meta too (`extract_pages`), so there is one parsing route and one set
+of limits, not a second route with its own.
+
 Nothing extracted is executed, and no link inside a document is fetched: the
 child only ever reads bytes from the one file it was given, and the text it
 returns is handed to the model as data.
@@ -198,6 +207,17 @@ def refuse_reason(path: str) -> str | None:
 # Runs one parse, in its own process, with the limits above. It imports the
 # extractor only after sockets are blocked, and it never writes anywhere but
 # its own stdout.
+#
+# THE LIMITS ARE ARGUMENTS, NOT LITERALS IN HERE (12-19). The constants above
+# are the numbers production uses and they are what the child is handed, so a
+# test can drive this same child with a smaller number and show the rlimit is
+# what bites - rather than a copy of this program carrying its own limits,
+# which is the second route this module exists to prevent.
+#
+# Three modes, one program: `text` is every non-PDF format, `window` is one
+# range of a PDF's pages (what read_document needs), `pages` is every page
+# separately (what the document index needs). All three parse in this process
+# and nowhere else.
 _CHILD = r'''
 import json, os, resource, socket, sys
 
@@ -212,43 +232,72 @@ socket.socket = _Blocked
 socket.create_connection = _no_net
 socket.getaddrinfo = _no_net
 
-path, backend, max_pages, max_depth, max_chars = sys.argv[1:6]
-resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024,) * 2)
-resource.setrlimit(resource.RLIMIT_CPU, (20, 20))
-resource.setrlimit(resource.RLIMIT_FSIZE, (64 * 1024 * 1024,) * 2)
-resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
+path, backend = sys.argv[1:3]
+mode, max_pages, max_depth, max_chars = sys.argv[3:7]
+mem_mb, cpu_s, fsize_mb, nofile = sys.argv[7:11]
+first, last = (int(sys.argv[11]), int(sys.argv[12])) \
+    if mode == "window" else (0, 0)
+resource.setrlimit(resource.RLIMIT_AS, (int(mem_mb) * 1024 * 1024,) * 2)
+resource.setrlimit(resource.RLIMIT_CPU, (int(cpu_s), int(cpu_s)))
+resource.setrlimit(resource.RLIMIT_FSIZE, (int(fsize_mb) * 1024 * 1024,) * 2)
+resource.setrlimit(resource.RLIMIT_NOFILE, (int(nofile), int(nofile)))
 sys.path.insert(0, backend)
 try:
     from solus import docread
-    text, why = docread._extract(path, int(max_pages), int(max_depth),
-                                 int(max_chars))
-    print(json.dumps({"ok": why is None, "text": text or "", "why": why or ""}))
+    if mode == "window":
+        text, meta, note = docread._pdf_window(
+            path, first, last, int(max_pages), int(max_chars))
+        # reader_note marks a sentence the reader wrote about the file (a
+        # scan with no text, a refusal, a file that will not open) as against
+        # a crash in here, which the parent turns into a refusal itself
+        print(json.dumps({"ok": not note, "text": text or "",
+                          "meta": meta or {}, "why": note or "",
+                          "reader_note": bool(note)}))
+    elif mode == "pages":
+        pages, note = docread._pdf_pages(path, int(max_pages))
+        print(json.dumps({"ok": not note, "pages": pages or [],
+                          "text": "", "meta": {}, "why": note or "",
+                          "reader_note": bool(note)}))
+    else:
+        text, why = docread._extract(path, int(max_pages), int(max_depth),
+                                     int(max_chars))
+        print(json.dumps({"ok": why is None, "text": text or "",
+                          "meta": {}, "why": why or ""}))
 except MemoryError:
-    print(json.dumps({"ok": False, "text": "", "why": "out of memory"}))
+    print(json.dumps({"ok": False, "text": "", "pages": [], "meta": {},
+                      "why": "out of memory"}))
 except BaseException as e:
-    print(json.dumps({"ok": False, "text": "",
+    print(json.dumps({"ok": False, "text": "", "pages": [], "meta": {},
                       "why": f"{type(e).__name__}: {e}"[:200]}))
 '''
 
 
-# THE CHILD'S SUCCESS IS `why is None` (review, 12-19). The child reports
-# ok = (why is None), so a reader that answers "" for a successful read makes
-# every good document come back as "unreadable" - it did, for two rounds,
-# before the seam was read. docread._extract returns None on success and one
-# plain sentence on a refusal, and nothing else is success.
-def extract(path: str, timeout: float = TIMEOUT_S,
-            max_chars: int = MAX_CHARS) -> tuple[str, str]:
-    """(text, refusal). The parse runs in a child with the limits above; a
-    crash, a hang or a bomb in there cannot reach the agent.
+def refused(path: str, why: str) -> str:
+    """The one sentence a refusal is: which file, the reason, and that
+    nothing came out of it. Every reader that refuses says it this way, so the
+    gate in docread.unreadable_reason recognises it by its prefix alone."""
+    why = str(why or "unreadable").strip().rstrip(".")
+    return (f"refused: {os.path.basename(path)}: {why}. Nothing was "
+            "extracted.")
 
-    `max_chars` is how much text the caller wants back: the reader's default
-    is one read's worth, and a continuation of a long document asks for more
-    (docread.read_document, 12-19)."""
-    why = refuse_reason(path)
-    if why:
-        return "", why
-    cmd = [sys.executable, "-I", "-c", _CHILD, str(path), BACKEND,
-           str(MAX_PAGES), str(MAX_DEPTH), str(int(max_chars or MAX_CHARS))]
+
+def _child_argv(path: str, mode: str, first: int = 0, last: int = 0,
+                max_chars: int = MAX_CHARS) -> list:
+    return [sys.executable, "-I", "-c", _CHILD, str(path), BACKEND, mode,
+            str(MAX_PAGES), str(MAX_DEPTH), str(int(max_chars or MAX_CHARS)),
+            str(MEM_MB), str(CPU_S), str(FSIZE_MB), str(NOFILE),
+            str(first), str(last)]
+
+
+def _run_child(path: str, mode: str, first: int = 0, last: int = 0,
+               timeout: float = TIMEOUT_S,
+               max_chars: int = MAX_CHARS) -> tuple[dict | None, str]:
+    """(payload, refusal). One parse, in one child, under the limits above.
+
+    Every format and every PDF mode goes through here: the child is built,
+    wrapped in its network isolation and watched in exactly one place, so a
+    limit added here is added to every reader at once."""
+    cmd = _child_argv(path, mode, first, last, max_chars)
     iso = isolation()
     if iso.startswith("network namespace (unshare"):
         cmd = ["unshare", "-n"] + cmd
@@ -264,24 +313,92 @@ def extract(path: str, timeout: float = TIMEOUT_S,
                 "exec " + shlex.join(cmd), ws, ws, launcher=launcher,
                 net=False, late_ro=[os.path.abspath(path), BACKEND])
             cmd = argv
+    name = os.path.basename(path)
     try:
         res = subprocess.run(cmd, capture_output=True, text=True,
                              timeout=timeout)
     except subprocess.TimeoutExpired:
-        return "", (f"refused: reading {os.path.basename(path)} took longer "
-                    f"than {int(timeout)}s, so it was stopped. A document "
-                    "that cannot be read in that time is not retried.")
+        return None, (f"refused: reading {name} took longer "
+                      f"than {int(timeout)}s, so it was stopped. A document "
+                      "that cannot be read in that time is not retried.")
     if res.returncode != 0 and not res.stdout.strip():
-        return "", (f"refused: {os.path.basename(path)} could not be read "
-                    "safely (the reader stopped with code "
-                    f"{res.returncode}). Nothing was extracted.")
+        return None, (f"refused: {name} could not be read "
+                      "safely (the reader stopped with code "
+                      f"{res.returncode}). Nothing was extracted.")
     try:
         payload = json.loads(res.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
-        return "", (f"refused: {os.path.basename(path)} produced nothing a "
-                    "reader could trust. Nothing was extracted.")
+        return None, (f"refused: {name} produced nothing a "
+                      "reader could trust. Nothing was extracted.")
+    return payload, ""
+
+
+# THE CHILD'S SUCCESS IS `why is None` (review, 12-19). The child reports
+# ok = (why is None), so a reader that answers "" for a successful read makes
+# every good document come back as "unreadable" - it did, for two rounds,
+# before the seam was read. docread._extract returns None on success and one
+# plain sentence on a refusal, and nothing else is success.
+def extract(path: str, timeout: float = TIMEOUT_S,
+            max_chars: int = MAX_CHARS) -> tuple[str, str]:
+    """(text, refusal). The parse runs in a child with the limits above; a
+    crash, a hang or a bomb in there cannot reach the agent.
+
+    `max_chars` is how much text the caller wants back: the reader's default is
+    one read's worth, and a continuation of a long document asks for more
+    (docread.read_document, 12-19)."""
+    why = refuse_reason(path)
+    if why:
+        return "", why
+    payload, why = _run_child(path, "text", timeout=timeout,
+                              max_chars=max_chars)
+    if why:
+        return "", why
     if not payload.get("ok"):
-        return "", (f"refused: {os.path.basename(path)}: "
-                    f"{payload.get('why') or 'unreadable'}. Nothing was "
-                    "extracted.")
+        why = str(payload.get("why") or "unreadable")
+        # a reader that refused with its own complete sentence (a PDF past the
+        # page cap, from docread._pdf_window) is not wrapped a second time
+        return "", (why if why.startswith("refused:") else refused(path, why))
     return str(payload.get("text") or ""), ""
+
+
+def extract_pages(path: str, pages: tuple | None = None,
+                  timeout: float = TIMEOUT_S) -> tuple[str, dict, str]:
+    """(text, meta, note) for one window of a PDF's pages, read in the same
+    child as every other format.
+
+    A PDF is not read as one blob: it is read as pages, and the answer says
+    which pages this is of how many. That is the whole reason its branch used
+    to parse in the agent's own process, and the reason the child now answers
+    with the meta as well as the text. `note` is "" when the window was read,
+    and otherwise the reader's own sentence - a refusal, a scan with no text
+    layer, a file that will not open - which is never content."""
+    why = refuse_reason(path)
+    if why:
+        return "", {}, why
+    first, last = (1, 30) if not pages else (int(pages[0]), int(pages[1]))
+    payload, why = _run_child(path, "window", first, last, timeout=timeout)
+    if why:
+        return "", {}, why
+    if not payload.get("ok"):
+        why = str(payload.get("why") or "could not be read")
+        # a sentence the reader wrote about the file is shown as it is; a
+        # crash inside the child (out of memory, a limit, a bug) is a refusal
+        return "", {}, (why if payload.get("reader_note") else refused(path, why))
+    return (str(payload.get("text") or ""),
+            dict(payload.get("meta") or {}), "")
+
+
+def extract_all_pages(path: str,
+                      timeout: float = TIMEOUT_S) -> tuple[list, str]:
+    """([[page number, text], ...], note) for every page of a PDF, in the
+    same child. The document index needs each page separately; asking here is
+    what stops it being a second parser in the agent's process."""
+    why = refuse_reason(path)
+    if why:
+        return [], why
+    payload, why = _run_child(path, "pages", timeout=timeout)
+    if why:
+        return [], why
+    if not payload.get("ok"):
+        return [], (payload.get("why") or "could not be read")
+    return list(payload.get("pages") or []), ""

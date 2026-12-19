@@ -1011,6 +1011,8 @@ _UNREADABLE_HINTS = (
      "it"),
     ("is a malformed archive",
      "the archive inside it is damaged, so nothing in it could be read"),
+    ("pages (limit",
+     "it has more pages than I read at once. Send the pages you need"),
     ("took longer than",
      "reading it took too long, so I stopped. Send a smaller part of it"),
     ("could not be read safely",
@@ -17873,7 +17875,14 @@ class Solus:
             # there with no acknowledgement until the answer. One line, once,
             # only if the turn outlasts the note's grace.
             self._arm_wait_note(DOC_WAIT_LINE)
-            extracted, _read_meta = docread.read_document(path)
+            # OFF THE LOOP, LIKE THE PARSE IS OFF THE PROCESS (12-19). The
+            # read runs in a child (solus/untrusted.py) so a hostile PDF
+            # cannot take this process's memory; run inline it would still
+            # take its time, freezing the heartbeat, the typing note and
+            # every other turn for as long as the parse ran. In a thread the
+            # agent keeps answering while the child is killed by its limits.
+            extracted, _read_meta = await asyncio.to_thread(
+                docread.read_document, path)
             if extracted.lstrip().startswith("# Solus memory export"):
                 # survey 13: an export file is an import, not a chat turn -
                 # staged as tentative facts with the counts reported back
@@ -17902,7 +17911,10 @@ class Solus:
             # later gets the passage and the page it came from.
             try:
                 from . import docindex as _docindex
-                _idx = _docindex.index_document(self.store, path, name)
+                # the index parses the same file in the same child, so it is
+                # off the loop for the same reason the read above is
+                _idx = await asyncio.to_thread(
+                    _docindex.index_document, self.store, path, name)
                 self.trace("doc_indexed", name=name[:60],
                            chunks=_idx.get("chunks"),
                            pages=_idx.get("pages"))
@@ -28020,16 +28032,17 @@ class Solus:
         else:
             want = None
         if meta.get("kind") == "pages" or want:
-            text_out, new_meta = docread.read_document(path,
-                                                       pages=want or (1, 30))
+            text_out, new_meta = await asyncio.to_thread(
+                docread.read_document, path, pages=want or (1, 30))
         elif os.path.splitext(path)[1].lower() not in docread.TEXT_EXTS:
             # A DOCUMENT IS NOT ITS OWN BYTES (12-19). The next part of a
             # .docx or .xlsx used to be read by seeking into the file and
             # decoding it as text, so the turn answered over "PK.." and
             # "word/document.xml" - the archive, not the document. The
-            # reader gives the next characters of the text it extracted.
-            text_out, new_meta = docread.read_document(
-                path, start=int(meta.get("to") or 0))
+            # reader gives the next characters of the text it extracted, and
+            # it is off the loop for the same reason (12-19).
+            text_out, new_meta = await asyncio.to_thread(
+                docread.read_document, path, start=int(meta.get("to") or 0))
         else:
             start = int(meta.get("to") or 0)
             try:

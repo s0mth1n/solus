@@ -120,6 +120,9 @@ _UNREADABLE_NOTES = (
     ("(could not read:", "could not read"),
 )
 
+#: the prefix every refusal from solus/untrusted.py carries
+_REFUSED = "(refused:"
+
 
 def unreadable_reason(extracted: str) -> str:
     """Why this extraction is a note rather than content, or "" when it is
@@ -132,6 +135,11 @@ def unreadable_reason(extracted: str) -> str:
     if s.startswith(_REFUSED):
         # the reader's own sentence, without the bracket and the prefix: it
         # names the file and the reason, and it is never content
+        # THE READER'S REFUSALS ARE REFUSALS (12-19). A file the child would
+        # not open comes back as one plain sentence - "(refused: part.xyz is
+        # a malformed archive ...)" - and a refusal read as content is a turn
+        # asked about a file nothing opened. The prefix alone decides,
+        # whatever the sentence after it says.
         inner = s[len(_REFUSED):].strip()
         if inner.endswith(")"):
             inner = inner[:-1].rstrip()
@@ -143,6 +151,82 @@ def unreadable_reason(extracted: str) -> str:
                 return "could not read: " + s[len(marker):].strip(" )")
             return reason
     return ""
+
+
+def _pdf_open(path: str, max_pages: int):
+    """(reader, total pages, note) - a PDF opened, or the reason it was not.
+
+    ONLY EVER CALLED INSIDE THE UNTRUSTED CHILD (solus/untrusted.py): pypdf
+    walks the file's object graph, and that walk is the parse. Here it runs
+    under the child's rlimits; in the agent's own process it used to run with
+    nothing between a pathological file and the agent."""
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return None, 0, "PDF text extraction needs pypdf: pip install pypdf"
+    try:
+        reader = PdfReader(path)
+        total = len(reader.pages)
+    except Exception as e:              # noqa: BLE001 - a broken file is a note
+        return None, 0, f"could not read: {type(e).__name__}"
+    if total > int(max_pages):
+        from . import untrusted as _untrusted
+        return None, total, _untrusted.refused(
+            path, f"has {total} pages (limit {int(max_pages)})")
+    return reader, total, ""
+
+
+def _pdf_window(path: str, first: int = 1, last: int = 30,
+                max_pages: int = 300,
+                max_chars: int = MAX_CHARS):
+    """(text, meta, note) - one window of a PDF's pages.
+
+    ONLY EVER CALLED INSIDE THE UNTRUSTED CHILD, the same one every other
+    format is read in. `meta` is what read_document tells him: pages read of
+    pages total, and whether there is more, so a half-read document is never
+    presented as the whole one. `note` is "" when the window was read, and
+    otherwise the reader's own sentence - a refusal, a scan with no text
+    layer, a file that will not open - which is never content."""
+    size = 0
+    try:
+        size = os.path.getsize(path)
+    except OSError:
+        size = 0
+    reader, total, note = _pdf_open(path, max_pages)
+    if note:
+        return "", {}, note
+    first = max(1, int(first))
+    last = min(total, int(last))
+    out = []
+    for i in range(first - 1, last):
+        try:
+            out.append(reader.pages[i].extract_text() or "")
+        except Exception:       # noqa: BLE001 - one bad page is not the file
+            out.append("")
+    text = "\n".join(out)[:int(max_chars)]
+    if last > first and len(text.strip()) / (last - first + 1) < 10:
+        return "", {}, ("this PDF looks scanned: no text layer; photograph "
+                         "the pages instead")
+    return text, {"kind": "pages", "from": first, "to": last,
+                  "total": total, "more": last < total, "size": size}, ""
+
+
+def _pdf_pages(path: str, max_pages: int = 300):
+    """([[page number, text], ...], note) - every page, separately.
+
+    ONLY EVER CALLED INSIDE THE UNTRUSTED CHILD. The document index needs the
+    pages apart to cite them; this is the same reader the window uses, so a
+    PDF is opened in one place under one set of limits."""
+    reader, total, note = _pdf_open(path, max_pages)
+    if note:
+        return [], note
+    out = []
+    for i in range(total):
+        try:
+            out.append([i + 1, reader.pages[i].extract_text() or ""])
+        except Exception:       # noqa: BLE001 - one bad page is not the file
+            out.append([i + 1, ""])
+    return out, ""
 
 
 def read_document(path: str, start: int = 0, pages: tuple | None = None):
@@ -165,47 +249,20 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
     except OSError:
         size = 0
     if ext == ".pdf":
-        # THE SAME GATE THE OTHER FORMATS GO THROUGH (main 12-19). This
-        # branch parsed the PDF here, in the agent's own process, so on the
-        # inbound path a PDF he sent skipped the size limit, the launch and
-        # JavaScript check and the page cap that every other shape gets: a
-        # 41 MB PDF, or one that runs something, was opened anyway. The
-        # refusal is the reader's own sentence, and it is a note like any
-        # other - never content.
+        # THE PDF IS PARSED IN THE SAME CHILD AS EVERY OTHER FORMAT (12-19).
+        # This branch used to parse here, in the agent's own process, because
+        # it answers with page numbers and a page window rather than one blob
+        # of text: a hostile or pathological PDF could take the agent's
+        # memory, CPU or time with it, where a .docx of the same shape was
+        # contained and killed. The window and the page meta now come back
+        # from the child (solus/untrusted.py), so there is one parsing route
+        # and one set of limits. A refusal is the reader's own sentence, a
+        # note like any other - never content.
         from . import untrusted as _untrusted
-        why = _untrusted.refuse_reason(path)
-        if why:
-            return (f"({why})", {})
-        try:
-            from pypdf import PdfReader
-        except ImportError:
-            return ("(PDF text extraction needs pypdf: pip install pypdf)", {})
-        try:
-            reader = PdfReader(path)
-        except Exception as e:      # noqa: BLE001 - a broken file is a note
-            return (f"(could not read: {type(e).__name__})", {})
-        total = len(reader.pages)
-        if total > _untrusted.MAX_PAGES:
-            return (f"(refused: {os.path.basename(path)}: has {total} pages "
-                    f"(limit {_untrusted.MAX_PAGES}). Nothing was "
-                    "extracted.)", {})
-        if pages:
-            first = max(1, int(pages[0]))
-            last = min(total, int(pages[1]))
-        else:
-            first, last = 1, min(total, 30)
-        out = []
-        for i in range(first - 1, last):
-            try:
-                out.append(reader.pages[i].extract_text() or "")
-            except Exception:       # noqa: BLE001
-                out.append("")
-        text = "\n".join(out)[:MAX_CHARS]
-        if last > first and len(text.strip()) / (last - first + 1) < 10:
-            return ("(this PDF looks scanned: no text layer; photograph the "
-                    "pages instead)", {})
-        return (text, {"kind": "pages", "from": first, "to": last,
-                       "total": total, "more": last < total, "size": size})
+        text, meta, note = _untrusted.extract_pages(path, pages)
+        if note:
+            return (f"({note})", {})
+        return (text, meta)
     # A DOCUMENT IS NOT ITS OWN BYTES (12-19). "More" used to mean "the file
     # on disk is bigger than the text it gave", which is true of every .docx
     # and .xlsx and false about their contents: a short Word document was
@@ -227,7 +284,7 @@ def read_document(path: str, start: int = 0, pages: tuple | None = None):
     return (text, meta)
 
 
-def _read(path: str, cap: int = MAX_CHARS) -> str:
+def _read(path: str, cap: int = MAX_CHARS, max_pages: int = 300) -> str:
     """The readers themselves, exactly as they were: a note in brackets when
     there is no content, and the text otherwise."""
 
@@ -244,26 +301,8 @@ def _read(path: str, cap: int = MAX_CHARS) -> str:
         if ext == ".xlsx":
             return _xlsx_text(path)[:cap]
         if ext == ".pdf":
-            try:
-                from pypdf import PdfReader
-            except ImportError:
-                return ("(PDF text extraction needs pypdf: "
-                        "pip install pypdf)")
-            reader = PdfReader(path)
-            out = []
-            pages = 0
-            for page in reader.pages[:30]:
-                out.append(page.extract_text() or "")
-                pages += 1
-                if sum(len(t) for t in out) > cap:
-                    break
-            text = "\n".join(out)[:cap]
-            # survey 9: a photo of a page is not text - say so instead of
-            # handing the model a near-empty read it would hallucinate over
-            if pages and len(text.strip()) / pages < 10:
-                return ("(this PDF looks scanned: no text layer; "
-                        "photograph the pages instead)")
-            return text
+            text, _meta, note = _pdf_window(path, 1, 30, max_pages, cap)
+            return f"({note})" if note else text
     except (zipfile.BadZipFile, KeyError, OSError, ET.ParseError) as e:
         return f"(could not read: {type(e).__name__})"
     return "(unsupported file type)"
@@ -318,14 +357,13 @@ def _extract(path: str, max_pages: int = 300, max_depth: int = 12,
                     if _max_depth(z.read(n)[:2_000_000].decode(
                             "utf-8", "replace")) > max_depth:
                         return "", f"nested more than {max_depth} deep"
-        elif ext == ".pdf":
-            from pypdf import PdfReader
-            n = len(PdfReader(path).pages)
-            if n > int(max_pages):
-                return "", f"has {n} pages (limit {int(max_pages)})"
     except Exception:                  # noqa: BLE001 - the reader says why
         pass
-    text = _read(path, int(max_chars or MAX_CHARS))
+    text = _read(path, int(max_chars or MAX_CHARS), int(max_pages))
+    if str(text).startswith("(refused:"):
+        # a PDF the window would not open: the reader's one sentence is
+        # already complete, so it is not wrapped a second time
+        return "", (str(text)[1:-1] if str(text).endswith(")") else str(text)[1:])
     why = unreadable_reason(text)
     if why:
         return "", why
