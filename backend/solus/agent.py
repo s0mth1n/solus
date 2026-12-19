@@ -7472,6 +7472,14 @@ class Solus:
         items, self._burst = self._burst, []
         if not items:
             return
+        for i in items:
+            # a forward's block carries the id of the handle() that saw it;
+            # the turn this flush starts carries this context's id, so the
+            # block is rebuilt under that one (row 116, 12-19)
+            if i.get("forwarded_text"):
+                i["text"] = tools.forward_block(
+                    i.get("forwarded_from"), i["forwarded_text"],
+                    i.get("forwarded_kind") or "message")
         if _cap_items > 0 and len(items) > _cap_items:
             # the overflow is not dropped: it starts its own turn, in a
             # task of its own - overwriting _burst_task here would put a
@@ -17649,6 +17657,17 @@ class Solus:
             tools.new_untrusted_boundary()
         except Exception:                 # noqa: BLE001 - the wrapper mints one
             pass
+        # A FORWARD IS DATA (row 116, 12-19). The transport kept its words
+        # apart (item["forwarded_text"]) and put a line in front of them so no
+        # parser before this point read them as his; here, with the turn's id
+        # minted, they go inside the wrapper the model is told never to take
+        # orders from. A burst re-wraps them at its flush, under the id the
+        # merged turn carries (_flush_burst).
+        if item.get("forwarded_text"):
+            t = tools.forward_block(item.get("forwarded_from"),
+                                    item["forwarded_text"],
+                                    item.get("forwarded_kind") or "message")
+            item["text"] = t
         # WHOSE WORDS THIS TURN IS ACTING ON (row 132, 12-17). In a group the
         # ask is a member's message and it stays the instruction - wrapping it
         # as data would break the thing the product exists for - but nothing
@@ -21008,6 +21027,13 @@ class Solus:
             # than on nothing (12-18)
             self.trace("transliterator_empty", chars=len(text))
             turn_text = text
+        if item.get("forwarded_from") is not None:
+            # A FORWARDED VOICE NOTE IS SOMEONE ELSE SPEAKING (row 116,
+            # 12-19): its transcript is their words, so it reaches the turn
+            # the way a forwarded text does - under the line that says whose
+            # words they are, inside the wrapper. His own notes are his.
+            turn_text = tools.forward_block(item.get("forwarded_from"),
+                                            turn_text, "voice note")
         await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -36576,9 +36602,13 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             return 14 * 86400, due, None
     # the first of each month at 9am, the 15th of every month at 8:30: a
     # day-of-month is something cron says exactly, so it stays a cron job
+    # "every month on the 5th at 10am" is the same cadence in his other word
+    # order, and the model's (12-19): it fell through to "could not read".
     m = re.match(
         r"(?:on\s+)?the\s+(\d{1,2}(?:st|nd|rd|th)?|first)\s+of\s+"
-        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w)
+        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w) or re.match(
+        r"(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?|first)\s*(?:at\s+)?(.+)$", w)
     if m:
         day = 1 if m.group(1) == "first" else int(
             re.match(r"\d+", m.group(1)).group(0))
@@ -36587,6 +36617,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             hh, mm = hm
             expr = f"{mm} {hh} {day} * *"
             return None, cron_next(expr, _now, tz=tz), expr
+        if hm and 29 <= day <= 31:
+            # READ FINE, CANNOT BE USED: SAY WHICH (12-19). The cap is on
+            # purpose - a cron on the 31st skips seven months a year without a
+            # word, and which day he means in February is his to say - but
+            # this used to fall through to "could not read the time", which
+            # was false and gave him nothing to change.
+            raise _WhenError(
+                f"the {m.group(1)} is not in every month, so a monthly "
+                "reminder takes a day from the 1st to the 28th - which day "
+                "should it be?")
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"

@@ -1066,6 +1066,12 @@ class _GuardedDB:
         return False
 
 
+# a ref the FTS5 tokenizer turns into at least one token: unicode61 splits on
+# everything that is not a letter or a number, the underscore included, so a
+# ref without one of those has nothing a MATCH can find (12-19)
+_FTS_WORD = re.compile(r"[^\W_]")
+
+
 _FACT_FILLER = frozenset(
     "is are was were be been my his her its their our your the a an that "
     "this it to of please remember rememberer note so just".split())
@@ -1116,6 +1122,13 @@ def _fact_norm(text: str) -> str:
     t = t.replace("\u20b9", " rupees ").replace("\u20ac", " rupees ")
     t = re.sub(r"(\d)\s*(am|pm)\b", r"\1\2", t)      # 2 pm -> 2pm
     t = re.sub(r"\brs\.?\b|\binr\b", "rupees", t)
+    # A GROUPING COMMA IS PART OF HOW A NUMBER IS WRITTEN (12-19, row 15):
+    # "25,000" fell apart into "25 000" at the punctuation strip below, so it
+    # never met "25k" or "25000" and his repeat retired his own row as if the
+    # amount had changed. Only well-formed groupings are joined - western
+    # threes or the Indian lakh shape - so a list like "12,13" is left alone.
+    t = re.sub(r"\b\d{1,3}(?:,\d{3})+\b|\b\d{1,2}(?:,\d{2})+,\d{3}\b",
+               lambda m: m.group(0).replace(",", ""), t)
 
     def _scale(m):
         try:
@@ -1166,7 +1179,24 @@ def _key_token(w: str) -> str:
         return _MONTHS[w]
     if w in _CURRENCY:
         return "rupees"
-    return w
+    return _SPELLING.get(w, w)
+
+
+# ONE WORD, TWO SPELLINGS (12-19, row 15): "my favourite colour is blue" and
+# "my favorite color is blue" were two live rows, and so were "25000 a month"
+# and "monthly rent ... 25000" - the period said as an adjective. Both are how
+# a word is written, not what is said. Kept to words a fact actually carries;
+# grow it from real misses, never wholesale.
+_SPELLING = {
+    "favourite": "favorite", "favourites": "favorites", "colour": "color",
+    "colours": "colors", "centre": "center", "theatre": "theater",
+    "neighbour": "neighbor", "neighbours": "neighbors", "flavour": "flavor",
+    "programme": "program", "licence": "license", "grey": "gray",
+    "jewellery": "jewelry", "cheque": "check", "organisation":
+    "organization", "apologise": "apologize", "realise": "realize",
+    "monthly": "month", "yearly": "year", "annual": "year",
+    "annually": "year", "annum": "year", "weekly": "week",
+}
 
 
 _IMPERATIVE_CUE_S = re.compile(
@@ -1257,7 +1287,21 @@ def _fact_key(text: str) -> str:
                 out.append(_key_token(w))
             continue
         out.append(_key_token(w))
-    return " ".join(out)
+    # A NAME IS SAID THREE WAYS (12-19, row 15): "my wife's name is Meera",
+    # "my wife is called Meera" and "my dog is named Bruno" are one fact each
+    # way round, and the possessive form kept a lone "s name" the other two
+    # lack, so his repeat landed as a second live row. All three key as
+    # "<who> called <name>"; the row he reads back keeps his words.
+    j, named = 0, []
+    while j < len(out):
+        if out[j] == "s" and j + 1 < len(out) and out[j + 1] == "name" \
+                and j > 0:
+            named.append("called")
+            j += 2
+            continue
+        named.append("called" if out[j] == "named" else out[j])
+        j += 1
+    return " ".join(named)
 
 
 # a comparable VALUE is a bare scalar, time, amount or date - never an
@@ -1575,6 +1619,53 @@ def _value_change(new_words: list, old_words: list) -> bool:
     r_rest = rset - nset - rnums - _CHANGE_WORDS - _CUE_WORDS - _TIME_CUES
     return bool(nset & rset) and nnums != rnums and bool(nnums or rnums) \
         and (not n_rest or not r_rest)
+
+
+# HIS "NOW" ON A NEW WORD IS A CHANGE HE IS TELLING US ABOUT (12-19, row 16).
+# "I live in Pune" then "I live in Bangalore now" stayed two live rows unless
+# the light model was reachable and agreed, because every write-side rule here
+# is about numbers, times and dates. The peer (zeroclaw conflict.rs) marks a
+# text conflict superseded with no model call; this is the narrow version of
+# that: his own words, an explicit present-tense cue, one subject, and only
+# the LAST word different - the value slot, after a copula or a preposition.
+# Without the cue nothing changes here: "a flat in Pune" and "a flat in Goa"
+# can both be true, and the model still decides those.
+_NOW_CUES = frozenset({"now", "nowadays", "currently", "instead",
+                       "switched", "changed"})
+_ADDITIVE = frozenset({"also", "too", "another", "second", "both", "and",
+                       "plus", "additionally", "extra"})
+_SLOT_LEAD = frozenset({"is", "was", "are", "were", "be", "been", "being",
+                        "becomes", "became", "equals", "in", "at", "for",
+                        "with", "to", "from", "as", "called", "named", "by"})
+
+
+def _slot_word(text: str, tok: str) -> bool:
+    """Whether `tok` is said once and is led by a copula or a preposition,
+    a cue word between them ("is now X") not counting."""
+    words = re.findall(r"[a-z0-9']+", (text or "").lower())
+    if words.count(tok) != 1:
+        return False
+    i = words.index(tok) - 1
+    while i >= 0 and (words[i] in _NOW_CUES or words[i] in _CUE_WORDS):
+        i -= 1
+    return i >= 0 and words[i] in _SLOT_LEAD
+
+
+def _cued_word_change(new_text: str, old_text: str) -> bool:
+    """Whether `new_text` is his statement that the word value of
+    `old_text` has changed: "I work at Infosys" -> "I work at TCS now"."""
+    nraw = set(re.findall(r"[a-z0-9']+", (new_text or "").lower()))
+    if not (nraw & _NOW_CUES) or (nraw & _ADDITIVE):
+        return False
+    ka, kb = _pair_key(old_text), _pair_key(new_text)
+    if len(ka) < 2 or len(ka) != len(kb) or ka[:-1] != kb[:-1]:
+        return False
+    a, b = ka[-1], kb[-1]
+    if a == b or any(c.isdigit() for c in a + b):
+        return False        # numbers have their own rules above
+    if not [w for w in ka[:-1] if w not in _SUBJECT_STOP]:
+        return False        # a subject is needed, not just "i in"
+    return _slot_word(old_text, a) and _slot_word(new_text, b)
 
 
 def event_same(a: list, b: list) -> bool:
@@ -2473,6 +2564,31 @@ class Store:
         self._vec_checked = False
         self._purge_trash()             # startup: expired undo data goes
         self.db.commit()
+        # A DELETED ROW TAKES ITS INDEX ENTRY WITH IT (12-19). add_message,
+        # /compress and a resume keep vault_fts in step by hand; the budget's
+        # message cut and memory compaction, clear_session, the app's clear,
+        # a side thread's delete and group_forget_all did not, so the index
+        # grew without bound between boots, orphaned hits took search slots
+        # from live ones, every boot after a prune rebuilt the whole index,
+        # and a forgotten group's words stayed in it on disk. A trigger covers
+        # every path that deletes, agent.py's and budget.py's included. The
+        # MATCH finds the entry through the full-text index (a plain `ref=?`
+        # on FTS5 reads every row); the equality keeps it exact. Created here
+        # rather than in SCHEMA, whose tables migrations parse by regex.
+        # (tests/test_vault_unindex_on_delete.py)
+        for _src, _tbl in (("message", "messages"), ("memory", "memory")):
+            try:
+                self.db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {_tbl}_vault_unindex"
+                    f" AFTER DELETE ON {_tbl} BEGIN"
+                    " DELETE FROM vault_fts WHERE vault_fts MATCH"
+                    " 'ref : \"' || old.id || '\"'"
+                    f" AND source='{_src}' AND ref=CAST(old.id AS TEXT);"
+                    " END")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("vault_trigger_failed", table=_tbl,
+                               err=str(e)[:160])
         # the search index is derived: an empty one (fresh install, an
         # upgrade, a deleted db) re-derives from its sources once here
         try:
@@ -3275,6 +3391,28 @@ class Store:
         except sqlite3.Error as e:
             self._log_line("schema_index_failed", index="idx_messages_msg",
                            err=str(e)[:160])
+        # THE LOOKUPS EVERY TURN MAKES HAVE AN INDEX (12-19). turns gets a
+        # row per inbound message and tasks one per job, nothing deletes
+        # either, and every turn asks both by columns that had no index:
+        # turn_seen_answered and turns_open on turns, last_delivered_task,
+        # running_tasks and open_tasks_of on tasks. Each was a scan of the
+        # whole table, a cost that grows for as long as the box runs (4.4 and
+        # 5.5 ms a call at 50,000 turns, measured). Built here, after the
+        # adopt step, for the reason idx_messages_msg is: a store old enough
+        # to lack a column must not have its open fail on the index. How the
+        # rows are written and swept is unchanged; only how they are found
+        # (tests/test_hot_turn_indexes.py).
+        for _name, _ddl in (
+                ("idx_turns_stage", "turns(stage)"),
+                ("idx_turns_msg", "turns(msg_id, chat)"),
+                ("idx_tasks_status", "tasks(status, finished)"),
+                ("idx_tasks_origin", "tasks(origin_msg)")):
+            try:
+                self.db.execute(f"CREATE INDEX IF NOT EXISTS {_name} ON {_ddl}")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("schema_index_failed", index=_name,
+                               err=str(e)[:160])
         # and the store is then asked whether it can be read at all: a
         # column that is still missing is a store this build cannot run, and
         # it says so here, once, with the column named.
@@ -3501,8 +3639,7 @@ class Store:
         except (TypeError, ValueError):
             return False
         cur = self.db.execute("DELETE FROM messages WHERE id=?", (rid,))
-        self.db.execute("DELETE FROM vault_fts WHERE source='message'"
-                        " AND ref=?", (str(rid),))
+        self._vault_unindex("message", rid)
         self.db.commit()
         return bool(cur.rowcount)
 
@@ -3594,9 +3731,7 @@ class Store:
                 (session,)).fetchall()]
             self.db.execute("DELETE FROM messages WHERE session=?", (session,))
             for _i in _gone:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (_i,))
+                self._vault_unindex("message", _i)
             for m in msgs:
                 # REDACT FIRST, THEN INDEX WHAT WAS REDACTED (live 12-16):
                 # a rewritten history is still a message row, and this is
@@ -4031,9 +4166,7 @@ class Store:
             # transaction, raw SQL, because vault_fts_add/del commit and
             # would end the atomic move this function is built around.
             for _c in current:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (str(_c[0]),))
+                self._vault_unindex("message", _c[0])
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
             restored_ids = []
             for r in rows:
@@ -4640,7 +4773,8 @@ class Store:
                 # conversation, not for a fact from months ago
                 if time.time() - float(r["ts"] or 0) > 48 * 3600 \
                         and not _value_change(_value_words(text),
-                                             _value_words(r["text"])):
+                                             _value_words(r["text"])) \
+                        and not _cued_word_change(text, r["text"]):
                     continue
                 if (source_message_id and r["source_message_id"]
                         and int(source_message_id)
@@ -4677,6 +4811,13 @@ class Store:
                         if rr:
                             return rr
                         return None
+                if rt and source in ("app", "chat") \
+                        and r["trust"] != "web" \
+                        and _cued_word_change(text, r["text"]):
+                    # his "now" on a new word value (row 16, 12-19): the old
+                    # row is retired with valid_to, never deleted
+                    supersede_old = r["id"]
+                    break
                 if rt and event_same(nt.split(), rt.split()) and \
                         set(nt.split()) != set(rt.split()):
                     # same thing, same date, other phrasing (K3): one row.
@@ -5311,17 +5452,40 @@ class Store:
         t = " ".join(str(text or "").split())[:2000]
         if not t:
             return
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.execute(
             "INSERT INTO vault_fts(source, ref, text) VALUES (?,?,?)",
             (source, str(ref), t))
         self.db.commit()
 
     def vault_fts_del(self, source: str, ref: str) -> None:
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.commit()
+
+    def _vault_unindex(self, source: str, ref) -> None:
+        """Take one document out of the vault index, without committing.
+
+        ASK THE FULL-TEXT INDEX WHERE THE ROW IS (12-19). vault_fts is FTS5,
+        and FTS5 keeps no index on its plain columns: `WHERE source=? AND
+        ref=?` alone reads every row of the index, text and all, to find one.
+        This ran on every add_message and memory write, so each message
+        written cost a pass over the whole index (3.8 ms at 5,000 rows, 10.7
+        ms at 20,000, under the store's one lock), and /compress and a resume,
+        which unindex once per message, were quadratic. A phrase match on the
+        ref column finds the candidates through the index; the equality on
+        both columns stays, so a ref that only contains this one as a phrase
+        ("people/ravi-kumar" for "people/ravi") is never taken with it. A ref
+        with no letter or digit has no token to match, and only that case
+        still scans (tests/test_vault_fts_delete_cost.py)."""
+        ref = str(ref)
+        if _FTS_WORD.search(ref):
+            self.db.execute(
+                "DELETE FROM vault_fts WHERE vault_fts MATCH ?"
+                " AND source=? AND ref=?",
+                ('ref : "' + ref.replace('"', '""') + '"', source, ref))
+        else:
+            self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
+                            (source, ref))
 
     def vault_fts_search(self, query: str, limit: int = 12) -> list:
         words = [w for w in re.findall(r"\w+", query or "")

@@ -747,11 +747,17 @@ _LAUNCHERS = {
     "flock": ("wE", ("wait", "timeout", "conflict-exit-code")),
     "unbuffer": ("", ()),
     "screen": ("Stc", ("session-name", "socket", "term", "login")),
+    # PIPE LAUNCHERS THE TABLE DID NOT NAME (row 48, 12-19): `curl x | chrt
+    # -i 0 bash` and `curl x | taskset 1 bash` read the scheduler as the
+    # pipe's consumer, so a download piped into a shell scored MEDIUM. Each
+    # takes one bare operand (the priority, the cpu mask) before the command.
+    "chrt": ("TPD", ("sched-runtime", "sched-period", "sched-deadline")),
+    "taskset": ("", ()),
 }
 
 # Launchers whose first bare word is an operand, not the command: `flock
 # /tmp/x.lock reboot` locks the file first and runs the words after it.
-_PREFIX_OPERANDS = {"flock": 1}
+_PREFIX_OPERANDS = {"flock": 1, "chrt": 1, "taskset": 1}
 
 
 def _verb_name(tok: str) -> str:
@@ -859,6 +865,37 @@ def _expand_env_split(toks: list) -> list:
     return out
 
 
+_INTERP_NAME = re.compile(r"^(?:python[0-9.]*|pypy[0-9.]*|perl[0-9.]*|"
+                          r"ruby[0-9.]*|php[0-9.]*|node(?:js)?|xonsh|elvish|"
+                          r"nu|tcsh|csh|ash|mksh|yash|posh|osascript|tclsh|"
+                          r"wish|expect|Rscript|julia|guile|racket)$")
+
+
+def _is_interp(name: str) -> bool:
+    """A program that runs the text on its stdin as code. The set above is
+    the common spellings; this reads a versioned or less common one the same
+    way, so `curl x | python3.12` is the interpreter it names (row 48)."""
+    return bool(_INTERP_NAME.match(name or ""))
+
+
+def _pipe_consumer(toks: list) -> list:
+    """The command a pipe stage runs, after grouping and launchers.
+
+    `curl x | (sh)` and `curl x | { sh; }` hand stdin to the shell inside the
+    group; the group's bracket was read as the verb, so both scored MEDIUM
+    while `curl x | sh` is HIGH (row 48, 12-19).
+    """
+    toks = list(toks or [])
+    grouped = bool(toks) and toks[0][:1] in ("(", "{")
+    toks = [t for t in toks if t not in ("(", "{", ")", "}")]
+    if toks and grouped:
+        toks[0] = toks[0].lstrip("({")
+        # `(sh)` is one shlex word: its closing bracket is the group's
+        if toks[-1].endswith(")") and toks[-1].count(")") > toks[-1].count("("):
+            toks[-1] = toks[-1][:-1]
+    return _after_launchers([t for t in toks if t])
+
+
 def deep_tier(cmd: str, depth: int = 0, data_dir: str = "./data") -> str:
     """Tokenised checks that no regex tier catches. Returns HIGH, BLOCK
     or "" (no opinion). Unwraps bash -c / sh -c / eval and $(...)."""
@@ -868,15 +905,18 @@ def deep_tier(cmd: str, depth: int = 0, data_dir: str = "./data") -> str:
     verbs = [_verb_name(_after_launchers(s[0])[0]) if _after_launchers(s[0])
              else "" for s in segs if s[0]]
     seps = [s[1] for s in segs]
-    piped = [i for i, sp in enumerate(seps) if sp == "|"]
+    # `|&` is a pipe too (stderr joins stdout), and it is one shlex token, so
+    # an equality test against "|" read `echo x |& bash` as two unrelated
+    # commands (row 48, 12-19)
+    piped = [i for i, sp in enumerate(seps) if sp in ("|", "|&")]
     # a pipeline whose later stage is an interpreter: pipe-to-shell,
     # wget|python, base64 -d | sh
     for i in piped:
-        nxt = _after_launchers(segs[i + 1][0]) if i + 1 < len(segs) else []
+        nxt = _pipe_consumer(segs[i + 1][0]) if i + 1 < len(segs) else []
         v = _verb_name(nxt[0]) if nxt else ""
         if v in ("xargs",) and len(nxt) > 1:
             v = _verb_name(nxt[1])
-        if v in _INTERP and not any(
+        if (v in _INTERP or _is_interp(v)) and not any(
                 a in ("--version", "-V", "-h", "--help") for a in nxt):
             return HIGH
     # network send of env or a file, in any stage of the command
@@ -1306,7 +1346,139 @@ def _render_argv(head: list) -> str:
     return " ".join([first] + [shlex.quote(str(a)) for a in head[1:]])
 
 
-def _score(c: str, high_patterns: list, data_dir: str) -> str:
+_RANK = {LOW: 0, MEDIUM: 1, CONSENT: 2, HIGH: 3, BLOCK: 4}
+
+
+def _code_lang(verb: str) -> str:
+    """"shell" for a program that runs shell text, else the code language of
+    an interpreter shellmask can read, else ""."""
+    from . import shellmask
+    if verb in shellresolve.SHELL_RUNNERS or verb in ("fish", "mksh", "busybox"):
+        return "shell"
+    return shellmask.lang_of(verb)
+
+
+def _here_string(head: list):
+    """The word fed by `<<<`, or None."""
+    for i, t in enumerate(head):
+        if t == "<<<" and i + 1 < len(head):
+            return head[i + 1]
+        if t.startswith("<<<") and len(t) > 3:
+            return t[3:]
+    return None
+
+
+def _embedded(c: str, depth: int = 0) -> tuple:
+    """-> (shell command lines carried inside this command, dynamic).
+
+    THE MASKING PASS, IN ORDER (row 48, 12-19). The shell lexer cannot see
+    into three places, and each was a way for a command to reach a shell
+    without the tiers reading it:
+
+    - a here-string or heredoc fed to an interpreter: the body is the
+      program (`bash <<< "rm -rf ~"` was HIGH while `bash -c 'rm -rf ~'` is
+      refused; `python3 <<< '...os.system(...)'` was MEDIUM);
+    - an interpreter's inline program (`python -c`, `perl -e`, `node -e`,
+      `ruby -e`, `php -r`, an awk program): shellmask lexes it in its own
+      language and returns what its shell-out calls hand to a shell;
+    - the same shapes one layer down, behind `bash -c`, a substitution, or
+      `env -S` (which _after_launchers already splits).
+
+    Each line found is scored by the same tiers as a typed command (see
+    _score), so this adds no pattern: it makes the existing ones see.
+    """
+    from . import shellheredoc, shellmask
+    cmds, dynamic = [], False
+    if depth > _MAX_UNWRAP:
+        return cmds, dynamic
+
+    def code(lang, text):
+        nonlocal dynamic
+        if lang == "shell":
+            cmds.append(text)
+        elif lang:
+            outs, dyn = shellmask.shell_outs(lang, text)
+            cmds.extend(outs)
+            dynamic = dynamic or dyn
+
+    for unit, body in shellheredoc.iter_heredoc_bodies(c):
+        segs = _segments(unit.split("\n", 1)[0])
+        head = _pipe_consumer(segs[0][0]) if segs else []
+        if head:
+            code(_code_lang(_verb_name(head[0])), body)
+    skel = _skeleton(c)[0] or c
+    for line in _command_lines(skel):
+        for toks, _sep in _segments(line):
+            head = _pipe_consumer(list(toks))
+            if not head:
+                continue
+            verb = _verb_name(head[0])
+            lang = _code_lang(verb)
+            hs = _here_string(head)
+            if hs is not None:
+                code(lang, hs)
+            if verb in ("find", "xargs"):
+                # the argv a finder or xargs executes is a command of its own
+                rest = head[1:]
+                if verb == "find":
+                    k = next((i for i, t in enumerate(rest) if t in (
+                        "-exec", "-execdir", "-ok", "-okdir")), None)
+                    rest = rest[k + 1:] if k is not None else []
+                    rest = [t for t in rest if t not in (";", "+", "\\;")]
+                else:
+                    while rest and rest[0].startswith("-"):
+                        valued = rest[0] in ("-I", "-n", "-L", "-P", "-s",
+                                             "-a", "-d", "-E", "-e")
+                        rest = rest[2:] if valued else rest[1:]
+                if rest:
+                    inner, dyn = _embedded(shlex.join(rest), depth + 1)
+                    cmds.extend(inner)
+                    dynamic = dynamic or dyn
+                continue
+            if lang == "shell" or verb in ("eval", "su", "runuser"):
+                script = _script_of(head, verb) if verb != "eval" else \
+                    " ".join(head[1:])
+                if script:
+                    inner, dyn = _embedded(script, depth + 1)
+                    cmds.extend(inner)
+                    dynamic = dynamic or dyn
+            elif lang:
+                prog = shellmask.inline_code(lang, head[1:])
+                if prog is not None:
+                    code(lang, prog)
+    for sub in _subcmds(skel):
+        inner, dyn = _embedded(sub, depth + 1)
+        cmds.extend(inner)
+        dynamic = dynamic or dyn
+    return cmds, dynamic
+
+
+def _score(c: str, high_patterns: list, data_dir: str, _depth: int = 0) -> str:
+    """The tiers over the command, and over every command it carries.
+
+    THE PROJECTION IS SCORED LIKE A TYPED COMMAND (row 48, 12-19): what an
+    interpreter hands to a shell (see _embedded) is read by this same
+    function, so `os.system("rm -rf ~")` is refused for the reason `rm -rf ~`
+    is, and `os.system("ls")` adds nothing. A shell-out whose argument is not
+    a literal cannot be read, so it is asked about - never guessed safe.
+    """
+    tier = _score_one(c, high_patterns, data_dir)
+    if tier == BLOCK or _depth >= _MAX_UNWRAP:
+        return tier
+    cmds, dynamic = _embedded(c)
+    for inner in cmds:
+        t = _score(shellshape.project(inner), high_patterns, data_dir,
+                   _depth + 1)
+        if t == BLOCK:
+            return BLOCK
+        if _RANK.get(t, 0) > _RANK.get(tier, 0):
+            tier = t
+    if dynamic and _RANK.get(tier, 0) < _RANK[CONSENT]:
+        tier = CONSENT
+    return tier
+
+
+def _score_one(c: str, high_patterns: list, data_dir: str) -> str:
     """The tiers, over one reading of the command."""
     # backslash-split words (r\m -rf) are read as the word they spell - and
     # re-quoted, so the normalised text still says which characters the shell
