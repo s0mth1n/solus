@@ -49,7 +49,19 @@ ORDINARY = [
 
 
 @pytest.mark.parametrize("command,want", ORDINARY)
-def test_ordinary_shell_is_not_refused(tmp_path, command, want):
+def test_ordinary_shell_is_not_refused(tmp_path, monkeypatch, command, want):
+    # $SHELL IS SET HERE, NOT INHERITED (main 12-19). The `case ${SHELL}` row
+    # checks that a glob pattern is not rewritten as a path; it read SHELL
+    # from whoever ran pytest. Under `env -i` SHELL is unset, bash fills it
+    # from the user's passwd entry (/bin/sh for a service user), and the row
+    # printed "other" with nothing wrong in the product. The runner passes
+    # SHELL through its allowlist, so the test states the one it means.
+    import shutil
+    bash = shutil.which("bash")
+    if bash:
+        monkeypatch.setenv("SHELL", bash)
+    elif "SHELL" in command:
+        pytest.skip("no bash on this box: the case row needs one")
     out = _shell(tmp_path, command)
     assert not out.startswith("I can only work inside"), out
     assert not out.startswith("I can't check a path"), out
