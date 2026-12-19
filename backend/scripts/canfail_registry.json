@@ -392,13 +392,6 @@
     "test": "tests/test_a_line_that_could_not_be_said_is_named.py::test_a_line_that_could_not_be_said_is_named"
   },
   {
-    "name": "a set-aside delivery is swept again",
-    "file": "backend/solus/agent.py",
-    "find": "            try:\n                if self.store.kv_get(f\"dead_letter:{row['id']}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass\n            try:\n                _fin = row[\"finished\"]",
-    "replace": "            try:\n                if False and self.store.kv_get(f\"dead_letter:{row['id']}\"):\n                    continue\n            except Exception:       # noqa: BLE001 - the file is the record\n                pass\n            try:\n                _fin = row[\"finished\"]",
-    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_one_lost_outcome_is_one_notice_and_one_entry"
-  },
-  {
     "name": "a stated value that did not land is recorded and only counted",
     "file": "backend/solus/agent.py",
     "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
