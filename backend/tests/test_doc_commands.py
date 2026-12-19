@@ -44,6 +44,8 @@ DOCS = [
     "docs/BACKUP.md",
     "docs/BUDGET.md",
     "docs/APP_INTERFACE.md",
+    # the VPS checklist names the rehearsal and operator commands too (12-19)
+    "docs/VPS-READINESS.md",
 ]
 
 #: A doc whose commands are examples of what the agent does, not instructions

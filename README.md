@@ -56,6 +56,8 @@ enables it, starts it, and then runs the preflight and the health check.
 Re-running it is the upgrade; `--rollback` and `--uninstall` are the other
 two modes. Full detail, including what a rollback does and what uninstall
 keeps: [docs/DEPLOY-VPS.md](docs/DEPLOY-VPS.md).
+What the box needs, what a healthy box answers, and how to run the tests
+and the rehearsal on it: [docs/VPS-READINESS.md](docs/VPS-READINESS.md).
 
 Prove the whole path in about ten seconds, including the failures a fresh
 box hits and what each one prints:
