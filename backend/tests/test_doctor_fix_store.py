@@ -114,3 +114,38 @@ def test_the_schema_repair_backs_up_the_database_it_read(tmp_path, monkeypatch):
         assert open(decoy, "rb").read() == before
     finally:
         srv.stop()
+
+
+CLI_CONFIG = """paths:
+  data: {data}
+providers:
+  - name: p1
+    base_url: https://example.invalid/v1
+    api_key_env: K1
+    model: m1
+approval_mode: smart
+timezone: Asia/Calcutta
+heartbeat_minutes: 60
+services:
+  app_api: true
+  app_port: 8799
+"""
+
+
+def test_the_cli_dry_run_repairs_nothing(tmp_path, monkeypatch, capsys):
+    """The door the operator actually uses: `solus doctor --dry-run`.
+
+    The dry-run test above calls doctor.repair directly, so a call site that
+    passed dry_run=False would repair for real and leave it green. This drives
+    doctor.main, which is what the flag reaches, and plants the repair it must
+    not make: a data folder that is missing and would be created.
+    """
+    monkeypatch.setenv("K1", "test")
+    data = tmp_path / "data"
+    cfg = tmp_path / "config.yaml"
+    cfg.write_text(CLI_CONFIG.format(data=data))
+    assert doctor.main(str(cfg), dry_run=True) in (0, 1)
+    out = capsys.readouterr().out
+    assert "would" in out, out
+    assert not data.exists(), (
+        "the CLI dry run repaired the folder it was only meant to list")
