@@ -6,7 +6,8 @@ click Next and tell me the first quote on page 2, then go back to page 1."
 loads outside the turn's own record of page loads. The loop then counted only
 its own loads, and the page gate replaces the answer when "every page load this
 turn failed". So when the last step was a load that did not happen (the model
-reached for browser_back, which is not a tool, and the door refused it), the
+reached for browser_back, which was not a tool then, and the door refused it;
+browser_back is a real tool since 12-19, so the test uses browser_forward), the
 only load on record was that failure: both quotes the model had read were
 replaced with "Couldn't open the page: the page would not load."
 
@@ -57,7 +58,9 @@ def test_a_refused_last_step_does_not_erase_what_the_turn_read(tmp_path,
     out, requests = _turn(tmp_path, [
         {"tool_calls": [("browser_state", {})]},
         {"tool_calls": [("browser_click", {"text": "Next"})]},
-        {"tool_calls": [("browser_back", {})]},         # not a tool
+        # not a tool (browser_back became one on 12-19; forward still is
+        # not, and it is still a page load the door refuses)
+        {"tool_calls": [("browser_forward", {})]},
         {"content": ANSWER}], monkeypatch=monkeypatch)
     first = json.dumps(requests[0]["messages"])
     assert "already opened for you" in first             # page 1 was read

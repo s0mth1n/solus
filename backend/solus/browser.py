@@ -686,6 +686,35 @@ class Browser(FormOps):
         return {"url": await self._eval("location.href") or "",
                 "title": await self._eval("document.title") or ""}
 
+    async def back(self, wait: float = 20) -> dict | None:
+        """The previous entry of this tab's history, or None when there is
+        none. BACK IS A NAVIGATION, SO IT GETS THE SAME ADDRESS CHECKS AS
+        OPEN (12-19): the earlier entry is checked before the browser goes
+        there and the landing is checked after, so going back cannot reach an
+        address browser_open would have refused."""
+        await self.start()
+        hist = await self._cdp.call("Page.getNavigationHistory", {})
+        idx = int(hist.get("currentIndex", 0) or 0)
+        entries = hist.get("entries") or []
+        if idx <= 0 or idx >= len(entries):
+            return None
+        prev = entries[idx - 1]
+        await acheck_url(str(prev.get("url") or ""))
+        loaded = self._cdp.expect("Page.loadEventFired")
+        await self._cdp.call("Page.navigateToHistoryEntry",
+                             {"entryId": prev.get("id")})
+        try:
+            await asyncio.wait_for(loaded, wait)
+        except asyncio.TimeoutError:
+            pass
+        final = await self._eval("location.href")
+        try:
+            await acheck_url(final)
+        except BrowserError:
+            await self._cdp.call("Page.navigate", {"url": "about:blank"})
+            raise BrowserError("redirected to a blocked address")
+        return {"url": final, "title": await self._eval("document.title") or ""}
+
     async def text(self, limit: int = MAX_TEXT) -> str:
         await self.start()
         t = str(await self._eval(_TEXT_JS) or "")
@@ -991,6 +1020,29 @@ class AppBrowser(FormOps):
     async def info(self) -> dict:
         return {"url": self._page["final_url"], "title": self._page["title"]}
 
+    async def back(self, wait: float = 20) -> dict | None:
+        """history.back() in the WebView, then the page re-read. The bridge
+        has no history call, so a back that did not move (no earlier page)
+        is told by the address staying put, and the landing gets the same
+        address check as open (12-19)."""
+        before = self._page.get("final_url", "")
+        await self._eval_value("history.back(); true")
+        await self._call("wait", {"ms": 800})
+        await self._refresh()
+        after = self._page.get("final_url", "")
+        if not after or after == before:
+            return None
+        try:
+            await acheck_url(after)
+        except BrowserError:
+            self._page = {"final_url": "", "title": "", "text": ""}
+            try:
+                await self._call("open", {"url": "about:blank"})
+            except BrowserError:
+                pass
+            raise BrowserError("redirected to a blocked address")
+        return {"url": after, "title": self._page["title"]}
+
     async def text(self, limit: int = MAX_TEXT) -> str:
         t = "\n".join(l.strip() for l in self._page["text"].splitlines()
                       if l.strip())
@@ -1122,6 +1174,9 @@ class AutoBrowser:
     async def info(self):
         return await (await self._backend()).info()
 
+    async def back(self, wait=20):
+        return await (await self._backend()).back(wait)
+
     async def text(self, limit=MAX_TEXT):
         return await (await self._backend()).text(limit)
 
@@ -1239,6 +1294,8 @@ BROWSER_TOOLS = [
     _fn("browser_press", "Press a key on the focused element: Enter, Tab, "
         "Escape, ArrowDown, ArrowUp, Backspace.",
         {"key": {"type": "string"}}, ["key"]),
+    _fn("browser_back", "Go back to the previous page in this tab, like the "
+        "browser's back button; the page is returned.", {}, []),
     _fn("browser_dismiss", "Close a cookie banner, consent box or pop-up that "
         "covers the page.", {}, []),
     _fn("browser_scroll", "Scroll the page: down, up, top or bottom; the new "
@@ -1876,6 +1933,19 @@ async def _run_inner(name: str, args: dict, b, out_dir: str) -> str:
         if name == "browser_press":
             await b.press(str(args["key"]))
             return await _page(b)
+        if name == "browser_back":
+            back = getattr(b, "back", None)
+            info = await back() if back is not None else None
+            if not info:
+                return Fail("error: there is no earlier page in this tab to "
+                            "go back to. Open the page you want with "
+                            "browser_open.")
+            if ax is not None:
+                try:
+                    await ax.settle(cap_ms=3000)
+                except AxError:
+                    pass
+            return await _page(b, info)
         if name == "browser_dismiss":
             done = await b.dismiss()
             return ("Closed: " + ", ".join(done)) if done else \
