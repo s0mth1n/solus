@@ -135,3 +135,21 @@ def test_a_time_in_another_zone_is_computed_not_recalled(tmp_path):
     # and no offset table is baked in anywhere: the zone db decides
     src = open(tools.__file__).read()
     assert "UTC-5" not in src and "UTC+5:30" not in src
+
+def test_the_now_block_is_classified_fixed_so_it_is_never_dropped():
+    """THE DROP GUARANTEE LIVES IN A DEFAULT NOBODY NAMED (12-19).
+
+    The clock and the turn's id are correct only because the "Now, for this
+    turn" block survives the fit: a message that has to shed blocks may drop
+    what `sysprompt.classify` names, and anything it does not recognise is
+    "fixed" and kept. So the guarantee rests on this block's head NOT being in
+    the marker table - and if someone later adds a marker that matches it, or
+    rewords the head, the clock becomes droppable and the rule that says his
+    time is given, not recalled, silently stops holding. This asserts the
+    property the block depends on, so that rewording it fails here.
+    """
+    from solus import prompts, sysprompt
+    block = prompts.now_block("Tuesday 2026-12-08", "UTC", "06:35",
+                              "2026-12-08 01:05", "abc123def456")
+    assert "Now, for this turn" in block, block
+    assert sysprompt.classify(block) == "fixed", sysprompt.classify(block)
