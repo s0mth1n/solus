@@ -7472,9 +7472,21 @@ async def _fetch_cached(url: str, ctx):
     ONE ASK, ONE READ - NOT ONE READ FOR FIVE MINUTES: the key carries the
     owner's ask, so his next message ("check it again", a live score, a
     fare) reads the page fresh; only the repeats inside one ask are served
-    from here."""
-    key = _norm_url(url) + "\n" + str(getattr(ctx, "owner_ask", "") or "")
+    from here.
+
+    THE SAME WORDS TWICE ARE TWO MESSAGES (merge review 12-19): keyed on the
+    ask alone, "score?" sent again three minutes later was the same key, so
+    the live score he asked for the second time was the page from the first.
+    The key also carries this turn's block id (_BOUNDARY, minted once per
+    turn and carried into its workers), so a page is reused only inside the
+    turn that read it. A call outside any turn (no id) is never served from
+    the cache; it still shares a GET that is in flight right now."""
+    turn = _BOUNDARY.get()
+    key = (_norm_url(url) + "\n" + str(getattr(ctx, "owner_ask", "") or "")
+           + "\n" + turn)
     ttl = getattr(getattr(ctx, "cfg", None), "fetch_cache_ttl_s", 300)
+    if not turn:
+        ttl = 0
     hit = _FETCH_CACHE.get(key)
     if ttl and hit and time.time() - hit[0] < ttl:
         return hit[1]

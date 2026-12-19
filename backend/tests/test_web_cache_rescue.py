@@ -227,6 +227,7 @@ def test_a_page_fetched_twice_within_minutes_is_fetched_once(monkeypatch,
     calls = _fetcher(monkeypatch)
     c = cfg(data_dir=str(tmp_path))
     ctx = _ctx(c)
+    tools.new_untrusted_boundary()            # one turn
     a = asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
     b = asyncio.run(tools._web_fetch({"url": "https://www.ex.com/doc/"},
                                      ctx, None))
@@ -243,9 +244,40 @@ def test_his_next_ask_reads_the_page_fresh(monkeypatch, tmp_path):
     c = cfg(data_dir=str(tmp_path))
     first, second = _ctx(c), _ctx(c)
     first.owner_ask, second.owner_ask = "score?", "check the score again"
+    tools.new_untrusted_boundary()
     asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, first, None))
     asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, first, None))
+    tools.new_untrusted_boundary()            # his next message
     asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, second, None))
+    assert len(calls) == 2
+
+
+def test_the_same_words_sent_again_read_the_page_fresh(monkeypatch, tmp_path):
+    """'score?' typed again three minutes later is a new message: keyed on
+    the ask alone, the second answer was the first page (merge review
+    12-19). The turn's id is in the key, so only the turn that read a page
+    is served it."""
+    calls = _fetcher(monkeypatch)
+    ctx = _ctx(cfg(data_dir=str(tmp_path)))
+    ctx.owner_ask = "score?"
+    tools.new_untrusted_boundary()
+    asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
+    asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
+    assert len(calls) == 1                     # a repeat inside the turn
+    tools.new_untrusted_boundary()             # the same words, a new turn
+    asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
+    assert len(calls) == 2
+
+
+def test_a_read_outside_any_turn_is_never_served_from_the_cache(
+        monkeypatch, tmp_path):
+    """An MCP or A2A client's call has no ask and no turn id: without the id
+    every such caller shared one key per URL for five minutes."""
+    calls = _fetcher(monkeypatch)
+    ctx = _ctx(cfg(data_dir=str(tmp_path)))
+    tools._BOUNDARY.set("")
+    asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
+    asyncio.run(tools._web_fetch({"url": "https://ex.com/doc"}, ctx, None))
     assert len(calls) == 2
 
 
