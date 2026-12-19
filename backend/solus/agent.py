@@ -5870,8 +5870,18 @@ class Solus:
                 if self.cfg.probe_enabled and time.time() - float(
                         self.store.kv_get("last_probe", "0") or 0
                         ) > 6.5 * 86400:
-                    self.store.kv_set("last_probe", str(time.time()))
                     pr = await self.probe_pass()
+                    # THE WEEK IS SPENT BY A PROBE THAT RAN, NOT BY ONE THAT
+                    # WAS ATTEMPTED (12-19). The stamp used to be written
+                    # before the call, so a model error - or a store with no
+                    # facts yet - bought six and a half days of silence that
+                    # read as coverage: GET /v1/memory/probe went on answering
+                    # with the previous week's rate, and nothing said the
+                    # check had not happened. Now only a result with ran=true
+                    # spends the week; a failure costs a night and retries,
+                    # and the reason is still traced either way.
+                    if (pr or {}).get("ran"):
+                        self.store.kv_set("last_probe", str(time.time()))
                     self.trace("paraphrase_probe", **{
                         k: v for k, v in (pr or {}).items()
                         if isinstance(v, (int, float, str, bool))})
