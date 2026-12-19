@@ -1981,7 +1981,11 @@ class Telegram:
         and nothing said it landed, so it is neither sent nor known to have
         failed, and it is never retried automatically (12-17)."""
         first = str(text or "").strip().split("\n")[0][:60]
-        did = self._take_obligation()
+        # THE ROW THIS SEND ALREADY HAS, WHICHEVER STATE IT IS IN (#164): the
+        # failed row first, and failing that the row of the part that landed,
+        # so a doubt after a landed piece is recorded on the send's one row
+        # rather than as a second row for words the ledger already holds
+        did = self._take_obligation() or self._take_settled_obligation()
         if self._store:
             try:
                 if not did:
