@@ -13,6 +13,10 @@ Two rules taken from the peer's code rather than adapted:
   estimate, and a raise is capped. A limit checked after the spend is a
   report, not a limit. (Iva scripts/memory/night-call.ts: `ceiling.calls`,
   `ceiling.inputTokens`, NIGHT_MAX per key, a per-process raise allowance.)
+  The limit starts at CALLS/INPUT_TOKENS, a raise lifts it to
+  MAX_CALLS/MAX_INPUT_TOKENS for the rest of the night, and a raise is only
+  taken when the call in front of it fits under that ceiling: a call larger
+  than the ceiling is refused rather than allowed through by a raise.
 - UNKNOWN USAGE CLOSES THE GATE. Our free providers are exactly the ones that
   sometimes return no usage, so a night that keeps calling after an
   unreported response is spending blind on the account that can least afford
@@ -38,7 +42,11 @@ CALLS = 8
 INPUT_TOKENS = 60_000
 MAX_CALLS = 24
 MAX_INPUT_TOKENS = 240_000
-#: how many times one night may raise its own limit
+#: how many times one night may raise its own limit. THE SECOND IS
+#: UNREACHABLE BY CONSTRUCTION TODAY (review, 12-19): the first raise lifts
+#: the limit to the ceiling, so a night that hits it again is refused there
+#: rather than raising a second time. Two are allowed in case the ceiling
+#: ever becomes a step rather than a top; until then this is a count of one.
 RAISES = 2
 
 
@@ -161,13 +169,37 @@ async def _ask(app, prompt: str, text: str, label: str) -> tuple[str, int]:
         raise UnknownUsage("the provider did not report usage, so the night "
                            "stopped rather than spend blind")
     est = estimate_tokens(prompt) + estimate_tokens(text)
-    if gate["calls"] + 1 > CALLS or gate["tokens"] + est > INPUT_TOKENS:
-        if gate["raises"] < RAISES:
+    # THE LIMIT IS THE SOFT ONE UNTIL A RAISE LIFTS IT, AND THEN IT IS THE
+    # CEILING (main 12-19): a raise used to lift the limit and put nothing in
+    # its place, so MAX_CALLS and MAX_INPUT_TOKENS were named and never read
+    # and a raised night could ask for a call of any size at all. A raise is
+    # taken only when the call fits under the ceiling; a call that would not
+    # is refused without spending the raise on it.
+    limits = gate.get("limits") or {"calls": CALLS, "tokens": INPUT_TOKENS}
+    raised = limits["calls"] > CALLS or limits["tokens"] > INPUT_TOKENS
+    over = (gate["calls"] + 1 > limits["calls"]
+            or gate["tokens"] + est > limits["tokens"])
+    if over and gate["raises"] < RAISES:
+        if (gate["calls"] + 1 <= MAX_CALLS
+                and gate["tokens"] + est <= MAX_INPUT_TOKENS):
             gate["raises"] += 1
-        else:
-            raise NightCeiling(f"the night hit its limit before {label}: "
-                               f"{gate['calls']} calls, {gate['tokens']} "
-                               "input tokens")
+            limits = {"calls": MAX_CALLS, "tokens": MAX_INPUT_TOKENS}
+            gate["limits"] = limits
+            raised = True
+            over = False
+    if over:
+        # which number refused it: the soft limit, or the ceiling a raise
+        # could not get past
+        ceiling_refused = (gate["calls"] + 1 > MAX_CALLS
+                           or gate["tokens"] + est > MAX_INPUT_TOKENS)
+        where = "ceiling" if raised or ceiling_refused else "limit"
+        caps = ({"calls": MAX_CALLS, "tokens": MAX_INPUT_TOKENS}
+                if where == "ceiling" else limits)
+        raise NightCeiling(
+            f"the night hit its {where} before {label}: {gate['calls']} calls "
+            f"and {gate['tokens']} input tokens spent, and this call would "
+            f"add {est} (the {where} is {caps['calls']} calls, "
+            f"{caps['tokens']} input tokens)")
     gate["calls"] += 1
     gate["tokens"] += est
     m = await app.llm.chat([{"role": "system", "content": prompt},
