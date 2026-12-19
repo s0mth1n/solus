@@ -1,5 +1,7 @@
 # What Solus can do
 
+What it is supposed to be, and the rules every capability here follows, are in [VISION.md](VISION.md).
+
 Everything Solus can do on main, one line each, grouped. Each line names the
 code behind it, and the tests keep that honest:
 
@@ -36,7 +38,7 @@ it on in the config; the key is named.
 | reply-shape | long replies split where they still read; plain text where markdown is not shown | `<!-- check: solus.msgshape -->` |
 | reply-style | no praise openers, no emoji unless he used one, his formatting rules, in code | `<!-- check: solus.style -->` `<!-- check: solus.outgoing -->` |
 | send-to-others | messages someone else only after he sees the exact words and taps | `<!-- check: solus.outbound -->` `<!-- check: solus.channels -->` |
-| webhooks | one authenticated POST /hook that runs a job | `<!-- check: solus.hook -->` `<!-- check: solus.hooks -->` |
+| webhooks | one authenticated POST /hook that runs a job; a burst of deliveries for one name becomes one turn, and an MCP server's events can arrive on the same path (off by default) | `<!-- check: solus.hook -->` `<!-- check: solus.hooks -->` `<!-- check: solus.hook_coalesce:Coalescer -->` `<!-- check: solus.hook_mcp_events -->` |
 | commands | slash commands: /status /tasks /board /todo /project /why /docs /usage /voice /brief and more | `<!-- check: solus.agent:Solus -->` |
 | why | "why did you say that" answered from the record, not the transcript | `<!-- check: solus.why -->` `<!-- check: solus.receipts -->` |
 | retry | /retry replays his last ask when it is safe to | `<!-- check: solus.retrycmd -->` |
@@ -45,7 +47,7 @@ it on in the config; the key is named.
 
 | id | what it does | backed by |
 | --- | --- | --- |
-| memory | remembers across sessions: layered memory files plus a searchable store; recall finds a fact he typed differently, and a reworded repeat stays one fact | `<!-- check: solus.store:Store -->` `<!-- check: solus.memfiles -->` |
+| memory | remembers across sessions: layered memory files plus a searchable store; recall finds a fact he typed differently, and a reworded repeat stays one fact; after a turn, a second look may keep one tentative memory of what the turn taught | `<!-- check: solus.store:Store -->` `<!-- check: solus.memfiles -->` `<!-- check: solus.turnreview:review -->` |
 | vault | one markdown page per person, place or thing, which he can read | `<!-- check: solus.vault -->` |
 | people | who people are to him and what he owes them; a weekly owed-threads review | `<!-- check: solus.people -->` `<!-- check: solus.threads -->` |
 | fact-history | what a fact says now and what it used to say | `<!-- check: solus.facthistory -->` |
@@ -211,7 +213,7 @@ he could ask for.
 `envcheck` `figures` `ftsquery` `lookup` `lookup_asks` `lookup_devset`
 `lookup_exam` `lookup_metrics` `mcpshape` `messaging` `prompts`
 `runningbuild` `runstate` `shellheredoc` `shelllex` `shellquotes`
-`shellresolve` `shellshape` `words`
+`gitrun` `shellresolve` `shellshape` `unreadable` `words`
 
 ## What is not claimed
 

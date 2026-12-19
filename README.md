@@ -188,6 +188,7 @@ them.
 | [docs/SHELL-IDENTITY.md](docs/SHELL-IDENTITY.md) | which user a shell command runs as, and what it cannot read |
 | [docs/UNINSTALL.md](docs/UNINSTALL.md) | what an uninstall removes, and what it keeps |
 | [docs/UPDATE.md](docs/UPDATE.md) | updating a box from chat, behind an approval card |
+| [docs/VISION.md](docs/VISION.md) | what Solus is supposed to be: an agent that understands plain words, not a set of commands |
 | [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | everything Solus can do, one line each, with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |

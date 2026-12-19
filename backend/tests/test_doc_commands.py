@@ -40,6 +40,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 #: doctor and the operator commands around them. Adding a doc here is how its
 #: commands come under the check.
 DOCS = [
+    "docs/VISION.md",
     "docs/DEPLOY-VPS.md",
     "docs/BACKUP.md",
     "docs/BUDGET.md",
