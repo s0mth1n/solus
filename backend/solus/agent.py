@@ -21297,8 +21297,12 @@ class Solus:
                 self.trace("tts_no_voice", language=lang)
                 await self._say(plan["why"])
                 return False
-            parts = _tts.chunks(reply.strip(), _tts.SPOKEN_MAX)
-            spoken = parts[0] if parts else reply.strip()
+            # THE NOTE CARRIES THE SAME CLAIMS AS THE TEXT WOULD (#161): a
+            # voice note cannot be corrected once sent, so the guard chain
+            # reads the words here, before synthesis, as the backstop does
+            said = self._guard_spoken(reply, reply_to)
+            parts = _tts.chunks(said.strip(), _tts.SPOKEN_MAX)
+            spoken = parts[0] if parts else said.strip()
             got = await _tts.synthesize(spoken, self.cfg, trace=self.trace,
                                         voice=plan.get("voice") or "",
                                         language=lang, want=want)
