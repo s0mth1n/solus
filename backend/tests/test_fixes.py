@@ -5629,6 +5629,7 @@ def test_risky_patterns_and_never_always():
     assert not always_ask("git push origin main")
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_force_push_asks_even_with_standing_rule(tmp_path):
     """A force-push is asked every time, standing rule or not, and the card
     quotes the command.
@@ -5693,6 +5694,7 @@ def test_force_push_asks_even_with_standing_rule(tmp_path):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_three_denials_stop_the_worker(tmp_path):
     app, srv = make_app(tmp_path, [])
     tid = app.store.task_create("t", "b") if hasattr(

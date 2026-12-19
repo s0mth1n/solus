@@ -97,6 +97,7 @@ def test_worker_refuses_block_without_asking(tmp_path):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_smart_mode_asks_for_high_and_runs_medium(tmp_path):
     import asyncio
     from tests.test_core import make_app
@@ -707,6 +708,7 @@ def test_the_front_turn_runs_a_plain_read_without_a_card(tmp_path):
     assert asks == [], asks
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_a_package_install_is_one_card_that_says_both_things(tmp_path):
     """An install wants the network AND is high, and he answers once.
 
@@ -724,6 +726,7 @@ def test_a_package_install_is_one_card_that_says_both_things(tmp_path):
     assert out.startswith("denied"), out[:200]
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_the_front_turn_asks_once_for_a_high_network_command(tmp_path):
     """One command, one tap (main 12-17).
 
@@ -742,6 +745,7 @@ def test_the_front_turn_asks_once_for_a_high_network_command(tmp_path):
     assert out.startswith("denied"), out[:200]
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_the_front_turn_runs_a_high_network_command_on_one_yes(tmp_path):
     out, seen, asks = _front_shell(tmp_path, "git push origin main",
                                    grant=True)
@@ -750,6 +754,35 @@ def test_the_front_turn_runs_a_high_network_command_on_one_yes(tmp_path):
     assert not out.startswith("denied"), out[:200]
 
 
+def test_no_card_for_a_network_command_on_a_box_that_cannot_prove_its_sandbox(
+        tmp_path, monkeypatch):
+    """The other half of the card tests above (main 12-16, pinned 12-19).
+
+    Those state a proven sandbox (the proven_sandbox fixture), because the
+    card only exists there. This is the box they used to fail on: no proven
+    sandbox, so a network command is carded nowhere and refused with the
+    sandbox named. Even a yes that would be given is never asked for, and
+    nothing reaches the runner. Delete the front turn's _network_without_a_
+    sandbox check and the card comes back, the yes is taken and the command
+    reaches the runner: this goes red.
+    """
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "unavailable",
+                                 "reason": "launcher_missing", "launcher": ""})
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    assert shellrun.network_needs_a_sandbox()
+    for command in ("git push origin main", "pip install requests",
+                    "curl -s https://api.github.com/zen"):
+        box = tmp_path / command.split()[0]
+        box.mkdir()
+        out, seen, asks = _front_shell(box, command, grant=True)
+        assert asks == [], (command, asks)
+        assert seen == [], (command, seen)
+        assert "cannot prove its sandbox" in out, (command, out[:200])
+        assert "Nothing was run" in out, (command, out[:200])
+
+
+@pytest.mark.usefixtures("proven_sandbox")
 def test_a_plain_network_read_still_gets_its_one_card(tmp_path):
     # folding the tier in must not lose the card a medium network command
     # has always had: the network is asked about per call, whatever the tier
