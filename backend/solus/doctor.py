@@ -741,7 +741,22 @@ def poller_state(app) -> dict:
     except (TypeError, ValueError):
         deaths = 0
     last_ok = float(getattr(app, "_poll_last_ok", 0) or 0)
-    _state = "stopped" if stopped else ("restarting" if deaths else "up")
+    # A POLL THAT FAILED IS NOT UP (12-19): a network outage is not a death
+    # (poll() backs off and returns []), so neither flag above moves and the
+    # poller read "up" through it. The client counts its failed round-trips
+    # since the last answered one; any is "unreachable" until Telegram
+    # answers again.
+    _tg = getattr(app, "tg", None)
+    _failing = getattr(_tg, "poll_failures", 0)
+    _failing = _failing if isinstance(_failing, int) else 0
+    _state = "stopped" if stopped else ("restarting" if deaths else (
+        "unreachable" if _failing > 0 else "up"))
+    if _state == "unreachable":
+        _cause = getattr(_tg, "poll_error", "")
+        _err = ("getUpdates failed (" + _cause + ")"
+                if isinstance(_cause, str) and _cause else "")
+    else:
+        _err = "" if _state == "up" else str(kv("poll_last_error") or "")
     return {"enabled": bool(getattr(getattr(app, "cfg", None),
                                     "telegram_enabled", False)),
             "state": _state,
@@ -753,10 +768,10 @@ def poller_state(app) -> dict:
             # over from the incident. Nothing acted on them, and a reader was
             # told two different things by one object. A poller that is up has
             # no next try and no current error.
-            "last_error": ("" if _state == "up"
-                           else str(kv("poll_last_error") or "")),
+            "last_error": _err,
+            "failed_polls": _failing,
             "last_ok_s_ago": int(time.time() - last_ok) if last_ok else None,
-            "next_try_s": (0 if _state == "up"
+            "next_try_s": (0 if _state in ("up", "unreachable")
                            else int(kv("poll_backoff", "0") or 0))}
 
 
@@ -773,6 +788,12 @@ def poller_line(state: dict) -> str:
                 " deaths in a row, next try in " +
                 str(state.get("next_try_s")) + "s (" + err + ")")
     ago = state.get("last_ok_s_ago")
+    if st == "unreachable":
+        return ("poller: Telegram is not answering (" + err + "), " +
+                str(state.get("failed_polls")) + " failed polls in a row, "
+                "retrying with backoff; " +
+                ("no poll has been answered yet" if ago is None
+                 else "last answered poll " + str(ago) + "s ago"))
     if ago is None:
         return "poller: up, no poll has completed yet"
     return "poller: up, last poll " + str(ago) + "s ago"

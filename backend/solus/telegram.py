@@ -716,6 +716,21 @@ class Telegram:
         except Exception:        # noqa: BLE001
             pass
 
+    @property
+    def poll_failures(self) -> int:
+        """Failed getUpdates round-trips since the last answered one.
+
+        poll() returns [] both for "Telegram answered, nothing new" and for
+        "the network is down, backed off": this is how a caller tells the
+        two apart, so /status is not "up" through an outage (12-19)."""
+        return self._fails
+
+    @property
+    def poll_error(self) -> str:
+        """The cause of the current poll failure ("ConnectError",
+        "HTTP 502"), empty once a poll is answered (12-19)."""
+        return self._poll_err_said
+
     async def poll(self) -> list[dict]:
         """Long-poll once; returns normalized incoming messages."""
         try:
