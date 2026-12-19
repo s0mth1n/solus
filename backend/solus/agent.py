@@ -31836,12 +31836,20 @@ class Solus:
         failed or generic result must run again."""
         try:
             row = self.store.db.execute(
-                "SELECT result, files FROM tasks WHERE id=?",
+                "SELECT result, files, delivered FROM tasks WHERE id=?",
                 (tid,)).fetchone()
         except Exception:
             return True
         if row is None:
             return True
+        # THE ROW SAYS WHETHER IT REACHED HIM (B17, 12-19). The text was
+        # read and the delivery was not: a task finished with a real answer,
+        # the send of that answer failed, he asked again, and he was told
+        # "Already did that one" about an answer he never got. delivered is
+        # the store's own record of the answer reaching him, so an
+        # undelivered result runs again like an empty one.
+        if not row["delivered"]:
+            return False
         res = (row["result"] or "").strip()
         try:
             has_files = bool(json.loads(row["files"] or "[]"))
