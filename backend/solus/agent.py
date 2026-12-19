@@ -36576,9 +36576,13 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             return 14 * 86400, due, None
     # the first of each month at 9am, the 15th of every month at 8:30: a
     # day-of-month is something cron says exactly, so it stays a cron job
+    # "every month on the 5th at 10am" is the same cadence in his other word
+    # order, and the model's (12-19): it fell through to "could not read".
     m = re.match(
         r"(?:on\s+)?the\s+(\d{1,2}(?:st|nd|rd|th)?|first)\s+of\s+"
-        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w)
+        r"(?:each|every)\s+month\s*(?:at\s+)?(.+)$", w) or re.match(
+        r"(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+        r"(\d{1,2}(?:st|nd|rd|th)?|first)\s*(?:at\s+)?(.+)$", w)
     if m:
         day = 1 if m.group(1) == "first" else int(
             re.match(r"\d+", m.group(1)).group(0))
@@ -36587,6 +36591,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             hh, mm = hm
             expr = f"{mm} {hh} {day} * *"
             return None, cron_next(expr, _now, tz=tz), expr
+        if hm and 29 <= day <= 31:
+            # READ FINE, CANNOT BE USED: SAY WHICH (12-19). The cap is on
+            # purpose - a cron on the 31st skips seven months a year without a
+            # word, and which day he means in February is his to say - but
+            # this used to fall through to "could not read the time", which
+            # was false and gave him nothing to change.
+            raise _WhenError(
+                f"the {m.group(1)} is not in every month, so a monthly "
+                "reminder takes a day from the 1st to the 28th - which day "
+                "should it be?")
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"
