@@ -219,6 +219,13 @@ def _sha(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
+def _journal_path_for(path: str) -> str:
+    """The journal entry for one file: one name, so writing, clearing and
+    looking one up cannot drift apart."""
+    name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
+    return os.path.join(_journal_dir(), name + ".json")
+
+
 def _journal_write(path: str, src: str, mutated: str = "") -> None:
     """Write the original bytes down BEFORE the file is touched.
 
@@ -232,25 +239,23 @@ def _journal_write(path: str, src: str, mutated: str = "") -> None:
     recovery restores only when the commit is the same and the bytes on disk
     are the mutation this journal wrote.
     """
-    d = _journal_dir()
+    full = _journal_path_for(path)
     try:
-        os.makedirs(d, exist_ok=True)
-        name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
-        tmp = os.path.join(d, name + ".tmp")
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        tmp = full[:-5] + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"path": os.path.abspath(path), "src": src,
                        "commit": _head(), "src_sha": _sha(src),
                        "mut_sha": _sha(mutated) if mutated else ""}, f)
-        os.replace(tmp, os.path.join(d, name + ".json"))
+        os.replace(tmp, full)
     except OSError as e:
         print("canfail: could not write the mutation journal: %s" % e,
               file=sys.stderr)
 
 
 def _journal_clear(path: str) -> None:
-    name = hashlib.sha1(os.path.abspath(path).encode("utf-8")).hexdigest()
     try:
-        os.unlink(os.path.join(_journal_dir(), name + ".json"))
+        os.unlink(_journal_path_for(path))
     except OSError:
         pass
 
@@ -296,6 +301,30 @@ def recover_journal() -> list:
                                 "cannot identify the commit")
                 continue
             if there != here:
+                # A TREE THAT MOVED ON IS NOT A TREE THIS MAY NOT PUT BACK
+                # (12-19). This refused every leftover whose commit had
+                # changed, and that is the shape that left a mutation in
+                # agent.py for hours: the run was killed, work landed while it
+                # sat in the working copy, and every later run then refused to
+                # measure anything - correct, and nothing ever put the file
+                # back. The refusal exists to stop a leftover rewriting a
+                # NEWER tree, and the bytes on disk answer that question
+                # exactly: if they are still the mutation this journal wrote,
+                # nobody has touched the file, so the tree's own version is
+                # what belongs there. Anything else is left alone, as before.
+                if (mut_sha and _sha(now) == mut_sha
+                        and _restore_from_git(path)):
+                    os.unlink(full)
+                    done.append(path)
+                    print("canfail: A PREVIOUS RUN WAS KILLED with %s mutated "
+                          "and the tree has moved on since (%s -> %s). The "
+                          "file was put back from git at %s - the tree's own "
+                          "version, not the journal's copy, which belongs to "
+                          "the older commit. Nothing that run measured is "
+                          "trustworthy."
+                          % (os.path.relpath(path, ROOT), there[:12],
+                             here[:12], here[:12]), file=sys.stderr)
+                    continue
                 _refuse_journal(full, path, there, here,
                                 "the journal is from a different commit")
                 continue
@@ -365,6 +394,25 @@ def _git_dirty(rel: str, root: str = "") -> list:
     if proc.returncode != 0:
         return []
     return [ln[3:] for ln in proc.stdout.splitlines() if ln.strip()]
+
+
+def _restore_from_git(path: str) -> bool:
+    """Put a tracked file back to the version the tree itself holds.
+
+    ONLY SAFE WHEN THE BYTES ON DISK ARE EXACTLY THE MUTATION THIS HARNESS
+    WROTE, which is the only way it is called: nobody has edited the file
+    since, so there is no work here to discard and the tree's own version is
+    the answer rather than the journal's copy of an older commit.
+    """
+    rel = os.path.relpath(path, ROOT)
+    try:
+        proc = subprocess.run(["git", "-C", ROOT, "checkout", "--", rel],
+                              capture_output=True, text=True)
+    except OSError:
+        return False
+    if proc.returncode != 0:
+        return False
+    return not _git_dirty([rel])
 
 
 def run_entry(entry: dict, root: str = "") -> dict:
