@@ -13,7 +13,7 @@ and not a warning on every turn.
 import sys
 
 from solus import doctor
-from test_core import make_app
+from test_core import make_app, make_unimportable
 
 
 def _check(report, cid):
@@ -41,8 +41,11 @@ def test_a_box_without_the_parser_says_the_gate_is_degraded(tmp_path,
                                                             monkeypatch):
     app, srv = make_app(tmp_path, [])
     try:
-        # the wheels are not installed: the module is not importable
-        monkeypatch.setitem(sys.modules, "solus.shellgate", None)
+        # the wheels are not installed: the module is not importable.
+        # Both halves of that - sys.modules and the attribute the import
+        # machinery left on the package - or the stub is bypassed on a box
+        # where another file has already imported the gate (12-19).
+        make_unimportable(monkeypatch, "solus.shellgate")
         report = doctor.doctor(app)
         try:
             from solus import shellgate  # noqa: F401

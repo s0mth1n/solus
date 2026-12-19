@@ -33,6 +33,30 @@ ALLOWED = {
                         }
 
 
+def _is_module(pkg: str, name: str) -> bool:
+    """Is pkg.name a module, decided from the tree and not from sys.modules.
+
+    It used to be importlib.util.find_spec(f"{pkg}.{name}"), which reads the
+    module state of THIS process: a fake in sys.modules makes find_spec raise
+    ValueError, the name is then not counted as a module, and the guard stops
+    seeing the two conftest.py entries it allows - so the guard failed with
+    "ALLOWED entries that no longer match anything" depending on which file
+    ran before it (12-19). What the guard is asking is a question about the
+    source tree, so it asks the tree: a file pkg/name.py or a package
+    directory pkg/name/ beside it. No import, no cache, nothing to leak.
+    """
+    try:
+        spec = importlib.util.find_spec(pkg)
+    except (ImportError, ValueError, ModuleNotFoundError):
+        return False
+    for d in list(getattr(spec, "submodule_search_locations", None) or ()):
+        if os.path.isfile(os.path.join(d, name + ".py")):
+            return True
+        if os.path.isdir(os.path.join(d, name)):
+            return True
+    return False
+
+
 def _module_names(tree) -> set:
     """The names in this file that are bound to MODULES, not to objects.
 
@@ -55,11 +79,7 @@ def _module_names(tree) -> set:
                 if a.name == "*":
                     continue
                 alias = a.asname or a.name
-                try:
-                    spec = importlib.util.find_spec(f"{node.module}.{a.name}")
-                except (ImportError, ValueError, ModuleNotFoundError):
-                    spec = None
-                if spec is not None:          # pkg.name is a module
+                if _is_module(node.module, a.name):
                     out.add(alias)
     return out
 

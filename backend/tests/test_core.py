@@ -448,6 +448,34 @@ def key_every_call_to_its_turn(app):
     app._front_turn_body = _body
 
 
+def make_unimportable(monkeypatch, name):
+    """Make `import name` fail the way a box without the module sees it.
+
+    Putting None in sys.modules is only half of it (12-19). Once a submodule
+    has been imported, the import machinery also left it as an ATTRIBUTE on
+    its package, and `from . import x` - which is how the product asks
+    whether the module is there - finds that attribute and never consults
+    sys.modules at all. So the stub held on a box where nothing had imported
+    the module yet and silently did nothing on a box where something had:
+    tests/test_a_degraded_shell_gate_says_so.py passed alone and reds after
+    tests/test_classifying_a_command_does_not_open_the_store.py, which imports
+    solus.shellgate.tiers. The attribute is dropped for the length of the
+    stub, and monkeypatch puts both back afterwards, so the order the files
+    run in stops mattering. tests/test_gated_card_paths.py does this by hand
+    for solus.secondfactor; this is the same thing with the restore spelled
+    once.
+    """
+    import sys as _sys
+    import types as _types
+    monkeypatch.setitem(_sys.modules, name, None)
+    pkg, _, attr = name.rpartition(".")
+    if not pkg:
+        return
+    parent = _sys.modules.get(pkg)
+    if isinstance(parent, _types.ModuleType) and hasattr(parent, attr):
+        monkeypatch.delattr(parent, attr)
+
+
 def make_app(tmp_path, script, two_providers=False):
     srv = MockLLMServer(script)
     provs = [Provider(name="p1", base_url=srv.url, api_key_env="K1", model="m1")]
