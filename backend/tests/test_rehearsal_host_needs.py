@@ -58,6 +58,31 @@ def test_the_needs_name_a_revision_the_checkout_does_not_have(tmp_path):
     assert any(rehearsal.OLD_REV in n and "is not in" in n for n in needs), needs
 
 
+def test_a_shallow_clone_holding_the_object_past_its_cut_still_lacks_it(
+        tmp_path, monkeypatch):
+    """The object is in the store, but a clone of this repo will not carry it.
+
+    A fetch by sha (or a deepen) into a shallow clone leaves the old revision
+    in the object store behind the shallow cut. cat-file says it is there,
+    yet `git clone --bare` of the shallow repo copies only what HEAD's cut
+    history reaches, so the rehearsal's origin had no old side (12-19)."""
+    src = tmp_path / "src"
+    head, env = _tiny_repo(src)
+    first = subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"],
+                           cwd=src, capture_output=True, text=True,
+                           check=True).stdout.strip()
+    shallow = tmp_path / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1",
+                    "file://" + str(src), str(shallow)], check=True, env=env)
+    subprocess.run(["git", "-C", str(shallow), "fetch", "-q", "--depth=1",
+                    "origin", first], check=True, env=env)
+    assert subprocess.run(["git", "-C", str(shallow), "cat-file", "-e",
+                           first + "^{commit}"]).returncode == 0
+    monkeypatch.setattr(rehearsal, "OLD_REV", first)
+    needs = rehearsal.old_rev_needs(str(shallow))
+    assert any(first in n and "--unshallow" in n for n in needs), needs
+
+
 def test_a_command_that_cannot_start_is_a_result_not_a_crash(tmp_path):
     rc, out = rehearsal._run([sys.executable, "-c", "pass"], dict(os.environ),
                              cwd=str(tmp_path / "no-such-prefix" / "backend"))
