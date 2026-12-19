@@ -44069,7 +44069,12 @@ def _split_two_facts(fact: str) -> list:
 # clause of its own - three words or a digit, and a subject word to open it -
 # so "me and my brother went to pune" stays one fact instead of becoming "me"
 # and "my brother went to pune".
-_CLAUSE_SPLIT = re.compile(r"(?i)\s*(?:,\s*)?\band\b\s*|\s*;\s*")
+# NAMED FOR WHAT IT SPLITS (12-19). This one cuts a sentence into facts
+# to offer; the one above cuts a sentence into clauses to judge a denial
+# in. Both were called _CLAUSE_SPLIT, so the later definition shadowed the
+# earlier one for the whole module and the denial check was splitting on
+# "and"/";" instead of its own pattern.
+_FACT_SPLIT = re.compile(r"(?i)\s*(?:,\s*)?\band\b\s*|\s*;\s*")
 _CLAUSE_START = re.compile(
     r"(?i)^(?:i|i'm|i've|i'd|my|the|his|her|their|our|a|an|there|it|"
     r"he|she|they|we)\b")
@@ -44113,7 +44118,7 @@ def _fact_clauses(fact: str, limit: int = 4) -> list:
     two = _split_two_facts(fact)
     if len(two) > 1:
         return two
-    parts = [p.strip(" ,.") for p in _CLAUSE_SPLIT.split(fact or "")]
+    parts = [p.strip(" ,.") for p in _FACT_SPLIT.split(fact or "")]
     if len(parts) < 2 or len(parts) > limit or not all(parts):
         return [fact]
     for p in parts:
