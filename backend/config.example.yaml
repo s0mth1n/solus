@@ -50,6 +50,8 @@ net:
 
 services:
   app_api: true                 # the phone app talks to Solus on loopback
+  # app_dashboard: false        # read-only page at /dashboard over the app's
+  #   own routes; loopback only, same token (as the basic-auth password)
   # mcp_config: mcp.json        # MCP servers, default <data>/mcp.json.
   #   Copy mcp.example.json there to get the weather tools (open-meteo).
   #   Cost, measured: npx route ~190 MB resident (npm exec wrapper ~104 MB

@@ -355,6 +355,9 @@ class Config:
                                  # ~/.ssh, the data folder, its databases and
                                  # the secrets store are always denied
     app_port: int = 8787
+    #: the read-only page over the app API's own routes (row 110). Off by
+    #: default; loopback only, the API refuses to start it on another bind.
+    app_dashboard: bool = False
     #: his own mailbox over IMAP/SMTP (solus/mail.py). The credential is NOT
     #: here: `secret` names a vault item, read when mail is used.
     mailbox: dict = None
@@ -854,6 +857,8 @@ def load(path: str) -> Config:
         gateway_account_rpd=int((raw.get("gateway") or {}).get(
             "account_rpd", 10000)),
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
+        app_dashboard=bool(raw.get("services", {}).get("app_dashboard",
+                                                       False)),
         mailbox=dict(raw.get("mailbox") or {}),
         home_base_url=str((raw.get("home") or {}).get("base_url", "")
                           or "").strip().rstrip("/"),
