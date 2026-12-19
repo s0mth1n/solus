@@ -65,9 +65,15 @@ ENTRIES = [
     ("F1", A, "                if not claim_retried \\",
      "                if False and not claim_retried \\",
      "no re-run of an unbacked claim"),
-    ("G1", (L, "                    start(p2)          # silent past the delay: hedge joins",
-            "                    pass  # mutation: the second racer never starts"),
-     "the hedge never starts its second provider"),
+    # G1 needs both doors shut: the hedge races the two providers, and with
+    # its second racer gone the sequential chain still reaches p2 (measured:
+    # the check stayed green with only the hedge mutated). A fatal 429 closes
+    # the chain as well, and then the turn has no answer to give.
+    ("G1", [(L, "                    start(p2)          # silent past the delay: hedge joins",
+             "                    pass  # mutation: the second racer never starts"),
+            (L, "        self._down_until[key] = now + wait",
+             "        raise AllProvidersDown(wait)")],
+     "the hedge never starts p2 and a 429 is fatal"),
     ("H1", A, '            d = json.loads(self.store.kv_get("pending_msgs", "{}"))',
      "            d = {}", "boot forgets the queued message"),
     ("H2", A, "    async def _deliver_inner(self, res: dict) -> bool | None:",
@@ -86,10 +92,16 @@ ENTRIES = [
      "def scrub_log_obj(v):\n    return (v, 0)", "the log boundary keeps secrets"),
     ("K1", S, "            for r in _scan + _older:",
      "            for r in []:", "no write-time dedupe at all"),
+    # K2 has THREE rules in series, found by tracing _remember line by line
+    # (12-19): the loose-restatement rule, the case-insensitive exact dup, and
+    # the normalised-value scan. Breaking any two still leaves the third to
+    # drop the line; all three broken and the second row lands.
     ("K2", [(S, "                if len(_new_keys & _old_keys) / len(_new_keys | _old_keys) < 0.8:",
              "                if True:"),
+            (S, 'superseded_by IS NULL LIMIT 1",\n            (kind, text.strip())).fetchone()\n        if dup:',
+             'superseded_by IS NULL LIMIT 1",\n            (kind, text.strip())).fetchone()\n        if False:'),
             (S, "        norm = _fact_key(text).split()", "        norm = []")],
-     "both duplicate rules broken (loose restatement + value scan)"),
+     "all three duplicate rules broken (loose restatement, case-insensitive dup, value scan)"),
     ("K3", [(S, "                if len(_new_keys & _old_keys) / len(_new_keys | _old_keys) < 0.8:",
              "                if True:"),
             (S, "        norm = _fact_key(text).split()", "        norm = []")],
