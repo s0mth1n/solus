@@ -129,11 +129,21 @@ if [ -z "$BRANCH" ]; then
   # --verify IS NOT DECORATION: it makes the answer either a commit or nothing.
   # A bare `rev-parse HEAD` will echo a name it cannot resolve instead of
   # failing, which is the same class of answer as the word HEAD above.
-  case "$BRANCH" in
-    ""|HEAD) BRANCH=$(git -C "$SRC_DIR" rev-parse --verify --quiet HEAD 2>/dev/null || true) ;;
-  esac
   BRANCH="${BRANCH:-main}"
 fi
+# THE WORD HEAD IS NOT A BRANCH, WHOEVER SAYS IT (12-19). The fallback above
+# only ran for a caller that left SOLUS_BRANCH unset, so a caller that passed
+# its own `rev-parse --abbrev-ref HEAD` answer back - which is what every
+# detached caller does, and what the rehearsal did - handed this script the
+# literal word HEAD, and the run reached `git clone --branch HEAD` and died
+# with "Remote branch HEAD not found", exit 128, before the venv existed. It
+# cost three deploy-rehearsal tests their assertions on the 12-19 sweep. The
+# word means the same thing from an explicit caller, so it is answered here,
+# once, for both.
+case "$BRANCH" in
+  ""|HEAD) BRANCH=$(git -C "$SRC_DIR" rev-parse --verify --quiet HEAD 2>/dev/null || true) ;;
+esac
+BRANCH="${BRANCH:-main}"
 # A COMMIT IS NOT A BRANCH (main 12-16). Every path below resolved
 # "origin/$BRANCH", which does not exist for a sha, so a deploy that named a
 # commit either failed at the fetch or fell back to a branch and installed its

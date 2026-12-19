@@ -103,6 +103,46 @@ def test_a_config_that_cannot_pass_the_preflight_stops_the_start(tmp_path):
 
 
 @pytest.mark.skipif(not _have_git(), reason="git is needed for the clone")
+def test_a_caller_that_says_head_gets_the_commit_it_stands_on(tmp_path):
+    """The word HEAD is not a branch, whoever says it (12-19).
+
+    THE FALLBACK LIVED IN THE WRONG PLACE. install.sh already turned a
+    detached checkout into its commit, but only inside `if [ -z "$BRANCH" ]`,
+    so it helped a caller that said nothing and nobody else. The rehearsal
+    said the word git gives it on a detached tree - `rev-parse --abbrev-ref
+    HEAD` answers "HEAD" - and the run reached `git clone --branch HEAD` and
+    died with "Remote branch HEAD not found", exit 128, before the venv
+    existed. That cost the three tests above their assertions on the 12-19
+    sweep.
+
+    This asks the way that caller asked: SOLUS_BRANCH=HEAD, explicitly. The
+    planted empty token stops the run at the preflight, so the step measured
+    here is the clone; before the fix the run never reached the preflight.
+    """
+    pytest.importorskip("yaml")
+    env = dict(os.environ)
+    env.update(_SAFE_GIT)
+    env.update({
+        "SOLUS_ROOT": str(tmp_path / "root"),
+        "SOLUS_REPO": REPO,
+        "SOLUS_BRANCH": "HEAD",          # exactly what a detached caller says
+        "SOLUS_TEST_FAST": "1",
+        "SOLUS_NO_SYSTEMD": "1",
+        "SOLUS_TG_TOKEN": "",            # stops the run at the preflight
+        "SOLUS_TG_USER_ID": "424242",
+        "NVIDIA_API_KEY": "not-a-key",
+    })
+    r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
+                       text=True, timeout=300)
+    out = r.stdout + r.stderr
+    assert "Remote branch HEAD not found" not in out, out[-2000:]
+    assert "preflight failed" in out, out[-2000:]
+    head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"],
+                          capture_output=True, text=True).stdout.strip()
+    assert head[:12] in out, out[-2000:]     # the commit it was standing on
+
+
+@pytest.mark.skipif(not _have_git(), reason="git is needed for the clone")
 def test_a_killed_install_does_not_leave_the_lock_held(tmp_path):
     """KILL, NOT REFUSE (12-17). Measured on wayset-gpu: an install SIGKILLed
     during the soak left the box saying "another install is running on this
