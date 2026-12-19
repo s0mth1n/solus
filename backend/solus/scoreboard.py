@@ -20,8 +20,9 @@ THREE RULES, and they are the whole point:
 
 The audit proves each row by running its named test file, which is minutes and
 cannot run inside a turn, so when the artifact is missing or stale this starts
-one and answers with when to ask again. One audit at a time: the lock is a kv
-row holding the pid, and a lock whose pid is gone is not a lock.
+one and answers with when to ask again. One audit at a time: the lock is a
+file beside the artifact holding the pid and when it was taken, and a lock
+whose pid is gone, or that is older than LOCK_STALE_S, is not a lock.
 """
 from __future__ import annotations
 
@@ -39,7 +40,8 @@ FEATURE, SOLUS, PEERS, COMPARABILITY, VERDICT, FIT, NOTE, LEFT, TAG = (
 
 BOARD = os.path.join("docs", "COMPARISON.md")
 ARTIFACT = "score-audit.pickle"
-LOCK = "score_audit_running"
+# a lock older than this is a wedged audit, not a running one: 45 minutes is
+# the longest a full pass has taken on this box with the proofs on
 LOCK_STALE_S = 45 * 60
 
 
@@ -155,19 +157,57 @@ def _lock_path(data_dir: str) -> str:
 
 def running(data_dir: str) -> int | None:
     """The pid of the audit in flight, or None. A lock whose process is gone
-    is not a lock: a killed audit must not block the next one for ever."""
+    is not a lock, and neither is one older than LOCK_STALE_S: a killed or
+    wedged audit must not block the next one for ever."""
     try:
         with open(_lock_path(data_dir), encoding="utf-8") as fh:
-            pid = int(json.load(fh).get("pid") or 0)
-    except (OSError, ValueError, TypeError):
+            held = json.load(fh)
+        pid = int(held.get("pid") or 0)
+        started = float(held.get("started") or 0)
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
     if not pid:
+        return None
+    if started and time.time() - started > LOCK_STALE_S:
         return None
     try:
         os.kill(pid, 0)
     except OSError:
         return None
     return pid
+
+
+def take_lock(data_dir: str, pid: int | None = None) -> tuple[bool, str]:
+    """Take the audit lock, before the audit writes anything.
+
+    Returns (True, "") when this run holds it, or (False, sentence) when
+    another audit is in flight: the caller says the sentence and writes
+    nothing. A lock already carrying this pid is this run's own reservation
+    (the app writes it for the child it spawned), not a conflict.
+    """
+    pid = os.getpid() if pid is None else pid
+    held = running(data_dir)
+    if held and held != pid:
+        return False, f"an audit is already running (pid {held})"
+    try:
+        os.makedirs(data_dir, exist_ok=True)
+        with open(_lock_path(data_dir), "w", encoding="utf-8") as fh:
+            json.dump({"pid": pid, "started": time.time()}, fh)
+    except OSError as e:
+        return False, f"the lock could not be written ({e.strerror or e})"
+    return True, ""
+
+
+def release_lock(data_dir: str, pid: int | None = None) -> None:
+    """Drop the lock, unless another run has taken it since."""
+    pid = os.getpid() if pid is None else pid
+    held = running(data_dir)
+    if held is not None and held != pid:
+        return
+    try:
+        os.remove(_lock_path(data_dir))
+    except OSError:
+        pass
 
 
 def start(data_dir: str, root: str) -> str:
