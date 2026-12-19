@@ -27648,6 +27648,7 @@ class Solus:
         # than none: it would let last turn's names through and refuse this
         # turn's.
         self._schema_names = None
+        self._prefetch_load = None      # (url, ok, out) once the prefetch ran
         user_content = await self._prefetch_url(user_content)
         # a rate-limit retry the turn sits out says so (main 12-16): only
         # the front turn speaks, so the hook is set for its duration
@@ -27804,6 +27805,14 @@ class Solus:
         except Exception as e:
             self.trace("prefetch_failed", err=type(e).__name__)
             return user_content
+        # A PAGE OPENED BEFORE THE LOOP IS A PAGE LOAD OF THIS TURN (B13,
+        # 12-19). The loop's page gate replaces the answer when every load it
+        # recorded failed, and it recorded only its own: "open <url>, read it,
+        # click Next, read that, then go back" whose last load did not happen
+        # lost both readings to "Couldn't open the page", although page 1 was
+        # opened right here and handed to the model.
+        self._prefetch_load = (url, not page.startswith(("error", "BLOCKED")),
+                               page[:400])
         if page.startswith("error"):
             return user_content
         self.trace("prefetch_url", url=url[:80], size=len(page))
@@ -29705,6 +29714,8 @@ class Solus:
         nudged = False
         empty_retries = 0
         page_loads = []   # (url, ok, why) for every page load this turn
+        if getattr(self, "_prefetch_load", None):
+            page_loads.append(self._prefetch_load)   # opened before the loop
         salvages = 0
         self._browser_used_turn = False
         bundle = isinstance(user_content, str) and \
