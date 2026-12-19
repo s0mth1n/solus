@@ -6703,10 +6703,19 @@ class Solus:
             if self._poll_task.cancelled():
                 continue                # the client was swapped: poll anew
             items = self._poll_task.result()
-            self.__dict__["_poll_last_ok"] = time.time()
+            # AN EMPTY BATCH IS NOT AN ANSWER (12-19): poll() returns [] after
+            # a failed round-trip too, and stamping that as the last good poll
+            # had /status read "up, last poll 5s ago" through a whole network
+            # outage. Only an answered getUpdates is a good poll. The stall
+            # stamp still moves: a poll that failed and came back is a loop
+            # that is turning, not a socket wedged on a read.
+            _failed = getattr(self.tg, "poll_failures", 0)
+            _answered = not (isinstance(_failed, int) and _failed > 0)
+            if _answered:
+                self.__dict__["_poll_last_ok"] = time.time()
             self._poll_last_ok_mono = time.monotonic()   # the stall stamp
             self._beat("poll")
-            if self.store.kv_get("poll_down"):
+            if _answered and self.store.kv_get("poll_down"):
                 # it came back: said once, and the flag cleared so a later
                 # death is news again
                 self.store.kv_set("poll_down", "")
