@@ -971,5 +971,12 @@
     "find": "        if origin == \"model\" and name in tools.FRONT_SLOW:",
     "replace": "        if False:  # mutation: a slow front call runs inline again",
     "test": "tests/test_front_never_runs_a_slow_tool.py::test_a_slow_front_call_is_handed_off_and_never_run"
+  },
+  {
+    "name": "the doctor stops reading the two records",
+    "file": "backend/solus/doctor.py",
+    "find": "        \"records\": records(app),",
+    "replace": "        # mutation: the two records are written and never read again",
+    "test": "tests/test_two_records_have_a_reader.py::test_the_last_dropped_rows_answer_is_shown"
   }
 ]
