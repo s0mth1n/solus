@@ -91,6 +91,14 @@ These get a comment saying why, and no work:
     like the same 60 files. Two branches were called no-ops that way in one
     evening, and a branch that only repaired one board row was called a
     sixty-file merge.
+  - **A generated line is regenerated at the head that will merge, and never
+    read back from the file the generator just wrote.** `score_audit.py
+    --completion` rewrites the board's completion sentence in place *and*
+    prints it, so running it and then reading that line compares the file with
+    what has just rewritten it: a check that cannot fail. Run the generator
+    last-before-commit at the head that will merge, commit the file, then
+    push. If a branch rebases after that, the sentence names a commit that is
+    no longer the head, and it has to be regenerated again (#245).
 - Don't weaken a test to make it pass unless the test is stale and you can
   show it.
 - Commits are authored as `s0mth1n <227421947+s0mth1n@users.noreply.github.com>` (the clone's `user.email`; the account's noreply address, so attribution survives without a personal address in the history).
