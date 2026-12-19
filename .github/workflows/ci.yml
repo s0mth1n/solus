@@ -27,7 +27,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: sudo apt-get update && sudo apt-get install -y bubblewrap
+      # poppler-utils carries pdftotext and pdftoppm. Without it every PDF
+      # test dies with FileNotFoundError before it tests anything - 21 of the
+      # 49 failures on a clean run at 72e472dc.
+      - run: sudo apt-get update && sudo apt-get install -y bubblewrap poppler-utils
       - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
       - name: the suite
         working-directory: backend
