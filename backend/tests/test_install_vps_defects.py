@@ -996,7 +996,7 @@ def test_the_sandbox_proof_script_compiles():
     assert missing <= imported, sorted(missing - imported)
 
 
-def _swap_step_out(tmp_path, repo, name, swapfile_mb=None,
+def _swap_step_out(tmp_path, repo, name, swapfile_mb=None, sparse_mb=None,
                    active_rows=""):
     """Run the install with step 2 staged and return its output.
 
@@ -1019,6 +1019,13 @@ def _swap_step_out(tmp_path, repo, name, swapfile_mb=None,
         root = d / "root"
         root.mkdir()
         (root / "swapfile").write_bytes(b"\0" * 1024)
+    if sparse_mb is not None:
+        # what the box actually has: apparent size large, blocks almost none
+        root = d / "root"
+        root.mkdir(exist_ok=True)
+        f = root / "swapfile"
+        f.touch()
+        os.truncate(f, int(sparse_mb) * 1048576)
     env = _env(tmp_path, repo, bin_dir, SOLUS_ROOT=str(d / "root"),
                SOLUS_SWAPS_FILE=str(swaps))
     r = subprocess.run(["bash", SCRIPT], env=env, capture_output=True,
@@ -1063,7 +1070,18 @@ def test_the_swap_step_reads_active_swap_not_a_file_on_disk(tmp_path):
     assert "WARNING" not in out3, out3[-1500:]
     assert "no swap" not in out3, out3[-1500:]
 
-    # and the three states do not read as one another
+    # 4. a swapfile that cannot be enabled: a sparse file, which is what the
+    #    box has (1.0G apparent, 1.5K allocated). swapon answers "skipping - it
+    #    appears to have holes", so the advice has to be recreate, not enable.
+    rc, out4 = _swap_step_out(tmp_path, repo, "sparse", sparse_mb=1024)
+    assert rc == 0, out4[-1500:]
+    assert "unusable" in out4, out4[-1500:]
+    assert "holes" in out4, out4[-1500:]
+    assert "recreate" in out4, out4[-1500:]
+    assert "enable it with" not in out4, out4[-1500:]
+    assert "nothing to do" not in out4, out4[-1500:]
+
+    # and the states do not read as one another
     assert len({out.split("swap for a small host", 1)[1].split("\n")[1],
                 out2.split("swap for a small host", 1)[1].split("\n")[1],
                 out3.split("swap for a small host", 1)[1].split("\n")[1]}) == 3

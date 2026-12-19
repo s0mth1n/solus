@@ -868,11 +868,32 @@ elif [ -e "$swapfile" ]; then
   # A SWAPFILE THAT IS NOT ENABLED IS A WARNING, NOT A PASS (12-19). The file
   # is there and the box still has no swap; saying "present" here is how the
   # box above went into a deploy with none.
-  printf '  WARNING: %s is on disk but no swap is active, so this box has none\n' \
-    "$swapfile"
-  printf '  enable it with: swapon %s\n' "$swapfile"
-  printf '  and add "%s none swap sw 0 0" to %s so it survives a reboot\n' \
-    "$swapfile" "$fstab"
+  # AND A FILE THAT CANNOT BE ENABLED IS NOT "MERELY NOT ENABLED" (12-19).
+  # Measured on the box: the warning said "enable it with: swapon /swapfile"
+  # and swapon answered "skipping - it appears to have holes", because the file
+  # is 1.0G apparent and 1.5K allocated. Advice that cannot be followed is
+  # worse than none, so the file's own blocks are read before the advice is
+  # chosen: a sparse file has to be recreated, not enabled.
+  _apparent=$(stat -c %s "$swapfile" 2>/dev/null || echo 0)
+  _blocks=$(stat -c %b "$swapfile" 2>/dev/null || echo 0)
+  _allocated=$(( ${_blocks:-0} * 512 ))
+  if [ "${_apparent:-0}" -gt 0 ] \
+      && [ "${_allocated:-0}" -lt $(( ${_apparent:-0} / 10 * 9 )) ]; then
+    printf '  WARNING: %s is on disk but unusable: %s MB apparent, %s MB allocated\n' \
+      "$swapfile" "$(( ${_apparent:-0} / 1048576 ))" "$(( ${_allocated:-0} / 1048576 ))"
+    printf '  a sparse file: swapon refuses it with "it appears to have holes"\n'
+    printf '  recreate it, do not enable it:\n'
+    printf '    rm -f %s && fallocate -l 1G %s && mkswap %s && swapon %s\n' \
+      "$swapfile" "$swapfile" "$swapfile" "$swapfile"
+    printf '  and add "%s none swap sw 0 0" to %s so it survives a reboot\n' \
+      "$swapfile" "$fstab"
+  else
+    printf '  WARNING: %s is on disk but no swap is active, so this box has none\n' \
+      "$swapfile"
+    printf '  enable it with: swapon %s\n' "$swapfile"
+    printf '  and add "%s none swap sw 0 0" to %s so it survives a reboot\n' \
+      "$swapfile" "$fstab"
+  fi
 elif [ "${mem_mb:-0}" -lt 1500 ]; then
   step 2/9 "1 GB swapfile (${mem_mb} MB RAM, no swap yet)"
   # A swapfile is a nicety, not a requirement: on a ZFS root (or an overlay
