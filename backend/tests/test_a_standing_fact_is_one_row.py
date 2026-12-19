@@ -57,3 +57,26 @@ def test_someone_elses_job_is_still_the_extractors_call(tmp_path):
 def test_a_mood_is_still_not_a_fact(tmp_path):
     assert _after(tmp_path, lambda t: "NOTHING", "i'm heading out now",
                   "i feel great about it") == []
+
+
+# THE OTHER HALF OF THE MESSAGE (12-19, review of the fix above). With the cue
+# off the floor beside the extractor, his job only got in through the
+# self-fallback, which runs when NOTHING was stored - so a message carrying a
+# second fact lost the job whenever the extractor kept only the other one.
+# main kept both; the floor now offers his standing sentence unless a line the
+# extractor stored already names a job, home or study.
+def test_a_job_beside_a_fact_the_extractor_kept_is_not_dropped(tmp_path):
+    rows = _after(tmp_path, lambda t: "fact: Meera is his sister",
+                  "Meera is my sister. I work at Fleetline as a designer.")
+    assert "I work at Fleetline as a designer" in rows, rows
+    assert any("Meera" in r and "sister" in r for r in rows), rows
+
+
+def test_a_job_the_extractor_worded_beside_another_fact_is_one_row(tmp_path):
+    rows = _after(tmp_path,
+                  lambda t: "fact: Meera is his sister\nfact: works at "
+                            "Fleetline",
+                  "Meera is my sister. I work at Fleetline as a designer.")
+    assert "works at Fleetline" in rows, rows
+    assert [r for r in rows if "Fleetline" in r] == ["works at Fleetline"], \
+        rows

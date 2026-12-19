@@ -14630,29 +14630,46 @@ class Solus:
                 _h = _h.strip().rstrip(".,;")
                 if _h and _h not in _floor:
                     _floor.append(_h)
+            # the extractor's own lines first, then the floor's: the
+            # floor's lines are HIS, the extractor's are its paraphrase of
+            # him, and _offer_fact_line is told whose each one is
+            seen_sets = []
+            stored_any = False
+            _worded_standing = False
+            for line in lines:
+                if await self._offer_fact_line(line, text, msg_id,
+                                               seen_sets, his_words=False):
+                    stored_any = True
+                    if _STANDING_LINE.search(line.partition(":")[2]):
+                        _worded_standing = True
             # his own sentence, when it carries something he holds ("my
             # sister is called Meera", "my passport expires on 4 march"):
             # the same floor, and the same reason - it was dropped whenever
             # the extractor kept the other half of the message. A mood
             # ("i'm heading out now") carries nothing he holds and stays the
             # extractor's call, which is the line this floor does not cross.
-            _mine = _self_fact_sentence(q, held_only=True)
+            #
+            # A STANDING FACT TOO, UNLESS THE EXTRACTOR ALREADY KEPT ONE
+            # (12-19, review of the Fleetline fix). Taking the standing cue
+            # off this door stopped "I work at Fleetline as a designer" being
+            # stored twice, and also dropped it whenever the extractor kept
+            # the OTHER half of the message: "Meera is my sister. I work at
+            # Fleetline as a designer." stored the sister and lost the job,
+            # because the self-fallback only runs when nothing was stored.
+            # So the cue applies here exactly when no stored extractor line
+            # names a job, a home or a study - then there is no paraphrase of
+            # his job for his sentence to duplicate.
+            _mine = _self_fact_sentence(q, held_only=True,
+                                        standing_ok=not _worded_standing)
             if _mine:
                 _mine = _mine.strip().rstrip(".,;")
                 if _mine not in _floor:
                     _floor.append(_mine)
             if _floor and not lines:
                 self.trace("auto_remember_event_fallback", n=len(_floor))
-            # the extractor's own lines first, then the floor's, and the
-            # flag says whose sentence each line is: the floor's lines are
-            # HIS, the extractor's are its paraphrase of him
-            lines = [(x, False) for x in lines] + \
-                [(f"fact: {x}", True) for x in _floor]
-            seen_sets = []
-            stored_any = False
-            for line, _his in lines:
-                if await self._offer_fact_line(line, text, msg_id,
-                                               seen_sets, his_words=_his):
+            for x in _floor:
+                if await self._offer_fact_line(f"fact: {x}", text, msg_id,
+                                               seen_sets, his_words=True):
                     stored_any = True
             if not stored_any:
                 # REG-612: a first-person fact that is not a dated plan
@@ -47451,9 +47468,11 @@ def _self_fact_sentence(text: str, held_only: bool = False,
     flag, so both doors ask the one function and cannot disagree.
 
     `standing_ok` also lets a standing fact through that line - where he
-    works, lives or studies (_STANDING_SELF). Only the self-fallback passes
-    it: it runs when the message stored nothing, so there is no extractor row
-    for his sentence to duplicate."""
+    works, lives or studies (_STANDING_SELF). The self-fallback always passes
+    it (the message stored nothing, so there is no extractor row for his
+    sentence to duplicate); the floor beside the extractor passes it unless a
+    line the extractor stored already names a job, home or study
+    (_STANDING_LINE)."""
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
@@ -47556,14 +47575,29 @@ _PLACE = re.compile(
 # Crux the supersede retired only one of them: recall still said Fleetline
 # (tests/test_fact_dedupe.py::test_write_time_supersede_replaces_old_job, red
 # on main since). The cue is for the REG-612 door, the self-fallback that runs
-# when the message stored nothing at all; where the extractor already worded
-# the job, its line is the row. _self_fact_sentence(standing_ok=True) is the
-# one caller.
+# when the message stored nothing at all, and the floor beside the extractor
+# only when no line the extractor stored names a job, home or study
+# (_STANDING_LINE) - where the extractor already worded the job, its line is
+# the row. _self_fact_sentence(standing_ok=...) is how both doors ask.
 _STANDING_SELF = re.compile(
     r"(?i)\bi\s+(?:work|worked|study|studied|live|lived)\s+"
     r"(?:at|for|in|as|with|near|on)\b|"
     r"\bmy\s+(?:job|work|employer|company|office|role|title|degree|course|"
     r"shift|salary|notice period)\b")
+
+# THE EXTRACTOR'S WORDING OF THE SAME KIND OF FACT (12-19). Its lines are a
+# paraphrase in the third person or with no subject ("works at Fleetline",
+# "lives in Pune", "studies at AIT"), so _STANDING_SELF's "i work" cannot see
+# them. The memory floor asks this of the lines the extractor STORED: when one
+# names a job, a home or a study, his own standing sentence is not offered
+# beside it (it would be a second row for one job, and a move would retire
+# only one of the two); when none does, it is. A miss here costs a duplicate
+# row, a false hit costs his sentence - the line is drawn at the verbs and
+# nouns a paraphrase of where he works, lives or studies actually uses.
+_STANDING_LINE = re.compile(
+    r"(?i)\b(?:works|worked|working|employed|employer|job|"
+    r"studies|studied|studying|student|lives|lived|living|resides|"
+    r"based (?:in|at|out of))\b")
 
 def _row_holds_fact(store, fact: str) -> bool:
     """True when a live row already says this fact, in these words or a
