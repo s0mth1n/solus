@@ -12335,8 +12335,12 @@ class Solus:
             files = []
         _fit = []
         for _p in files:
-            if self._ground_deliverable(_p, tid):
-                _fit.append(_p)
+            # THE FILE GOES WHATEVER THE CHECK SAID. Nothing this method returns
+            # means "do not send it": a check that could not run is not a reason
+            # to withhold his deliverable, and a file with gaps goes with the
+            # note he reads after it (issue #181).
+            self._ground_deliverable(_p, tid)
+            _fit.append(_p)
         files = _fit
         sent_files = await self._deliver_files(
             files, origin, title=(row["title"] if row else ""), task_id=tid)
@@ -13134,8 +13138,21 @@ class Solus:
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
                 text = fh.read(200000)
-        except OSError:
-            return True
+        except OSError as e:
+            # A FILE THAT CANNOT BE READ HAS NOT PASSED (issue #181). This used
+            # to return True, so a file full of unbacked names went out with the
+            # check silently skipped - the one outcome he cannot see. The file
+            # still goes: withholding his deliverable over a check that did not
+            # run would be the worse answer. What changes is that the check says
+            # it did not run, in the trace and in the note he reads after it.
+            self.__dict__.setdefault("_ground_notes", {})[task_id] = (
+                (os.path.basename(str(path)) or "the file")
+                + " could not be read to check what it names ("
+                + type(e).__name__ + "), so nothing in it has been checked. "
+                "I sent it as it was written.")
+            self.trace("deliverable_ground_unreadable", id=task_id,
+                       path=str(path)[-40:], err=type(e).__name__)
+            return False          # did not pass: the check never ran
         led = (self.__dict__.get("_ledger_keep") or {}).get(task_id) or []
         # NOTHING IS WRITTEN INTO HIS FILE (main 12-17). His own rule from
         # 12-09: trimming a delivered file without asking is "very bad", and a
