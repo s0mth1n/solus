@@ -121,8 +121,14 @@ def sections(app, now: float | None = None) -> dict:
         pass
     try:
         for h in store.held_all() or []:
+            # A MESSAGE THE DAY'S CEILING HELD SAYS SO (12-19): it is in the
+            # same queue as the overnight ones, and calling it "held
+            # overnight" would put a 3pm line under a heading about sleep.
+            _why = ("Held back (over your daily limit): "
+                    if str(_get(h, "kind") or "") == "capped"
+                    else "Held: ")
             out["held"].append(
-                f"Held: {str(_get(h, 'text') or '')[:70]}")
+                _why + str(_get(h, "text") or "")[:70])
     except Exception:
         pass
     try:

@@ -9390,8 +9390,54 @@ class Solus:
             self.trace("brief_not_sent", chars=len(text))
             return False
         self.store.kv_set("brief_last", lt.strftime("%Y-%m-%d"))
+        # what the ceiling held is delivered with the brief and never again: a
+        # row left behind would be listed in every brief from then on
+        capped = [h["id"] for h in self.store.held_all()
+                  if (h.get("kind") or "") == "capped"]
+        if capped:
+            self.store.held_drop(capped)
         self.trace("brief_sent", chars=len(text))
         return True
+
+    def _unprompted_cap(self) -> int:
+        """His ceiling on the messages Solus starts in a day; 0 is none.
+
+        Read from the store, not config.yaml, the same way the daily spend
+        cap is: it is a limit he changes in plain words, and one home for it
+        means the sentence he hears and the number in force cannot disagree.
+        """
+        try:
+            return max(0, int(self.store.kv_get("unprompted_per_day", 0)
+                              or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _unprompted_today(self) -> int:
+        """How many messages Solus started today, on his own clock."""
+        day = self._local_now().strftime("%Y-%m-%d")
+        try:
+            cur = json.loads(self.store.kv_get("unprompted_day", "{}")
+                             or "{}")
+        except ValueError:
+            cur = {}
+        if not isinstance(cur, dict) or cur.get("date") != day:
+            return 0
+        try:
+            return max(0, int(cur.get("n") or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _count_unprompted(self) -> None:
+        """One more message Solus started today.
+
+        Written where the message actually went out, never where it was
+        decided: a held message, a refused send and a capped one are not
+        things it said, and a count that included them would silence the
+        day without a word.
+        """
+        day = self._local_now().strftime("%Y-%m-%d")
+        self.store.kv_set("unprompted_day", json.dumps(
+            {"date": day, "n": self._unprompted_today() + 1}))
 
     async def _autonomous_say(self, text: str, reply_to=None,
                              kind: str = "", repeat_ok: bool = False):
@@ -9407,20 +9453,47 @@ class Solus:
         win = _quiet.window(self.cfg)
         hour = _quiet.local_hour(self)
         verdict = _quiet.hold(text, kind, hour, win)
+        # A DAY HAS A CEILING, WHEN HE SET ONE (12-19): the count is of the
+        # messages Solus started today, checked at the same one decision
+        # point the window uses, so a new autonomous path cannot speak past
+        # it. Held, not dropped: a capped message waits for the brief, which
+        # is where he reads what it wanted to say. 0 - the default - means no
+        # ceiling at all.
+        cap = self._unprompted_cap()
+        if verdict == "send" and _quiet.over_cap(self._unprompted_today(),
+                                                 cap, text, kind):
+            self.store.held_add(text, reply_to=reply_to, kind="capped")
+            self.trace("cap_held", kind=kind, cap=cap,
+                       chars=len(text or ""))
+            return None
         if verdict == "send":
             if _quiet.in_window(hour, win) \
                     and (kind or "").lower() not in _quiet.NEVER_HELD:
                 text = f"{text}\n{_quiet.why_now(text, kind)}"
-            return await self._say(text, reply_to=reply_to,
-                                   repeat_ok=repeat_ok)
+            _went = await self._say(text, reply_to=reply_to,
+                                    repeat_ok=repeat_ok)
+            # only what it started on its own spends the day: an answer to
+            # his question and a reminder he set are his, and counting them
+            # would let his own conversation use up the ceiling
+            if self._went_ok(_went) \
+                    and (kind or "").lower() not in _quiet.NEVER_HELD:
+                self._count_unprompted()
+            return _went
         self.store.held_add(text, reply_to=reply_to, kind=kind)
         self.trace("quiet_held", kind=kind, chars=len(text or ""), hour=hour)
         return None
 
     async def _flush_held(self) -> bool:
-        """Send what was held overnight, once, in order, at the start of day."""
+        """Send what was held overnight, once, in order, at the start of day.
+
+        A message held by the day's ceiling is not here: it waits for the
+        brief, not for the end of the night, and flushing it the moment the
+        window closes would put the ceiling's message out twenty seconds
+        after the ceiling stopped it.
+        """
         from . import quiet as _quiet
-        held = self.store.held_all()
+        held = [h for h in self.store.held_all()
+                if (h.get("kind") or "") != "capped"]
         if not held:
             return False
         win = _quiet.window(self.cfg)

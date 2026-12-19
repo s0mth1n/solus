@@ -85,6 +85,24 @@ def hold(text: str, kind: str, hour: int, win: tuple[int, int] | None) -> str:
     return "hold"
 
 
+def over_cap(n: int, cap: int, text: str, kind: str = "") -> bool:
+    """True when today's messages Solus started have reached his ceiling.
+
+    A ceiling is his preference and never a default: cap 0 (which is what
+    ships) means no ceiling at all. The two exemptions the window already
+    has apply here too - something he asked for (an answer, a reminder he
+    set for a time) and anything urgent - because a ceiling that swallows
+    a payment failure is a worse day than a noisy one. Everything else is
+    held for the brief rather than dropped, so the count has a floor of
+    silence and no message is lost to it.
+    """
+    if cap <= 0:
+        return False
+    if (kind or "").lower() in NEVER_HELD:
+        return False
+    return not is_urgent(text, kind) and n >= cap
+
+
 def why_now(text: str, kind: str) -> str:
     """The line an urgent message carries so the interruption is explained."""
     if (kind or "").lower() in URGENT_KINDS:

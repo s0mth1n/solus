@@ -31,7 +31,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **Knows whose move it is** (his, the world's, its own) and chases accordingly. Open.
 - **Slows down when he goes quiet,** and says before letting something go. Open.
 - **Watches look everywhere and always end.** Partly (watch, watch_stop). Done when: waiting on a person watches every channel they could use, by person and subject. Every watch ends on its condition, 14 quiet days, or the outcome closing. "I'll keep an eye on it" is never said without a watch armed.
-- **Quiet hours and pacing.** Partly (heartbeat quiet hours). Done when: unprompted messages are counted and capped per day, non-urgent finds wait for the brief, and pacing follows what he reacts to.
+- **Quiet hours and pacing.** Partly (heartbeat quiet hours; the hold and the morning flush are built). Claimed: #155 (the per-day ceiling on the messages it starts). Done when: unprompted messages are counted and capped per day, non-urgent finds wait for the brief, and pacing follows what he reacts to.
 
 ## 4. Grounding
 - **Never states a current fact from memory alone.** Built (lookup routing, rule 2).
