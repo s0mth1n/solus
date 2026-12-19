@@ -342,7 +342,6 @@ def test_an_unreadable_store_is_not_renamed_as_corrupt(tmp_path):
     con.close()
     os.chmod(db, 0o000)
     try:
-        assert B and True
         with pytest.raises(Exception):
             Store(str(data))
         assert not list(data.glob("solus.db.corrupt-*")), \

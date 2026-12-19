@@ -43,14 +43,24 @@ def test_truncated_db_opens_or_is_set_aside_never_crashes(tmp_path):
     with open(p, "r+b") as f:
         f.truncate(size // 2)
     st = Store(d)                       # must not raise
+    # THE NAME PROMISES ONE OF TWO OUTCOMES, SO SAY WHICH (#167): the store
+    # opened and answered, or the damaged file was set aside. A store that
+    # did neither used to pass, because the only check was "no exception".
     try:
         st.db.execute("SELECT count(*) FROM memory").fetchone()
+        opened = True
     except Exception:
-        # damage showed up on first use: the next boot recovers
-        st.close()
-        st = Store(d)
-        st.db.execute("SELECT count(*) FROM memory").fetchone()
+        opened = False
+    aside = bool(st.recovered_from)
     st.close()
+    assert opened or aside, (
+        "the truncated store neither opened nor was set aside")
+    if not opened:
+        # damage showed up on first use: the next boot recovers, and it has
+        # to actually answer this time rather than fail again quietly
+        st = Store(d)
+        st.db.execute("SELECT count(*) AS n FROM memory").fetchone()
+        st.close()
 
 
 def test_zeroed_header_is_set_aside(tmp_path):
@@ -72,3 +82,11 @@ def test_stale_wal_and_shm_files_do_not_block_start(tmp_path):
     st = Store(d)
     st.db.execute("SELECT 1").fetchone()
     st.close()
+    # THE JUNK IS THE POINT (#167): a store that opened while leaving the
+    # stale files in place would pass the call above and pay for it on every
+    # start after this one.
+    for name in ("solus.db-wal", "solus.db-shm"):
+        path = os.path.join(d, name)
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                assert b"junk" not in fh.read(), name + " was left as it was"

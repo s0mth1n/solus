@@ -70,6 +70,12 @@ def test_corrupt_pending_value_does_not_crash_boot(tmp_path):
     app.store.kv_set("pending_msgs", "{not json")
     run(app._boot_recovery())
     srv.stop()
+    # THE VALUE IS THE POINT (#167): a boot that leaves "{not json" in place
+    # re-parses it on every start and passes a test that only calls boot.
+    got = app.store.kv_get("pending_msgs", "")
+    assert "{not json" not in (got or ""), got
+    if got:
+        json.loads(got)
 
 
 from test_core import make_app  # noqa: E402
