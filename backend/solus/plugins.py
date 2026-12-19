@@ -38,11 +38,25 @@ import asyncio
 import importlib.util
 import os
 import re
+import stat
 import sys
 
 HOOKS = ("boot", "turn_start", "turn_end", "shutdown")
 HOOK_TIMEOUT = 10.0
-_NAME = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
+# what a plugin's failure may NOT swallow: a cancel of the turn or the boot,
+# and Ctrl-C. Everything else it raises (SystemExit from sys.exit() included)
+# is a broken plugin, reported and skipped, never a stopped agent.
+_PASS_THROUGH = (asyncio.CancelledError, KeyboardInterrupt)
+# lower-case letters and digits with single inner underscores: no "__" (that
+# is the separator in plugin__<name>__<tool>, so "a__b" would share a deny glob
+# with "a"), no trailing "_" (plugin__a_ would match plugin__a__*), and
+# fullmatch, because "$" also matches before a trailing newline
+_NAME = re.compile(r"[a-z](?:_?[a-z0-9])*")
+_NAME_MAX = 32
+
+
+def _good_name(name: str) -> bool:
+    return len(name) <= _NAME_MAX and _NAME.fullmatch(name) is not None
 
 
 def plugins_dir(data_dir: str) -> str:
@@ -91,10 +105,40 @@ def _source(base: str, name: str):
         if not os.path.isfile(path):
             continue
         # a link that leads out of the plugins dir is not a plugin he put there
-        if not os.path.realpath(path).startswith(real_base + os.sep):
+        real = os.path.realpath(path)
+        if not real.startswith(real_base + os.sep):
             return None, "its file is outside the plugins folder"
+        # code that someone other than this user (or root) can change is not
+        # code he named: the sshd StrictModes rule, for the file and every
+        # folder between it and the plugins folder, that folder included
+        weak = _writable_by_others(real, real_base)
+        if weak:
+            return None, f"{weak} can be changed by another user"
         return path, pkg
     return None, "no such file in the plugins folder"
+
+
+def _writable_by_others(real: str, real_base: str):
+    """The first of the file, its folders up to the plugins folder, and the
+    plugins folder itself that is group/world writable or owned by another
+    user, or None."""
+    me = os.geteuid()
+    p = real
+    while True:
+        try:
+            st = os.stat(p)
+        except OSError:
+            return "its file"
+        if st.st_uid not in (me, 0) \
+                or st.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            return "the plugins folder" if p == real_base else (
+                "its file" if p == real else "its folder")
+        if p == real_base:
+            return None
+        parent = os.path.dirname(p)
+        if parent == p:
+            return None
+        p = parent
 
 
 def _import(name: str, path: str, pkg: bool):
@@ -145,9 +189,9 @@ class PluginHost:
             if name in seen:
                 continue
             seen.add(name)
-            if not _NAME.match(name):
+            if not _good_name(name):
                 self._break(name, "not a plugin name (lower-case letters, "
-                                  "digits and _ only)")
+                                  "digits and single inner _ only)")
                 continue
             path, pkg = _source(base, name)
             if path is None:
@@ -155,7 +199,9 @@ class PluginHost:
                 continue
             try:
                 mod = _import(name, path, pkg)
-            except Exception as e:      # noqa: BLE001 - a bad plugin is skipped
+            except _PASS_THROUGH:
+                raise
+            except BaseException as e:  # noqa: BLE001 - sys.exit() included
                 self._break(name, f"failed to import: {type(e).__name__}: "
                                   f"{str(e)[:120]}")
                 continue
@@ -166,7 +212,9 @@ class PluginHost:
             app = PluginApp(name, self._trace)
             try:
                 reg(app)
-            except Exception as e:      # noqa: BLE001
+            except _PASS_THROUGH:
+                raise
+            except BaseException as e:  # noqa: BLE001
                 self._break(name, f"register(app) raised {type(e).__name__}: "
                                   f"{str(e)[:120]}")
                 continue
@@ -180,7 +228,7 @@ class PluginHost:
                     done.append(full)
             except Exception as e:      # noqa: BLE001
                 for full in done:
-                    _tools._IMPLS.pop(full, None)
+                    _tools.unregister_plugin_tool(full)
                 self._break(name, f"a tool was refused: {str(e)[:160]}")
                 continue
             self._schemas += schemas
@@ -204,7 +252,9 @@ class PluginHost:
                 if asyncio.iscoroutine(out):
                     await asyncio.wait_for(out, HOOK_TIMEOUT)
                 ok += 1
-            except Exception as e:      # noqa: BLE001 - a hook never stops us
+            except _PASS_THROUGH:
+                raise
+            except BaseException as e:  # noqa: BLE001 - a hook never stops us
                 reason = ("timed out" if isinstance(e, asyncio.TimeoutError)
                           else f"{type(e).__name__}: {str(e)[:120]}")
                 self.hook_failures.append((name, point, reason))

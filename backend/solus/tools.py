@@ -1947,6 +1947,11 @@ def tool_offered(name: str, ctx) -> bool:
         return False
     if name in WORKER_ONLY and not getattr(ctx, "is_worker", False):
         return False
+    # A PLUGIN TOOL IS A WORKER'S (row 75): only worker_catalog offers the
+    # plugins' schemas, so the front's door refuses one too - a chat turn (or
+    # a guest in a group) naming it gets what it was never offered otherwise
+    if name.startswith("plugin__") and not getattr(ctx, "is_worker", False):
+        return False
     return True
 
 
@@ -1976,7 +1981,7 @@ def _not_offered(name: str, ctx) -> str:
     elif not getattr(getattr(ctx, "cfg", None), "shell_enabled", True) \
             and name in ("shell", "execute_code"):
         why = "the shell is switched off on this box"
-    elif name in WORKER_ONLY:
+    elif name in WORKER_ONLY or name.startswith("plugin__"):
         why = "that tool belongs to a worker's turn, not to the chat"
     else:
         why = "it is not in the tool list this turn was given"
@@ -2142,29 +2147,55 @@ _REQUIRED = {t["function"]["name"]: tuple(
 # asks deny_reason, tool_allowed and tool_offered about it exactly as it asks
 # about shell. The function gets the arguments and nothing else: no context,
 # no store, no app, so the registry is the only authority it is handed.
-_PLUGIN_TOOL_NAME = re.compile(r"^plugin__[a-z][a-z0-9_]{0,31}__[a-z][a-z0-9_]{0,40}$")
+# plugin and tool parts are lower-case letters and digits with single inner
+# underscores, so the first "__" after the prefix is the only split and a
+# deny glob plugin__<name>__* reaches that plugin's tools and no other's.
+# fullmatch: "$" would let a trailing newline into the name the model sees.
+_PLUGIN_TOOL_NAME = re.compile(
+    r"plugin__([a-z](?:_?[a-z0-9])*)__([a-z](?:_?[a-z0-9])*)")
+_PLUGIN_PROP = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
 
 
 def register_plugin_tool(name: str, description: str, parameters: dict,
                          fn) -> dict:
     """Put one plugin tool in the registry and return its schema.
 
-    Raises ValueError for a name outside the plugin__ shape or one that is
-    already a tool, so the loader can report the plugin as broken rather than
-    let it replace something the owner already trusts."""
-    if not isinstance(name, str) or not _PLUGIN_TOOL_NAME.match(name):
+    Raises ValueError for a name outside the plugin__ shape, one that is
+    already a tool, or a parameter schema a provider would reject, so the
+    loader can report the plugin as broken rather than let it replace
+    something the owner already trusts or break every worker call that
+    offers it."""
+    m = _PLUGIN_TOOL_NAME.fullmatch(name) if isinstance(name, str) else None
+    if m is None or len(m.group(1)) > 32 or len(m.group(2)) > 41:
         raise ValueError(f"a plugin tool must be named plugin__<plugin>__<tool>, "
                          f"not {name!r}")
     if name in _IMPLS:
         raise ValueError(f"{name} is already a tool")
     if not callable(fn):
         raise ValueError(f"{name} has no function to run")
-    params = parameters if isinstance(parameters, dict) else {}
-    props = params.get("properties") if "properties" in params else params
-    required = [str(r) for r in (params.get("required") or [])] \
-        if "properties" in params else []
-    schema = _fn(name, str(description or name)[:600], dict(props or {}),
-                 required)
+    params = {} if parameters is None else parameters
+    if not isinstance(params, dict):
+        raise ValueError(f"{name}: parameters must be a mapping")
+    if "properties" in params:
+        props, required = params.get("properties"), params.get("required")
+    else:
+        props, required = params, None
+    props = {} if props is None else props
+    required = [] if required is None else required
+    if not isinstance(props, dict) or not all(
+            isinstance(k, str) and _PLUGIN_PROP.fullmatch(k)
+            and isinstance(v, dict) for k, v in props.items()):
+        raise ValueError(f"{name}: each parameter needs a plain name and a "
+                         "schema mapping")
+    if not isinstance(required, list) or not all(
+            isinstance(r, str) and r in props for r in required):
+        raise ValueError(f"{name}: required must list parameters it has")
+    schema = _fn(name, str(description or name)[:600], dict(props),
+                 list(required))
+    try:
+        json.dumps(schema)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: its schema is not plain JSON") from None
 
     def _impl(args, ctx, app):
         return fn(dict(args or {}))
@@ -2172,6 +2203,14 @@ def register_plugin_tool(name: str, description: str, parameters: dict,
     _IMPLS[name] = _impl
     _REQUIRED[name] = tuple(required)
     return schema
+
+
+def unregister_plugin_tool(name: str) -> None:
+    """Take back a plugin tool the loader registered (a later tool of the
+    same plugin was refused). Only plugin__ names: never a built-in."""
+    if isinstance(name, str) and name.startswith("plugin__"):
+        _IMPLS.pop(name, None)
+        _REQUIRED.pop(name, None)
 
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
@@ -2437,7 +2476,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
     if _g and name in GROUP_PRIVATE_READERS:
         return ("refused: that is his private record and this is a group. "
                 "Nothing was read. Ask him in his own chat.")
-    if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
+    if _g and not _g.get("owner") and (name in GROUP_GUEST_BLOCKED
+                                       or name.startswith("plugin__")):
         # A MEMBER'S REQUEST IS CONVERSATION, NOT AN ACTION. Being allowed to
         # trigger it in a group grants nothing that changes state on his
         # account: only he acts, unless a named act grant says otherwise
@@ -5067,6 +5107,12 @@ def _write_file(args, ctx, app):
             "soul.md", "user.md", "memory.md", "notes.md"):
         return ("denied: that file feeds the assistant's own prompt and "
                 "only the owner changes it. Write the result under out/.")
+    # plugins/ holds code the agent imports at boot with its own privileges
+    # (row 75): a worker writing there turns one tool call into unconfined
+    # code on every later start
+    if top == "plugins":
+        return ("denied: that folder holds code the assistant runs at start "
+                "and only the owner changes it. Write the result under out/.")
     if getattr(ctx, "scheduled_reduced", False) and top != "out":
         return ("denied: an unattended job can only write under out/.")
     deny = _scratch_guard(ctx, path)

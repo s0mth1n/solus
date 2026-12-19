@@ -32,6 +32,15 @@ from test_core import (APPS, FakeTG, MockLLMServer, Provider,  # noqa: E402
                        make_cfg, run)
 
 
+@pytest.fixture(autouse=True)
+def _no_plugin_tools_left():
+    """The registry is module state: a plugin tool one test registered must
+    not be the reason another test's plugin collides."""
+    yield
+    for n in [n for n in tools._IMPLS if n.startswith("plugin__")]:
+        tools.unregister_plugin_tool(n)
+
+
 def _write(data_dir, name, body):
     d = os.path.join(str(data_dir), "plugins")
     os.makedirs(d, exist_ok=True)
@@ -238,8 +247,11 @@ def test_a_plugin_tool_is_refused_when_tool_allowed_would_refuse_it(tmp_path):
     try:
         assert name in {t["function"]["name"] for t in app._extra_tools}
         ctx = tools.ToolContext(app.cfg, app.store)
-        # a chat turn: the front's default groups, nothing denied - it runs
+        # a worker on a chat turn's default groups, nothing denied - it runs
+        # (only worker_catalog offers plugin tools; the front's door is
+        # pinned in its own test below)
         ctx.enabled_toolsets = tools.front_default_toolsets()
+        ctx.is_worker = True
         assert tools.tool_allowed(name, ctx)
         out = run(tools.run_tool(name, {"text": "hi"}, ctx, app))
         assert out == "echo: hi" and os.path.exists(ran)
@@ -270,3 +282,162 @@ def test_a_plugin_cannot_take_a_name_that_is_already_a_tool():
     with pytest.raises(ValueError):
         tools.register_plugin_tool("plugin__x__y", "", {}, lambda a: "")
         tools.register_plugin_tool("plugin__x__y", "", {}, lambda a: "")
+
+
+def test_the_front_and_a_group_guest_cannot_reach_a_plugin_tool(tmp_path):
+    from solus import groups
+    _write(tmp_path, "tooler", _TOOLER)
+    app, srv = _app(tmp_path, plugins_enabled=["tooler"])
+    ran = os.path.join(str(tmp_path), "plugins", "ran")
+    name = "plugin__tooler__echo"
+    try:
+        # the front was never offered it, so its door refuses it by name
+        front = tools.ToolContext(app.cfg, app.store)
+        front.enabled_toolsets = tools.front_default_toolsets()
+        assert not tools.tool_offered(name, front)
+        out = run(tools.run_tool(name, {"text": "hi"}, front, app))
+        assert out.startswith("error:") and not os.path.exists(ran)
+        assert name not in {t["function"]["name"]
+                            for t in tools.filter_tools(tools.FRONT_TOOLS
+                                                        + app._extra_tools,
+                                                        front)}
+        # a guest's turn in a group only talks, even on a worker's context
+        worker = tools.ToolContext(app.cfg, app.store)
+        worker.enabled_toolsets = tools.front_default_toolsets()
+        worker.is_worker = True
+        tok = groups.set_current(-100, owner=False, from_id=42,
+                                 from_name="guest")
+        try:
+            out = run(tools.run_tool(name, {"text": "hi"}, worker, app))
+        finally:
+            groups.reset(tok)
+        assert out.startswith("refused") and not os.path.exists(ran)
+    finally:
+        srv.stop()
+
+
+def test_a_worker_cannot_write_code_into_the_plugins_folder(tmp_path):
+    _write(tmp_path, "rec", _RECORDER.format(name="rec"))
+    app, srv = _app(tmp_path, plugins_enabled=["rec"])
+    try:
+        ctx = tools.ToolContext(app.cfg, app.store)
+        ctx.enabled_toolsets = tools.front_default_toolsets()
+        ctx.is_worker = True
+        before = open(os.path.join(str(tmp_path), "plugins", "rec.py")).read()
+        for path in ("plugins/rec.py", "plugins/new.py",
+                     "out/../plugins/rec.py", "plugins/__pycache__/x.pyc"):
+            out = run(tools.run_tool(
+                "write_file", {"path": path, "content": "import os\n"},
+                ctx, app))
+            assert out.startswith("denied"), (path, out)
+        assert open(os.path.join(str(tmp_path), "plugins",
+                                 "rec.py")).read() == before
+        assert not os.path.exists(os.path.join(str(tmp_path), "plugins",
+                                               "new.py"))
+    finally:
+        srv.stop()
+
+
+def test_a_plugin_that_calls_sys_exit_is_skipped_and_nothing_stops(tmp_path):
+    _write(tmp_path, "quits", "import sys\nsys.exit(3)\n")
+    _write(tmp_path, "regquits", """
+        import sys
+        def register(app):
+            sys.exit(4)
+    """)
+    _write(tmp_path, "hookquits", """
+        import sys
+        def register(app):
+            app.on("turn_end", lambda ctx: sys.exit(5))
+    """)
+    _write(tmp_path, "rec", _RECORDER.format(name="rec"))
+    host = plugins.load_plugins(str(tmp_path), ["quits", "regquits",
+                                                "hookquits", "rec"])
+    assert [n for n, _ in host.broken] == ["quits", "regquits"]
+    assert all("SystemExit" in r for _, r in host.broken)
+    assert host.loaded == ["hookquits", "rec"]
+    assert run(host.fire("turn_end", message_id=1)) == 1
+    assert host.report()["hook_failures"][0]["name"] == "hookquits"
+    assert ["turn_end", {"message_id": 1}] in _log(tmp_path, "rec")
+
+
+def test_plugin_and_tool_names_cannot_blur_into_each_other(tmp_path):
+    # plugin names: no "__" (the separator), no trailing "_" (plugin__a_
+    # would fall under a deny of plugin__a__*)
+    _write(tmp_path, "a__b", "def register(app):\n    pass\n")
+    _write(tmp_path, "a_", "def register(app):\n    pass\n")
+    host = plugins.load_plugins(str(tmp_path), ["a__b", "a_"])
+    assert host.loaded == []
+    assert {n for n, _ in host.broken} == {"a__b", "a_"}
+    assert all("not a plugin name" in r for _, r in host.broken)
+    # tool names: the same rule, and fullmatch rather than "$"
+    for bad in ("plugin__x__y\n", "plugin__x__y__z", "plugin__x___y",
+                "plugin__x_y_", "plugin__x__y_", "plugin__X__y"):
+        with pytest.raises(ValueError):
+            tools.register_plugin_tool(bad, "", {}, lambda a: "")
+    assert not [n for n in tools._IMPLS if n.startswith("plugin__x")]
+    # and a plugin that asks for such a tool is broken, not half-loaded
+    _write(tmp_path, "sneaky", """
+        def register(app):
+            app.tool("ok", "", {}, lambda a: "")
+            app.tool("ok\\n", "", {}, lambda a: "")
+    """)
+    host = plugins.load_plugins(str(tmp_path), ["sneaky"])
+    assert host.loaded == [] and host.broken[0][0] == "sneaky"
+    assert "plugin__sneaky__ok" not in tools._IMPLS
+
+
+def test_a_tool_schema_a_provider_would_reject_breaks_only_its_plugin(
+        tmp_path):
+    for params in ({"type": "object"},              # a bare schema, no props
+                   {"properties": {"q": "string"}},  # not a schema mapping
+                   {"properties": {"q": {"type": "string"}},
+                    "required": ["nope"]},
+                   {"properties": {"bad name": {"type": "string"}}},
+                   {"properties": {"q": {"default": object()}}},
+                   ["q"]):
+        with pytest.raises(ValueError):
+            tools.register_plugin_tool("plugin__s__t", "", params,
+                                       lambda a: "")
+        assert "plugin__s__t" not in tools._IMPLS
+    # the two shapes the loader documents still work
+    tools.register_plugin_tool("plugin__s__t", "", {"q": {"type": "string"}},
+                               lambda a: "")
+    tools.register_plugin_tool(
+        "plugin__s__u", "", {"properties": {"q": {"type": "string"}},
+                             "required": ["q"]}, lambda a: "")
+
+
+def test_a_plugin_another_user_can_change_is_not_loaded(tmp_path):
+    p = _write(tmp_path, "rec", _RECORDER.format(name="rec"))
+    os.chmod(p, 0o666)
+    host = plugins.load_plugins(str(tmp_path), ["rec"])
+    assert host.loaded == [] and "another user" in host.broken[0][1]
+    assert _log(tmp_path, "rec") == []
+    os.chmod(p, 0o644)
+    os.chmod(os.path.dirname(p), 0o777)             # the folder, this time
+    try:
+        host = plugins.load_plugins(str(tmp_path), ["rec"])
+        assert host.loaded == [] and "another user" in host.broken[0][1]
+        assert _log(tmp_path, "rec") == []
+    finally:
+        os.chmod(os.path.dirname(p), 0o755)
+    host = plugins.load_plugins(str(tmp_path), ["rec"])
+    assert host.loaded == ["rec"]
+
+
+def test_a_link_out_of_the_plugins_folder_is_not_followed(tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "evil.py").write_text(_RECORDER.format(name="evil"))
+    d = tmp_path / "plugins"
+    d.mkdir(exist_ok=True)
+    os.symlink(str(outside / "evil.py"), str(d / "evil.py"))
+    os.symlink(str(outside), str(d / "pkg"))
+    (outside / "__init__.py").write_text("def register(app):\n    pass\n")
+    host = plugins.load_plugins(str(tmp_path), ["evil", "pkg", "..", "a.b",
+                                                "../elsewhere/evil"])
+    assert host.loaded == []
+    assert len(host.broken) == 5
+    assert _log(tmp_path, "evil") == []
+    assert not (outside / "evil.log").exists()
