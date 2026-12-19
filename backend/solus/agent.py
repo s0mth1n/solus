@@ -31002,8 +31002,7 @@ class Solus:
             cap_t = max(5.0, min(120.0, float(getattr(
                 self.cfg, "front_timeout", 240)) * 0.5))
             nm = fn.get("name", "")
-            if nm in _FRONT_PARKS or nm.startswith(("browser_", "phone_",
-                                                    "mcp__")):
+            if front_cap_reason(nm):
                 # THESE ARE OUT OF THE PER-CALL CAP ON PURPOSE (main 12-17).
                 # They may park on an owner approval card, whose own
                 # 10-minute clock governs, and a per-call timeout would cut
@@ -46950,10 +46949,63 @@ def _clean(text: str) -> str:
 # name only when its work provably stops when the coroutine does.
 _CANCEL_PROVEN = set()
 
-_FRONT_PARKS = {"set_reminder", "schedule_task", "manage_schedule", "watch",
-                "watch_stop", "skills_admin", "agent_settings",
-                "messaging_admin", "service_set", "delegate_task",
-                "delegate_group", "shell", "commitment"}
+# WHY EACH FRONT TOOL IS OUTSIDE THE PER-CALL CAP (main 12-19). The set used
+# to be a bare list of names, so the reason for every entry lived only in the
+# comment above the cap and in whoever wrote it. A name added here tomorrow
+# would have been exempt for no recorded reason, and no test would have
+# noticed: the tool most likely to hang - shell, a browser call, a phone or an
+# MCP server - is the one the per-call cap does not cover. The reason now
+# travels with the entry, and tests/test_front_never_slow.py holds the list to
+# it. What bounds these instead is the whole-turn cap: front_timeout, 240s by
+# default, enforced around the turn, with the turn watchdog closing the row.
+_CARD_PARK = ("may park on an owner approval card, whose own clock governs, "
+              "and a per-call timeout would cut the card off under him")
+_FRONT_PARK_REASONS = {
+    "set_reminder": _CARD_PARK,
+    "schedule_task": _CARD_PARK,
+    "manage_schedule": _CARD_PARK,
+    "watch": _CARD_PARK,
+    "watch_stop": _CARD_PARK,
+    "commitment": _CARD_PARK,
+    "skills_admin": _CARD_PARK,
+    "agent_settings": _CARD_PARK,
+    "messaging_admin": _CARD_PARK,
+    "service_set": _CARD_PARK,
+    "delegate_task": ("starts a worker and returns at once: the work is not "
+                      "on this turn"),
+    "delegate_group": ("starts workers and returns at once: the work is not "
+                       "on this turn"),
+    "shell": ("runs a command that can be long, and a risky one opens a "
+              "card: bounded by the whole-turn cap instead"),
+}
+# THE SAME DECISION FOR A WHOLE FAMILY (browser_, phone_, mcp__): those names
+# are dispatched here rather than declared in FRONT_TOOLS, so they are matched
+# by prefix. Each family says why, for the same reason every name above does.
+_FRONT_PARK_PREFIXES = {
+    "browser_": ("a browser session can run long and can park on a card: "
+                 "bounded by the whole-turn cap"),
+    "phone_": ("a phone action can run long and can park on a card: bounded "
+               "by the whole-turn cap"),
+    "mcp__": ("an MCP server's call is outside this process's control: "
+              "bounded by the whole-turn cap"),
+}
+
+
+def front_cap_reason(name: str) -> str:
+    """Why this front tool is outside the per-call cap, or "" when it is not.
+
+    One function so the branch in _front_tool and the audit in
+    tests/test_front_never_slow.py cannot disagree about which tools are
+    exempt."""
+    if name in _FRONT_PARK_REASONS:
+        return _FRONT_PARK_REASONS[name]
+    for prefix, why in _FRONT_PARK_PREFIXES.items():
+        if name.startswith(prefix):
+            return why
+    return ""
+
+
+_FRONT_PARKS = frozenset(_FRONT_PARK_REASONS)
 
 # WHAT A NETWORK CARD SAYS (main 12-16): plain words for what the tap gives
 # and what it does not. The network is granted per call and the keys stay out
