@@ -37,28 +37,35 @@ def _cfg(**kw):
 def _mcp_or_skip():
     """The MCP SDK, or a skip that says which kind of absent it was.
 
-    `_mcp_or_skip()` skips only when the module is MISSING. When
-    the package directory is on sys.path - pytest puts it there - `import
-    mcp` finds the package's own `solus/mcp.py`, whose relative import raises
-    `ImportError: attempted relative import with no known parent package`,
-    and a graceful skip becomes a hard failure. Ten tests failed that way on
-    CI at main's head while the SDK was installed.
+    `pytest.importorskip("mcp")` skips only when the module is MISSING. When
+    the package directory is on sys.path - pytest puts it there - the name
+    `mcp` resolves to the package's own `solus/mcp.py`, whose relative import
+    raises `ImportError: attempted relative import with no known parent
+    package`. A graceful skip then becomes a hard failure, which is how ten
+    tests were red on CI while the SDK was installed.
 
-    So: skip when the SDK is genuinely absent, and skip with a different
-    sentence when what answered was our own file, because that is a path
-    problem and not a missing package.
+    The module is LOCATED before it is imported, so the two cases are told
+    apart without executing either: no spec means the SDK is absent, a spec
+    pointing inside the package means the name was shadowed, and only a real
+    spec is imported. Skipping on the shadow is honest - the SDK cannot be
+    reached from this process - and the sentence says which it was, so the
+    next reader does not count ten skips as ten bugs or ten passes.
     """
+    import importlib.util
     import os as _os
     try:
-        import mcp as _mcp
-    except ModuleNotFoundError:
+        spec = importlib.util.find_spec("mcp")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None:
         pytest.skip("the official MCP SDK is not installed")
-    where = getattr(_mcp, "__file__", "") or ""
+    where = spec.origin or ""
     if _os.path.basename(_os.path.dirname(where)) == "solus":
-        pytest.skip("'mcp' resolved to the package's own solus/mcp.py (the "
-                    "package directory is on sys.path), so the SDK cannot be "
-                    "imported from here")
-    return _mcp
+        pytest.skip("the name 'mcp' resolves to the package's own "
+                    "solus/mcp.py because the package directory is on "
+                    "sys.path, so the SDK cannot be reached from here "
+                    "(#266)")
+    return importlib.import_module("mcp")
 
 
 def test_a_token_is_stored_as_a_secret_on_the_servers_host():
@@ -439,3 +446,35 @@ def test_a_real_streamable_http_server_through_the_sdk():
     assert [t["name"] for t in tools] == ["echo"]
     assert text == "echo:hi"
     assert is_error is False
+
+
+def test_the_skip_says_which_kind_of_absent_it_hit(monkeypatch):
+    """The two absents are different problems, and the helper must tell them
+    apart without importing either - locating the module is enough."""
+    import importlib.util
+    import os
+
+    import pytest as _pytest
+
+    import test_mcp_oauth as _self
+
+    real = importlib.util.find_spec
+
+    def shadowed(name, *a, **k):
+        if name != "mcp":
+            return real(name, *a, **k)
+        here = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "solus", "mcp.py")
+        return importlib.util.spec_from_file_location("mcp", here)
+
+    monkeypatch.setattr(importlib.util, "find_spec", shadowed)
+    with _pytest.raises(_pytest.skip.Exception) as caught:
+        _self._mcp_or_skip()
+    assert "solus/mcp.py" in str(caught.value)
+
+    monkeypatch.setattr(importlib.util, "find_spec",
+                        lambda name, *a, **k: None if name == "mcp"
+                        else real(name, *a, **k))
+    with _pytest.raises(_pytest.skip.Exception) as caught:
+        _self._mcp_or_skip()
+    assert "not installed" in str(caught.value)
