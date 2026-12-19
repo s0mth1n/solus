@@ -4,16 +4,7 @@ Solus is a personal agent for one person, living on their own small VPS. It shou
 
 **Solus has no commands.** Everything goes through plain words, plus buttons on cards where a choice is needed. The one exception is Telegram's own /start, which Telegram needs to open a chat.
 
-- **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.
-- **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.
-- **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
-- **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
-
-**It is one chat agent that does everything itself.**
-
-- **One continuous conversation.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage. Deciding what to keep, summarise, recall or forget is Solus's own job, done out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
-- **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
-- **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+**It is one chat agent that does everything itself.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage.
 
 ## What it is, and what it isn't
 
@@ -23,14 +14,72 @@ Solus is a personal agent for one person, living on their own small VPS. It shou
 - **Depth over breadth.** A feature is worth adding when it helps the owner in a real situation, not because a competitor has it.
 - **Phone and desktop control are left out for now,** by the owner's word on 19 Dec 2026.
 
-## How it should feel to talk to
+## The rules, by block
+
+Every rule for how Solus behaves is filed under one of these blocks, one
+plain testable line each. A block that says nothing is filed yet is waiting
+for its rules to move in from the docs that still carry them; when the move is
+done, this file is the only place they live.
+
+### Conversation
 
 - **It understands plain messages.** While a task runs, a message can be a side question (answer it now, keep the task going), a correction (fold it into the task), new work (take it on), or a stop (stop, and say so). Solus works out which one it is.
 - **"What can you do?" gets a plain answer,** in a few lines of what to ask for, not a list of commands.
 - **It always replies.** It never goes silent while busy. A message gets an answer, a short line, or a visible sign that it landed.
+- **A row is done only when its text holds something the ask can use:** a figure, a completed action, or the reason there is none.
+- **An empty reply, a bare "done", or a promise with no figure and no completed action** is bounced once for the real answer, and then replaced by a line saying what stopped it.
+- **A run that stopped without a result** is spoken for, with its last tool outcome as the reason.
+- **A job's clarifying question is a real answer** and is delivered as written.
+- **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.
+- **A message that points back at a document just delivered** is answered from that document, and never asks him for something the document already holds.
+
+### Delegation
+
+- **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
+
+### Outcomes
+
 - **It carries work through to done.** It doesn't stop at the first step or hand the work back half-finished.
-- **It asks only when the choice is really the owner's.** That means money, messages to other people, things that can't be undone, or a genuine preference. Small choices it settles itself and mentions.
+
+### Memory
+
+- **It decides what to keep, summarise, recall or forget itself,** out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
+
+### Grounding
+
 - **It is honest about what it checked.** It says "I checked" only when it did. It says when something is a guess, and it never invents a result.
+- **One chain checks every reply,** whether it is the front turn's answer or the answer delivered for a delegated job.
+- **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it.
+- **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.
+- **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.
+
+### Doing
+
+- **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.
+- **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.
+- **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+
+### Trust
+
+- **It asks only when the choice is really the owner's.** That means money, messages to other people, things that can't be undone, or a genuine preference. Small choices it settles itself and mentions.
+- **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
+- **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
+
+### Decided not to guard
+
+These are shapes somebody has already looked at and decided not to close with
+a check. They are here so a later change meets the decision instead of
+re-opening it by accident.
+
+- **A silent schedule that produces a promise stays silent.** Nothing is delivered, and the run history is the record.
+- **A job that finishes with a clarifying question is delivered as written:** it is a real answer to an ambiguous ask, and the next message carries it.
+- **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.
+- **Asking which of several running jobs to stop is a legitimate question,** not a guard that failed: the answer needs a name only he can give.
+- **A follow-up about a delivered document needs no second check where a job's own text is delivered,** because the ask is answered from the document's rows before it can reach a job at all.
+
+### Learning
+
+Nothing is filed here yet.
 
 ## Design rules
 
