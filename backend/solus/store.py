@@ -2589,16 +2589,24 @@ def rebuild_indexes(conn, data_dir: str = "", names=None) -> dict:
     if "vault" in want:
         conn.execute("DELETE FROM vault_fts")
         n = 0
+        # A BLANK ROW IS NOT AN ENTRY, the rule vault_fts_add already
+        # applies: indexes_intact counts only rows that have text, so
+        # indexing an empty one made a successful rebuild report the index
+        # broken - and for a blank memory row the rebuild fixed memory and
+        # then reported vault broken, which it had not been before, so
+        # `solus doctor --fix` never converged (12-19).
         for r in conn.execute("SELECT id, text FROM memory WHERE "
                               "superseded_by IS NULL").fetchall():
+            t = " ".join(str(r[1] or "").split())[:2000]
+            if not t:
+                continue
             conn.execute("INSERT INTO vault_fts(source, ref, text) "
-                         "VALUES ('memory', ?, ?)",
-                         (str(r[0]), " ".join(r[1].split())[:2000]))
+                         "VALUES ('memory', ?, ?)", (str(r[0]), t))
             n += 1
         for r in conn.execute("SELECT id, content FROM messages").fetchall():
-            # every row, including one whose text is empty: the index and the
-            # table are then countable against each other
-            t = " ".join(str(r[1]).split())[:2000]
+            t = " ".join(str(r[1] or "").split())[:2000]
+            if not t:
+                continue
             conn.execute("INSERT INTO vault_fts(source, ref, text) "
                          "VALUES ('message', ?, ?)", (str(r[0]), t))
             n += 1
@@ -5876,47 +5884,17 @@ class Store:
 
     def rebuild_vault_fts(self) -> int:
         """Drop and re-derive the whole index from its sources. Runs when
-        the index is empty (fresh or upgraded database) and on demand."""
-        self.db.execute("DELETE FROM vault_fts")
-        # the document index is derived too, and it used to have no rebuild
-        # path at all: the chunks survived a rebuild while the index they are
-        # searched through did not, so a document that was indexed read as one
-        # that was never seen (12-16)
-        n = self.rebuild_document_fts()
-        for r in self.db.execute(
-                "SELECT id, text FROM memory WHERE superseded_by IS NULL"
-                ).fetchall():
-            self.db.execute(
-                "INSERT INTO vault_fts(source, ref, text) "
-                "VALUES ('memory', ?, ?)",
-                (str(r["id"]), " ".join(r["text"].split())[:2000]))
-            n += 1
-        for r in self.db.execute(
-                "SELECT id, content FROM messages").fetchall():
-            # every row, including one whose text is empty: the index and the
-            # table are then countable against each other, and a row that is
-            # skipped here is a store whose index can never be shown intact
-            t = " ".join(str(r["content"]).split())[:2000]
-            self.db.execute(
-                "INSERT INTO vault_fts(source, ref, text) "
-                "VALUES ('message', ?, ?)", (str(r["id"]), t))
-            n += 1
-        try:
-            from . import vault
-            for kind, slug in vault.list_pages(self.data_dir):
-                p = vault.read(self.data_dir, kind, slug)
-                if p:
-                    body = " ".join([p["title"]] + p["facts"]
-                                    + p["archived"])
-                    self.db.execute(
-                        "INSERT INTO vault_fts(source, ref, text) "
-                        "VALUES ('page', ?, ?)",
-                        (f"{kind}/{slug}", " ".join(body.split())[:2000]))
-                    n += 1
-        except Exception:
-            pass
-        self.db.commit()
-        return n
+        the index is empty (fresh or upgraded database) and on demand.
+
+        ONE IMPLEMENTATION (12-19): this was a second copy of
+        rebuild_indexes, and the two drifted - both indexed blank rows while
+        indexes_intact counts only rows with text, so a successful rebuild
+        reported the index broken and `solus doctor --fix` never converged.
+        The doctor calls the module function and the boot calls this, so a
+        blank-row rule that lives in two places is a rule that will disagree
+        with itself again.
+        """
+        return rebuild_indexes(self.db, self.data_dir, ["vault"])["vault"]
 
     def people_render(self, limit: int = 12, chars: int = 800) -> str:
         """One line per person for the prompt, newest first, hard-capped."""

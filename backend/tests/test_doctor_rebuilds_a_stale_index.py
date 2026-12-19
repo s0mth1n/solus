@@ -148,3 +148,40 @@ def test_the_repair_works_on_a_stopped_box_with_no_app(tmp_path):
         assert _store.indexes_intact(con)["vault"] is True
     finally:
         con.close()
+
+
+def test_a_blank_row_does_not_make_a_rebuilt_index_read_as_broken(tmp_path):
+    """A REPAIR THAT DOES NOT CONVERGE IS NOT A REPAIR (12-19).
+
+    The rebuild indexed every row, blank ones included, while the check counts
+    only rows that have text - so one whitespace-only message made a
+    successful rebuild report the vault index broken, and `solus doctor --fix`
+    listed the same index again on the next run. A blank memory row was worse:
+    the rebuild fixed memory and then reported vault broken, which it had not
+    been before.
+    """
+    app, srv = _app(tmp_path)
+    try:
+        _consistent(app)
+        db = app.store.db
+        db.execute("INSERT INTO memory(kind, text, ts) VALUES ('fact', ?, ?)",
+                   ("   ", time.time()))
+        db.execute("INSERT INTO messages(session, role, content, ts) "
+                   "VALUES ('chat', 'user', ?, ?)", ("  \n ", time.time()))
+        db.commit()
+        # a blank memory row IS drift for the memory index (external content:
+        # every row needs its entry), so the repair has to fix it
+        assert app.store.memory_fts_intact() is False
+        app.store.rebuild_memory_fts()
+        assert app.store.memory_fts_intact() is True
+        # and the vault index must not be reported broken by that same blank
+        # row after the rebuild, which is what did not converge before
+        app.store.rebuild_vault_fts()
+        assert app.store.vault_fts_intact() is True
+        # the doctor agrees: no fts line at all after the repair
+        assert _fts_line(doctor.doctor(app)) == []
+        # and a second repair changes nothing, which is what converging means
+        app.store.rebuild_vault_fts()
+        assert app.store.vault_fts_intact() is True
+    finally:
+        srv.stop()
