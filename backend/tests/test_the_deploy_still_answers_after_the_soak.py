@@ -57,8 +57,22 @@ def test_the_deploy_still_answers_after_the_real_soak():
             timeout=600)
         assert rc == 0, out[-2000:]
         assert "solus up" in out, out[-2000:]
-        # the install's second read is the soak; it must have waited it
-        assert f"waiting {SOAK}s and asking it again" in out, out[-2000:]
+        # THE SOAK'S VERDICT, NOT ITS SENTENCE (12-19). This asserted the
+        # installer's old line, "waiting 120s and asking it again", which
+        # 12-17 replaced: a fixed sleep held a core for two minutes on his
+        # one-core box, so soak_check now watches the health pulse and
+        # returns as soon as it has moved twice, bounded by the same ceiling.
+        # The deploy's behaviour is unchanged and is what this test exists
+        # for: it pays the deploy's own number rather than the rehearsal's 5,
+        # and it ends saying the process was still answering. The verdict is
+        # read with the product's own reader (_soak_verdict, pinned by
+        # test_the_deploy_soak_is_still_120), so a rewording of any of the
+        # three lines does not red this test - only a deploy that stops
+        # paying the soak, or one that ends with the box gone.
+        assert "soak skipped" not in out, out[-2000:]
+        assert f"{SOAK}s" in out, out[-2000:]      # the deploy's own ceiling
+        soaked, line = rehearsal._soak_verdict(out)
+        assert soaked is True, (line, out[-2000:])
         health = rehearsal._health(py, cfg, prefix, env)
         assert health.get("ok") is True, health
     finally:
