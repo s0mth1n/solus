@@ -258,16 +258,29 @@ def test_today_morning_at_6pm_never_schedules_a_past_due(tmp_path):
         srv.stop()
 
 
-def test_a_bare_hour_that_has_passed_is_not_unintelligible(tmp_path):
-    """"at 4" at 6pm returned None, so he was told he was unreadable."""
+def test_a_bare_hour_that_has_passed_is_the_next_one(tmp_path):
+    """"at 4" at 6pm returned None, so he was told he was unreadable.
+
+    RULING CHANGED 12-19 (main). This used to ask ("4pm today has passed -
+    did you mean tomorrow?"). The ask was right in shape and wrong in
+    practice: the guard that asks "did he name a time?" reads a raise as no
+    clock, so "remind me at 5 to call the plumber and note that the boiler is
+    making a noise" was answered "his message gives no time" and nothing was
+    set - the most natural reminder shape in the language, refused. A bare
+    hour is the next one now, and the reply names the one it took.
+    """
     now = datetime(2026, 12, 16, 18, 0, tzinfo=_tz())
     app, srv = _app(tmp_path, now)
     try:
         out = app.schedule_from_text("at 4", "call suresh")
         assert "could not read the time" not in out, out
-        assert "4pm today has passed" in out, out
-        assert "tomorrow" in out, out
-        assert _due(app) is None
+        assert out.startswith("scheduled"), out
+        due = _due(app)
+        assert due is not None, out
+        assert "4pm" in out or "16:00" in out, out
+        # the next 4 o'clock from 18:00 is tomorrow at 16:00
+        assert datetime.fromtimestamp(due, _tz()).strftime("%Y-%m-%d") \
+            == "2026-12-17", due
         # and a bare hour still ahead is untouched
         assert app.schedule_from_text("at 11", "call suresh").startswith(
             "scheduled")

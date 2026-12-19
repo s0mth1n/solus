@@ -37440,10 +37440,16 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             due = _mk(0, hh % 12 + 12, 0)
             if due > _now:
                 return None, due, None
-            # the hour read fine; its pm is simply behind us. This used to
-            # return None, and the caller told him he was unintelligible.
-            raise _WhenError(
-                f"{hh}pm today has passed - did you mean tomorrow?")
+            # A BARE HOUR IS THE NEXT ONE, NOT THE ONE THAT PASSED (main
+            # 12-19). Raising here made a plain "remind me at 5 to call the
+            # plumber" answer "his message gives no time" - the guard asks
+            # this resolver whether he named a clock, and a raise reads as no
+            # clock at all - so the most natural reminder shape in the
+            # language was refused rather than set. The hour read fine; its pm
+            # is simply behind us, so the next one is tomorrow at that hour.
+            # A time he named explicitly ("5pm today") still raises: there he
+            # named a day too, and that one has passed.
+            return None, _mk(1, hh % 12 + 12, 0), None
         return None
     return None
 
