@@ -26287,13 +26287,15 @@ class Solus:
                 # ever landed): one honest line names the wait.
                 self._react_pick(reply_to, reacts.QUEUED)
                 self.trace("turn_queued", retry_after=round(e.retry_after))
-                if e.retry_after > 30:
-                    _park = ("All my models are rate-limited right now "
-                             "- this answers itself as soon as one "
-                             "frees up.")
-                    self.store.add_message(CHAT_SESSION, "assistant",
-                                           _park)
-                    await self._say(_park, reply_to=reply_to)
+                # A PARKED TURN IS NEVER SILENT (#60, 12-19). This line used
+                # to be gated on a wait longer than 30s, so a turn whose own
+                # retries ran out on the last small wait parked with a
+                # sleeping reaction and no words at all: an outage read as the
+                # app ignoring him. The wait decides the words, not whether
+                # there are any.
+                _park = self._parked_line(e)
+                self.store.add_message(CHAT_SESSION, "assistant", _park)
+                await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
                 self._queued.add(t)
@@ -28479,6 +28481,23 @@ class Solus:
                    provider=provider)
         await self._say(f"{name} is still rate-limited, back in {human}.",
                         reply_to=getattr(self, "_current_msg_id", None))
+
+    def _parked_line(self, e) -> str:
+        """The one sentence a parked turn leaves him with (#60, 12-19).
+
+        Two shapes, because they are two different facts. A long wait is a
+        rate limit and ends on a clock. A turn whose retries ran out on a
+        small wait has models that are failing right now, and calling that
+        "rate-limited" sends him looking at quotas that are fine - the same
+        mistake the quota path was fixed for. The wording follows what the
+        failure was; only whether there is a line stopped depending on it.
+        """
+        wait = float(getattr(e, "retry_after", 0) or 0)
+        if wait > 30:
+            return ("All my models are rate-limited right now - this answers "
+                    "itself as soon as one frees up.")
+        return ("All my models are failing right now - this answers itself "
+                "as soon as one comes back.")
 
     async def _front_loop(self, user_content, needs_vision: bool) -> str:
         self._front_ctx = types.SimpleNamespace()
