@@ -1388,3 +1388,41 @@ def test_a_row_with_nine_cells_parses():
     ok = "| 57 | x | y | z | w | Tie | 0 not relevant | gap | D |"
     got = A.rows_of("\n".join([_HEAD, ok]))
     assert len(got) == 1 and got[0][0] == "57"
+# ---- a verdict the script cannot read ----------------------------------
+#
+# A ROW THAT CANNOT BE SCORED MUST NOT LEAVE QUIETLY (12-19). Row 64's verdict
+# cell read "Level, with a real difference inside it: ..." - true, and not one
+# of the tokens the matrix uses. points_of returns None for anything it cannot
+# read unless it raises, and a row that leaves the scored set lowers the total
+# with no line saying why. Same class as a check that scanned nothing and a
+# guard that could not fail.
+
+def test_the_four_tokens_score_and_nothing_else_does():
+    assert A.points_of("Solus ahead") == 1.0
+    assert A.points_of("Tie") == 0.5
+    assert A.points_of("hermes ahead") == 0.0
+    assert A.points_of("Not comparable - different product") is None
+    # an open decision is not a scored verdict, and it says so on purpose
+    assert A.points_of("Open") is None
+
+
+def test_a_verdict_the_script_cannot_read_stops_the_run():
+    # row 64's wording, verbatim: prose where the matrix expects a token
+    with pytest.raises(ValueError) as e:
+        A.points_of("Level, with a real difference inside it: theirs re-runs "
+                    "the interrupted turn, ours reports it and asks")
+    assert "unrecognised verdict" in str(e.value)
+
+
+def test_an_unreadable_verdict_is_an_error_and_never_a_quiet_drop():
+    row = ["900", "a made-up row", "ours", "theirs", "comparable",
+           "Level, with a real difference inside it", "3 core", "note", "G"]
+    got = A.compute([row], {}, downgrade=False)
+    assert got["scored"] == 0
+    assert [e["row"] for e in got["errors"]] == ["900"], got["errors"]
+    assert "unrecognised verdict" in got["errors"][0]["why"]
+    # the same row with a token the matrix uses is scored, so the error above
+    # is the verdict's doing and not the row's shape
+    row[5] = "Tie"
+    got = A.compute([row], {}, downgrade=False)
+    assert got["scored"] == 1 and got["errors"] == [] and got["score"] == 50.0
