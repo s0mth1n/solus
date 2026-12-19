@@ -73,12 +73,11 @@ tests/test_score_audit.py::test_the_matrix_keeps_its_rows_and_its_weight
 tests/test_wasm_tool.py::test_a_module_runs_and_returns_its_value
 tests/test_wasm_tool.py::test_a_module_with_no_such_export_says_so
 tests/test_zz_impls_reached.py::test_every_registered_impl_is_reached_by_a_test
-
-# Box reds measured 19 Dec on a clean checkout at 68a6530a: every one of
-# these passes here and fails only on the CI runner - poppler/pdftotext is
-# missing there, the front-message capture is a 3.11-versus-3.10 build, and
-# the render paths that read a PDF go with poppler. Not a place to put a
-# failure that reproduces here: those are red for reasons of the code.
+# Red only on the CI runner, measured 19 Dec on a clean checkout at 68a6530a:
+# every one of these passes here and fails there. WHY it fails there is the
+# classification on #85, not a measurement of mine - poppler/pdftotext missing
+# for the PDF and render paths, a box difference for the rest. Not a place to
+# put a failure that reproduces here: those are red for reasons of the code.
 tests/test_bg_stopped.py::test_a_stopped_job_reports_stopped
 tests/test_bg_stopped.py::test_a_stopped_job_stays_stopped_even_if_it_leaves_an_exit_code
 tests/test_doc_render_shape.py::test_a_prose_document_shows_its_table_as_words_not_as_a_table
@@ -102,9 +101,14 @@ tests/test_fixes.py::test_sources_once_and_footer_not_in_body
 tests/test_fixes.py::test_the_price_document_is_byte_identical_under_two_hash_seeds
 tests/test_fixes.py::test_the_sources_block_is_derived_from_the_rows
 tests/test_fixes.py::test_unbalanced_emphasis_prints_its_words_not_its_markers
-tests/test_front_message_unchanged.py::test_the_front_message_is_byte_identical_to_the_capture
 tests/test_git_global_options.py::test_no_known_option_is_left_out_of_both_lists
 tests/test_one_ask_one_reply.py::test_a_fast_task_says_the_answer_and_nothing_before_it
 tests/test_rows.py::test_a_document_is_rendered_from_rows_we_hold
 tests/test_stub_shape.py::test_every_stub_provides_what_the_method_it_stands_in_for_reads
 tests/test_wall_follows_the_profile.py::test_a_sandbox_that_was_asked_for_and_cannot_be_proven_still_confines
+
+# The product, not the box: this one passes on Python 3.10 and fails on the
+# runner's 3.11, so the front message's bytes depend on the interpreter. Blessed
+# only to keep the job readable - the cause and the fix are #247, and the line
+# comes off when it passes on both.
+tests/test_front_message_unchanged.py::test_the_front_message_is_byte_identical_to_the_capture
