@@ -12,7 +12,7 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 - **One worker per job, in its own folder.** Partly: there's a shell workspace root. Done when: two jobs writing the same relative path never see each other's file, and each folder is cleaned up after its job.
 - **One report per job, nothing in between.** Partly: progress receipts exist (_PROGRESS_RECEIPT_S). Done when: a job sends exactly one message, its result. Only an approval card or a blocking question may go out mid-job.
 - **A mid-job message steers the same worker.** Built for single messages (tests/test_a_plain_message_while_work_runs.py). The burst case is item 0.
-- **Stop ends the work, and nothing lands afterwards.** Partly: stop is real (row 7). Done when: a result that finishes after a stop is never delivered.
+- **Stop ends the work, and nothing lands afterwards.** Built: stop is real (row 7), and a result that finishes after a stop never arrives - `tests/test_stop_stops_the_work.py::test_the_stopped_work_never_arrives` waits past the moment it would have landed and asserts nothing does, with `tests/test_stop_is_a_real_stop.py` holding the cancel itself. Verified 12-19: 4 passed. Done when: a result that finishes after a stop is never delivered.
 - **Parallel jobs say what they are running, once.** Open. Done when: work split in two gets one plain line at the start ("checking flights and hotels"), naming jobs, never agents, tools or steps.
 - **An update waits for running work.** Claimed: #230.
 
