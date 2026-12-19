@@ -1066,6 +1066,12 @@ class _GuardedDB:
         return False
 
 
+# a ref the FTS5 tokenizer turns into at least one token: unicode61 splits on
+# everything that is not a letter or a number, the underscore included, so a
+# ref without one of those has nothing a MATCH can find (12-19)
+_FTS_WORD = re.compile(r"[^\W_]")
+
+
 _FACT_FILLER = frozenset(
     "is are was were be been my his her its their our your the a an that "
     "this it to of please remember rememberer note so just".split())
@@ -3443,8 +3449,7 @@ class Store:
         except (TypeError, ValueError):
             return False
         cur = self.db.execute("DELETE FROM messages WHERE id=?", (rid,))
-        self.db.execute("DELETE FROM vault_fts WHERE source='message'"
-                        " AND ref=?", (str(rid),))
+        self._vault_unindex("message", rid)
         self.db.commit()
         return bool(cur.rowcount)
 
@@ -3536,9 +3541,7 @@ class Store:
                 (session,)).fetchall()]
             self.db.execute("DELETE FROM messages WHERE session=?", (session,))
             for _i in _gone:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (_i,))
+                self._vault_unindex("message", _i)
             for m in msgs:
                 # REDACT FIRST, THEN INDEX WHAT WAS REDACTED (live 12-16):
                 # a rewritten history is still a message row, and this is
@@ -3973,9 +3976,7 @@ class Store:
             # transaction, raw SQL, because vault_fts_add/del commit and
             # would end the atomic move this function is built around.
             for _c in current:
-                self.db.execute(
-                    "DELETE FROM vault_fts WHERE source='message' AND ref=?",
-                    (str(_c[0]),))
+                self._vault_unindex("message", _c[0])
             self.db.execute("DELETE FROM messages WHERE session=?", (live,))
             restored_ids = []
             for r in rows:
@@ -5253,17 +5254,40 @@ class Store:
         t = " ".join(str(text or "").split())[:2000]
         if not t:
             return
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.execute(
             "INSERT INTO vault_fts(source, ref, text) VALUES (?,?,?)",
             (source, str(ref), t))
         self.db.commit()
 
     def vault_fts_del(self, source: str, ref: str) -> None:
-        self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
-                        (source, str(ref)))
+        self._vault_unindex(source, ref)
         self.db.commit()
+
+    def _vault_unindex(self, source: str, ref) -> None:
+        """Take one document out of the vault index, without committing.
+
+        ASK THE FULL-TEXT INDEX WHERE THE ROW IS (12-19). vault_fts is FTS5,
+        and FTS5 keeps no index on its plain columns: `WHERE source=? AND
+        ref=?` alone reads every row of the index, text and all, to find one.
+        This ran on every add_message and memory write, so each message
+        written cost a pass over the whole index (3.8 ms at 5,000 rows, 10.7
+        ms at 20,000, under the store's one lock), and /compress and a resume,
+        which unindex once per message, were quadratic. A phrase match on the
+        ref column finds the candidates through the index; the equality on
+        both columns stays, so a ref that only contains this one as a phrase
+        ("people/ravi-kumar" for "people/ravi") is never taken with it. A ref
+        with no letter or digit has no token to match, and only that case
+        still scans (tests/test_vault_fts_delete_cost.py)."""
+        ref = str(ref)
+        if _FTS_WORD.search(ref):
+            self.db.execute(
+                "DELETE FROM vault_fts WHERE vault_fts MATCH ?"
+                " AND source=? AND ref=?",
+                ('ref : "' + ref.replace('"', '""') + '"', source, ref))
+        else:
+            self.db.execute("DELETE FROM vault_fts WHERE source=? AND ref=?",
+                            (source, ref))
 
     def vault_fts_search(self, query: str, limit: int = 12) -> list:
         words = [w for w in re.findall(r"\w+", query or "")
