@@ -532,3 +532,58 @@ def proven_sandbox(monkeypatch):
     monkeypatch.setattr(_sr, "network_needs_a_sandbox",
                         lambda cfg=None: False)
     yield
+
+
+def hooks_can_run(probe) -> tuple:
+    """(True, "") when a hook fires in `probe`, else (False, why not).
+
+    The probe is a real repository with a pre-commit that writes a file: the
+    only honest way to know whether hooks run on this box.
+    """
+    import subprocess as _sp
+    marker = probe / "ran"
+    hook = probe / ".git" / "hooks" / "pre-commit"
+    for args in (["init", "-q", str(probe)],
+                 ["-C", str(probe), "config", "user.email", "t@t"],
+                 ["-C", str(probe), "config", "user.name", "t"]):
+        _sp.run(["git"] + args, check=False, capture_output=True, text=True)
+    try:
+        (probe / "a.txt").write_text("x", encoding="utf-8")
+        _sp.run(["git", "-C", str(probe), "add", "a.txt"], check=False,
+                capture_output=True, text=True)
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text("#!/bin/sh\necho ran > %s\n" % marker,
+                        encoding="utf-8")
+        hook.chmod(0o755)
+    except OSError as e:
+        return False, "no hooks directory to install into: %s" % e
+    _sp.run(["git", "-C", str(probe), "commit", "-q", "-m", "probe"],
+            check=False, capture_output=True, text=True)
+    if not marker.exists():
+        return False, ("git hooks do not run on this box even with "
+                       "GIT_CONFIG_PARAMETERS removed")
+    return True, ""
+
+
+@_pytest.fixture
+def hooks_live(tmp_path, monkeypatch):
+    """A box where a git hook actually runs, or a skip that says why not.
+
+    THE BOX DISABLES HOOKS IN THE ENVIRONMENT (12-19): it carries
+    `GIT_CONFIG_PARAMETERS='core.hookspath=/dev/null'`, and git honours that
+    for every call in every repository, so a hook never fires here and a test
+    that installs one and asserts anything about it is green on nothing.
+
+    This fixture removes the variable and then proves the hook fires with a
+    plain commit in a scratch repo. A test that needs a hook to run asks for
+    this fixture; a box that cannot run hooks says so in the skip message
+    instead of passing quietly.
+    """
+    for name in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"):
+        monkeypatch.delenv(name, raising=False)
+    probe = tmp_path / "_hooks_live"
+    probe.mkdir()
+    ok, why = hooks_can_run(probe)
+    if not ok:
+        _pytest.skip(why + ", so a hook test here would pass on nothing")
+    yield probe
