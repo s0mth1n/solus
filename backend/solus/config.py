@@ -358,6 +358,15 @@ class Config:
     #: his own mailbox over IMAP/SMTP (solus/mail.py). The credential is NOT
     #: here: `secret` names a vault item, read when mail is used.
     mailbox: dict = None
+    #: HIS HOME HUB (row 81, solus/home.py): one HTTP API behind a token, in
+    #: Home Assistant's shape. OFF BY DEFAULT and with no default endpoint:
+    #: an empty base URL or token env var means the home tools are not
+    #: offered at all. The token is NOT here - token_env names the
+    #: environment variable that holds it. home_entities is the whole of what
+    #: the tools may touch: nothing is discovered from the hub.
+    home_base_url: str = ""
+    home_token_env: str = ""
+    home_entities: list = field(default_factory=list)
     approval_mode: str = "smart"   # smart | manual | off (solus/risk.py)
     public_base_url: str = ""     # https origin a one-time consent link is
                                   # built on; empty = in-chat answers only
@@ -846,6 +855,11 @@ def load(path: str) -> Config:
             "account_rpd", 10000)),
         app_port=int(raw.get("services", {}).get("app_port", 8787)),
         mailbox=dict(raw.get("mailbox") or {}),
+        home_base_url=str((raw.get("home") or {}).get("base_url", "")
+                          or "").strip().rstrip("/"),
+        home_token_env=str((raw.get("home") or {}).get("token_env", "")
+                           or "").strip(),
+        home_entities=list((raw.get("home") or {}).get("entities") or []),
         approval_mode=(raw.get("approval_mode") if raw.get("approval_mode")
                        in ("smart", "manual", "off") else "smart"),
         public_base_url=str(raw.get("public_base_url", "") or "").rstrip("/"),
