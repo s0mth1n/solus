@@ -1,6 +1,6 @@
 # VISION audit: every rule against the code
 
-**Audited commit:** `f7b7c18fb`, branch `docs/vision-5-continuity-and-design` (the head of the #63-#67 stack, where `docs/VISION.md` is complete). That branch's content is what was read; the repository is being rebuilt as this lands, so the same tree will carry a new commit id. `backend/solus/agent.py` is 48,682 lines at that commit, `backend/tests/` holds 1,099 test files.
+**Audited commit:** `586d57013b4f8bc6cead6fbec7b167f9cb9c5f73`, the base of the rebuilt main, which resolves on `main` today. The audit was read at `f7b7c18fb` on branch `docs/vision-5-continuity-and-design`, the head of the #63-#67 stack; that branch no longer exists, because the repository was rebuilt while this landed and the same tree now carries a different commit id. `backend/solus/agent.py` is 48,682 lines at that commit, `backend/tests/` holds 1,099 test files.
 
 **What this is.** Each bullet in `docs/VISION.md` is checked against the code at that commit: the rule quoted short, whether the code does it, the line that does it, and the test that would go red if the line stopped doing it. A rule is not credited because something adjacent exists.
 
