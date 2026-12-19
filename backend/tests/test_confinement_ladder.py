@@ -318,3 +318,31 @@ def test_the_unconfined_note_and_the_identity_note_never_disagree(
     # and the rung's own clause makes no claim about identity at all
     assert "holds the keys" not in note, note
     assert "nothing confined this command" in note, note
+
+
+def test_his_folder_is_in_the_wall_read_write_as_bwrap_binds_it(
+        tmp_path, monkeypatch):
+    """WHY (main 12-19): bwrap binds his folder read-write beside the working
+    folder, and the shell's gates were written for that. With no bubblewrap
+    the wall is the floor, and it named only the working folder - `ls` of his
+    folder was "Permission denied" and an approved write into it never
+    landed. The wall names it now, under the same store rule."""
+    work = tmp_path / "work"
+    work.mkdir()
+    his = tmp_path / "Solus"
+    his.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(his))
+    got = {(r["path"], r["access"])
+           for r in confinement.landlock_rules(str(work), str(data))}
+    assert (str(his), "rw") in got, sorted(got)
+    assert (str(work), "rw") in got
+    # a folder that is not there is not named (bwrap would not bind it)
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path / "nope"))
+    got = {r["path"] for r in confinement.landlock_rules(str(work), str(data))}
+    assert str(tmp_path / "nope") not in got
+    # and a folder that covers the store is refused, never walled in
+    monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", str(tmp_path))
+    with pytest.raises(landlock.UnsafeWorkspace):
+        confinement.landlock_rules(str(work), str(data))
