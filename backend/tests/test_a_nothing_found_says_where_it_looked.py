@@ -56,8 +56,13 @@ def test_an_empty_search_names_the_account_the_criteria_and_the_depth(
         monkeypatch):
     out = _search(monkeypatch, _FakeIMAP(), {"query": "invoice", "limit": 5})
     assert "nothing matched in him@example.com" in out, out
+    assert "folder INBOX" in out, out
     assert "'invoice'" in out, out
-    assert "newest 5 message(s)" in out, out
+    assert "the whole folder was searched" in out, out
+    # no depth is claimed: the server searched the folder, the limit only
+    # trims matches afterwards, and on a miss it never applied at all
+    assert "newest" not in out, out
+    assert "5 message" not in out, out
     assert "Nothing was moved, marked or deleted" in out, out
 
 

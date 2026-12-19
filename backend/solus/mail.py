@@ -433,9 +433,18 @@ async def mailbox_search(args, ctx, app=None) -> str:
         # server, and how many of the newest messages were looked at - and
         # says the mailbox was not changed, because a search that found
         # nothing is the moment a reader wonders whether something was moved.
+        #
+        # THE FOLDER, NOT A DEPTH (12-19 review). An earlier version of this
+        # sentence said "the newest N message(s)", and that was false twice:
+        # Mailbox.search hands the criteria to the server as UID SEARCH, so
+        # the whole folder is searched and the limit only trims the matches
+        # afterwards - and on a miss nothing was fetched, so the limit never
+        # applied at all. What is true is the account, the folder and the
+        # criteria as they went to the server.
         who = str(account.get("user") or account.get("imap_host") or "").strip()
-        return (f"nothing matched in {who or 'the mailbox'}: searched "
-                f"{crit!r} across the newest {limit} message(s). Nothing was "
+        folder = str(account.get("folder") or "INBOX").strip()
+        return (f"nothing matched in {who or 'the mailbox'}, folder {folder}: "
+                f"the whole folder was searched for {crit!r}. Nothing was "
                 "moved, marked or deleted.")
     return _render(found)
 
