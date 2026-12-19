@@ -91,7 +91,7 @@ def test_ordinary_text_is_not_over_redacted():
         "the team met at 10:30 in Pune and reviewed 42 items",
         "see https://example.com/docs/path/to/page?page=2&sort=asc",
         "commit 59b9f8a1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7 pushed",
-        "message wamid.HBgMREDACTEDFQIAEhggQUMyMzgwMEIzNjkwQTZEODkw",
+        "message wamid.HBgMOTE5MDAwMDAwMDAwFQIAEhggQUMyMzgwMEIzNjkwQTZEODkw",
         "ToolContextStateMachine2 and PostgresConnectionPoolFactory3",
         "token = unquote(parts[2]) if len(parts) == 3 else \"\"",
         "CLIENT_SECRET = \"GOOGLE_CLIENT_SECRET\"",
