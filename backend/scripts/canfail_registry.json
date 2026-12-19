@@ -831,5 +831,12 @@
     "find": "    if want in hay:\n        return True",
     "replace": "    if True:\n        return True",
     "test": "tests/test_a_stored_fact_is_not_reported_as_lost.py::test_a_value_the_store_does_not_hold_is_still_missing"
+  },
+  {
+    "name": "a claim's figure matches whatever number the page states",
+    "file": "backend/solus/figures.py",
+    "find": "    if claim.value != src.value:\n        return False",
+    "replace": "    if False:  # mutation: any number matches any other\n        return False",
+    "test": "tests/test_a_figure_is_checked_against_its_source.py::test_a_price_the_page_does_not_state_is_refused_not_carried"
   }
 ]

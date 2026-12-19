@@ -312,34 +312,90 @@ def check(brief, claims) -> dict:
     Scoring is docanswer's own rule (its content words, all of them, at least
     MIN_WORDS of them), so a claim checked here and a claim checked against
     his documents are judged by one standard rather than two.
+
+    THE FIGURE IS PART OF THE CHECK (12-19). docanswer.words() keeps letters
+    only, so "the Pixel 9 costs 1299 dollars" and a page saying "The Pixel 9
+    costs 799 dollars" reduce to the same words: the claim came back carried,
+    flagged as one source, and never refused, with a price the page does not
+    state. Every figure in a claim must now be one the pages that carry it
+    state, compared by value and unit rather than by spelling (figures.py), so
+    a page saying 799 refuses a claim saying 1299 while "$1,299", "USD 1299"
+    and "1,299 dollars" all satisfy each other. A claim whose figure no cited
+    page states is refused with both figures named, not passed through with a
+    one-source warning.
     """
     from . import docanswer as _da
+    from . import figures as _fig
+    excerpts = brief.excerpts or []
+    ex_figs = {id(e): _fig.figures(e.text) for e in excerpts}
     out = {"grounded": [], "refused": []}
     for claim in claims or []:
         text = " ".join(str(claim or "").split())
         if not text:
             continue
+        mine = _fig.figures(text)
         want = _da.words(text)
-        if not want:
+        for f in mine:
+            # a unit is the figure's, not the sentence's: "12.5 percent"
+            # against a page writing "12.5%" is one figure in two notations
+            want = want - (_da.words(f.text) & _fig.UNIT_WORDS)
+        if not want and not mine:
             out["refused"].append({
                 "claim": text,
                 "why": "that sentence has no words in it to check against "
                        "the pages read"})
             continue
-        hits = [e for e in (brief.excerpts or []) if want <= _da.words(e.text)]
+        if want:
+            hits = [e for e in excerpts if want <= _da.words(e.text)]
+        else:
+            # a claim that is nothing but a figure ("1299 dollars"): the pages
+            # that state it, with no words to narrow them further
+            hits = [e for e in excerpts
+                    if all(any(_fig.same(f, g) for g in ex_figs[id(e)])
+                           for f in mine)]
         sids = []
         for e in hits:
             if e.sid not in sids:
                 sids.append(e.sid)
         if sids:
+            pool = [(e.sid, g) for e in excerpts if e.sid in sids
+                    for g in ex_figs[id(e)]]
+            bad = [f for f in mine
+                   if not any(_fig.same(f, g) for _sid, g in pool)]
+            if bad:
+                out["refused"].append({
+                    "claim": text,
+                    "sid": sids[0],
+                    "url": next((e.url for e in hits if e.sid == sids[0]), ""),
+                    "why": _figure_why(bad[0], _nearest(bad[0], pool), sids),
+                    "figures": [f.text for f in mine],
+                    "mismatched": [f.text for f in bad]})
+                continue
+            pairs = []
+            for f in mine:
+                for sid, g in pool:
+                    if _fig.same(f, g):
+                        pairs.append({"claim": f.text, "source": g.text,
+                                      "sid": sid})
+                        break
             out["grounded"].append({
                 "claim": text,
                 "sids": sids,
                 "urls": [e.url for e in hits if e.url][:len(sids) or 1],
-                "single": len(sids) == 1})
+                "single": len(sids) == 1,
+                "figures": pairs})
+            continue
+        if not want:
+            pool = [(e.sid, g) for e in excerpts for g in ex_figs[id(e)]]
+            out["refused"].append({
+                "claim": text,
+                "figures": [f.text for f in mine],
+                "mismatched": [f.text for f in mine],
+                "why": _figure_why(mine[0], _nearest(mine[0], pool),
+                                   [e.sid for e in excerpts] or [""])})
             continue
         best, best_score = None, 0.0
-        for e in brief.excerpts or []:
+        for e in excerpts:
             have = _da.words(e.text)
             if not have:
                 continue
@@ -360,6 +416,26 @@ def check(brief, claims) -> dict:
     return out
 
 
+def _nearest(fig, pool):
+    """The cited figure closest to this one, so a refusal can name it."""
+    same_kind = [p for p in pool if p[1].kind == fig.kind]
+    if not same_kind:
+        return None
+    if fig.value is None:
+        return same_kind[0]
+    return min(same_kind, key=lambda p: abs((p[1].value or 0) - fig.value))
+
+
+def _figure_why(fig, near, sids) -> str:
+    """Why a claim with a figure is refused: both numbers, and the page."""
+    where = ", ".join(sids)
+    if near is None:
+        return ("the claim states %s, and the page cited (%s) states no "
+                "figure of that kind" % (fig.text, where))
+    return ("the claim states %s, but the page cited (%s) says %s"
+            % (fig.text, near[0], near[1].text))
+
+
 def render_claims(result: dict) -> str:
     """The check as text a person reads: what is carried, what is not, and
     which of the carried claims stand on one page alone."""
@@ -371,6 +447,10 @@ def render_claims(result: dict) -> str:
     for r in grounded:
         where = ", ".join(r.get("sids") or [])
         lines.append(f"- carried: {r['claim']} [{where}]")
+        if r.get("figures"):
+            lines.append("  figures: " + "; ".join(
+                "%s = %s's \"%s\"" % (f["claim"], f["sid"], f["source"])
+                for f in r["figures"]))
         if r.get("single"):
             lines.append("  RESTS ON ONE PAGE: nothing else that was read says "
                          "this, so it is one source and not corroboration.")
