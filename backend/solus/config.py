@@ -168,6 +168,12 @@ class Config:
     whatsapp_host: str = "127.0.0.1"   # behind the TLS proxy; never 0.0.0.0
     whatsapp_port: int = 8790
     whatsapp_path: str = "/webhook"
+    # TELEGRAM USERBOT (row 126): a second identity that sends from his own
+    # account. Off unless userbot.enabled is true AND a session path is set;
+    # its session file lives under the data dir and is never the bot token
+    # or its file (solus/userbot.py).
+    userbot_on: bool = False
+    userbot_session: str = ""
     max_workers: int = 4     # subagent-pool survey: default cap 4; 0 = no cap
     pace_start_rpm: int = 20     # calls/min a provider with no rpm set starts at
     pace_floor_rpm: int = 2      # a 429 never pushes the learned pace below this
@@ -516,6 +522,10 @@ class Config:
                 # front of loopback is the shape the deploy doc describes
                 problems.append("whatsapp.host must be loopback (a TLS proxy "
                                 "or tunnel publishes it)")
+        if self.userbot_session:
+            why = self.userbot_session_problem()
+            if why:
+                problems.append(why)
         if not self.allowed_users and not self.app_api \
                 and not self.telegram_on and not self.whatsapp_on:
             problems.append("no front door: set a Telegram token and "
@@ -557,6 +567,34 @@ class Config:
         optional: with none, the owner links their account by pairing
         code. Otherwise Solus is app-only (needs services.app_api)."""
         return bool(self.telegram_on and self.telegram_token)
+
+    @property
+    def userbot_session_path(self) -> str:
+        """The userbot's session file, absolute, or "" when there is none or
+        it is not one it may use (see userbot_session_problem)."""
+        if not self.userbot_session or self.userbot_session_problem():
+            return ""
+        return os.path.realpath(os.path.join(self.data_dir,
+                                             self.userbot_session))
+
+    def userbot_session_problem(self) -> str:
+        """Why the configured userbot session path is refused, or "".
+
+        It has to sit under the data dir, and it can never be the bot's
+        token file or the bot's onboarding file: the userbot is a second
+        identity, and sharing a file with the bot is how the two would mix."""
+        data = os.path.realpath(self.data_dir)
+        p = os.path.realpath(os.path.join(data, self.userbot_session))
+        if os.path.commonpath([data, p]) != data or p == data:
+            return "userbot.session must be a file under the data dir"
+        bot_files = {os.path.realpath(os.path.join(data, n))
+                     for n in ("telegram_token", "telegram.json")}
+        env_file = os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip()
+        if env_file:
+            bot_files.add(os.path.realpath(env_file))
+        if p in bot_files:
+            return "userbot.session must not be the bot token's file"
+        return ""
 
     @property
     def telegram_token(self) -> str:
@@ -697,7 +735,10 @@ def load(path: str) -> Config:
     paths = raw.get("paths", {})
 
     wa = dict(raw.get("whatsapp") or {})
+    ub = dict(raw.get("userbot") or {})
     cfg = Config(
+        userbot_on=ub.get("enabled", False) is True,
+        userbot_session=str(ub.get("session") or ""),
         telegram_token_env=tg.get("token_env", "SOLUS_TG_TOKEN"),
         whatsapp_on=(wa.get("enabled", False) is True
                      or os.environ.get("SOLUS_WA_ENABLED", "").lower()

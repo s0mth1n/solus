@@ -23,6 +23,16 @@ whatsapp:
   port: 8790
   path: /webhook
 
+# Telegram userbot: sends from YOUR OWN account, not the bot. Off by default
+# and it stays off unless you accept the ban risk: automating a user account
+# is against Telegram's terms and can get your account limited or banned.
+# Its session file lives under the data dir and is never the bot token file.
+# Every send needs an approval card. `touch <data>/userbot.off` stops it
+# without a restart. No user-session client ships with Solus.
+userbot:
+  enabled: false
+  session: ""                   # e.g. userbot.session, relative to the data dir
+
 # Domain policy for every fetch and page open. Deny wins; a rule covers its
 # subdomains. Empty allow means any public host. SOLUS_NET_ALLOW / SOLUS_NET_DENY
 # (comma lists) add to these.
