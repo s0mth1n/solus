@@ -187,23 +187,43 @@ def apply_proposal(store, prop: dict, source_message_id=None,
     pinned rows are untouched. People merge into the structured people
     table, agent-trust: an owner-said relation already there is never
     overwritten. `source` marks which pass wrote the rows (dream or
-    consolidate); both are outsider sources in the dedupe trust rules."""
+    consolidate); both are outsider sources in the dedupe trust rules.
+
+    A LOST OP IS SAID, NOT SWALLOWED (12-19, #45). Every refusal used to
+    `continue` before any counter moved, so a proposal with one good add and
+    one fabricated one applied the first and answered "dropped 0": a pass
+    that quietly half-applied looked clean. `lost` counts the ops that did
+    not apply and `lost_ops` names each one, while `dropped` keeps its
+    existing meaning - the rows this pass retired - because a row retired and
+    an op thrown away are different events and one field cannot hold both.
+    """
     added = dropped = retired = 0
+    lost: list = []
     prop = {"add": list(prop.get("add") or [])[:MAX_ADD],
             "drop": list(prop.get("drop") or [])[:MAX_DROP],
             "retire": list(prop.get("retire") or [])[:MAX_RETIRE],
             "people": list(prop.get("people") or [])[:MAX_PEOPLE]}
     for a in prop["add"]:
-        if not isinstance(a, dict) \
-                or not _quote_ok(store, a.get("src"), a.get("quote")):
+        if not isinstance(a, dict):
+            lost.append({"op": "add", "why": "it is not an op I can read"})
+            continue
+        if not _quote_ok(store, a.get("src"), a.get("quote")):
+            lost.append({"op": "add",
+                         "text": " ".join(str(a.get("text") or "").split())
+                         [:MAX_FACT],
+                         "why": "its quote is not in the message it names"})
             continue
         if store.remember(a["kind"], a["text"], status="tentative",
                           source=source, trust="agent",
                           source_message_id=a["src"]):
             added += 1
     for d in prop["drop"]:
-        if not isinstance(d, dict) \
-                or not _quote_ok(store, d.get("src"), d.get("quote")):
+        if not isinstance(d, dict):
+            lost.append({"op": "drop", "why": "it is not an op I can read"})
+            continue
+        if not _quote_ok(store, d.get("src"), d.get("quote")):
+            lost.append({"op": "drop", "id": d.get("id"),
+                         "why": "its quote is not in the message it names"})
             continue
         row = store.db.execute(
             "SELECT id FROM memory WHERE id=? AND status='tentative' "
@@ -211,9 +231,17 @@ def apply_proposal(store, prop: dict, source_message_id=None,
             (d["id"],)).fetchone()
         if row and store.supersede(d["id"], 0):
             dropped += 1
+        else:
+            lost.append({"op": "drop", "id": d["id"],
+                         "why": f"row {d['id']} is not a tentative row this "
+                                "pass can drop"})
     for r_ in prop["retire"]:
-        if not isinstance(r_, dict) \
-                or not _quote_ok(store, r_.get("src"), r_.get("quote")):
+        if not isinstance(r_, dict):
+            lost.append({"op": "retire", "why": "it is not an op I can read"})
+            continue
+        if not _quote_ok(store, r_.get("src"), r_.get("quote")):
+            lost.append({"op": "retire", "id": r_.get("id"),
+                         "why": "its quote is not in the message it names"})
             continue
         row = store.db.execute(
             "SELECT id FROM memory WHERE id=? AND status='confirmed' "
@@ -221,6 +249,10 @@ def apply_proposal(store, prop: dict, source_message_id=None,
             (r_["id"],)).fetchone()
         if row and store.supersede(r_["id"], 0):
             retired += 1
+        else:
+            lost.append({"op": "retire", "id": r_["id"],
+                         "why": f"row {r_['id']} is not a confirmed row this "
+                                "pass can retire"})
     people = 0
     for p in prop["people"]:
         if store.people_upsert(p["name"], p.get("relation") or "",
@@ -228,7 +260,7 @@ def apply_proposal(store, prop: dict, source_message_id=None,
                                source=source):
             people += 1
     return {"added": added, "dropped": dropped, "retired": retired,
-            "people": people}
+            "people": people, "lost": len(lost), "lost_ops": lost}
 
 
 async def dream(store, chat, today: str | None = None) -> dict:
@@ -280,7 +312,8 @@ async def dream(store, chat, today: str | None = None) -> dict:
             vault.git_commit(
                 store.data_dir,
                 f"dream {today}: +{res['added']} -{res['dropped']} "
-                f"~{res.get('retired', 0)}")
+                f"~{res.get('retired', 0)}"
+                + (f" !{res['lost']} lost" if res.get("lost") else ""))
         except Exception:
             pass
     store.kv_set(KV_CURSOR, str(notes[-1]["id"]))
