@@ -6938,11 +6938,21 @@ class Solus:
                 self.trace("poll_back")
                 await self._poll_say("Telegram polling is back.")
             for item in items:
+                _update_id = item.get("update_id")
+                if _update_id is not None and await asyncio.to_thread(
+                        self.store.telegram_update_handled, _update_id):
+                    self.trace("duplicate_telegram_update_dropped",
+                               update_id=_update_id)
+                    continue
                 await self._route(item)
+                if _update_id is not None:
+                    await asyncio.to_thread(
+                        self.store.record_telegram_update_handled,
+                        _update_id)
             # THE OFFSET MOVES ONLY NOW (main 12-16): a crash while handling
             # this batch leaves it uncommitted, so the provider sends the
-            # batch again and _route's claim_message drops what was already
-            # answered. Saved inside poll(), a crash lost the ask instead.
+            # batch again; receipts skip completed updates while unfinished
+            # ones replay in order. Saved inside poll(), a crash lost the ask.
             try:
                 self.tg.commit_offset()
             except AttributeError:          # a client without offsets
@@ -7527,10 +7537,11 @@ class Solus:
         self._handler_loop_id = id(asyncio.get_running_loop())
         # forum topics: this turn's sends answer in the inbound topic
         self.tg.thread_id = item.get("thread_id")
-        # one Telegram message, at most one turn: ids are remembered on disk,
-        # so an update Telegram re-delivers after a restart is dropped
+        # Poll items use durable update_id receipts, written only after this
+        # route returns, so an interrupted item remains replayable. Keep the
+        # message-id fallback for non-poll callers without update ids.
         if not item.get("callback_id") and not item.get("edited") \
-                and item.get("message_id") \
+                and item.get("message_id") and item.get("update_id") is None \
                 and not await asyncio.to_thread(
                     self.store.claim_message, item["message_id"]):
             self.trace("duplicate_update_dropped",

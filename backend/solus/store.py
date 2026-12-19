@@ -262,6 +262,10 @@ CREATE TABLE IF NOT EXISTS seen_messages (
   message_id INTEGER PRIMARY KEY,
   ts REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS telegram_update_receipts (
+  update_id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL
+);
 
 CREATE TABLE IF NOT EXISTS person_facts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -4613,6 +4617,39 @@ class Store:
                 "(SELECT MAX(message_id) FROM seen_messages) - 5000")
         self.db.commit()
         return fresh
+
+    TELEGRAM_RECEIPT_MAX = 4096
+    TELEGRAM_RECEIPT_AGE_S = 24 * 60 * 60
+
+    def telegram_update_handled(self, update_id, now=None) -> bool:
+        """Whether a recent Telegram update was fully routed by the app."""
+        if update_id is None:
+            return False
+        now = time.time() if now is None else float(now)
+        return self.db.execute(
+            "SELECT 1 FROM telegram_update_receipts "
+            "WHERE update_id=? AND ts>=?",
+            (int(update_id), now - self.TELEGRAM_RECEIPT_AGE_S),
+        ).fetchone() is not None
+
+    def record_telegram_update_handled(self, update_id, now=None) -> None:
+        """Persist a handled update and retain only 24h / 4,096 receipts."""
+        if update_id is None:
+            return
+        now = time.time() if now is None else float(now)
+        self.db.execute(
+            "INSERT INTO telegram_update_receipts(update_id, ts) VALUES (?,?) "
+            "ON CONFLICT(update_id) DO UPDATE SET ts=excluded.ts",
+            (int(update_id), now))
+        self.db.execute(
+            "DELETE FROM telegram_update_receipts WHERE ts<?",
+            (now - self.TELEGRAM_RECEIPT_AGE_S,))
+        self.db.execute(
+            "DELETE FROM telegram_update_receipts WHERE update_id NOT IN "
+            "(SELECT update_id FROM telegram_update_receipts "
+            "ORDER BY ts DESC, update_id DESC LIMIT ?)",
+            (self.TELEGRAM_RECEIPT_MAX,))
+        self.db.commit()
 
     def open_tasks_of(self, origin) -> list:
         """Ids of unfinished tasks that answer one owner message."""
