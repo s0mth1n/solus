@@ -23163,7 +23163,12 @@ def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
                        "api_key_env": "K1", "model": "m"}],
         "services": {"app_api": True},
         "paths": {"data": str(data)}}))
-    lock_fd = acquire_lock(str(data))     # the live process's own lock
+    # THE CLAIM IS A TOKEN NOW, NOT AN FD (12-19): acquire_lock returns
+    # dirlock's claim, and os.close() on it raised "TypeError: 'dict' object
+    # cannot be interpreted as an integer" in this test's own cleanup - the
+    # product had already refused the live dir correctly.
+    from solus import dirlock
+    claim = acquire_lock(str(data))       # the live process's own lock
     try:
         r = _sp.run([_sys.executable, "-m", "solus", "--migrate", str(cfg)],
                     capture_output=True, text=True, timeout=60,
@@ -23181,7 +23186,7 @@ def test_migrate_does_not_open_a_live_store_at_all(tmp_path):
             live.db.execute("ROLLBACK")
         except Exception:
             pass
-        _os.close(lock_fd)
+        dirlock.release(claim)
         live.db.close()
 def test_embed_stop_waits_for_the_run_that_is_booting(tmp_path, monkeypatch):
     """The stop must be the booting run's, even when that run is slow.
@@ -23367,30 +23372,52 @@ def test_migrate_on_an_empty_data_dir_does_not_raise(tmp_path):
     assert list(d.iterdir()) == [], "migrate created files in an empty data dir"
 
 
-def test_migrate_reaches_the_probe_with_a_live_store(tmp_path):
-    """With no lock held, the probe is what runs - and it opens nothing.
+def test_migrate_with_nothing_pending_opens_no_store(tmp_path):
+    """The probe runs with nothing holding the dir, and it opens nothing.
 
-    The live-dir test above stops at the guard, so it never executes the
-    probe; this one holds the store open WITHOUT the lock file, which is the
-    shape where the guard passes and the pending check is the code that runs.
+    THIS TEST USED TO HOLD A LIVE STORE OPEN WITHOUT THE LOCK FILE and expect
+    the probe to run. That shape cannot exist any more: since main 12-19 the
+    Store CLAIMS the data dir itself, so an open store is a held dir and
+    migrate refuses it with exit 3 before any probe - which is the safe
+    behaviour, since opening a live store's dir and closing it again unlinks
+    the -wal the agent is holding. (The test above pins that refusal.)
+
+    What the probe's own promise is, and what this asks now: with nothing
+    holding the dir and the schema current, migrate says so and does not open
+    the store. Measured on the database file itself - inode and mtime are the
+    same before and after, and no -wal is created.
     """
     import os as _os
     from solus.store import Store
     d = tmp_path / "d"
-    live = Store(str(d))               # open, and no lock file taken
-    live.kv_set("alive_ts", "1")
+    st = Store(str(d))
+    st.kv_set("alive_ts", "1")
+    st.close()
+    import hashlib
+    db = d / "solus.db"
+    assert not (d / "solus.db-wal").exists()      # closed cleanly
+
+    def _fingerprint():
+        stt = _os.stat(db)
+        return (stt.st_ino, stt.st_mtime_ns, stt.st_size,
+                hashlib.sha256(db.read_bytes()).hexdigest())
+
+    before = _fingerprint()
+    r = _run_migrate(_migrate_cfg(tmp_path, d))
+    out = r.stdout + r.stderr
+    assert "NameError" not in out, out[-500:]
+    assert r.returncode == 0, out[-500:]
+    assert "the schema is current" in out, out[-500:]
+    assert "was not opened" in out, out[-500:]
+    assert _fingerprint() == before, (
+        "migrate opened the store: the database file changed")
+    # A read-only PRAGMA still lets SQLite make the empty -wal/-shm sidecars
+    # of a WAL database; what must not happen is a checkpoint or a write, so
+    # the -wal carries no frames. An opened store would leave it non-empty or
+    # rewrite the file above.
     wal = d / "solus.db-wal"
-    assert wal.exists()
-    ino = wal.stat().st_ino
-    try:
-        r = _run_migrate(_migrate_cfg(tmp_path, d))
-        assert "NameError" not in (r.stdout + r.stderr), (
-            (r.stdout + r.stderr)[-500:])
-        assert r.returncode == 0, (r.stdout + r.stderr)[-500:]
-        assert wal.exists() and wal.stat().st_ino == ino, (
-            "the probe replaced the live store's -wal")
-    finally:
-        live.db.close()
+    assert not wal.exists() or wal.stat().st_size == 0, (
+        "migrate wrote through the live store's -wal")
 def test_rehearsal_does_not_remove_a_root_under_a_live_instance(tmp_path):
     """The rehearsal must not delete its root while an instance is running.
 
