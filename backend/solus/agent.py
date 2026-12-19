@@ -28493,15 +28493,21 @@ class Solus:
     def _parked_line(self, e) -> str:
         """The one sentence a parked turn leaves him with (#60, 12-19).
 
-        Two shapes, because they are two different facts. A long wait is a
-        rate limit and ends on a clock. A turn whose retries ran out on a
-        small wait has models that are failing right now, and calling that
-        "rate-limited" sends him looking at quotas that are fine - the same
-        mistake the quota path was fixed for. The wording follows what the
-        failure was; only whether there is a line stopped depending on it.
+        Two shapes, because they are two different facts, and which one he
+        hears is the exception's own `kind` - never the length of the wait.
+        A wait is not evidence: a 429 that clears in two seconds is still a
+        rate limit, and a model that answered nothing is not one however
+        long the caller sat on it. Choosing on the wait sent him to look at
+        quotas that were fine when it was long and sent him hunting a fault
+        that was not there when it was short (12-19).
+
+        "quota" is a rate limit, a cooldown or a daily cap: something frees
+        up on a clock, so the line names the clock. "unavailable" is a
+        provider that failed (a 5xx, a dead key), "empty" a 200 that said
+        nothing, "rejected" a request refused outright; none of those is a
+        quota, so all three say the models are failing.
         """
-        wait = float(getattr(e, "retry_after", 0) or 0)
-        if wait > 30:
+        if getattr(e, "kind", "unavailable") == "quota":
             return ("All my models are rate-limited right now - this answers "
                     "itself as soon as one frees up.")
         return ("All my models are failing right now - this answers itself "

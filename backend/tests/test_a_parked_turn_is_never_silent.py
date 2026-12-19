@@ -61,10 +61,19 @@ def test_one_provider_failing_keeps_the_two_lines_it_had(tmp_path,
 
 
 def test_the_park_line_follows_the_failure_it_saw():
-    """A long wait is a rate limit; a burst that ran out is models failing.
-    The line is never the same sentence for both, because saying
-    "rate-limited" about a 5xx sends him to look at quotas that are fine."""
-    down = A.AllProvidersDown(60.0, provider="p1", model="m1")
-    burst = A.AllProvidersDown(5.0, provider="p1", model="m1")
-    assert "rate-limited" in A.Solus._parked_line(None, down)
-    assert "failing" in A.Solus._parked_line(None, burst)
+    """The line follows what happened, and the wait is not part of it.
+
+    A rate limit ends on a clock whether the clock is two seconds or sixty,
+    and a model that answered nothing is not a quota at either length. So
+    every wait length is tried against every kind: if the wait ever decides
+    the sentence, one of these six flips.
+    """
+    for wait in (0.0, 0.5, 2.0, 45.0, 60.0):
+        quota = A.AllProvidersDown(wait, provider="p1", model="m1",
+                                   kind="quota")
+        assert "rate-limited" in A.Solus._parked_line(None, quota), wait
+    for wait in (0.0, 5.0, 60.0):
+        for kind in ("unavailable", "empty", "rejected"):
+            other = A.AllProvidersDown(wait, provider="p1", model="m1",
+                                       kind=kind)
+            assert "failing" in A.Solus._parked_line(None, other), (wait, kind)

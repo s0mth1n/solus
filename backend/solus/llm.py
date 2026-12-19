@@ -476,7 +476,7 @@ class AllProvidersDown(Exception):
 class BudgetPaused(AllProvidersDown):
     """The daily usage cap is hit and this work is not the owner's."""
     def __init__(self):
-        super().__init__(3600.0)
+        super().__init__(3600.0, kind="quota")
         self.args = ("daily budget reached, background work is paused",)
 
     def __str__(self):
@@ -751,6 +751,11 @@ class LLM:
         n = cfg.llm_max_concurrent
         self._sem = asyncio.Semaphore(n if n and n > 0 else 1_000_000)
         self._down_reason: dict[str, str] = {}
+        # WHY each key is sitting out, in one word (12-19): a quota that ends
+        # on a clock ("quota") or a fault that needs a fix ("fault"). Both
+        # carry a cooldown, so _down_until cannot tell them apart, and the
+        # sentence a parked turn leaves him depends on which it was.
+        self._down_kind: dict[str, str] = {}
         self.on_event = None
         # V: token bucket per provider (capacity rpm, refill rpm/60 per
         # second); name -> (tokens, last refill ts)
@@ -1480,7 +1485,8 @@ class LLM:
                 wait,
                 provider=soonest.name if soonest else "",
                 model=soonest.model if soonest else "",
-                reason=self.pool_line())
+                reason=self.pool_line(),
+                kind=self.cooling_kind())
 
         # V token-bucket pacing: providers with a token ready go first;
         # when every bucket is empty, wait for the soonest refill instead
@@ -1540,7 +1546,8 @@ class LLM:
                 raise AllProvidersDown(
                     wait, provider=soonest.name if soonest else "",
                     model=soonest.model if soonest else "",
-                    reason=self.pool_line())
+                    reason=self.pool_line(),
+                    kind=self.cooling_kind())
 
         last_err: Exception | None = None
         _busy = False        # a 429/5xx on the image path is a wait, not a
@@ -1932,12 +1939,22 @@ class LLM:
                             if isinstance(last_err, _RequestError) else "")),
                 permanent=_perm,
                 kind=("empty" if isinstance(last_err, _EmptyCompletion)
-                      else "rejected" if _perm else "unavailable")
+                      else "rejected" if _perm
+                      else "quota" if isinstance(last_err, _RateLimited)
+                      else "unavailable")
                 ) from last_err
         raise AllProvidersDown(
             wait, provider=soonest.name if soonest else "",
             model=soonest.model if soonest else "",
-            reason=self.pool_line() or self.refused_line())
+            reason=self.pool_line() or self.refused_line(),
+            # WHAT ENDED THE CHAIN, for the sentence a parked turn leaves him
+            # (12-19). A 429 is a quota that ends on a clock; a 5xx is a
+            # provider that is failing. Both carry retry_after, so the wait
+            # could never tell them apart, and the caller that words the park
+            # line was reading it instead of this.
+            kind=("empty" if isinstance(last_err, _EmptyCompletion)
+                  else "quota" if isinstance(last_err, _RateLimited)
+                  else "unavailable"))
 
     async def chat_stream(self, messages: list, tools: list | None = None,
                           max_tokens: int | None = None,
@@ -2188,6 +2205,8 @@ class LLM:
         resets after 24h clean or on any success (cleared by the caller).
         Cooldowns are per provider+model: each config entry is one pair."""
         key = p.name
+        self._down_kind[key] = ("quota" if kind in ("429", "billing")
+                                else "fault")
         cb = getattr(self, "trace_cb", None)
         if cb:
             try:        # survey 16: counted per provider in the rollup
@@ -2368,6 +2387,20 @@ class LLM:
         """Which entries answered 429 since the last served call, or ""."""
         names = sorted(getattr(self, "_refused", ()) or ())
         return "rate-limited (429) on " + ", ".join(names) if names else ""
+
+    def cooling_kind(self) -> str:
+        """Why every key is sitting out, for the sentence that explains it.
+
+        "quota" when every provider with a live cooldown went down on a rate
+        limit or a cap, "unavailable" when any of them failed outright. An
+        outage made of 5xxs lands here too, because a 5xx sets a cooldown -
+        that is exactly how it used to read as a quota he could wait out.
+        """
+        now = time.time()
+        kinds = {self._down_kind.get(p.name, "fault")
+                 for p in self.cfg.providers
+                 if self._down_until.get(p.name, 0) > now}
+        return "quota" if kinds == {"quota"} else "unavailable"
 
     def pool_line(self) -> str:
         """One line, in plain words, when every key is limited: how many are
