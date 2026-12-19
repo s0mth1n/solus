@@ -26291,11 +26291,19 @@ class Solus:
                 # to be gated on a wait longer than 30s, so a turn whose own
                 # retries ran out on the last small wait parked with a
                 # sleeping reaction and no words at all: an outage read as the
-                # app ignoring him. The wait decides the words, not whether
-                # there are any.
-                _park = self._parked_line(e)
-                self.store.add_message(CHAT_SESSION, "assistant", _park)
-                await self._say(_park, reply_to=reply_to)
+                # app ignoring him.
+                #
+                # NOT EVERY WAIT IS A WAIT, THOUGH (12-19): a park with a
+                # retry_after under a second is a queue entry that retries
+                # immediately - the rate-limit park shape, where the reaction
+                # is the whole reply and the answer lands a moment later. The
+                # line exists to explain a wait, so it is said when there is
+                # one. What it is not allowed to do is depend on a 30-second
+                # threshold, which is what made an outage silent.
+                if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
+                    _park = self._parked_line(e)
+                    self.store.add_message(CHAT_SESSION, "assistant", _park)
+                    await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
                     self._queued_retry(text, photo_id, reply_to))
                 self._queued.add(t)
