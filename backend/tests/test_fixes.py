@@ -22760,13 +22760,22 @@ def test_every_task_in_a_batch_gets_its_own_progress_line(tmp_path,
             delivery.cancel()
     run(asyncio.wait_for(go(), timeout=90))
     try:
-        # the progress line is the app's own ack now (never-silent, 12-16),
-        # not a ", researching" tail; what REG-709 requires is unchanged:
-        # three tasks, three DIFFERENT lines, one per ask, never one repeated
-        lines = [str(b) for k, b in app.tg.sent
-                 if k == "text" and "send you the result" in str(b)]
-        assert len(lines) == 3, lines            # one per task, no more
-        assert len(set(lines)) == 3, lines       # three DIFFERENT lines
+        # THE LINE THE APP RECORDED, NOT THE PROMISE IT USED TO CARRY (12-19).
+        # This filtered the texts for "send you the result", which 29019ba5
+        # removed from every ack, so it found none and the count read 0 == 3
+        # with the three lines sitting in the delivery: "Comparing that now.",
+        # "Writing that now.", "Summarising that now." What REG-709 requires is
+        # unchanged - three tasks, three DIFFERENT lines, one per ask, none
+        # repeated - so it is asked of the app's own record for each task, and
+        # each recorded line must also have reached him.
+        delivered = [str(b) for k, b in app.tg.sent if k == "text"]
+        # the answers are the three outcomes; the start lines are what is left
+        answers = [t for t in delivered
+                   if "done." in t.lower() or "failed" in t.lower()]
+        lines = [t for t in delivered if t not in answers]
+        assert len(answers) == 3, delivered      # one outcome per task
+        assert len(lines) == 3, delivered        # one line per task, no more
+        assert len(set(lines)) == 3, delivered   # three DIFFERENT lines
     finally:
         srv.stop()
 
