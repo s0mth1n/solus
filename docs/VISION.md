@@ -89,7 +89,7 @@ done, this file is the only place they live.
 - **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.
 - **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.
 - **A standing rule is stated once when it is made,** then applied without asking again.
-- **It touches only what was named, and says what it did not touch.**
+- **It touches only what was named.**
 - **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
 
 ### Trust
