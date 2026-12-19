@@ -29,6 +29,11 @@ HEAD_SECONDS = 120.0
 #: events that are about the asking, not about the answer
 _NOISE = {"inbound", "outbound", "proactive_sent", "why_asked",
           "why_no_record", "outgoing_guards"}
+#: events a reader must see whatever else the turn did. A page that carried an
+#: injection pattern is the one thing in a turn's record that says "something
+#: tried to steer this answer", and the tail cut below dropped it whenever the
+#: turn logged eight events after the fetch (12-19).
+_KEEP = ("injection_flagged",)
 
 
 def looks_like_why(text: str) -> bool:
@@ -98,7 +103,9 @@ def events_between(data_dir: str, start: float, end: float) -> list:
                 continue
             names.append(ev)
     names.sort(key=lambda _e: 0)      # order already comes from the files
-    return names[-MAX_EVENTS:]
+    tail = names[-MAX_EVENTS:]
+    kept = [k for k in _KEEP if k in names and k not in tail]
+    return kept + tail[len(kept):] if kept else tail
 
 
 def _say_what_it_did(events: list) -> str:
