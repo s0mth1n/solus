@@ -11201,6 +11201,12 @@ async def _set_reminder(args, ctx, app):
                     "boundary such as 2:30 AM.")
         if _day and _part and not _clock:
             _d, _p = _day.group(1).lower(), _part.group(1).lower()
+            # "next monday morning": the day word is "monday", and the "next"
+            # in front of it moves the day a week when today is Monday. It
+            # was dropped here, before the parser could read it (12-19).
+            if _d.endswith("day") and _d not in ("today",) and re.search(
+                    r"(?i)\bnext\s+$", _t[:_day.start()]):
+                _d = "next " + _d
             # "tonight" is both a day word and a part of day
             when = f"today {_p}" if _d == _p else f"{_d} {_p}"
             minutes = None

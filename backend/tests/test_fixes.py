@@ -3777,7 +3777,8 @@ def test_parse_when_oneoff_weekday():
         lt = time.gmtime(due)
         assert lt.tm_wday == dow and lt.tm_hour == 8 and lt.tm_min == 0
         assert due > time.time() and due - time.time() <= 7 * 86400
-    # 'next friday' means the same nearest future Friday here
+    # 'next friday' is a future Friday too (a week out when said on a Friday:
+    # tests/test_next_weekday_on_that_day.py, 12-19)
     _, due2, _ = _parse_when("next friday 8:30pm", "UTC")
     lt = time.gmtime(due2)
     assert lt.tm_wday == 4 and lt.tm_hour == 20 and lt.tm_min == 30
