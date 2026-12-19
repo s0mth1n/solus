@@ -58,8 +58,12 @@ def test_the_network_is_never_granted_by_the_first_word(tmp_path):
     out = asyncio.run(tools.run_tool("shell", {"command": PY_RUN},
                                      _ctx(str(d))))
     assert out.startswith("exit"), out
-    # it ran, and the note says the network was not shared with it
-    assert "no network" in out, out
+    # it ran, and the note says the network was not shared with it: "no
+    # network" under bubblewrap, and under the landlock floor (no bubblewrap)
+    # that its TCP connects are denied - the floor cannot claim "no network"
+    # because landlock has no UDP rule (main 12-19)
+    assert ("no network" in out or "denies its TCP connects" in out), out
+    assert "connects are allowed" not in out, out
 
 
 def test_the_sandbox_shares_the_network_only_for_the_approved_call():
