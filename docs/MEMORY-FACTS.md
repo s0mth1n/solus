@@ -1,3 +1,5 @@
+**The rules this describes are in [VISION.md](VISION.md), under Memory.** What stays here is the reference the code consults: the two word lists, and the cases they do not cover. Change a list here first, then the code.
+
 # Memory facts: when two statements are one fact
 
 One question decides a lot of what the store does: when he says a second

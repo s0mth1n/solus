@@ -44,6 +44,10 @@ done, this file is the only place they live.
 ### Memory
 
 - **It decides what to keep, summarise, recall or forget itself,** out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
+- **Two statements about one subject with different numbers are a correction only when a quantity word comes before the number, or the number carries its own currency or unit.** Otherwise they are two things.
+- **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
+- **An undated standing fact that carries money, a quantity or an obligation is pinned at write** and does not fade; everything else fades.
+- **The memory floor refuses to store an instruction, small talk about the world, a tag question, and a conditional instruction.** An instruction stored as a fact comes back later as something he never claimed.
 
 ### Grounding
 
@@ -52,12 +56,18 @@ done, this file is the only place they live.
 - **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it.
 - **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.
 - **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.
+- **A marker sentence is composed from the record of what this turn actually did:** never a constant, and never written at a call site.
+- **A page that came back with content beats any stored copy,** and a marker cannot survive a successful fetch.
+- **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.
+- **A stored copy whose origin cannot answer the question is not evidence.**
 
 ### Doing
 
 - **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.
 - **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.
 - **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+- **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.
+- **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.
 
 ### Trust
 
