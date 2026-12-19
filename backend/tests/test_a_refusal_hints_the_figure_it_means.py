@@ -56,10 +56,19 @@ def test_a_figure_of_the_same_unit_still_gets_a_hint():
     assert "two days" in near.text, near
 
 
-def test_a_different_unit_is_not_a_hint():
-    """2 weeks is not answered with the page's 2 days: same value, different
-    unit, and the hint would point at the wrong thing."""
-    claim = figures.figures("within 2 weeks")[0]
+def test_a_different_kind_is_not_a_hint():
+    """A DATE is not answered with the page's duration, which is the defect
+    this PR was written for: "does not carry 03 (it says two days)" sent him
+    to check the engineer's visit for a claim about the boiler's service date.
+
+    Two durations in different units are a different matter and they keep the
+    hint: "within 2 weeks" against a page that says "two days" is a claim
+    about the page's own span, and naming it is the useful sentence - see
+    test_a_spelled_number_is_the_same_figure.py, which has held that contract
+    since the check was written. The first version of this test refused the
+    duration case too, and it was wrong: it generalised the fault from
+    different KIND to different unit."""
+    claim = figures.figures("the service is on 03/03")[0]
     page = figures.figures(PAGE)
     assert figures.nearest(claim, page) is None
 
