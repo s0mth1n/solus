@@ -137,12 +137,22 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
     app = Solus(cfg, Store(cfg.data_dir), LLM(cfg),
                Telegram("x", [42]))
 
+    def _goa_rows():
+        return [r for r in app.store.files_sent(limit=50)
+                if str(r["path"]).endswith("goa-trip.pdf")]
+
     async def go():
         runner = asyncio.create_task(app.run_forever())
         try:
             for _ in range(600):
                 kinds = [k for k, _ in tg_srv.sent]
-                if "doc" in kinds and any(
+                # THE ROW IS WAITED FOR TOO (12-19). The mock server counts the
+                # document when the request ARRIVES; the product writes its row
+                # only after the transport ANSWERED, which is right (a refused
+                # file has no row). Stopping on the first sight of the doc read
+                # the table in between, and on a loaded box that was "no row"
+                # a few runs in a hundred - the drive measuring its own timing.
+                if "doc" in kinds and _goa_rows() and any(
                         "Baga on day 1, Fort Aguada on day 2" in b
                         for k, b in tg_srv.sent if k == "text"):
                     return
@@ -162,8 +172,7 @@ def test_delegate_worker_file_delivery(tmp_path, monkeypatch):
     # failed one run in two. Asserting the row as well as the count means a
     # future path that sends without recording, or records without sending,
     # fails here rather than looking like flakiness.
-    _rows = [r for r in app.store.files_sent(limit=50)
-             if str(r["path"]).endswith("goa-trip.pdf")]
+    _rows = _goa_rows()
     assert len(_rows) == 1, [dict(r) for r in _rows]
     texts = [b for k, b in tg_srv.sent if k == "text"]
     # the front acks a delegation by reaction, so the visible trail is the
