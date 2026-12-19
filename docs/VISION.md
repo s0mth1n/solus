@@ -82,7 +82,9 @@ done, this file is the only place they live.
 - **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
 - **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
 - **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.
-- **Secrets are redacted everywhere:** before anything reaches the model, in the logs, in commits, and in anything published.
+- **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
+- **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
+- **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
 
 ### Decided not to guard
 
