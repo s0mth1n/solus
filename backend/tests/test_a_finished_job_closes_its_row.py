@@ -64,9 +64,24 @@ def test_a_task_that_is_already_finished_is_not_reopened(tmp_path):
 
 
 def test_a_job_with_no_owner_closes_nothing(tmp_path):
+    """A call that returns without raising is not the claim. The claim is
+    that the row is untouched, so the row is read before and after: an
+    implementation that closes the newest running row when it has no owner
+    would pass a test that only called the function."""
     app, srv = _app(tmp_path)
     try:
+        tid = app.store.task_create("background job", "sleep 9")
+
+        def _row():
+            return app.store.db.execute(
+                "SELECT status, result FROM tasks WHERE id=?",
+                (tid,)).fetchone()
+        before = _row()
+        assert before["status"] == "running", dict(before)
         app._close_job_task({"id": "9"}, "#9 finished.")   # must not raise
+        after = _row()
+        assert after["status"] == "running", dict(after)
+        assert after["result"] == before["result"], dict(after)
     finally:
         srv.stop()
 
