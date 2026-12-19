@@ -3814,7 +3814,7 @@ async def _shell(args, ctx, app):
         # so offering the card would be offering the host's network with an
         # approval as the only guard. Refuse, name the sandbox, and keep the
         # way forward the person actually has.
-        if shellrun.network_needs_a_sandbox():
+        if shellrun.network_needs_a_sandbox(ctx.cfg):
             return ("I didn't run that: it needs the network, and this box "
                     "cannot prove its sandbox, so a network command is "
                     "refused rather than run against the host's own network. "
