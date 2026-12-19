@@ -12,6 +12,7 @@ unknown age is not evidence of staleness, so those are left alone.
 """
 import asyncio
 import time
+from datetime import datetime
 
 from solus.store import Store
 
@@ -100,28 +101,41 @@ def test_an_old_watch_that_never_fired_is_dated_from_the_upgrade(tmp_path):
 def test_he_hears_one_line_for_each_watch_that_ends(tmp_path):
     """The ending is said, not silent: a watch that stops watching without a
     word is the same defect as one that never started."""
-    from solus.agent import Solus
+    from test_core import make_app, run
 
-    store = _store(tmp_path)
-    _watch(store, age_days=20, url="https://s.dev/price")
-    said = []
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app._local_now = lambda ts=None: datetime(2026, 12, 20, 12, 0)
+        _watch(app.store, age_days=20, url="https://s.dev/price")
+        run(app._expire_quiet_watches())
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert len(said) == 1, said
+        assert "https://s.dev/price" in said[0]
+        assert "14 days" in said[0], said[0]
+        assert app.store.watch_list() == []
+    finally:
+        srv.stop()
 
-    class App:
-        pass
 
-    app = App()
-    app.store = store
-    app.trace = lambda *a, **k: None
+def test_a_watch_that_ends_at_night_is_held_not_said(tmp_path):
+    """Quiet hours are the whole point of the shape (#267): a watch that goes
+    quiet at 03:00 must not tell him at 03:00. It is held and flushed with
+    the morning's lines, like every other autonomous message."""
+    from test_core import make_app, run
 
-    async def _say(text):
-        said.append(text)
-
-    app._say = _say
-    asyncio.run(Solus._expire_quiet_watches(app))
-    assert len(said) == 1, said
-    assert "https://s.dev/price" in said[0]
-    assert "14 days" in said[0], said[0]
-    assert store.watch_list() == []
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        app._local_now = lambda ts=None: datetime(2026, 12, 20, 3, 0)
+        _watch(app.store, age_days=20, url="https://s.dev/night")
+        run(app._expire_quiet_watches())
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert said == [], f"he was woken at 03:00: {said}"
+        held = app.store.held_all()
+        assert len(held) == 1, held
+        assert "https://s.dev/night" in held[0]["text"]
+        assert app.store.watch_list() == []
+    finally:
+        srv.stop()
 
 
 def test_one_beat_ends_a_quiet_watch_and_says_so(tmp_path, monkeypatch):
@@ -139,6 +153,10 @@ def test_one_beat_ends_a_quiet_watch_and_says_so(tmp_path, monkeypatch):
 
     app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
     try:
+        # noon, so the line is sent rather than held: quiet hours have their
+        # own test below, and a test that passes or fails by the hour it runs
+        # at is the defect quiet.local_hour's docstring already names
+        app._local_now = lambda ts=None: datetime(2026, 12, 20, 12, 0)
         now = time.time()
         wid = app.store.watch_add("https://s.dev/quiet", "changed", None, 3600,
                                   now + 3600, created=now - 15 * 86400)

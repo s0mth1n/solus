@@ -8549,9 +8549,14 @@ class Solus:
             self.trace("watch_expired_quiet", watch=w["id"])
             what = w.get("topic") or w.get("url") or "that page"
             try:
-                await self._say(
+                # HELD, NOT SAID (12-20): this went through _say, so a watch
+                # that went quiet at 03:00 told him at 03:00 - the exact ping
+                # quiet hours exist to stop, and the fourth watch line to
+                # reach him unheld (#267). Nothing about a watch ending is
+                # urgent, so it is an autonomous line like the rest.
+                await self._autonomous_say(
                     f"The watch on {what} ended: nothing changed in "
-                    f"{self.store.QUIET_DAYS} days.")
+                    f"{self.store.QUIET_DAYS} days.", kind="watch")
             except Exception as e:      # noqa: BLE001 - the ending still stands
                 self.trace("watch_expire_say_failed", err=type(e).__name__)
 
