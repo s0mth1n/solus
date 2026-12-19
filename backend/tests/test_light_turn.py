@@ -250,12 +250,22 @@ def test_the_three_letter_nouns_are_kept():
 def test_a_move_ask_does_not_reach_the_fast_model(tmp_path):
     """Driven end to end: the gate measured this one going light, and the
     light answer "Moved it to Thursday" passes the backstop."""
-    app, srv = _app(tmp_path, [{"content": "ok"}])
+    # THE PROPERTY, NOT THE ROUTE (12-19). Since 12-18 the product answers
+    # "move it to Thursday" itself, before any model turn: a vague subject is
+    # asked about ("What is it you want moved to Thursday?"), so no turn ran
+    # and the gate this test watched never had a turn to gate. What the test
+    # is for still holds and is what it pins now: the fast model never
+    # answers a move ask. If a model turn does run, it is the normal one and
+    # the gate said why; if none runs, the product answered it in code.
+    app, srv = _app(tmp_path, [{"content": "Moved it to Thursday"}])
     events = _drive(app, srv, "move it to Thursday")
     names = [e for e, _f in events]
-    assert "light_turn_needs_tools" in names, names
     turns = [f for e, f in events if e == "llm_turn"]
-    assert turns and all(f.get("light") is False for f in turns), turns
+    assert all(f.get("light") is False for f in turns), turns
+    if turns:
+        assert "light_turn_needs_tools" in names, names
+    else:
+        assert "answered_without_front_turn" in names, names
 
 
 #: the answers the gate measured passing the backstop, all of them a past
