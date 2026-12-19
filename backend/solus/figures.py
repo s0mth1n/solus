@@ -102,8 +102,12 @@ _NUM = re.compile(r"(?<![\w.,])"
                   r"|\d{1,3}(?:[.,\u00a0\u202f]\d{3})+"
                   r"|\d+)(?:[.,]\d+)?)")
 
+# "Rs" MUST STAND ALONE (12-19): the alternative was bare `Rs\.?` under re.I,
+# so it matched the tail of any word ending in "rs" - dollars, hours, years -
+# and "for 4 hours 100" made 100 a rupee figure. A word boundary on both sides
+# is what makes it a currency rather than the end of an ordinary word.
 _BEFORE = re.compile(
-    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|Rs\.?|"
+    r"(?:R\$|US\$|A\$|C\$|S\$|HK\$|NZ\$|(?<![A-Za-z])Rs\.?(?![A-Za-z])|"
     r"[$€£₹¥₩₽₺₴฿]|"
     r"\b(usd|eur|gbp|inr|jpy|cny|rub|krw|try|brl|aud|cad|sgd|hkd|nzd|"
     r"chf|sek|nok|dkk|zar|aed|sar|mxn|php|idr|myr|thb|vnd|pln|czk|ils|"
