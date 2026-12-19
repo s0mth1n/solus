@@ -2,6 +2,7 @@ package dev.solus.app
 
 import dev.solus.core.AgentEvent
 import dev.solus.core.SseReader
+import dev.solus.core.StreamPolicy
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
@@ -21,7 +22,11 @@ class AgentApi(private val base: String, private val token: String) {
         .connectTimeout(10, TimeUnit.SECONDS)
         .callTimeout(30, TimeUnit.SECONDS)
         .build()
-    private val stream = http.newBuilder().callTimeout(0, TimeUnit.SECONDS).readTimeout(0, TimeUnit.SECONDS).build()
+    // No call timeout (the stream is meant to stay open), but a read timeout: the agent sends a
+    // keepalive every 15 s, so a stream silent for three of them is dead, and Session reconnects
+    // from the last seq. With 0 a frozen agent or a half-open socket hung the app forever (12-19).
+    private val stream = http.newBuilder().callTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(StreamPolicy.READ_TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
     private val json = "application/json".toMediaType()
 
     private fun req(path: String) = Request.Builder()

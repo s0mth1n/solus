@@ -112,7 +112,7 @@ Useful things to say:
 ## What it can do
 
 Each line is backed by code, and the marker links to it; the list with the
-markers is [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+markers, and everything else it can do, is [docs/CAPABILITIES.md](docs/CAPABILITIES.md).
 
 - **Chat and memory.** One thread, remembered across sessions, with a
   searchable store behind it. <!-- cap: chat --> <!-- cap: memory -->
@@ -186,7 +186,7 @@ them.
 | [docs/SHELL-IDENTITY.md](docs/SHELL-IDENTITY.md) | which user a shell command runs as, and what it cannot read |
 | [docs/UNINSTALL.md](docs/UNINSTALL.md) | what an uninstall removes, and what it keeps |
 | [docs/UPDATE.md](docs/UPDATE.md) | updating a box from chat, behind an approval card |
-| [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | every capability with the code that backs it |
+| [docs/CAPABILITIES.md](docs/CAPABILITIES.md) | everything Solus can do, one line each, with the code that backs it |
 | [docs/DESIGN.md](docs/DESIGN.md) | the design, behaviour and parity notes |
 | [docs/HOSTING.md](docs/HOSTING.md) | hosting, backups and restore |
 | [CHANGELOG.md](CHANGELOG.md) | what changed in each release, written for you |

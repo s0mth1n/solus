@@ -34,6 +34,16 @@ class SearchDown(Exception):
     """Every provider in the chain failed or was skipped."""
 
 
+class NoResults(SearchDown):
+    """The provider answered, and its answer was empty.
+
+    NOT A FAILURE (12-19): an empty answer for an obscure query used to raise
+    the same SearchDown as a timeout, and the chain tripped the provider's
+    5-minute cooldown on it - so one query nobody had written about sent the
+    next, unrelated query past the primary provider. An empty answer says
+    something about the query, not about the provider, so it never cools."""
+
+
 def _cool(name: str) -> bool:
     return _COOLDOWN.get(name, 0) > time.time()
 
@@ -122,7 +132,9 @@ class DdgsProvider:
             lines = _lines(rows)
             if lines:
                 return lines
-            last_exc = SearchDown("empty")
+            last_exc = last_exc or NoResults("empty")
+        if isinstance(last_exc, NoResults):     # every variant answered empty
+            raise NoResults("ddgs: empty")
         raise SearchDown(f"ddgs: {last_exc}")
 
 
@@ -158,7 +170,7 @@ class KeenableProvider:
                          "snippet": x.get("snippet", "")}
                         for x in rows][:cfg.web_search_results_max])
         if not lines:
-            raise SearchDown("keenable: empty")
+            raise NoResults("keenable: empty")
         return lines
 
 
@@ -183,7 +195,7 @@ class SearxProvider:
                     [:cfg.web_search_results_max]]
         lines = _lines(rows)
         if not lines:
-            raise SearchDown("searxng: empty")
+            raise NoResults("searxng: empty")
         return lines
 
 
@@ -201,16 +213,24 @@ async def chain_search(query: str, cfg: Config) -> tuple[list[str], str]:
     SearchDown when nothing produced results - the caller then falls
     through to the keyless HTML engines, so ddgs is never the only path."""
     errors = []
+    empty = []
     for name in chain_providers(cfg):
         p = _PROVIDERS[name]
         if _cool(name) or not p.available(cfg):
             continue
         try:
             lines = await p.search(query, cfg)
+        except NoResults:
+            empty.append(name)                  # answered: no cooldown
+            continue
         except Exception as e:
             _trip(name, cfg)
             errors.append(f"{name}: {type(e).__name__}")
             continue
         if lines:
             return lines, name
-    raise SearchDown(", ".join(errors) or "no providers available")
+        empty.append(name)
+    if empty and not errors:
+        raise NoResults(", ".join(f"{n}: empty" for n in empty))
+    raise SearchDown(", ".join(errors + [f"{n}: empty" for n in empty])
+                     or "no providers available")

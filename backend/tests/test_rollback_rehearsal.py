@@ -23,6 +23,12 @@ def test_a_rollback_keeps_his_data_and_still_answers():
     pytest.importorskip("httpx")
     from solus import rehearsal
 
+    # WHAT THE OLD REVISION NEEDS IS A FACT OF THE BOX (main 12-19): a shallow
+    # clone does not have it, and its frozen preflight refuses to start
+    # without bubblewrap. Neither is this build's defect, so say which.
+    needs = rehearsal.old_rev_needs()
+    if needs:
+        pytest.skip("cannot install the old revision here: " + "; ".join(needs))
     result = rehearsal.run_rollback_rehearsal(fast_venv=True, timeout=300)
     assert result["ok"], "\n".join(result["lines"])
     for name in ("the upgrade went through",

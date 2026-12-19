@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -40,6 +41,10 @@ from . import smoke
 OWNER_ID = smoke.OWNER_ID
 FAKE_TOKEN = smoke.FAKE_TOKEN
 REHEARSAL_KEY = "rehearsal-not-a-key"
+
+#: the older revision the upgrade and rollback rehearsals install first. It is
+#: frozen history, so what it needs from the box is fixed too: see old_rev_needs.
+OLD_REV = "64f80c7"
 
 
 class _Report:
@@ -80,8 +85,17 @@ def _run(cmd: list, env: dict, cwd: str | None = None,
     that way.
     """
     with tempfile.TemporaryFile("w+") as f:
-        p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
-                           stderr=subprocess.STDOUT, timeout=timeout)
+        # A MISSING PROGRAM IS A RESULT, NOT A CRASH (main 12-19). After an
+        # install that stopped early there is no prefix, and the next step's
+        # cwd or interpreter is not there: subprocess raised FileNotFoundError
+        # out of the rehearsal, so the report it had built was lost and the
+        # test said only "No such file or directory". Return it as a failed
+        # command, and the check that ran it says what was missing.
+        try:
+            p = subprocess.run(cmd, env=env, cwd=cwd, stdout=f,
+                               stderr=subprocess.STDOUT, timeout=timeout)
+        except OSError as exc:
+            return 127, f"could not run {cmd[0]}: {exc}"
         f.seek(0)
         out = f.read()
     # AN INSTALL LAUNCHES AN AGENT THIS RUN OWNS (main 12-17): note the pid it
@@ -414,6 +428,74 @@ def _stub_config(cfg: str, out_path: str, base_url: str) -> bool:
     return True
 
 
+def _fast_python(tmp: str, env: dict) -> str:
+    """Make `python3` in the install's PATH the interpreter running this.
+
+    THE FAST VENV IS THIS INTERPRETER, NOT WHATEVER PATH FINDS (main 12-19).
+    SOLUS_TEST_FAST has install.sh link the prefix's venv/bin/python to
+    `command -v python3`. Run from a venv, that found the system python3 (or a
+    venv python3, which a symlink does not keep its venv for), so the installed
+    agent ran on another interpreter's packages: it worked only where the
+    system python3 happened to have requirements.txt installed, and otherwise
+    died at its first import while the tests' own importorskip had passed in
+    the venv. A wrapper that execs sys.executable keeps the venv, because the
+    venv's own path is what runs. Returns the interpreter, for the report.
+    """
+    d = os.path.join(tmp, "fast-python")
+    os.makedirs(d, exist_ok=True)
+    shim = os.path.join(d, "python3")
+    with open(shim, "w") as f:
+        f.write("#!/bin/sh\nexec " + shlex.quote(sys.executable)
+                + ' "$@"\n')
+    os.chmod(shim, 0o755)
+    env["PATH"] = d + os.pathsep + env.get("PATH", os.defpath)
+    return sys.executable
+
+
+def old_rev_needs(src: str | None = None) -> list:
+    """What this box lacks to install OLD_REV, in words; empty when nothing.
+
+    THE OLD REVISION'S NEEDS, SAID BEFORE IT IS INSTALLED (main 12-19). One
+    thing stopped the upgrade and rollback rehearsals on a box that was not
+    broken, and it read as an install defect: a shallow clone does not have
+    OLD_REV, and `git branch` failing on it was ignored, so the install died
+    later at `git clone --branch rehearsal-old` with "Remote branch
+    rehearsal-old not found". That is still checked here.
+
+    BUBBLEWRAP IS NOT ONE OF ITS NEEDS (12-19, measured). OLD_REV does refuse
+    to start when SOLUS_REQUIRE_SANDBOX is in its environment and bubblewrap is
+    absent - its __main__ raises SystemExit for exactly that - but in a
+    rehearsal the variable never reaches it: install.sh writes the flag into
+    /etc/solus/solus.env and only sources that file on the start path guarded
+    by SOLUS_NO_SYSTEMD != 1, which a rehearsal never takes, and the agent is
+    started by _start() with the rehearsal's own env, which carries no flag.
+    Measured with bubblewrap hidden from PATH: run_upgrade_rehearsal is ok with
+    22 of 22 checks. So a box without bubblewrap can run both rehearsals, and
+    skipping them there hid a passing run.
+    """
+    src = src or _source()[0]
+    out = []
+    r = subprocess.run(["git", "-C", src, "cat-file", "-e",
+                        OLD_REV + "^{commit}"], capture_output=True)
+    shallow = subprocess.run(["git", "-C", src, "rev-parse",
+                              "--is-shallow-repository"],
+                             capture_output=True, text=True).stdout.strip()
+    # IN A SHALLOW CLONE THE OBJECT CAN BE HERE AND STILL NOT TRAVEL (12-19).
+    # A deepen or a fetch by sha leaves OLD_REV in the object store behind the
+    # shallow boundary; cat-file finds it, but `git clone --bare` of this repo
+    # copies only what HEAD's cut history reaches, so _fixture_origin then
+    # failed at "not a valid branch point". Bubblewrap's skip used to hide
+    # this. In a shallow clone the revision counts only when HEAD reaches it.
+    if r.returncode == 0 and shallow == "true":
+        r = subprocess.run(["git", "-C", src, "merge-base", "--is-ancestor",
+                            OLD_REV, "HEAD"], capture_output=True)
+    if r.returncode != 0:
+        out.append(f"the revision {OLD_REV} is not in {src}"
+                   + (" (a shallow clone: `git fetch --unshallow` brings it)"
+                      if shallow == "true" else ""))
+    return out
+
+
 def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                   timeout: float = 600.0, soak: float = 120.0,
                   hang: float = 0.0) -> dict:
@@ -446,10 +528,6 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
                    "uncommitted changes are not rehearsed)" if dirty else ""))
         rep.say(f"root:   {root}")
         rep.say("        empty before this run: nothing of Solus is here")
-        if fast_venv:
-            rep.say("        venv: system python3 (fast run; a real deploy "
-                    "builds the venv and installs requirements.txt)")
-
         env = dict(os.environ)
         env.update({
             "SOLUS_ROOT": root, "SOLUS_REPO": src, "SOLUS_BRANCH": branch,
@@ -463,6 +541,9 @@ def run_rehearsal(fast_venv: bool = False, keep: bool = False,
         })
         if fast_venv:
             env["SOLUS_TEST_FAST"] = "1"
+            rep.say(f"        venv: {_fast_python(tmp, env)} (fast run: no "
+                    "venv is built, so requirements.txt must already be "
+                    "installed for it; a real deploy builds the venv)")
 
         # ---------------------------------------------------- 1. the install
         rep.step(1, 7, "install from nothing")
@@ -767,7 +848,15 @@ def _fixture_origin(tmp: str, src: str, old_rev: str, new_rev: str,
     rc, out = _run(["git", "clone", "--bare", "--quiet", src, bare], env)
     if rc != 0:
         raise RuntimeError("could not make the origin: " + out[-400:])
-    _git(bare, "branch", "rehearsal-old", old_rev)
+    # THE OLD BRANCH IS CHECKED, NOT ASSUMED (main 12-19): its failure was
+    # ignored, and the install then died at `git clone --branch rehearsal-old`
+    # with "Remote branch rehearsal-old not found", which reads as an install
+    # defect. Say which revision is missing, here.
+    rc, out = _git(bare, "branch", "rehearsal-old", old_rev)
+    if rc != 0:
+        raise RuntimeError(f"the revision {old_rev} is not in {src}, so there "
+                           "is no old side to install (a shallow clone? "
+                           "`git fetch --unshallow`): " + out.strip()[-300:])
     work = os.path.join(tmp, "work")
     _run(["git", "clone", "--quiet", bare, work], env)
     _git(work, "checkout", "--quiet", "--detach", new_rev)
@@ -936,7 +1025,7 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
     that his data, his config and his pairing are all still there."""
     rep = _Report()
     src, branch, head, dirty = _source()
-    old_rev = "64f80c7"
+    old_rev = OLD_REV
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
     tmp = tempfile.mkdtemp(prefix="solus-upgrade-")
@@ -972,9 +1061,19 @@ def run_upgrade_rehearsal(fast_venv: bool = False, keep: bool = False,
         })
         if fast_venv:
             env["SOLUS_TEST_FAST"] = "1"
+            rep.say(f"        venv: {_fast_python(tmp, env)} (fast run)")
 
         rep.step(1, 6, "an origin with the old revision and the new one")
-        bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        needs = old_rev_needs(src)
+        if needs:
+            rep.check(f"this box can install {old_rev}", False,
+                      "; ".join(needs))
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
+        try:
+            bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        except RuntimeError as exc:
+            rep.check("two real revisions on one origin", False, str(exc))
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         rep.check("two real revisions on one origin", True,
                   f"{old_b} {old_rev} -> {new_b} {head[:7]} + a release commit")
 
@@ -1146,7 +1245,7 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
     """
     rep = _Report()
     src, branch, head, dirty = _source()
-    old_rev = "64f80c7"
+    old_rev = OLD_REV
     tg = smoke.TelegramStub(initial=False)
     model = smoke.ModelStub()
     tmp = tempfile.mkdtemp(prefix="solus-rollback-")
@@ -1181,11 +1280,21 @@ def run_rollback_rehearsal(fast_venv: bool = False, keep: bool = False,
         })
         if fast_venv:
             env["SOLUS_TEST_FAST"] = "1"
+            rep.say(f"        venv: {_fast_python(tmp, env)} (fast run)")
 
         rep.say(f"        soak: {soak}s per install (a deploy waits "
                 f"SOLUS_SOAK_SECONDS=120; the install itself is real)")
         rep.step(1, 5, "an install with data, upgraded once")
-        bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        needs = old_rev_needs(src)
+        if needs:
+            rep.check(f"this box can install {old_rev}", False,
+                      "; ".join(needs))
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
+        try:
+            bare, old_b, new_b = _fixture_origin(tmp, src, old_rev, head, env)
+        except RuntimeError as exc:
+            rep.check("two real revisions on one origin", False, str(exc))
+            return {"ok": False, "checks": rep.checks, "lines": rep.lines}
         rc, out = _run(["bash", os.path.join(src, "deploy", "install.sh")],
                        dict(env, SOLUS_REPO=bare, SOLUS_BRANCH=old_b),
                        timeout=timeout)

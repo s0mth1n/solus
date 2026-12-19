@@ -218,6 +218,7 @@ class Config:
     web_search_searxng_url: str = ""          # self-hosted slot; off until a bigger box
     web_search_cache_ttl_s: int = 1800        # query cache TTL (15-60 min range)
     fetch_extract_chars: int = 15000          # page-read extract budget (75% head/25% tail)
+    fetch_cache_ttl_s: int = 300              # web_fetch page cache TTL; 0 = off (12-19)
     web_search_cooldown_s: int = 300          # provider cooldown after a failure
     web_search_budget_s: float = 9.0          # per-call network budget
     web_search_results_max: int = 6
@@ -804,6 +805,7 @@ def load(path: str) -> Config:
         web_search_searxng_url=str(websec.get("searxng_url", "")),
         web_search_cache_ttl_s=int(websec.get("cache_ttl_s", 1800)),
         fetch_extract_chars=int((raw.get("tools") or {}).get("fetch_extract_chars", 15000)),
+        fetch_cache_ttl_s=int((raw.get("tools") or {}).get("fetch_cache_ttl_s", 300)),
         web_search_cooldown_s=int(websec.get("cooldown_s", 300)),
         web_search_budget_s=float(websec.get("budget_s", 9.0)),
         web_search_results_max=int(websec.get("results_max", 6)),

@@ -240,8 +240,65 @@ def extract_readable(html: str, url: str = "") -> tuple[str, str, str]:
     text = _tidy(_readability_text(body))
     if len(text) >= MIN_TEXT:
         return title or _title_of(body), text, "readability"
+    sd, kind = structured_text(body)
+    if kind == "structured_data" and len(sd) >= MIN_TEXT:
+        return title or _title_of(body), sd, "structured_data"
     from .pageparse import page_text as _page_text
     return title or _title_of(body), _page_text(body), "page_text"
+
+
+# ------------------------------------------- structured data (12-19)
+_LD = re.compile(r"(?is)<script[^>]+type=[\"']?application/ld\+json[^>]*>"
+                 r"(.*?)</script>")
+_META = re.compile(r"(?is)<meta\b[^>]*>")
+_DESC_NAMES = ("og:description", "description", "twitter:description")
+
+
+def _ld_bodies(node, out: list) -> None:
+    if isinstance(node, list):
+        for x in node:
+            _ld_bodies(x, out)
+    elif isinstance(node, dict):
+        body = node.get("articleBody")
+        if isinstance(body, str) and body.strip():
+            out.append(body)
+        for k in ("@graph", "mainEntity", "mainEntityOfPage", "hasPart"):
+            if isinstance(node.get(k), (list, dict)):
+                _ld_bodies(node[k], out)
+
+
+def structured_text(html: str) -> tuple[str, str]:
+    """(text, kind) a script-built page carries without running its script.
+
+    kind "structured_data": the longest schema.org articleBody in the page's
+    JSON-LD (inside @graph too), which news and blog pages ship for search
+    engines whatever the body looks like. kind "description": the longest of
+    the page's own og/meta descriptions, a summary rather than the page, and
+    named as such by every caller. ("", "") when the page carries neither.
+    trafilatura reads the JSON-LD itself when it is installed; this is the
+    stdlib path, and the one web_fetch's default page text uses."""
+    import json
+    from html import unescape
+    body = str(html or "")
+    found: list = []
+    for raw in _LD.findall(body):
+        try:
+            _ld_bodies(json.loads(raw.strip(), strict=False), found)
+        except ValueError:
+            continue
+    if found:
+        best = max(found, key=len)
+        best = unescape(re.sub(r"<[^>]+>", " ", best))
+        return _tidy(best), "structured_data"
+    descs = []
+    for tag in _META.findall(body):
+        name = re.search(r"(?i)\b(?:property|name)=[\"']([^\"']+)", tag)
+        val = re.search(r"(?is)\bcontent=(\"[^\"]*\"|'[^']*')", tag)
+        if name and val and name.group(1).lower() in _DESC_NAMES:
+            descs.append(unescape(val.group(1)[1:-1]).strip())
+    if descs:
+        return " ".join(max(descs, key=len).split()), "description"
+    return "", ""
 
 
 def _tidy(text: str) -> str:

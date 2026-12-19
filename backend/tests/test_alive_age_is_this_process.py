@@ -19,8 +19,16 @@ from solus.store import Store
 
 
 def test_a_restart_does_not_show_the_previous_process_age(tmp_path):
+    # THE PREDECESSOR'S PULSE IS OLDER THAN THIS PROCESS, NOT OLDER THAN 173 S
+    # (12-19). "now minus 173" was the predecessor's only while the test
+    # runner was younger than 173 s; on a full run the worker that reached
+    # this file was 367 s old, the pulse was one it could have written, and
+    # health was right to show it. The pulse is placed before the process's
+    # own start, which is what makes it a predecessor's.
+    start = health._proc_start_wall(os.getpid())
+    assert start is not None, "the process's own start could not be read"
     st = Store(str(tmp_path))
-    st.kv_set("alive_ts", str(time.time() - 173))    # the predecessor's pulse
+    st.kv_set("alive_ts", str(start - 173))          # the predecessor's pulse
     got = health._pulse(str(tmp_path), pid=os.getpid())
     assert got["process_age_s"] is not None, got
     assert got["pulse_predates_process"] is True, (
@@ -37,13 +45,19 @@ def test_a_pulse_from_this_process_is_shown(tmp_path):
     # to be older than three seconds, and under the old clamped-to-zero age it
     # passed for that wrong reason. The pulse is placed after the process's own
     # start, which is the property being tested.
+    # AND A SECOND AGO, NOT A SECOND AFTER THE START (12-19): "start + 1" is
+    # as old as the runner, which was 367 s on a full run, and "< 30" then
+    # measured the runner's age, not the pulse's. The age shown must be the
+    # pulse's own.
     start = health._proc_start_wall(os.getpid())
+    pulse = max(start + 0.5, time.time() - 1)
     st = Store(str(tmp_path))
-    st.kv_set("alive_ts", str(start + 1))
+    st.kv_set("alive_ts", str(pulse))
     got = health._pulse(str(tmp_path), pid=os.getpid())
     assert got["pulse_predates_process"] is False, got
     assert got["alive_age_s"] is not None, got
     assert 0 <= got["alive_age_s"] < 30, got
+    assert abs(got["alive_age_s"] - (time.time() - pulse)) <= 1.0, got
 
 
 def test_the_process_age_comes_from_the_kernel():

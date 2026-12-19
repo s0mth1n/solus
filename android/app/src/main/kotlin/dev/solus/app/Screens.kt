@@ -80,10 +80,12 @@ fun ChatScreen() {
     var draft by remember { mutableStateOf("") }
     val list = rememberLazyListState()
     val items = Session.items
-    LaunchedEffect(items.size, Session.working) { if (items.isNotEmpty()) list.animateScrollToItem(items.lastIndex + if (Session.working) 1 else 0) }
+    // Follow the draft as it grows (re-keyed every ~160 chars), not just when it appears (12-19).
+    val live = Session.working || Session.draft.isNotEmpty()
+    LaunchedEffect(items.size, live, Session.draft.length / 160) { if (items.isNotEmpty()) list.animateScrollToItem(items.lastIndex + if (live) 1 else 0) }
     PageBackground {
         Column(Modifier.fillMaxSize()) {
-            TopBar("Solus", subtitle = Session.status)
+            TopBar("Solus", subtitle = if (Session.paused) "${Session.status} · automatic work paused" else Session.status)
             for (a in Session.approvals) {
                 GroupCard(Modifier.padding(horizontal = SolusSpace.Page)) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(SolusSpace.S8)) {
@@ -109,7 +111,10 @@ fun ChatScreen() {
                     item("empty") { ChatEmptyState(onPick = { Session.send(it) }) }
                 }
                 items(items, key = { it.id }) { m -> ChatBubble(m) }
-                if (Session.working) {
+                // The reply as it is written replaces the pulse once the first delta lands (12-19).
+                if (Session.draft.isNotEmpty()) {
+                    item("draft") { DraftBubble(Session.draft) }
+                } else if (Session.working) {
                     item("working") { WorkingBubble() }
                 }
             }
@@ -222,9 +227,21 @@ private fun ChatEmptyState(onPick: (String) -> Unit) {
 }
 
 @Composable
+private fun DraftBubble(text: String) {
+    val c = SolusTheme.colors
+    // The answer bubble's look, rendered with the streaming preview (half-written markdown closed for
+    // display only). The final "reply" event replaces it with the authoritative text (12-19).
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start) {
+        Box(Modifier.widthIn(max = 320.dp).background(c.answer, SolusShapes.AnswerBubble)) {
+            dev.solus.app.ui.MarkdownText(text, SolusType.Body, Modifier.padding(horizontal = 13.dp, vertical = 9.dp), streaming = true)
+        }
+    }
+}
+
+@Composable
 private fun WorkingBubble() {
     val c = SolusTheme.colors
-    // Mika shows the live draft while the agent works; the app API has no stream yet, so this is the pulse.
+    // The pulse until the first delta of the reply lands; DraftBubble takes over from there (12-19).
     val dots = listOf(".", "..", "...")
     var i by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(450); i = (i + 1) % 3 } }

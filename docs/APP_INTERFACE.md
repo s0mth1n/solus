@@ -1,6 +1,6 @@
 # App <-> agent interface (v1, design)
 
-Every behavioural sentence in this file is executed by a test: the six that read as
+Every behavioural sentence in this file is executed by a test: the seven that read as
 specification are in `backend/tests/test_app_interface_claims.py`, named there by the
 sentence they hold. A sentence added here without a test is prose, and should say so.
 
@@ -17,14 +17,24 @@ front door to the same agent loop, same chat id, same store.
   -> 202 {"ok": true, "msg_id": <history id of the owner bubble>}. Replies arrive through the event stream, so slow
   tasks do not hold a connection.
 - GET /v1/events?since=<seq>  Server-sent events. Each event:
-  {"seq": int, "type": "reply"|"react"|"file"|"approval"|"progress"|"proactive"|
-   "turn_start"|"turn_end"|"tool_call"|"stop"|"paused"|"delta",
+  {"seq": int, "type": "reply"|"react"|"file"|"approval"|"approval_resolved"|
+   "progress"|"proactive"|"turn_start"|"turn_end"|"tool_call"|"stop"|
+   "paused"|"delta",
    "text": str?, "emoji": str?, "file": {"name","mime","url"}?,
-   "approval": {"id","summary","risk"}?}
+   "approval": {"id","summary","risk","status","choice","reason"}?}
+  An "approval" opens a card; "approval_resolved" closes the card with that id
+  and a status of approved, denied, timeout or cancelled, whatever answered it
+  - the app, Telegram, a one-time link, a timeout or a stopped task. A card is
+  open until its own resolved event arrives, and the stream replays from seq 0
+  after a reconnect, so a client folds both kinds in order rather than keeping
+  the last "approval" it saw.
   Events are stored in a sqlite outbox with a seq, so the app replays
   missed events with `since` after a reconnect (nothing is lost while the app
   is closed). Same rules as Telegram: reaction first, plain text, no internal
-  ids in text.
+  ids in text. When there is nothing to send the stream writes an SSE comment
+  `: keepalive` every 15 s (appapi.KEEPALIVE), so a client can treat a
+  stream silent for much longer (the app uses 45 s) as dead and reconnect
+  with `since` (12-19).
 - POST /v1/approval {"id": str, "decision": "yes"|"no"}  answers a gate
   prompt (spec M). The approval id is opaque and never shown in text.
 - GET /v1/file/<name>  Bearer-protected download of an agent output file.

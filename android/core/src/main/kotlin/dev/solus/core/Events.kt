@@ -2,7 +2,6 @@ package dev.solus.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 
 @Serializable
 data class FileRef(val name: String = "", val mime: String = "", val url: String = "")
@@ -21,6 +20,8 @@ data class AgentEvent(
     val type: String,
     val text: String? = null,
     val emoji: String? = null,
+    /** paused: whether new automatic work is now paused (POST /v1/pause, /v1/resume). */
+    val paused: Boolean? = null,
     val file: FileRef? = null,
     val approval: Approval? = null,
     val name: String? = null,
@@ -67,14 +68,14 @@ object Reactions {
 /** Feeds an SSE stream line by line; returns an event when a blank line ends one. Comments and other fields are ignored. */
 class SseReader {
     private val data = StringBuilder()
-    private val json = Json { ignoreUnknownKeys = true }
 
     fun feed(line: String): AgentEvent? {
         if (line.isEmpty()) {
             if (data.isEmpty()) return null
             val text = data.toString()
             data.clear()
-            return try { json.decodeFromString(AgentEvent.serializer(), text) } catch (e: Exception) { null }
+            // One bad field costs that field, not the whole event (12-19): see TolerantJson.
+            return TolerantJson.decode(AgentEvent.serializer(), text)
         }
         if (line.startsWith("data:")) {
             if (data.isNotEmpty()) data.append('\n')

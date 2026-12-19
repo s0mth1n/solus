@@ -30,6 +30,7 @@ worker tool list and route `phone_*` names to `await app.phone.call(name, args)`
 from __future__ import annotations
 
 import asyncio
+import atexit
 import base64
 import binascii
 import itertools
@@ -37,6 +38,7 @@ import json
 import os
 import random
 import re
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -877,6 +879,25 @@ def needs_owner(elements) -> str:
     return ""
 
 
+# WHY THIS EXISTS (main 12-19): the last-resort screenshot dir used to be a
+# fixed /tmp/solus-phone-shots. /tmp is shared, so the first user (or a root
+# run) to create it owned it, and every other user on the box then got
+# PermissionError on the next screenshot. A fixed name in /tmp is also a
+# planting hazard: anyone can pre-create it, or make it a symlink, and the
+# pixels of his phone land where they chose. The fallback is now this
+# process's own mkdtemp dir (0700, unpredictable name), removed at exit. It
+# is only reached when no out dir was given; register() always gives one.
+_PRIVATE_SHOTS = None
+
+
+def _private_shots_dir() -> str:
+    global _PRIVATE_SHOTS
+    if not _PRIVATE_SHOTS or not os.path.isdir(_PRIVATE_SHOTS):
+        _PRIVATE_SHOTS = tempfile.mkdtemp(prefix="solus-phone-shots-")
+        atexit.register(shutil.rmtree, _PRIVATE_SHOTS, True)
+    return _PRIVATE_SHOTS
+
+
 @dataclass
 class PhoneTools:
     token_file: str = ""
@@ -1515,8 +1536,7 @@ class PhoneTools:
         # belongs with task 12's files, not at the top of out/ beside task
         # 13's. A turn with no task (the front) has no scratch of its own and
         # lands in the base out dir.
-        d = where or self.shots_dir or os.path.join(
-            tempfile.gettempdir(), "solus-phone-shots")
+        d = where or self.shots_dir or _private_shots_dir()
         os.makedirs(d, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
         path = os.path.join(d, f"screenshot-{stamp}-{next(self._shot_seq):04x}.{fmt}")

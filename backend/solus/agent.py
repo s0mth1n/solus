@@ -867,9 +867,6 @@ def _page_text(body: str) -> str:
     return " ".join(text.split())
 
 
-_WATCH_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
-
-
 def _retry_after(resp) -> float | None:
     """The site's Retry-After in seconds, when it sent a usable one."""
     try:
@@ -887,30 +884,12 @@ def _retry_after(resp) -> float | None:
 def _watch_diff(old: str, new: str, limit: int = 2) -> str:
     """What changed between the page we hashed and the page we just read.
 
-    Sentences, not lines: a rendered page's line breaks are layout, and a
-    diff of them says "changed" without saying what. A sentence that was not
-    there before is "now says", one that is gone is "no longer says", and a
-    change that is neither (a reordering) still says the text was rewritten
-    rather than leaving the message with only a hash in it.
-    """
-    a = [x.strip() for x in _WATCH_SENTENCE.split(old or "") if x.strip()]
-    b = [x.strip() for x in _WATCH_SENTENCE.split(new or "") if x.strip()]
-    have_a, have_b = set(a), set(b)
-    added = [x for x in b if x not in have_a]
-    gone = [x for x in a if x not in have_b]
-
-    def q(x: str) -> str:
-        x = " ".join(x.split())
-        return '"' + (x[:90] + "..." if len(x) > 90 else x) + '"'
-
-    bits = []
-    if added:
-        bits.append("now says " + q(added[0]))
-    if gone:
-        bits.append("no longer says " + q(gone[0]))
-    if not bits:
-        return "the text was rewritten"
-    return "; ".join(bits[:limit])
+    Lines and sentences compared with their clocks and counters masked, so a
+    line whose only difference is its timestamp is never quoted, and a table
+    row whose number moved is said as one change ("was ... is now ...").
+    The rules live in pagewatch.diff (12-19)."""
+    from . import pagewatch
+    return pagewatch.diff(old, new, limit)
 
 
 def _keep_owner_currency(fact: str, said: str) -> str:
@@ -7536,6 +7515,14 @@ class Solus:
         items, self._burst = self._burst, []
         if not items:
             return
+        for i in items:
+            # a forward's block carries the id of the handle() that saw it;
+            # the turn this flush starts carries this context's id, so the
+            # block is rebuilt under that one (row 116, 12-19)
+            if i.get("forwarded_text"):
+                i["text"] = tools.forward_block(
+                    i.get("forwarded_from"), i["forwarded_text"],
+                    i.get("forwarded_kind") or "message")
         if _cap_items > 0 and len(items) > _cap_items:
             # the overflow is not dropped: it starts its own turn, in a
             # task of its own - overwriting _burst_task here would put a
@@ -8426,6 +8413,14 @@ class Solus:
         if _row_now is None or not _row_now["active"]:
             self.trace("watch_cancelled_mid_check", watch=w["id"])
             return
+        if int(w.get("failures") or 0) >= 3 and w["mode"] != "condition":
+            # COMING BACK IS SAID ONCE, LIKE GOING AWAY (12-19). The third
+            # failure told him the watch keeps failing; without this he never
+            # learns it recovered, and reads the silence that follows as the
+            # watch still being broken. A condition watch's failure count
+            # also counts unreadable model verdicts, so it says nothing here.
+            await self._say(f"Watch on {w['url']} is reachable again; "
+                            "checking it as before.")
         if w["mode"] == "condition":
             await self._check_condition(w, body)
             return
@@ -8449,14 +8444,36 @@ class Solus:
                 self.store.watch_update(
                     w["id"], state=w["state"], next_due=time.time() + every)
         else:  # changed
-            text = _page_text(body)
-            h = hashlib.sha256(text.encode()).hexdigest()[:16]
+            # NOISE IS NOT NEWS, AND HE CAN NAME WHAT TO SKIP (12-19). The
+            # hash is taken over pagewatch.fingerprint: clocks, "5 minutes
+            # ago", visitor counters and copyright years masked out, the
+            # focused part only, ignored lines dropped. Measured on main: a
+            # page whose only change was "Last updated ... 14:05:11" and
+            # "1,234 people are viewing this" fired every check.
+            from . import pagewatch
+            lines = pagewatch.view(
+                body, pagewatch.phrases(w.get("ignore_text")),
+                w.get("focus_text") or "")
+            text = "\n".join(lines)
+            fp = pagewatch.fingerprint(text)
+            h = hashlib.sha256(fp.encode()).hexdigest()[:16]
             old_hash = w["state"] or ""
+            last = w.get("last_text") or ""
+            # THE SAME PAGE, HOWEVER THE OLD ROW HASHED IT. A row armed by the
+            # old build holds the hash of the raw text; its page with a clock
+            # on it hashes differently now without having changed. So equal
+            # also means: the old raw hash matches, or the stored text (when
+            # it was not cut at the cap) has the same fingerprint.
+            same = (h == old_hash
+                    or old_hash == hashlib.sha256(
+                        " ".join(text.split()).encode()).hexdigest()[:16]
+                    or (bool(last) and len(last) < pagewatch.TEXT_MAX
+                        and pagewatch.fingerprint(last) == fp))
             if not old_hash:
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
-                    last_text=text[:20000], last_status=status)
-            elif h != old_hash:
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
+            elif not same:
                 if not await self._watch_action(w, "page content changed"):
                     self.store.watch_update(      # keep old hash: retry
                         w["id"], state=old_hash, next_due=now + every)
@@ -8464,13 +8481,24 @@ class Solus:
                 # SAY WHAT CHANGED, and prove it with the two hashes: "the
                 # page changed" is a notification, "it now says X and no
                 # longer says Y" is the thing he asked for.
-                what = _watch_diff(w.get("last_text") or "", text)
+                focus = (w.get("focus_text") or "").strip()
+                if focus and not lines:
+                    what = (f'the part you watch ("{focus}") is no longer '
+                            "on the page")
+                else:
+                    what = _watch_diff(last, text) or "the text was rewritten"
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
-                    last_text=text[:20000], last_status=status)
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
                 await self._say(
                     f"Watch fired: {w['url']} changed "
                     f"({old_hash} -> {h})" + (f": {what}." if what else "."))
+            elif h != old_hash:
+                # same page, newer hash scheme or moved noise: adopt both so
+                # the next real change is measured against this read
+                self.store.watch_update(
+                    w["id"], state=h, failures=0, next_due=now + every,
+                    last_text=text[:pagewatch.TEXT_MAX], last_status=status)
             else:
                 self.store.watch_update(
                     w["id"], state=h, failures=0, next_due=now + every,
@@ -8567,7 +8595,22 @@ class Solus:
         is a failure to retry, never an 'unmet'."""
         every = w["every_seconds"]
         prev_met, _, prev_val = (w["state"] or "0|").partition("|")
-        text = _page_text(body)
+        from . import pagewatch
+        text = "\n".join(pagewatch.view(
+            body, pagewatch.phrases(w.get("ignore_text")),
+            w.get("focus_text") or ""))
+        # HIS WORDS AS A RULE WHEN THEY READ AS ONE (12-19). "drops below
+        # 2000", "temperature above 35", '"Sold out" disappears' are judged
+        # here on the page, with no model call: measured on main, the same
+        # watch with the light model down never fired, though the page said
+        # 1,999. A rule the page does not settle (two prices, no number)
+        # falls through to the model rather than guessing which he meant.
+        rule = pagewatch.rule(w["pattern"] or "")
+        ruled = pagewatch.judge(rule, text) if rule else None
+        if ruled is not None:
+            await self._condition_verdict(w, ruled, prev_met, prev_val,
+                                          ruled=True)
+            return
         text = re.sub(r"\s+", " ", text).strip()[:6000]
         prompt = (
             "Judge one condition against the page text. Reply with only a "
@@ -8589,14 +8632,21 @@ class Solus:
         except Exception as e:
             self.trace("watch_condition_error", watch=w["id"],
                        err=type(e).__name__)
-        now = time.time()
         if verdict is None:
+            now = time.time()
             fails = w["failures"] + 1
             self.store.watch_update(
                 w["id"], state=w["state"], failures=fails,
                 next_due=now + min(every * (2 ** fails), 6 * 3600),
                 active=0 if fails >= 5 else 1)
             return
+        await self._condition_verdict(w, verdict, prev_met, prev_val)
+
+    async def _condition_verdict(self, w: dict, verdict: dict, prev_met: str,
+                                 prev_val: str, ruled: bool = False) -> None:
+        """Fire, defer or record one condition verdict, whoever judged it."""
+        every = w["every_seconds"]
+        now = time.time()
         met = verdict["met"] is True or str(verdict["met"]).lower() == "true"
         value = str(verdict.get("value") or "")[:80]
         fire = met and (w.get("fire_each") or prev_met != "1")
@@ -8620,6 +8670,12 @@ class Solus:
                 next_due=now + every)
             self.store.watch_fired(w["id"], now)
             ev = str(verdict.get("evidence") or "")[:160]
+            if ruled and value not in ("", "present", "absent"):
+                # the number it compared, and the one before it: "now 1,999
+                # (was 2,499)" is the alert, "price below 2000" alone is not
+                ev = f"Now {value}" + (
+                    f" (was {prev_val})" if prev_val and prev_val != value
+                    else "")
             # EACH FIRE IS ITS OWN ACT (12-19). The funnel's duplicate
             # guard holds a line for ten seconds on (chat, text, ask), and
             # a watch alert has no ask, so two fires whose words read the
@@ -14754,29 +14810,46 @@ class Solus:
                 _h = _h.strip().rstrip(".,;")
                 if _h and _h not in _floor:
                     _floor.append(_h)
+            # the extractor's own lines first, then the floor's: the
+            # floor's lines are HIS, the extractor's are its paraphrase of
+            # him, and _offer_fact_line is told whose each one is
+            seen_sets = []
+            stored_any = False
+            _worded_standing = False
+            for line in lines:
+                if await self._offer_fact_line(line, text, msg_id,
+                                               seen_sets, his_words=False):
+                    stored_any = True
+                    if _STANDING_LINE.search(line.partition(":")[2]):
+                        _worded_standing = True
             # his own sentence, when it carries something he holds ("my
             # sister is called Meera", "my passport expires on 4 march"):
             # the same floor, and the same reason - it was dropped whenever
             # the extractor kept the other half of the message. A mood
             # ("i'm heading out now") carries nothing he holds and stays the
             # extractor's call, which is the line this floor does not cross.
-            _mine = _self_fact_sentence(q, held_only=True)
+            #
+            # A STANDING FACT TOO, UNLESS THE EXTRACTOR ALREADY KEPT ONE
+            # (12-19, review of the Fleetline fix). Taking the standing cue
+            # off this door stopped "I work at Fleetline as a designer" being
+            # stored twice, and also dropped it whenever the extractor kept
+            # the OTHER half of the message: "Meera is my sister. I work at
+            # Fleetline as a designer." stored the sister and lost the job,
+            # because the self-fallback only runs when nothing was stored.
+            # So the cue applies here exactly when no stored extractor line
+            # names a job, a home or a study - then there is no paraphrase of
+            # his job for his sentence to duplicate.
+            _mine = _self_fact_sentence(q, held_only=True,
+                                        standing_ok=not _worded_standing)
             if _mine:
                 _mine = _mine.strip().rstrip(".,;")
                 if _mine not in _floor:
                     _floor.append(_mine)
             if _floor and not lines:
                 self.trace("auto_remember_event_fallback", n=len(_floor))
-            # the extractor's own lines first, then the floor's, and the
-            # flag says whose sentence each line is: the floor's lines are
-            # HIS, the extractor's are its paraphrase of him
-            lines = [(x, False) for x in lines] + \
-                [(f"fact: {x}", True) for x in _floor]
-            seen_sets = []
-            stored_any = False
-            for line, _his in lines:
-                if await self._offer_fact_line(line, text, msg_id,
-                                               seen_sets, his_words=_his):
+            for x in _floor:
+                if await self._offer_fact_line(f"fact: {x}", text, msg_id,
+                                               seen_sets, his_words=True):
                     stored_any = True
             if not stored_any:
                 # REG-612: a first-person fact that is not a dated plan
@@ -14789,7 +14862,8 @@ class Solus:
                 # composer had already stored for the same message became a
                 # second row beside it: "my passport expires on 4 march" left
                 # the composed row and his raw sentence live together.
-                _self_line = _self_fact_sentence(q, held_only=True) or \
+                _self_line = _self_fact_sentence(q, held_only=True,
+                                                 standing_ok=True) or \
                     _held_fact_sentence(q)
                 if _self_line and await self._offer_fact_line(
                         f"fact: {_self_line}", text, msg_id, seen_sets,
@@ -17713,6 +17787,17 @@ class Solus:
             tools.new_untrusted_boundary()
         except Exception:                 # noqa: BLE001 - the wrapper mints one
             pass
+        # A FORWARD IS DATA (row 116, 12-19). The transport kept its words
+        # apart (item["forwarded_text"]) and put a line in front of them so no
+        # parser before this point read them as his; here, with the turn's id
+        # minted, they go inside the wrapper the model is told never to take
+        # orders from. A burst re-wraps them at its flush, under the id the
+        # merged turn carries (_flush_burst).
+        if item.get("forwarded_text"):
+            t = tools.forward_block(item.get("forwarded_from"),
+                                    item["forwarded_text"],
+                                    item.get("forwarded_kind") or "message")
+            item["text"] = t
         # WHOSE WORDS THIS TURN IS ACTING ON (row 132, 12-17). In a group the
         # ask is a member's message and it stays the instruction - wrapping it
         # as data would break the thing the product exists for - but nothing
@@ -21072,6 +21157,13 @@ class Solus:
             # than on nothing (12-18)
             self.trace("transliterator_empty", chars=len(text))
             turn_text = text
+        if item.get("forwarded_from") is not None:
+            # A FORWARDED VOICE NOTE IS SOMEONE ELSE SPEAKING (row 116,
+            # 12-19): its transcript is their words, so it reaches the turn
+            # the way a forwarded text does - under the line that says whose
+            # words they are, inside the wrapper. His own notes are his.
+            turn_text = tools.forward_block(item.get("forwarded_from"),
+                                            turn_text, "voice note")
         await self._front_turn(turn_text, reply_to=item["message_id"])
 
     async def _speak_reply(self, reply: str, reply_to, files=None) -> bool:
@@ -30626,7 +30718,7 @@ class Solus:
             # NO CARD WHERE THERE IS NO CONFINEMENT TO PAIR IT WITH
             # (main 12-16): one helper, so the front turn and the task path
             # cannot drift apart about it.
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 return _no_card
         tier = risk.classify_shell(cmd, RISKY_SHELL, self.cfg.data_dir)
@@ -36000,7 +36092,7 @@ class Solus:
                 _note_not_run(self, ctx, cmd, "refused: no second factor")
                 return _fline
             _net = _sr5.wants_network(cmd)
-            _no_card = _network_without_a_sandbox(cmd)
+            _no_card = _network_without_a_sandbox(cmd, self.cfg)
             if _no_card:
                 # THE QUESTION BELONGS WHERE THE CARD IS BUILT (main 12-16):
                 # asking it in _shell only covered the no-card path, because
@@ -41472,7 +41564,7 @@ def _duplicate_cells(text: str) -> list[str]:
     return out
 
 
-def _network_without_a_sandbox(cmd: str) -> str:
+def _network_without_a_sandbox(cmd: str, cfg=None) -> str:
     """The sentence for a network command that cannot be carded here, or "".
 
     A NETWORK COMMAND IS CARDED AND CONFINED (main 12-16). On a box that
@@ -41486,7 +41578,7 @@ def _network_without_a_sandbox(cmd: str) -> str:
     try:
         if not _sr.wants_network(cmd):
             return ""
-        if not _sr.network_needs_a_sandbox():
+        if not _sr.network_needs_a_sandbox(cfg):
             return ""
     except Exception:      # noqa: BLE001 - unmeasurable is not a pass
         pass
@@ -47681,7 +47773,8 @@ _SELF_CUE = re.compile(
     r"my|mine|we|we're|our)\b")
 
 
-def _self_fact_sentence(text: str, held_only: bool = False) -> str:
+def _self_fact_sentence(text: str, held_only: bool = False,
+                        standing_ok: bool = False) -> str:
     """His own sentence about himself, kept as he wrote it. A first-person
     fact that is not a dated plan had no deterministic path into memory:
     the extractor answered NOTHING, the row never existed, and the reply
@@ -47707,7 +47800,14 @@ def _self_fact_sentence(text: str, held_only: bool = False) -> str:
     his life; "my sister is called Meera" is). The floor applied that test and
     the self-fallback did not, so the same kind of vague sentence was kept or
     dropped depending on which door of the memory step saw it (12-19). One
-    flag, so both doors ask the one function and cannot disagree."""
+    flag, so both doors ask the one function and cannot disagree.
+
+    `standing_ok` also lets a standing fact through that line - where he
+    works, lives or studies (_STANDING_SELF). The self-fallback always passes
+    it (the message stored nothing, so there is no extractor row for his
+    sentence to duplicate); the floor beside the extractor passes it unless a
+    line the extractor stored already names a job, home or study
+    (_STANDING_LINE)."""
     for sent in re.split(r"(?<=[.!])\s+|\n+", (text or "").strip()):
         sent = sent.strip()
         if not sent or sent.endswith("?") or len(sent) > 200:
@@ -47720,7 +47820,8 @@ def _self_fact_sentence(text: str, held_only: bool = False) -> str:
             # the floor is for statements about him, not for a mood
             # (main 12-11: nothing hypothetical is a fact)
             continue
-        if held_only and not _holds_something(sent):
+        if held_only and not (_holds_something(sent) or (
+                standing_ok and _STANDING_SELF.search(sent))):
             # NOTHING HE HOLDS IN IT, SO IT IS THE EXTRACTOR'S CALL (12-19):
             # the next sentence may still carry one, so this skips rather than
             # stopping the search
@@ -47801,11 +47902,37 @@ _PLACE = re.compile(
 # verb, so what he does, where he lives and what he studies are facts, while a
 # proposal ("we should", "let's") and a mood ("i'm heading out now") still fall
 # to the extractor's judgement.
+#
+# ONLY WHERE NOTHING ELSE WAS KEPT (12-19, same day). Added to
+# _holds_something, the cue reached the floor that runs BESIDE the extractor
+# too, so "I work at Fleetline as a designer" was stored twice - the
+# extractor's "works at Fleetline" and his own sentence - and when he moved to
+# Crux the supersede retired only one of them: recall still said Fleetline
+# (tests/test_fact_dedupe.py::test_write_time_supersede_replaces_old_job, red
+# on main since). The cue is for the REG-612 door, the self-fallback that runs
+# when the message stored nothing at all, and the floor beside the extractor
+# only when no line the extractor stored names a job, home or study
+# (_STANDING_LINE) - where the extractor already worded the job, its line is
+# the row. _self_fact_sentence(standing_ok=...) is how both doors ask.
 _STANDING_SELF = re.compile(
     r"(?i)\bi\s+(?:work|worked|study|studied|live|lived)\s+"
     r"(?:at|for|in|as|with|near|on)\b|"
     r"\bmy\s+(?:job|work|employer|company|office|role|title|degree|course|"
     r"shift|salary|notice period)\b")
+
+# THE EXTRACTOR'S WORDING OF THE SAME KIND OF FACT (12-19). Its lines are a
+# paraphrase in the third person or with no subject ("works at Fleetline",
+# "lives in Pune", "studies at AIT"), so _STANDING_SELF's "i work" cannot see
+# them. The memory floor asks this of the lines the extractor STORED: when one
+# names a job, a home or a study, his own standing sentence is not offered
+# beside it (it would be a second row for one job, and a move would retire
+# only one of the two); when none does, it is. A miss here costs a duplicate
+# row, a false hit costs his sentence - the line is drawn at the verbs and
+# nouns a paraphrase of where he works, lives or studies actually uses.
+_STANDING_LINE = re.compile(
+    r"(?i)\b(?:works|worked|working|employed|employer|job|"
+    r"studies|studied|studying|student|lives|lived|living|resides|"
+    r"based (?:in|at|out of))\b")
 
 def _row_holds_fact(store, fact: str) -> bool:
     """True when a live row already says this fact, in these words or a
@@ -47843,7 +47970,7 @@ def _holds_something(sent: str) -> bool:
     cannot disagree about which sentences are facts (row 17)."""
     t = sent or ""
     return bool(_HELD_SIGNAL.search(t) or _RELATION.search(t)
-                or _PLACE.search(t) or _STANDING_SELF.search(t))
+                or _PLACE.search(t))
 
 
 def _held_fact_sentences(text: str, limit: int = 2) -> list:
