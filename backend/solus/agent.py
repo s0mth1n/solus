@@ -1080,6 +1080,31 @@ def _ack_line(ask: str, title: str = "") -> str:
     return "Looking at that now."
 
 
+def _jobs_line(names) -> str:
+    """One start line for a turn that started more than one job.
+
+    BACKLOG block 1, the parallel line: work split in two gets one plain line
+    at the start, naming the jobs. The names come from his own words, the same
+    source the single start line reads, so the line cannot turn into our
+    titles, a tool name or a list of steps. Nothing is added to it: no count of
+    workers, no order, no promise of a result.
+    """
+    seen, out = set(), []
+    for n in names or ():
+        n = re.sub(r"\s+", " ", str(n or "")).strip().rstrip(" .,;:")
+        if not n or n.lower() in seen:
+            continue
+        seen.add(n.lower())
+        out.append(n[0].lower() + n[1:] if not n[1:2].isupper() else n)
+    if not out:
+        return ""
+    if len(out) == 1:
+        return f"Working on {out[0]} now."
+    if len(out) == 2:
+        return f"Working on {out[0]} and {out[1]} now."
+    return "Working on " + ", ".join(out[:-1]) + " and " + out[-1] + " now."
+
+
 def _milestone_phrase(raw: str, limit: int = 60) -> str:
     """One readable phrase from his ask, for a progress line.
 
@@ -26077,6 +26102,19 @@ class Solus:
                         await self.delegate((_ask.strip()[:60] or "the ask"),
                                             _ask, origin=reply_to)
                         return
+                    # A TURN THAT STARTED WORK HAS SOMETHING TO SHOW (BACKLOG
+                    # block 1, the parallel line): "nothing to show you"
+                    # while two jobs run is the opposite of what is
+                    # happening. The one line for the turn's jobs says what
+                    # is being looked at, and names each of them.
+                    try:
+                        _named = await self._say_the_turn_s_jobs()
+                    except Exception as e:      # noqa: BLE001
+                        _named = False
+                        self.trace("jobs_line_failed", err=type(e).__name__)
+                    if _named:
+                        self.trace("turn_empty_named_the_jobs")
+                        return
                     await self._say(_EMPTY_ANSWER_LINE, reply_to=reply_to)
                     return
                 if getattr(e, "permanent", False):
@@ -35023,17 +35061,32 @@ class Solus:
             for task_id, _o, _a in armed:
                 self.trace("ack_flush_not_needed", id=task_id)
             return
-        for task_id, origin, ask in armed:
+        # ONE LINE FOR A TURN THAT STARTED MORE THAN ONE JOB (BACKLOG block 1,
+        # "parallel jobs say what they are running, once"). Two jobs armed two
+        # start lines, one per job, so a split ask cost two messages that each
+        # named half of it. The turn's jobs are one piece of news and get one
+        # line; the single-job path below is unchanged.
+        _live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        for task_id, _o, _a in armed:
             if self._ack_dropped(task_id):
                 self.trace("ack_flush_skipped_answer_first", id=task_id)
-                continue
             timers = self.__dict__.setdefault("_ack_timers", {})
             old = timers.pop(task_id, None)
             if old is not None and not old.done():
                 old.cancel()
+        if len(_live) > 1:
             try:
-                timers[task_id] = asyncio.create_task(
-                    self._flush_one_later(task_id, origin, ask))
+                self.__dict__.setdefault("_jobs_flush", []).append(
+                    asyncio.create_task(self._flush_jobs_later(_live)))
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_not_armed", ids=len(_live),
+                           err=type(e).__name__)
+            return
+        for task_id, origin, ask in _live:
+            try:
+                self.__dict__.setdefault("_ack_timers", {})[task_id] = \
+                    asyncio.create_task(
+                        self._flush_one_later(task_id, origin, ask))
             except Exception as e:      # noqa: BLE001 - the turn still ends
                 self.trace("ack_flush_not_armed", id=task_id,
                            err=type(e).__name__)
@@ -35054,6 +35107,142 @@ class Solus:
         except Exception as e:          # noqa: BLE001 - the turn still ends
             self.trace("ack_flush_send_failed", id=task_id,
                        err=type(e).__name__)
+
+    async def _flush_jobs_later(self, armed) -> None:
+        """The same short grace, for a turn that started more than one job.
+
+        A job that answered inside the grace is left out of the line rather
+        than named under an answer he already has, and a turn left with one job
+        speaks through the single path, so the words are the ones he already
+        knows."""
+        try:
+            await asyncio.sleep(_ACK_FLUSH_GRACE_S)
+        except asyncio.CancelledError:
+            raise
+        live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        if not live:
+            return
+        if len(live) == 1:
+            task_id, origin, ask = live[0]
+            try:
+                if await self._ack_task(task_id, origin, ask):
+                    self.trace("ack_flushed_at_turn_end", id=task_id)
+            except Exception as e:      # noqa: BLE001 - the turn still ends
+                self.trace("ack_flush_send_failed", id=task_id,
+                           err=type(e).__name__)
+            return
+        try:
+            await self._ack_jobs_together(live)
+        except Exception as e:          # noqa: BLE001 - the turn still ends
+            self.trace("jobs_line_failed", ids=len(live),
+                       err=type(e).__name__)
+
+    async def _say_the_turn_s_jobs(self) -> bool:
+        """The one line for the jobs this turn started, or False if none.
+
+        A turn that ends without words of its own and with work running owes
+        him the start line, and a turn that started more than one job owes him
+        one line naming them all, not one per job. The armed lines are taken
+        here rather than left for the turn-end flush, because a line already
+        spoken about them would make the flush stand down and he would never
+        hear what is running."""
+        armed = self.__dict__.pop("_turn_acks", None) or []
+        timers = self.__dict__.setdefault("_ack_timers", {})
+        for task_id, _o, _a in armed:
+            old = timers.pop(task_id, None)
+            if old is not None and not old.done():
+                old.cancel()
+        live = [(t, o, a) for t, o, a in armed if not self._ack_dropped(t)]
+        if not live:
+            return False
+        if len(live) == 1:
+            task_id, origin, ask = live[0]
+            return await self._ack_task(task_id, origin, ask)
+        return await self._ack_jobs_together(live)
+
+    async def _ack_jobs_together(self, live) -> bool:
+        """One start line for a turn's several jobs, naming each of them.
+
+        The owner's rule for a split ask is one line saying what is being
+        looked at, then silence until each job reports. The naming comes from
+        his own words through the same reader the single start line uses, so
+        this line cannot become a step list or a mention of how the work is
+        run. A job that already has its line, or that has ended, is left out;
+        one job left is answered by the single path instead."""
+        ready, names = [], []
+        for task_id, origin, ask in live:
+            if self._ack_dropped(task_id):
+                continue
+            try:
+                if self.store.task_acked(task_id):
+                    self._ack_pending_clear(task_id)
+                    continue
+            except Exception:      # noqa: BLE001 - an ack is best-effort
+                continue
+            try:
+                row = self.store.task_get(task_id)
+            except Exception:      # noqa: BLE001
+                row = None
+            if row is not None and ((row["status"] or "") != "running"
+                                    or row["delivered"]):
+                self.trace("jobs_line_skipped_task_ended", id=task_id,
+                           status=row["status"])
+                self._ack_pending_clear(task_id)
+                continue
+            ready.append((task_id, origin, ask, row))
+            names.append(self._milestone_name(
+                task_id, (row["title"] if row is not None else "") or ""))
+        if len(ready) < 2:
+            for task_id, origin, ask, _row in ready:
+                try:
+                    if await self._ack_task(task_id, origin, ask):
+                        self.trace("ack_flushed_at_turn_end", id=task_id)
+                except Exception as e:      # noqa: BLE001
+                    self.trace("ack_flush_send_failed", id=task_id,
+                               err=type(e).__name__)
+            return bool(ready)
+        line = _jobs_line(names)
+        if not line:
+            return False
+        # the marker goes in before the send, the way the single ack does it: a
+        # worker's first tool call must not speak while this line is on its
+        # way, or the split ask gets a second message after all
+        for task_id, _o, _a, _row in ready:
+            try:
+                self.store.kv_set(f"ack_pending:{task_id}", "1")
+            except Exception:      # noqa: BLE001 - the line still goes out
+                pass
+        try:
+            mid = await self._say(line, reply_to=ready[0][1])
+        except Exception as e:      # noqa: BLE001 - the work still runs
+            self.trace("jobs_line_send_failed", ids=len(ready),
+                       err=type(e).__name__)
+            for task_id, _o, _a, _row in ready:
+                self._ack_pending_clear(task_id)
+            return False
+        if not self._told_him(mid):
+            # nothing went out, so nothing is marked told: unmarked, the sweep
+            # speaks for each job, which is what should happen when the one
+            # line that covered them never landed
+            self.trace("jobs_line_not_sent", ids=len(ready))
+            for task_id, _o, _a, _row in ready:
+                self._ack_pending_clear(task_id)
+            return False
+        for (task_id, _o, _a, _row), name in zip(ready, names):
+            try:
+                self.store.task_mark_acked(task_id)
+            except Exception:      # noqa: BLE001
+                pass
+            self._milestone_set(task_id, line=name, name=name,
+                                mid=str(mid) if mid else None)
+            try:
+                self.store.kv_set(f"ack_line:{task_id}", line)
+            except Exception:      # noqa: BLE001
+                pass
+            self._ack_pending_clear(task_id)
+        self.trace("jobs_acked_together", ids=[t for t, *_ in ready],
+                   chars=len(line))
+        return True
 
     def _ack_dropped(self, task_id) -> bool:
         try:
