@@ -1589,6 +1589,74 @@ def _with_landlock(inner, rules, deny_network: bool = False):
     return run_it
 
 
+PR_SET_PDEATHSIG = 1
+_PDEATHSIG_FLAG = None        # does this box's setpriv take --pdeathsig?
+
+
+def setpriv_has_pdeathsig() -> bool:
+    """util-linux 2.33 added --pdeathsig to setpriv; older ones refuse an
+    unknown flag outright, so it is asked once rather than assumed."""
+    global _PDEATHSIG_FLAG
+    if _PDEATHSIG_FLAG is None:
+        try:
+            p = subprocess.run(["setpriv", "--help"], capture_output=True,
+                               text=True, timeout=5)
+            _PDEATHSIG_FLAG = "--pdeathsig" in (p.stdout + p.stderr)
+        except (OSError, subprocess.SubprocessError):
+            _PDEATHSIG_FLAG = False
+    return _PDEATHSIG_FLAG
+
+
+def _with_parent_death(inner):
+    """The child dies when the thread that started it does.
+
+    WHY THIS EXISTS (main 12-19): bwrap runs with --die-with-parent, so a
+    worker the timeout SIGKILLs takes its sandboxed commands with it. With no
+    bubblewrap the command ran in a session of its own (setsid, so the
+    timeout can kill its group), which the worker's group kill cannot reach -
+    `sleep 31337` outlived its worker, measured by
+    test_worker_subprocess_timeout_kills_the_group. PR_SET_PDEATHSIG is the
+    same kernel mechanism bwrap's flag uses. Its limit, said plainly: it is
+    set on the shell, and bash execs a lone command into that process, but a
+    pipeline's other members are its children and are not covered.
+
+    libc is loaded in the parent, never in the forked child of a threaded
+    process. A parent already gone by the time the flag lands is checked for,
+    so the race the kernel leaves open is closed here.
+    """
+    from . import landlock as _ll
+    try:
+        libc = _ll._sys()
+    except OSError:
+        return inner
+    parent = os.getpid()
+
+    def apply():
+        inner()
+        try:
+            libc.prctl(PR_SET_PDEATHSIG, int(signal.SIGKILL), 0, 0, 0)
+        except Exception:      # noqa: BLE001 - no flag, the command still runs
+            return
+        if os.getppid() != parent:
+            os._exit(1)
+    return apply
+
+
+def _keep_parent_death(argv: list) -> list:
+    """setpriv's own --pdeathsig after a uid change, when it has one.
+
+    The kernel CLEARS the parent-death signal when a process changes its
+    uid or gid, so on a box that drops to the shell user the flag set before
+    exec would be gone by the time the command ran. setpriv can set it again
+    after the change (util-linux >= 2.33); an older setpriv is left alone.
+    """
+    if (argv and os.path.basename(str(argv[0])) == "setpriv"
+            and any(str(a).startswith("--reuid") for a in argv)
+            and setpriv_has_pdeathsig()):
+        return [argv[0], "--pdeathsig=KILL"] + list(argv[1:])
+    return argv
+
+
 def _limits(cpu_s: int, mem_mb: int, fsize_mb: int, nproc: int):
     import resource
 
@@ -1687,28 +1755,41 @@ def reroute_absolute_paths(cmd: str, out: str) -> tuple:
     return new, moved
 
 
-def network_needs_a_sandbox() -> bool:
+def network_needs_a_sandbox(cfg=None) -> bool:
     """Would a network command be refused here because the box cannot prove
     its sandbox? The one question the card path has to ask before it offers an
-    approval: a card is not enough when confinement cannot be proven."""
+    approval: a card is not enough when confinement cannot be proven.
+
+    `cfg` is the loaded config, so limits.shell_network_unsandboxed is read
+    here as well as the variable (see network_when_unsandboxed)."""
     try:
         st = sandbox_state()
     except Exception:      # noqa: BLE001 - an unmeasurable box is not proven
-        return not network_when_unsandboxed()
-    return st.get("state") != "passed" and not network_when_unsandboxed()
+        return not network_when_unsandboxed(cfg)
+    return st.get("state") != "passed" and not network_when_unsandboxed(cfg)
 
 
-def network_when_unsandboxed() -> bool:
+def network_when_unsandboxed(cfg=None) -> bool:
     """May a network command run on a box with no proven sandbox?
 
     Off by default. The netns is what keeps a shell off the network, so
     without it the command is refused rather than handed the host's reach.
     SOLUS_SHELL_NETWORK_UNSANDBOXED=1 (or limits.shell_network_unsandboxed)
     turns it back on for a deployment that has decided otherwise.
+
+    THE CONFIG SWITCH NEVER REACHED THE CARD (main 12-19). This read only the
+    variable, and the card gate (network_needs_a_sandbox) calls it, so a
+    deployment that set limits.shell_network_unsandboxed: true - the switch
+    config.example.yaml documents - was still refused at the card, while the
+    runner, which is handed the config value, would have run it. With `cfg`
+    given, the config switch counts here exactly as the variable does.
     """
     env = str(os.environ.get("SOLUS_SHELL_NETWORK_UNSANDBOXED", "")) \
         .strip().lower()
-    return env in ("1", "true", "yes", "on")
+    if env in ("1", "true", "yes", "on"):
+        return True
+    return cfg is not None and \
+        getattr(cfg, "shell_network_unsandboxed", False) is True
 
 
 def require_sandbox_state() -> dict:
@@ -2001,6 +2082,11 @@ def run(cmd: str, cwd: str, timeout: int, out_file, *, env_extra=(),
     pre = _limits(int(timeout) + 5, mem_mb, fsize_mb, nproc)
     if wall:
         pre = _with_landlock(pre, wall, deny_network=landlock_deny_network)
+    # a command in a turn ends with the thread that waits for it, the way
+    # bwrap's --die-with-parent ends it (a background job does not: bgjob
+    # builds its own preexec and outlives the turn on purpose)
+    pre = _with_parent_death(pre)
+    argv = _keep_parent_death(argv)
     _gen = _STOP_GEN          # what the stop generation was as we started
     _scope = str(scope or "")
     _scope_gen = _SCOPE_GEN.get(_scope, 0) if _scope else 0

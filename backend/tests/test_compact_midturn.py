@@ -107,8 +107,13 @@ def test_a_capped_worker_keeps_its_system_prompt_and_brief(tmp_path):
 
 def test_the_send_path_trim_never_drops_a_pinned_brief():
     """_fit_messages drops the oldest turn first, and in a worker list the
-    oldest turn is the brief. pin_head keeps it whole."""
-    msgs = _worker_msgs(rounds=40)
+    oldest turn is the brief. pin_head keeps it whole.
+
+    Since 12-19 old tool output is stubbed before any turn is dropped
+    (llm._prune_to_budget), and 40 rounds of stubs fit 6000 tokens - so the
+    transcript is long enough that the stubs alone overflow and a drop is
+    still what this exercises."""
+    msgs = _worker_msgs(rounds=160)
     out, dropped = llm._fit_messages(msgs, [], 512, 6000, pin_head=True)
     text = " ".join(str(m.get("content") or "") for m in out)
     assert dropped, "nothing was trimmed, so this proves nothing"

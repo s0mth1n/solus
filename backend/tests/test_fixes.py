@@ -3821,7 +3821,8 @@ def test_parse_when_oneoff_weekday():
         lt = time.gmtime(due)
         assert lt.tm_wday == dow and lt.tm_hour == 8 and lt.tm_min == 0
         assert due > time.time() and due - time.time() <= 7 * 86400
-    # 'next friday' means the same nearest future Friday here
+    # 'next friday' is a future Friday too (a week out when said on a Friday:
+    # tests/test_next_weekday_on_that_day.py, 12-19)
     _, due2, _ = _parse_when("next friday 8:30pm", "UTC")
     lt = time.gmtime(due2)
     assert lt.tm_wday == 4 and lt.tm_hour == 20 and lt.tm_min == 30
@@ -5048,7 +5049,7 @@ def test_memory_update_over_cap_rejected_with_length(tmp_path):
 # ---- round 44: batch 7 Q, one progress message edited in place ----
 
 
-def test_progress_message_edited_at_milestones(tmp_path):
+def test_progress_message_edited_at_milestones(tmp_path, monkeypatch):
     """A fast task says ONE thing, and it is the answer (main 12-17).
 
     THIS DRIVE USED TO PIN A PROGRESS LINE and there is no longer one to pin:
@@ -5076,7 +5077,19 @@ def test_progress_message_edited_at_milestones(tmp_path):
                                            "filename": "prices.pdf"})]},
                   {"tool_calls": [("file_done", {"path": "out/prices.pdf"})]},
                   {"content": "Plain answer: made the pdf."}]}
+    # THE SEARCH ANSWERS FROM HERE, AND THE HOLD IS THE SHIPPED ONE (12-19).
+    # The real web_search went out to the search engines: on a box that cannot
+    # reach them the run ended partial on a failed tool and the line was
+    # closed "- stopped.". And make_cfg shortens the start line's hold to
+    # 0.05s for the whole suite, so on a loaded box the ack fired before this
+    # fast task answered and became the "Writing the PDF now" line. Whether a
+    # fast task says one thing is a question about the shipped hold, the same
+    # fix test_never_silent and test_one_ask_one_message got.
+    monkeypatch.setitem(tools._IMPLS, "web_search",
+                        lambda a, c, ap: "1. Phone A - 20,000 - https://a.test")
+    from solus.config import Config
     app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = Config.__dataclass_fields__["ack_delay_s"].default
     _drive(app)
     kinds = [k for k, b in app.tg.sent]
     texts = [str(b) for k, b in app.tg.sent]
@@ -8775,8 +8788,14 @@ def _cond_app(tmp_path, verdicts, **kw):
             raise v
         return {"content": v, "tool_calls": []}
     app.llm.chat = chat
+    # WORDS ONLY THE MODEL CAN JUDGE (12-19). "price below 5000" now reads
+    # as a rule and is settled on the page itself ("Price 4999" is below),
+    # so the scripted verdicts below would never be asked for. These tests
+    # pin the model path's fire / cooldown / retry logic, so they give it a
+    # condition the rule cannot read (tests/test_watch_noise_conditions.py
+    # pins the rule path).
     wid = app.store.watch_add("https://shop.example/p", "condition",
-                              "price below 5000", 1800, 0, **kw)
+                              "the sale has started", 1800, 0, **kw)
     return app, srv, wid
 
 

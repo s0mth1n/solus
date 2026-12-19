@@ -138,6 +138,12 @@ def test_ordinary_commands_still_run_under_the_wall(tmp_path):
         assert res["rc"] == 0, (cmd, res)
     assert "python ok" in report["ran"][
         " ".join([sys.executable, "-c", "print('python ok')"])]["out"]
+    # A PYTHON THAT STARTS WITH AN ERROR IS NOT A PYTHON THAT RAN (main
+    # 12-19): on Debian and Ubuntu sitecustomize.py is a symlink into
+    # /etc/python3.X, and an unreadable one still exits 0 - so the exit code
+    # alone stayed green while every python child printed a PermissionError.
+    for cmd, res in report["ran"].items():
+        assert "Error in sitecustomize" not in res["out"], (cmd, res)
 
 
 def _run_exec(work, commands):
@@ -303,7 +309,8 @@ def test_git_works_inside_the_wall(tmp_path, wall):
 
 _ETC_FILES = ("/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/nsswitch.conf",
               "/etc/passwd", "/etc/group", "/etc/hosts", "/etc/resolv.conf",
-              "/etc/localtime", "/etc/ssl/certs", "/etc/alternatives")
+              "/etc/localtime", "/etc/ssl/certs", "/etc/ssl/openssl.cnf",
+              "/etc/alternatives")
 _TOOL_CONFIGS = ("/etc/gitconfig", "~/.gitconfig", "~/.config/git/config",
                  "/etc/ssh/ssh_config", "/etc/ssh/ssh_config.d",
                  "/etc/ssh/ssh_known_hosts", "~/.ssh/config",
@@ -363,6 +370,13 @@ def test_the_rule_set_is_exactly_what_it_says(tmp_path):
     user_site = site.getusersitepackages()
     if user_site:
         expected.add((user_site, "ro"))
+    # so is a distro python's startup hook that lives in /etc behind a
+    # symlink (Debian, Ubuntu): one file, read-only, and only where it exists
+    import glob
+    for link in glob.glob("/usr/lib/python3*/sitecustomize.py") + glob.glob(
+            "/usr/local/lib/python3*/sitecustomize.py"):
+        if _os.path.islink(link) and _os.path.isfile(_os.path.realpath(link)):
+            expected.add((_os.path.realpath(link), "file_ro"))
     prefixes = {(sys.prefix, "exec"), (sys.base_prefix, "exec")}
     missing = expected - got
     assert not missing, sorted(missing)
@@ -396,3 +410,30 @@ def test_the_rule_set_does_not_name_a_credential_store_or_a_folder_it_refuses(
         if access in ("rw", "ro") and p not in ("/proc",):
             assert not any(b.startswith(p.rstrip("/") + "/")
                            for b in ("/etc/solus/solus.env",)), (p, access)
+
+
+def test_node_starts_under_the_wall(tmp_path):
+    """An official node build reads /etc/ssl/openssl.cnf at startup and treats
+    an unreadable one as fatal (exit 13, "OpenSSL configuration error"), even
+    for a one-liner that never opens a socket. Found on the floor (no
+    bubblewrap) through the wasm tool, main 12-19."""
+    import shutil
+    from solus import wasm
+    st = landlock.probe()
+    if not st["available"]:
+        pytest.skip("no landlock on this box: " + st["why"])
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("no node on this box")
+    work = tmp_path / "work"
+    work.mkdir()
+    rules = landlock.allow_list(None, str(work))
+    tree = wasm.runtime_tree(node)
+    if tree:
+        rules.append(landlock.rule(tree, "exec"))
+    import subprocess
+    p = subprocess.run([node, "-e", "console.log('node ok')"], cwd=str(work),
+                       timeout=30, capture_output=True, text=True,
+                       preexec_fn=lambda: landlock.restrict(rules))
+    assert p.returncode == 0, (p.returncode, p.stderr[-400:])
+    assert "node ok" in p.stdout
