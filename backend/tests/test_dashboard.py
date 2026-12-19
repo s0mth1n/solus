@@ -280,3 +280,49 @@ def test_dashboard_cannot_change_state(tmp_path):
         assert s == 401
         await api.stop()
     asyncio.run(go())
+
+
+def test_dashboard_escapes_what_it_draws(tmp_path):
+    """Every figure is text the agent did not choose (a tool name, a
+    provider name, his messages, whatever the control hook says), so none of
+    it may reach the page as markup, in a cell or in an attribute."""
+    bad = '"><script>alert(1)</script><img src=x onerror=alert(2)>'
+
+    async def go():
+        st = Store(str(tmp_path))
+        api = AppAPI(st, str(tmp_path), token=TOKEN, port=0,
+                     on_message=lambda item: None, dashboard=True,
+                     on_control=lambda what: {"note": bad, bad: 1})
+        p = Provider(name=bad, base_url="http://x", api_key_env="K",
+                     model="m", price_in=1.0, price_out=1.0)
+        usage.record(st, p, 10, 10)
+        api.record_user(bad)
+        api.emit("reply", text=bad)
+        api.emit("tool_call", name=bad, ok=True, call_id="c1")
+        await api.start()
+        s, _, page = await raw(api, "GET", "/dashboard", bearer())
+        await api.stop()
+        assert s == 200
+        low = page.lower()
+        assert b"<script" not in low and b"<img" not in low
+        # and the hostile text is still shown, as text, where it belongs
+        f = Figures()
+        f.feed(page.decode())
+        texts = [t for *_, t in f.out]
+        assert texts.count(bad) >= 4, texts   # health, history x2, tool name
+        assert any(path == bad for _s, path, *_ in f.out)   # a health key
+    asyncio.run(go())
+
+
+def test_dashboard_garbled_basic_auth_is_a_401(tmp_path):
+    async def go():
+        api, *_ = seeded(tmp_path, dashboard=True)
+        await api.start()
+        for junk in ("Basic !!!", "Basic =", "Basic "
+                     + base64.b64encode(b"\xff\xfe:\xff").decode(),
+                     "Basic " + base64.b64encode(b"no-colon").decode()):
+            s, _, b = await raw(api, "GET", "/dashboard",
+                                {"Authorization": junk})
+            assert s == 401 and b"data-src" not in b, junk
+        await api.stop()
+    asyncio.run(go())
