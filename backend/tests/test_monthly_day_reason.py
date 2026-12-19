@@ -1,4 +1,9 @@
-"""A day of the month the parser will not schedule says why (12-19).
+"""Month-end days, and both monthly word orders (12-19).
+
+UPDATE, 12-19 later: the owner left the month-end call to us, so the 29th to
+31st now fire on the month's last day when it is shorter (cron.clamped_day)
+rather than being refused; the history below is why the refusal existed.
+
 
 "the 31st of every month at 9am" read perfectly - day 31, 09:00 - and came
 back "could not read the time", because the monthly branch keeps days 1-28
@@ -22,20 +27,37 @@ IST = timezone(timedelta(hours=5, minutes=30))
 NOW = datetime(2026, 12, 21, 8, 0, tzinfo=IST).timestamp()
 
 
-@pytest.mark.parametrize("phrase", [
-    "the 31st of every month at 9am",
-    "the 29th of each month 8:30am",
-    "every month on the 30th at 10am",
+@pytest.mark.parametrize("phrase,day", [
+    ("the 31st of every month at 9am", 31),
+    ("the 29th of each month 8:30am", 29),
+    ("every month on the 30th at 10am", 30),
 ])
-def test_a_month_end_day_is_refused_with_the_reason(phrase):
-    with pytest.raises(ag._WhenError) as e:
-        ag._parse_when(phrase, "Asia/Kolkata", now=NOW)
-    msg = str(e.value)
-    assert "28" in msg, msg
-    assert "could not read" not in msg, msg
+def test_a_month_end_day_lands_on_the_last_day_of_a_shorter_month(phrase,
+                                                                   day):
+    """THE OWNER'S CALL, 12-19 ("do whatever is best"): the 29th-31st fire
+    on that day where the month has it and on the month's last day where it
+    does not, instead of being refused. Walked a year from 21 Dec 2026."""
+    import calendar
+    from solus.cron import cron_next
+    every, due, cron = ag._parse_when(phrase, "Asia/Kolkata", now=NOW)
+    assert every is None and cron.split()[2] == f"{day}L", cron
+    seen = []
+    t = NOW
+    for _ in range(12):
+        t = cron_next(cron, t, tz="Asia/Kolkata")
+        d = datetime.fromtimestamp(t, IST)
+        seen.append(d)
+        assert d.day == min(day, calendar.monthrange(d.year, d.month)[1]), d
+    months = [(d.year, d.month) for d in seen]
+    assert len(set(months)) == 12, months        # not one month skipped
+    feb = next(d for d in seen if d.month == 2)
+    assert feb.day == 28                          # 2027 is not a leap year
+    if day >= 31:
+        apr = next(d for d in seen if d.month == 4)
+        assert apr.day == 30                      # a 30-day month
 
 
-def test_the_owner_lane_says_the_reason_not_could_not_read(tmp_path):
+def test_the_confirmation_says_the_last_day_rule(tmp_path):
     app, srv = make_app(tmp_path, [])
     try:
         app.cfg.timezone = "Asia/Kolkata"
@@ -43,9 +65,10 @@ def test_the_owner_lane_says_the_reason_not_could_not_read(tmp_path):
                                      "pay the card bill")
     finally:
         srv.stop()
-    assert out.startswith("error"), out
-    assert "could not read" not in out and "28" in out, out
-    assert app.store.schedules_all() == []
+    assert not out.startswith("error"), out
+    assert "31st of every month" in out and "last day" in out, out
+    rows = app.store.schedules_all()
+    assert len(rows) == 1 and rows[0]["cron"] == "0 9 31L * *", rows
 
 
 @pytest.mark.parametrize("phrase,cron", [

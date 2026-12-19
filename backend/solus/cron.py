@@ -97,10 +97,45 @@ def _zone(tz):
     return datetime.now().astimezone().tzinfo
 
 
+#: "mm hh 31L * *": the 29th, 30th or 31st of every month, or the month's
+#: last day when it is shorter (12-19). Neither croniter nor the small
+#: matcher can say "the 30th, or the 28th in February" - croniter's L is only
+#: "the last day" - so this one form is answered here, the same way on every
+#: box. A plain "31" would skip seven months a year without a word.
+_CLAMPED = re.compile(r"^(\d{1,2})\s+(\d{1,2})\s+(29|30|31)L\s+\*\s+\*$")
+
+
+def clamped_day(expr: str):
+    """(minute, hour, day) for a clamped month-end expression, else None."""
+    m = _CLAMPED.match(str(expr or "").strip())
+    if not m:
+        return None
+    mm, hh, day = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if mm > 59 or hh > 23:
+        return None
+    return mm, hh, day
+
+
+def _clamped_next(mm: int, hh: int, day: int, after: float, tz) -> float:
+    import calendar
+    zone = _zone(tz)
+    start = datetime.fromtimestamp(after, tz=zone)
+    y, mo = start.year, start.month
+    for _ in range(14):
+        d = min(day, calendar.monthrange(y, mo)[1])
+        cand = datetime(y, mo, d, hh, mm, tzinfo=zone).timestamp()
+        if cand > after:
+            return cand
+        y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+    raise ValueError("no fire time within a year")
+
+
 def parse_cron_checked(expr: str) -> bool:
     """True when the expression is one this box can schedule. Uses croniter
     when it is there, so the aliases and the extended forms are accepted
     rather than refused as unreadable."""
+    if clamped_day(expr):
+        return True
     c = _croniter()
     if c is not None:
         return bool(c.is_valid(str(expr or "").strip()))
@@ -118,6 +153,9 @@ def cron_next(expr: str, after: float | None = None, tz=None) -> float:
     years away) resolve without a minute-by-minute scan; it gives up ten
     years out."""
     base0 = after if after is not None else time.time()
+    cl = clamped_day(expr)
+    if cl:
+        return _clamped_next(*cl, base0, tz)
     c = _croniter()
     if c is not None:
         zone = _zone(tz)
@@ -171,6 +209,12 @@ def cadence_words(every_seconds, cron: str | None) -> str:
     the store holds rather than guessing at a phrase it cannot know.
     """
     if cron:
+        cl = clamped_day(cron)
+        if cl:
+            mm, hh, day = cl
+            nth = {29: "29th", 30: "30th", 31: "31st"}[day]
+            return (f"on the {nth} of every month at {hh:02d}:{mm:02d}, "
+                    "or the last day in a shorter month")
         m = re.fullmatch(r"(\d{1,2})\s+(\d{1,2})\s+\*\s+\*\s+\*",
                          str(cron).strip())
         if m:

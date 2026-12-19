@@ -9682,7 +9682,10 @@ class Solus:
         # that says 12:30 PM. The same string serves the one-shot path below.
         _due_local = _tz_dt(due, self.cfg.timezone)
         local = _due_local.strftime("%a %d %b, ") + _both_clocks(_due_local)
-        if cron:
+        from .cron import cadence_words, clamped_day
+        if cron and clamped_day(cron):
+            kind = cadence_words(every, cron)
+        elif cron:
             kind = f"cron {cron}"
         else:
             # a sub-minute interval is not "every 0 min"
@@ -36804,15 +36807,15 @@ def _parse_when(when: str, tz: str, now: float | None = None):
             expr = f"{mm} {hh} {day} * *"
             return None, cron_next(expr, _now, tz=tz), expr
         if hm and 29 <= day <= 31:
-            # READ FINE, CANNOT BE USED: SAY WHICH (12-19). The cap is on
-            # purpose - a cron on the 31st skips seven months a year without a
-            # word, and which day he means in February is his to say - but
-            # this used to fall through to "could not read the time", which
-            # was false and gave him nothing to change.
-            raise _WhenError(
-                f"the {m.group(1)} is not in every month, so a monthly "
-                "reminder takes a day from the 1st to the 28th - which day "
-                "should it be?")
+            # THE LAST DAY IN A SHORTER MONTH (12-19, the owner's call: "do
+            # whatever is best"). This was refused with a question, because a
+            # plain cron on the 31st skips seven months a year without a
+            # word. A clamped day fires on the 31st where there is one and on
+            # the month's last day where there is not (cron.clamped_day), and
+            # the confirmation says so.
+            hh, mm = hm
+            expr = f"{mm} {hh} {day}L * *"
+            return None, cron_next(expr, _now, tz=tz), expr
     # natural recurring phrasing: 'every weekday 7am', 'every monday 9:30'
     m = re.match(
         r"every\s+(weekday|weekend|monday|tuesday|wednesday|thursday|"

@@ -32,12 +32,15 @@ def test_the_note_ends_the_reason_once(reason, want):
 
 
 def test_the_month_end_refusal_is_said_without_a_stray_full_stop(tmp_path):
-    """End to end: he asks for a reminder on the 31st, the parser refuses it
-    with a question, the model claims success, and the forced note carries
-    the question as it is (seen live: "...which day should it be?.")."""
+    """End to end: the parser refuses a time with a question, the model
+    claims success, and the forced note carries the question as it is (seen
+    live: "...which day should it be?."). The month-end refusal it was seen
+    on is gone since 12-19 (the 31st now lands on the last day of a shorter
+    month), so the refusal driven here is the other question the parser
+    asks: "tomorrow at 12" is midnight or noon."""
     app, srv = make_app(tmp_path, {"front": [
         {"tool_calls": [("schedule_task", {
-            "when": "the 31st of every month at 9am",
+            "when": "tomorrow at 12",
             "text": "pay the card bill"})]},
         {"content": "all set!"}],
         "worker": [{"content": "done"}]})
@@ -45,8 +48,8 @@ def test_the_month_end_refusal_is_said_without_a_stray_full_stop(tmp_path):
 
     async def go():
         await app.handle(
-            {"text": "remind me to pay the card bill on the 31st of every "
-                     "month at 9am", "message_id": 1})
+            {"text": "remind me to pay the card bill tomorrow at 12",
+             "message_id": 1})
         await asyncio.sleep(0.4)
     try:
         run(asyncio.wait_for(go(), timeout=30))
@@ -56,6 +59,6 @@ def test_the_month_end_refusal_is_said_without_a_stray_full_stop(tmp_path):
     notes = [t for t in texts if "did not go through" in t]
     assert notes, texts
     joined = " ".join(notes)
-    assert "which day should it be?" in joined, joined
+    assert "which did you mean?" in joined, joined
     assert "?." not in joined, joined
     assert app.store.schedules_all() == []
