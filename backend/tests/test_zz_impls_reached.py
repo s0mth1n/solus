@@ -12,6 +12,14 @@ run_tool` at import time binds the wrapper too - a direct import is counted,
 not a bypass. If this ever reds on a tool you know is tested, the cause is
 something else: a call made before conftest configured, or a test that
 patches run_tool itself.
+
+Under xdist (main 12-19) each worker only sees its own share of the calls,
+so the test steps aside in a worker and the controller judges the union of
+every worker's calls at the end of the run (conftest.reach_verdict); the
+finding is a terminal section headed "every registered impl is reached (all
+workers)" and the run exits 1. A test that calls an impl function directly
+(tools._name(...)) does not count: only a call through run_tool reaches the
+wiring this check is about.
 """
 
 import pytest
