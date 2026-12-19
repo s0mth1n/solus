@@ -29,6 +29,8 @@ carry the same rule, must_restart_for_build.
 """
 import subprocess
 import textwrap
+import time
+from pathlib import Path
 
 from install_vps_support import *  # noqa: F401,F403
 from install_vps_support import _Api, _point_the_box_at  # noqa: F401
@@ -39,7 +41,12 @@ def _box(tmp_path):
     bin_dir = tmp_path / "fakebin"
     bin_dir.mkdir()
     _small_host_shim(bin_dir)
+    _venv_shim(bin_dir)
     _zfs_swap_shims(bin_dir)
+    _shim(bin_dir, "runuser", "#!/bin/sh\n"
+          'while [ "$1" != "--" ]; do shift; done\n'
+          'shift\n'
+          'exec "$@"\n')
     log = tmp_path / "systemctl.log"
     _shim(bin_dir, "systemctl", textwrap.dedent(f"""\
         #!/bin/sh
@@ -108,6 +115,95 @@ def test_an_install_leaves_a_process_that_reports_this_code_alone(tmp_path):
         assert code == 0, out
         assert "nothing changed: not restarting it" in out, out
         assert "restart solus" not in log.read_text(), out
+    finally:
+        api.stop()
+
+
+def test_noop_install_skips_the_boot_wait_and_returns_promptly(tmp_path):
+    """A process that reports the current build was not restarted, so there
+    is no new boot line to wait for. Keep the fast path out of this test: the
+    full installer path must prove it skips the boot poll itself."""
+    repo, env, log = _box(tmp_path)
+    code, out = _install(env)
+    assert code == 0, out
+
+    api = _Api()
+    try:
+        _point_the_box_at(tmp_path, api)
+        api.build = _head_short(repo)
+        log.write_text("")
+        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        pip = venv_bin / "pip"
+        pip.write_text("#!/bin/sh\nexit 0\n")
+        pip.chmod(0o755)
+        journal_calls = tmp_path / "journalctl.log"
+        bin_dir = Path(env["PATH"].split(":", 1)[0])
+        _shim(bin_dir, "journalctl",
+              f"#!/bin/sh\necho called >> {journal_calls}\nexit 0\n")
+        # The no-op test is about the boot poll, not the unrelated shell
+        # sandbox proof that cannot run under this host's systemd-less PID 1.
+        _shim(bin_dir, "systemd-run",
+              "#!/bin/sh\nprintf 'sandbox: proven\\njob: ok\\n'\n")
+        env.pop("SOLUS_TEST_FAST")
+        env["SOLUS_SOAK_SECONDS"] = "0"
+        env["SOLUS_UP_QUIET"] = "3"
+
+        started = time.monotonic()
+        code, out = _install(env)
+        elapsed = time.monotonic() - started
+        assert code == 0, f"{elapsed:.2f}s: {out}"
+        assert "nothing changed and the service is running this code" in out
+        assert "waiting for the long poll" not in out, out
+        assert "still booting:" not in out, out
+        assert not journal_calls.exists(), out
+        assert elapsed < 2, f"no-op took {elapsed:.2f}s: {out}"
+        assert log.read_text().count("is-active --quiet solus") >= 2, out
+        assert "restart solus" not in log.read_text(), out
+    finally:
+        api.stop()
+
+
+def test_a_real_upgrade_still_waits_and_fails_without_a_boot_line(tmp_path):
+    """A changed checkout restarts the service, so it still needs a fresh
+    boot line. No line within the configured silence window remains a failure."""
+    repo, env, log = _box(tmp_path)
+    code, out = _install(env)
+    assert code == 0, out
+
+    api = _Api()
+    try:
+        _point_the_box_at(tmp_path, api)
+        api.build = _head_short(repo)  # the running process is on the old code
+        feature = Path(repo) / "backend/new-revision.py"
+        feature.write_text("upgrade marker\n")
+        subprocess.run(["git", "-C", str(repo), "add", str(feature)],
+                       check=True)
+        subprocess.run(["git", "-C", str(repo), "-c", "user.email=a@b",
+                        "-c", "user.name=a", "commit", "-qm", "upgrade"],
+                       check=True)
+        venv_bin = Path(env["SOLUS_ROOT"]) / "opt/solus/venv/bin"
+        pip = venv_bin / "pip"
+        pip.write_text("#!/bin/sh\nexit 0\n")
+        pip.chmod(0o755)
+        journal_calls = tmp_path / "journalctl.log"
+        bin_dir = Path(env["PATH"].split(":", 1)[0])
+        _shim(bin_dir, "journalctl",
+              f"#!/bin/sh\necho called >> {journal_calls}\nexit 0\n")
+        env.pop("SOLUS_TEST_FAST")
+        env["SOLUS_SOAK_SECONDS"] = "0"
+        env["SOLUS_UP_QUIET"] = "3"
+        env["SOLUS_UP_MAX"] = "10"
+        log.write_text("")
+
+        started = time.monotonic()
+        code, out = _install(env)
+        elapsed = time.monotonic() - started
+        assert code != 0, f"upgrade without a boot line unexpectedly passed: {out}"
+        assert "waiting for the long poll" in out, out
+        assert "service went quiet" in out, out
+        assert journal_calls.exists(), out
+        assert "restart solus" in log.read_text(), out
+        assert elapsed >= 1, f"restart path did not wait: {elapsed:.2f}s"
     finally:
         api.stop()
 

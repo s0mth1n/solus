@@ -1970,6 +1970,7 @@ fi
 # "solus up", and grepping it returned at once on a box that had been installed
 # before, so health ran against a process that had not started yet.
 T0=$(date +%s)
+RESTARTED=0
 UNIT_AFTER=$(md5sum "$UNIT_DIR/solus.service" 2>/dev/null | cut -d" " -f1) || true
 ENV_AFTER=$(md5sum "$ETC/solus.env" 2>/dev/null | cut -d" " -f1) || true
 if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
@@ -1981,9 +1982,19 @@ if [ "${CODE_CURRENT:-0}" = "1" ] && [ "$UNIT_BEFORE" = "$UNIT_AFTER" ] \
   # not skipped.
   printf '  nothing changed and the service is running this code: not restarting it\n'
 else
-why_restart
-systemctl restart solus
+  why_restart
+  systemctl restart solus
+  RESTARTED=1
 fi
+if [ "$RESTARTED" = "0" ]; then
+  # This was not restarted, so it cannot write a new boot line. Confirm it is
+  # still active with the cheap systemd check and skip the restart-only poll.
+  if ! systemctl is-active --quiet solus 2>/dev/null; then
+    printf '\ninstall: the service was not restarted and is no longer active.\n' >&2
+    exit 1
+  fi
+  printf '  service is still active; boot wait skipped because it was not restarted\n'
+else
 printf '  started; waiting for the long poll (it gives up after two minutes of\n'
 printf '  silence; a cold boot on a thin network can take a while)\n'
 # A boot that is working but slow is not a failure; a boot that has said
@@ -2048,6 +2059,7 @@ if [ "$up" != "1" ]; then
   printf '\nfix what is above and run this command again: the code, the venv and\n'
   printf 'his data are kept, and it continues from here.\n'
   exit 1
+fi
 fi
 record_migration_backup || true
 
