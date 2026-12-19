@@ -1509,6 +1509,44 @@ def mailbox_tools() -> list:
     return list(MAILBOX_TOOLS)
 
 
+# HIS HOME HUB (row 81, solus/home.py). Reads and writes are separate tools,
+# one per action, and every write asks him on a card inside the tool before
+# anything reaches the hub. Offered only when home.configured(cfg): the "home"
+# group is refused by tool_allowed otherwise, so an unconfigured box neither
+# shows these nor runs them.
+HOME_TOOLS = [
+    _fn("home_devices",
+        "List his configured home devices (lights, plugs, sensors, "
+        "thermostat): the only ones the home tools can reach. Contacts "
+        "nothing.", {}, []),
+    _fn("home_state",
+        "Read one of his configured home devices: on/off, temperature, a "
+        "sensor value. device is its name or entity id from home_devices.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_turn_on",
+        "Turn one of his configured home devices on. Always shown to him on "
+        "an approval card first, naming the device; nothing changes until he "
+        "says yes.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_turn_off",
+        "Turn one of his configured home devices off. Always shown to him on "
+        "an approval card first, naming the device; nothing changes until he "
+        "says yes.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_set_temperature",
+        "Set his configured thermostat to a temperature. Always shown to him "
+        "on an approval card first, naming the device and the temperature.",
+        {"device": {"type": "string"}, "temperature": {"type": "number"}},
+        ["device", "temperature"]),
+]
+
+
+def home_tools(cfg) -> list:
+    """The home schemas, or [] when no hub is configured (the default)."""
+    from . import home as _home
+    return list(HOME_TOOLS) if _home.configured(cfg) else []
+
+
 def google_tools() -> list:
     """The mail, calendar, Drive and Docs schemas, for the front on a
     matching turn and for a worker when the Google credential is set up."""
@@ -1575,6 +1613,10 @@ TOOLSETS = {
     "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
     "sheets": {"sheet_create", "sheet_read", "sheet_update"},
     "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
+    # his home hub (solus/home.py, row 81): two reads, three writes, and the
+    # whole group is refused by tool_allowed until a hub is configured
+    "home": {"home_devices", "home_state", "home_turn_on", "home_turn_off",
+             "home_set_temperature"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
@@ -1585,10 +1627,14 @@ TOOLSETS = {
     "browser": set(),
     "phone": set(),
     "mcp": set(),
+    # owner-installed plugins (row 75, solus/plugins.py): every tool a plugin
+    # registers is named plugin__<plugin>__<tool>, so this group, the deny
+    # list and a per-task pin all reach it by the prefix below
+    "plugins": set(),
 }
 
 _PREFIX_GROUPS = (("browser_", "browser"), ("phone_", "phone"),
-                  ("mcp__", "mcp"))
+                  ("mcp__", "mcp"), ("plugin__", "plugins"))
 
 
 def front_default_toolsets() -> set:
@@ -1803,6 +1849,19 @@ def tool_allowed(name: str, ctx) -> bool:
     dis = getattr(ctx, "disabled_toolsets", None) if ctx is not None else None
     if dis and group in dis:
         return False
+    if group == "home":
+        # NOT CONFIGURED MEANS NOT OFFERED (row 81): with no hub in config the
+        # home tools are neither in a schema nor runnable, rather than offered
+        # and failing. home.configured is the one predicate.
+        # The front's context has no cfg and carries home_ok instead, set
+        # by agent.py from home.configured on every turn.
+        from . import home as _home
+        ok = getattr(ctx, "home_ok", None) if ctx is not None else None
+        if ok is None:
+            ok = _home.configured(getattr(ctx, "cfg", None)
+                                  if ctx is not None else None)
+        if not ok:
+            return False
     return True
 
 
@@ -1943,6 +2002,11 @@ def tool_offered(name: str, ctx) -> bool:
         return False
     if name in WORKER_ONLY and not getattr(ctx, "is_worker", False):
         return False
+    # A PLUGIN TOOL IS A WORKER'S (row 75): only worker_catalog offers the
+    # plugins' schemas, so the front's door refuses one too - a chat turn (or
+    # a guest in a group) naming it gets what it was never offered otherwise
+    if name.startswith("plugin__") and not getattr(ctx, "is_worker", False):
+        return False
     return True
 
 
@@ -1972,7 +2036,7 @@ def _not_offered(name: str, ctx) -> str:
     elif not getattr(getattr(ctx, "cfg", None), "shell_enabled", True) \
             and name in ("shell", "execute_code"):
         why = "the shell is switched off on this box"
-    elif name in WORKER_ONLY:
+    elif name in WORKER_ONLY or name.startswith("plugin__"):
         why = "that tool belongs to a worker's turn, not to the chat"
     else:
         why = "it is not in the tool list this turn was given"
@@ -2128,7 +2192,80 @@ class ToolContext:
 
 _REQUIRED = {t["function"]["name"]: tuple(
     t["function"]["parameters"].get("required", ()))
-    for t in (FRONT_TOOLS + WORKER_TOOLS + GOOGLE_TOOLS)}
+    for t in (FRONT_TOOLS + WORKER_TOOLS + GOOGLE_TOOLS + HOME_TOOLS)}
+
+
+# A PLUGIN'S TOOL GOES THROUGH THE SAME DOOR AS EVERY OTHER TOOL (row 75).
+# The name is fixed to plugin__<plugin>__<tool>, so a plugin cannot take a
+# built-in name and inherit its group, its approvals or its place in the
+# front's schema; it lands in the "plugins" group by prefix, and run_tool then
+# asks deny_reason, tool_allowed and tool_offered about it exactly as it asks
+# about shell. The function gets the arguments and nothing else: no context,
+# no store, no app, so the registry is the only authority it is handed.
+# plugin and tool parts are lower-case letters and digits with single inner
+# underscores, so the first "__" after the prefix is the only split and a
+# deny glob plugin__<name>__* reaches that plugin's tools and no other's.
+# fullmatch: "$" would let a trailing newline into the name the model sees.
+_PLUGIN_TOOL_NAME = re.compile(
+    r"plugin__([a-z](?:_?[a-z0-9])*)__([a-z](?:_?[a-z0-9])*)")
+_PLUGIN_PROP = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+
+
+def register_plugin_tool(name: str, description: str, parameters: dict,
+                         fn) -> dict:
+    """Put one plugin tool in the registry and return its schema.
+
+    Raises ValueError for a name outside the plugin__ shape, one that is
+    already a tool, or a parameter schema a provider would reject, so the
+    loader can report the plugin as broken rather than let it replace
+    something the owner already trusts or break every worker call that
+    offers it."""
+    m = _PLUGIN_TOOL_NAME.fullmatch(name) if isinstance(name, str) else None
+    if m is None or len(m.group(1)) > 32 or len(m.group(2)) > 41:
+        raise ValueError(f"a plugin tool must be named plugin__<plugin>__<tool>, "
+                         f"not {name!r}")
+    if name in _IMPLS:
+        raise ValueError(f"{name} is already a tool")
+    if not callable(fn):
+        raise ValueError(f"{name} has no function to run")
+    params = {} if parameters is None else parameters
+    if not isinstance(params, dict):
+        raise ValueError(f"{name}: parameters must be a mapping")
+    if "properties" in params:
+        props, required = params.get("properties"), params.get("required")
+    else:
+        props, required = params, None
+    props = {} if props is None else props
+    required = [] if required is None else required
+    if not isinstance(props, dict) or not all(
+            isinstance(k, str) and _PLUGIN_PROP.fullmatch(k)
+            and isinstance(v, dict) for k, v in props.items()):
+        raise ValueError(f"{name}: each parameter needs a plain name and a "
+                         "schema mapping")
+    if not isinstance(required, list) or not all(
+            isinstance(r, str) and r in props for r in required):
+        raise ValueError(f"{name}: required must list parameters it has")
+    schema = _fn(name, str(description or name)[:600], dict(props),
+                 list(required))
+    try:
+        json.dumps(schema)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name}: its schema is not plain JSON") from None
+
+    def _impl(args, ctx, app):
+        return fn(dict(args or {}))
+
+    _IMPLS[name] = _impl
+    _REQUIRED[name] = tuple(required)
+    return schema
+
+
+def unregister_plugin_tool(name: str) -> None:
+    """Take back a plugin tool the loader registered (a later tool of the
+    same plugin was refused). Only plugin__ names: never a built-in."""
+    if isinstance(name, str) and name.startswith("plugin__"):
+        _IMPLS.pop(name, None)
+        _REQUIRED.pop(name, None)
 
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
@@ -2311,6 +2448,7 @@ GROUP_GUEST_BLOCKED = {
     "send_person", "delegate_task", "delegate_group", "schedule_task",
     "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
     "browser", "device_status", "group_state",
+    "home_turn_on", "home_turn_off", "home_set_temperature",
 }
 
 
@@ -2321,6 +2459,7 @@ GROUP_PRIVATE_READERS = {
     "history_search", "memory_file", "self_report", "commitment",
     "constraint", "briefcase", "person", "forget", "task_status",
     "list_tasks", "note_task", "stop_task",
+    "home_devices", "home_state",
 }
 
 
@@ -2394,7 +2533,8 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
     if _g and name in GROUP_PRIVATE_READERS:
         return ("refused: that is his private record and this is a group. "
                 "Nothing was read. Ask him in his own chat.")
-    if _g and not _g.get("owner") and name in GROUP_GUEST_BLOCKED:
+    if _g and not _g.get("owner") and (name in GROUP_GUEST_BLOCKED
+                                       or name.startswith("plugin__")):
         # A MEMBER'S REQUEST IS CONVERSATION, NOT AN ACTION. Being allowed to
         # trigger it in a group grants nothing that changes state on his
         # account: only he acts, unless a named act grant says otherwise
@@ -5024,6 +5164,12 @@ def _write_file(args, ctx, app):
             "soul.md", "user.md", "memory.md", "notes.md"):
         return ("denied: that file feeds the assistant's own prompt and "
                 "only the owner changes it. Write the result under out/.")
+    # plugins/ holds code the agent imports at boot with its own privileges
+    # (row 75): a worker writing there turns one tool call into unconfined
+    # code on every later start
+    if top == "plugins":
+        return ("denied: that folder holds code the assistant runs at start "
+                "and only the owner changes it. Write the result under out/.")
     if getattr(ctx, "scheduled_reduced", False) and top != "out":
         return ("denied: an unattended job can only write under out/.")
     deny = _scratch_guard(ctx, path)
@@ -5771,11 +5917,33 @@ async def _expand_more(run, out: str, app) -> tuple:
     return (text, meta)
 
 
+def _browser_runner(app):
+    """The browser, reached under the agent's lease (B06, 12-19).
+
+    The owner's turn, a worker and the app share ONE browser (on the phone,
+    one WebView), and agent._browser_call holds `_browser_lease` around each
+    call so two of them never act on the page at once. These doors called
+    `app.browser_run` straight, so a prefetch or an engine search could
+    navigate the page out from under a worker mid-call: its fills came back
+    "not found" while the front turn opened another page. An app with no
+    lease (the tool layer's own tests, a script) gets browser_run as before.
+    """
+    run = getattr(app, "browser_run", None)
+    leased = getattr(app, "_browser_call", None)
+    if run is None or leased is None \
+            or getattr(app, "_browser_lease", None) is None:
+        return run
+
+    async def _leased(name, args, out_dir="."):
+        return await leased(name, args)
+    return _leased
+
+
 async def open_url(url: str, ctx, app) -> str:
     """Read one page: the browser tool (rendered, JavaScript run) when the
     browser service is on, web_fetch otherwise or when the browser could
     not get it. Both paths are logged; a fallback says why."""
-    run = getattr(app, "browser_run", None)
+    run = _browser_runner(app)
     why = ""
     if run is not None:
         out = await run("browser_open", {"url": url},
@@ -5860,7 +6028,7 @@ async def _web_search_inner(args, ctx, app):
     prefix = ""
     if engine:
         label, tmpl = _ENGINE_URLS[engine]
-        run_b = getattr(app, "browser_run", None)
+        run_b = _browser_runner(app)     # under the lease (B06)
         if run_b is not None:
             out = await run_b("browser_open",
                               {"url": tmpl.format(q=urllib.parse.quote_plus(clean))},
@@ -10171,6 +10339,26 @@ _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
     r"wake me|check back|check in with me|follow up with me|"
     r"don'?t let me forget|do not let me forget|make sure i)\b")
+# HIS HINGLISH ASK IS AN ASK (12-19). "kal subah 7 baje yaad dilana" is
+# "remind me tomorrow at 7", and every cue check knew only the English words,
+# so the model's set_reminder for it came back "his message asks for no
+# reminder" and he got nothing. "yaad dila..." / "yaad karwa..." is the ask,
+# read in Latin through dates.in_latin so the Devanagari the ASR writes is the
+# same words ("yad dilan" is what the transliterator makes of the infinitive).
+# "yaad hai" (I remember) is not an ask, and neither is the past "dilaya"
+# (you reminded me).
+_HI_REMIND_CUE = re.compile(
+    r"\bya+d\s+(?:dil(?!ay)[a-z]*|kar(?:wa|va|a)[a-z]*)")
+
+
+def hinglish_remind_ask(text: str) -> bool:
+    """Does his message ask, in Hinglish, to be reminded?"""
+    if not text:
+        return False
+    from . import dates as _dates
+    return bool(_HI_REMIND_CUE.search(_dates.in_latin(text)))
+
+
 _REMIND_TIME = re.compile(
     r"(?i)\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|"
     r"\d{1,2}(?::\d{2})?\s*(?:am|pm)|"
@@ -10190,7 +10378,7 @@ def _reminder_asked(text: str) -> bool:
     and a word list alone would refuse those, which looks like being
     ignored. A reminder with no cue and no time is still refused."""
     t = text or ""
-    if _REMIND_CUE.search(t):
+    if _REMIND_CUE.search(t) or hinglish_remind_ask(t):
         return True
     # a question is never a request to be reminded, and the test comes
     # before the shape test or "tell me at 6 what the weather is" passes
@@ -11055,6 +11243,12 @@ async def _set_reminder(args, ctx, app):
                     "boundary such as 2:30 AM.")
         if _day and _part and not _clock:
             _d, _p = _day.group(1).lower(), _part.group(1).lower()
+            # "next monday morning": the day word is "monday", and the "next"
+            # in front of it moves the day a week when today is Monday. It
+            # was dropped here, before the parser could read it (12-19).
+            if _d.endswith("day") and _d not in ("today",) and re.search(
+                    r"(?i)\bnext\s+$", _t[:_day.start()]):
+                _d = "next " + _d
             # "tonight" is both a day word and a part of day
             when = f"today {_p}" if _d == _p else f"{_d} {_p}"
             minutes = None
@@ -13227,6 +13421,10 @@ _IMPLS["sheet_create"] = _google_impl("gsheets", "sheet_create")
 _IMPLS["sheet_read"] = _google_impl("gsheets", "sheet_read")
 _IMPLS["sheet_update"] = _google_impl("gsheets", "sheet_update")
 _IMPLS["drive_upload"] = None      # set below: it needs the path guards
+# the home hub's tools live in solus/home.py and are found there by name
+for _home_name in ("home_devices", "home_state", "home_turn_on",
+                   "home_turn_off", "home_set_temperature"):
+    _IMPLS[_home_name] = _google_impl("home", _home_name)
 
 
 def _drive_upload(args, ctx, app=None):

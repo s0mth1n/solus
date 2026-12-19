@@ -863,6 +863,7 @@ def test_risky_shell_gate_and_standing_rule(tmp_path):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_approval_flow(tmp_path):
     script = [
         {"tool_calls": [("delegate_task", {"title": "t", "brief": "b"})]},

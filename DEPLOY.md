@@ -136,6 +136,11 @@ is what finishes one:
 `SOLUS_SOAK_SECONDS=0` skips the soak on a rehearsal box where there is no real
 service to soak.
 
+To run this whole path on a machine that has never had it before you touch the
+VPS, `cd backend && python3 -m solus --rehearse` installs into a temp root,
+answers a message and restarts; docs/REHEARSAL.md says exactly how to run it and
+what it writes.
+
 ## The old doc
 
 `docs/DEPLOY-VPS.md` is the long-form version of this (per-step commands, the

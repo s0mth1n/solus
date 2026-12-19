@@ -23,6 +23,7 @@ from . import redact as _redact
 import httpx
 
 from .config import Config, Provider
+from .prompts import NOW_HEAD as _STABLE_HEAD_END
 
 
 def _est_tokens(text: str) -> int:
@@ -2641,15 +2642,34 @@ class LLM:
         breakpoint goes on the last system message and on the last tool.
         The text is untouched, only its shape - a string becomes one text
         block, which is the shape the field is allowed on. Nothing is
-        invented: with no system message there is no breakpoint."""
+        invented: with no system message there is no breakpoint.
+
+        THE BREAKPOINT SITS AT THE END OF THE STABLE HEAD (issue 22). The
+        provider caches everything up to the breakpoint and reuses it only
+        when all of it matches, and the end of the system message is the
+        turn's own values, the recalled memory and the summary, so a
+        breakpoint there missed on every turn although the head before it is
+        byte-identical. When the message carries the turn's line
+        (prompts.NOW_HEAD, which agent._system_parts appends right after the
+        voice) the string becomes two text blocks split exactly there, the
+        breakpoint on the first: the head is cached and only the tail is read
+        again. The two texts joined are the message, byte for byte. A message
+        without that line is marked at its end, as before."""
         out = [dict(m) for m in messages]
         for m in reversed(out):
             if m.get("role") != "system":
                 continue
             content = m.get("content")
             if isinstance(content, str) and content.strip():
-                m["content"] = [{"type": "text", "text": content,
-                                 "cache_control": {"type": "ephemeral"}}]
+                cut = content.find(_STABLE_HEAD_END)
+                if cut > 0 and content[:cut].strip():
+                    m["content"] = [
+                        {"type": "text", "text": content[:cut],
+                         "cache_control": {"type": "ephemeral"}},
+                        {"type": "text", "text": content[cut:]}]
+                else:
+                    m["content"] = [{"type": "text", "text": content,
+                                     "cache_control": {"type": "ephemeral"}}]
             elif isinstance(content, list) and content:
                 last = dict(content[-1])
                 if isinstance(last, dict):

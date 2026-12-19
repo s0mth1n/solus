@@ -18,6 +18,7 @@ import re as _re
 import httpx
 
 from . import vision
+from .msgshape import utf16
 from .redact import redact_literals
 from .visible import scrub_ids, strip_placeholders
 
@@ -201,6 +202,10 @@ class Telegram:
     #: the longest one getUpdates may take end to end: the long poll asks for
     #: 30s, so this leaves room for the round trip and nothing else
     POLL_TOTAL_S = 45.0
+    #: 409s in a row ridden out before one is a death: after a restart the old
+    #: process's long poll can hold the bot for up to 30s, and the backoff
+    #: below covers that (5+10+15+20s) before a conflict is called real
+    POLL_CONFLICT_GRACE = 4
 
     def __init__(self, token: str, allowed_users: list[int], store=None,
                  pairing=None, unknown: str = "pair"):
@@ -218,6 +223,8 @@ class Telegram:
         self._store = store
         self._offset = int(store.kv_get("tg_offset", "0")) if store else 0
         self._fails = 0
+        self._conflicts = 0           # 409s in a row on the long poll
+        self._poll_err_said = ""      # the poll failure already logged
         self._last_poll_ok = 0.0      # wall clock of the last answered poll
         # words a failed send kept: they go out again as soon as the
         # channel answers, with a line that says what happened (12-16).
@@ -393,7 +400,18 @@ class Telegram:
         except httpx.HTTPError:
             self._last_never_left = False
             raise
-        data = r.json()
+        # AN ANSWER THAT IS NOT JSON IS A FAILED CALL, SAID AS ONE (12-19).
+        # An overloaded front end answers 502 with an HTML page; r.json() on
+        # it raised a JSONDecodeError that poll() does not catch, so a passing
+        # 502 counted as a poller death and he was told "Expecting value: line
+        # 1 column 1 (char 0)". The status goes in the words, so the send
+        # path's doubt rule (may_have_landed) still reads a 5xx as a 5xx.
+        try:
+            data = r.json()
+        except ValueError:
+            raise RuntimeError(
+                f"telegram {method} failed: HTTP {r.status_code}, the answer "
+                "was not JSON") from None
         if not data.get("ok"):
             raise RuntimeError(f"telegram {method} failed: {str(data)[:200]}")
         return data["result"]
@@ -644,19 +662,51 @@ class Telegram:
             updates = await asyncio.wait_for(
                 self._post(
                     "getUpdates",
+                    # EVERY KIND poll() ACTS ON IS ASKED FOR (12-19): this
+                    # list is a filter on Telegram's side, and my_chat_member
+                    # was handled below but never listed, so being added to
+                    # or removed from a group never arrived on the real API.
                     json={"offset": self._offset, "timeout": 30,
                           "allowed_updates": ["message", "edited_message",
                                               "callback_query",
-                                              "inline_query"]},
+                                              "inline_query",
+                                              "my_chat_member"]},
                     timeout=httpx.Timeout(self.POLL_TOTAL_S * 2,
                                           connect=15.0),
                 ),
                 timeout=self.POLL_TOTAL_S)
-        except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError):
+        except (asyncio.TimeoutError, httpx.HTTPError, RuntimeError) as e:
             self._fails += 1
+            # A REFUSAL THAT NEVER HEALS IS NOT A BLIP (12-19). Every failure
+            # used to be swallowed here in silence, so a revoked token or a
+            # second process on the same bot left no log line, the supervisor
+            # saw an empty round-trip every minute, and /status said "up".
+            # Each distinct cause is now logged once, and the two that waiting
+            # cannot fix are raised as deaths for the supervisor to count and
+            # report; it owns the wait, so nothing sleeps before the raise.
+            code = _api_error_code(e)
+            self._conflicts = self._conflicts + 1 if code == 409 else 0
+            cause = (f"HTTP {code}" if code else type(e).__name__)
+            if cause != self._poll_err_said:
+                self._poll_err_said = cause
+                print(f"[telegram] getUpdates failed ({cause}): "
+                      f"{str(e)[:200]}; retrying with backoff", flush=True)
+            if code in (401, 404):
+                raise RuntimeError(
+                    f"Telegram refused the bot token (HTTP {code}): check the "
+                    "token in solus.env") from None
+            if code == 409 and self._conflicts > self.POLL_CONFLICT_GRACE:
+                raise RuntimeError(
+                    "another process is polling this bot token (HTTP 409 "
+                    "Conflict): only one instance can run at a time") \
+                    from None
             # reconnect with backoff; a dead channel must never stay dead
             await asyncio.sleep(min(5 * self._fails, 60))
             return []
+        if self._poll_err_said:
+            print("[telegram] getUpdates is answering again", flush=True)
+        self._poll_err_said = ""
+        self._conflicts = 0
         self._fails = 0
         self._last_poll_ok = time.time()   # a dump states the poll's age
         self._note_poll()
@@ -1147,13 +1197,17 @@ class Telegram:
             # these rules here, so a new path cannot bypass them (live
             # 12-10: the pronoun rule held on the delivery path while the
             # status path sent "that, researching")
+            merged = (f"{getattr(self, '_last_text', '')}\n\n"
+                      f"{outgoing_text(text)}").strip()
+            # A MERGE THAT DOES NOT FIT IS NOT A MERGE (12-19): this was cut
+            # to 4000, so the follow-up's own end was dropped from an edit
+            # that "landed". Too long to join, it goes as its own message.
             if (_points_back(text) and getattr(self, "_last_mid", None)
-                    and self._mergeable(text, _answered, target)):
+                    and self._mergeable(text, _answered, target)
+                    and utf16(merged) <= 4000):
                 # a message that opens by pointing at an earlier one only
                 # means anything next to it: append it to the message
                 # already sent rather than sending a fragment alone
-                merged = (f"{getattr(self, '_last_text', '')}\n\n"
-                          f"{outgoing_text(text)}").strip()[:4000]
                 landed = False
                 try:
                     landed = await self.edit_message(self._last_mid, merged)
@@ -1274,7 +1328,9 @@ class Telegram:
         # Split the scrubbed source once (fence-aware, length-capped), then
         # render each chunk: HTML entities can never straddle a message
         # boundary and every chunk fits Telegram's cap.
-        pairs, overflow = _rendered_split(text)
+        sources, overflow = _burst(text)
+        pairs = [(_md_to_html(src), _plain(src)) for src in sources]
+        _last_src = ""          # the source of the piece last_id names
         # ONE ROW FOR THE MESSAGE, OPENED BEFORE THE FIRST PIECE (main 12-17).
         # A long reply is several transport calls, and the record of a send
         # has to exist before the send: for the whole message, not only for
@@ -1320,11 +1376,16 @@ class Telegram:
             last_id = res.get("message_id") if res else None
             if last_id:
                 _landed = last_id
+                _last_src = sources[_ci]
             reply_to = None
         if last_id:
-            # the next backwards-pointing message is appended to this one
+            # the next backwards-pointing message is appended to this one.
+            # THE WORDS OF THAT PIECE, NOT OF THE REPLY (12-19): last_id is
+            # the last piece sent, and keeping the whole reply cut to 4000
+            # kept the FIRST piece's words, so a follow-up after a two-piece
+            # reply rewrote the second message with the first one's text.
             self._last_mid = last_id
-            self._last_text = text[:4000]
+            self._last_text = _last_src
             # a real message reached him, in this turn: the only thing that
             # counts as one (a merge above does not reach this line)
             self._last_turn = self._turn
@@ -2941,6 +3002,16 @@ NEVER_LEFT_SIGNS = (
     "network is unreachable", "network unreachable")
 
 
+_API_CODE = _re.compile(r"""['"]error_code['"]:\s*(\d{3})""")
+
+
+def _api_error_code(exc: BaseException) -> int | None:
+    """The Bot API's error_code inside a failed call's words, or None for a
+    failure that never got an API answer (a timeout, a reset)."""
+    m = _API_CODE.search(str(exc or ""))
+    return int(m.group(1)) if m else None
+
+
 def retry_deadline(row: dict) -> float | None:
     """When this row may be tried again, computed from the row itself.
 
@@ -3049,6 +3120,16 @@ def _cap_sources(source: str) -> list[str]:
     return out
 
 
+def _burst(text: str) -> tuple[list[str], list[str]]:
+    """(source parts for this burst, source parts that did not fit it):
+    each part renders to one message under the cap."""
+    text = text.replace("\x00", "")   # NUL breaks the API and the stash
+    sources = []
+    for source in _split(scrub_ids(_structure(text))):
+        sources.extend(_cap_sources(source))
+    return _cap_chunks(sources)
+
+
 def _rendered_split(text: str) -> tuple[list, list[str]]:
     """(pairs for this burst, source parts that did not fit it).
 
@@ -3056,11 +3137,7 @@ def _rendered_split(text: str) -> tuple[list, list[str]]:
     rejection can fall back without losing anything. The parts past
     MAX_CHUNKS are returned rather than dropped, so a long answer is split
     and delivered, never truncated (12-16)."""
-    text = text.replace("\x00", "")   # NUL breaks the API and the stash
-    sources = []
-    for source in _split(scrub_ids(_structure(text))):
-        sources.extend(_cap_sources(source))
-    head, rest = _cap_chunks(sources)
+    head, rest = _burst(text)
     return [(_md_to_html(src), _plain(src)) for src in head], rest
 
 

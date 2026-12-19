@@ -199,7 +199,14 @@ _PATTERNS = [
                r"locker\s*code|passport(?:\s*number)?|card\s*number|"
                r"account\s*number|aadhaar|aadhar|ssn|code)\b"
                r"\s*(?:is|=|:)\s*[\"']?)"
-               r"(?:(?=[^\s\"',.]*\d)[^\s\"',.]{4,}|[^\s\"',.]{10,})"),
+               # A NUMBER WRITTEN IN GROUPS IS ONE VALUE (12-19): the value
+               # stopped at the first space, so "card number is 4111 1111
+               # 1111 1111" kept twelve digits after "[redacted]", and the
+               # card pass below could not see a card in what was left. A
+               # run of digit groups is taken whole before the one-token
+               # forms are tried.
+               r"(?:\d{2,}(?:[ \-]\d{2,})+"
+               r"|(?=[^\s\"',.]*\d)[^\s\"',.]{4,}|[^\s\"',.]{10,})"),
     # a bare numeric pin: "ATM pin 9241", "pin 48291" (no 'is')
     re.compile(r"(?i)(\b(?:atm\s*pin|pin|passcode)\b\s+)(\d{4,8})\b"),
     # (no card pattern here: a card is 13-19 digits AND a Luhn checksum, so it

@@ -720,6 +720,20 @@ async def shell_risk_tiers(env):
     (a no runs nothing), catastrophic commands are refused outright with no
     card, and a command touching a protected file asks every time."""
     import os
+    from solus import shellrun as _sr0
+    # THIS SCENARIO NEEDS THE BOX A NETWORK CARD EXISTS ON (main 12-19). The
+    # force-push rows are a card for a command that wants the network, and
+    # since 12-16 a network command is carded AND confined: on a box that
+    # cannot prove its sandbox it is refused before any card, and an approved
+    # one is refused again by the runner. So on such a box this scenario
+    # cannot be run as written, and it used to FAIL there on the refusal -
+    # which was the product being right. It says so instead of failing; the
+    # refusal itself is pinned in tests/test_egress.py, tests/test_risk.py and
+    # tests/test_shell_network_gate.py.
+    if _sr0.network_needs_a_sandbox():
+        raise Skip("this box cannot prove its sandbox, so a network command "
+                   "is refused before any card (main 12-16); the force-push "
+                   "card rows need a proven sandbox to run")
     # THE MARKER HAS TO NAME A PATH THAT CAN RUN IN THE MODE IT RUNS IN
     # (main 12-12). The ask names env.tmp, so make env.tmp his folder: it is
     # bound in a confined run and real in a device run, and a card is offered
@@ -887,7 +901,24 @@ async def _gate_check(env, ran, cmd, ids):
             "id": env.approvals()[seen]["approval"]["id"], "decision": "no"})
     out = await asyncio.wait_for(task, 10)
     assert len(ran) == n, f"{cmd!r} ran without the owner's yes ({out!r})"
+    if _no_network_card_here(cmd):
+        # NO CARD FOR THE NETWORK ON A BOX THAT CANNOT PROVE ITS SANDBOX
+        # (main 12-16): the refusal is the answer there, and it has its own
+        # sentence. Nothing may have been offered and nothing may have run.
+        assert len(env.approvals()) == seen, (cmd, "carded", out)
+        assert out.startswith("I didn't run that") \
+            and "cannot prove its sandbox" in out, (cmd, out)
+        return
     assert out.startswith("denied"), (cmd, out)
+
+
+def _no_network_card_here(cmd: str) -> bool:
+    """True when this box refuses cmd before any card because it wants the
+    network and the sandbox cannot be proven (main 12-16, 12-19). The gate
+    scenarios were written on a box with bubblewrap and read that refusal as a
+    missing gate; on any other box it is the product being right."""
+    from solus import shellrun as _sr
+    return _sr.wants_network(cmd) and _sr.network_needs_a_sandbox()
 
 
 async def _run_gate_cases(env, cmds, sandbox=True):
@@ -1044,6 +1075,12 @@ async def shell_always_key_does_not_cover_compound_commands(env):
         # the card carries no action_key and the answer covers one run. If a
         # future change makes a network command rememberable, this fails on
         # the second push rather than quietly widening the rule.
+        if _no_network_card_here("git push origin main"):
+            # no card to tap "always" on, on a box that cannot prove its
+            # sandbox: the push is refused before any card, and that is
+            # checked here instead of the rule it could not reach
+            await _gate_check(env, ran, "git push origin main", ids)
+            return
         seen2 = len(env.approvals())
         t = asyncio.create_task(env.worker_tool(
             "shell", {"command": "git push origin main"}, task_id=next(ids)))

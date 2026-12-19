@@ -40,8 +40,10 @@ def _script(sleep_s: float):
     }
 
 
-def _drive(tmp_path, sleep_s, wait_for=("orker done",)):
+def _drive(tmp_path, sleep_s, wait_for=("orker done",), ack_delay=None):
     app, srv = make_app(tmp_path, _script(sleep_s))
+    if ack_delay is not None:
+        app.cfg.ack_delay_s = ack_delay
     sent = []
     orig = app.tg.send
 
@@ -83,7 +85,15 @@ def test_a_task_that_finishes_inside_the_tick_says_one_thing(tmp_path):
     set that pins only the silence would let a task that outlasts the tick go
     unannounced.
     """
-    _app, sent = _drive(tmp_path, 0.4)
+    # THE HOLD THE PRODUCT SHIPS, NOT THE SUITE'S (12-19). make_cfg shortens
+    # the start line's hold to 0.05s for every test, so here the line fired
+    # long before a 0.4s task could answer and the drive measured the suite's
+    # setting: two messages. Whether a fast task says one thing is a question
+    # about the shipped hold, so this drive runs on Config's own default.
+    from solus.config import Config
+    shipped = Config.__dataclass_fields__["ack_delay_s"].default
+    assert shipped > 0.4, shipped
+    _app, sent = _drive(tmp_path, 0.4, ack_delay=shipped)
     assert len(sent) == 1, sent
     assert "orker done" in sent[0], sent
     assert not any("Working on" in m for m in sent), sent

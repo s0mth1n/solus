@@ -46,3 +46,32 @@ class WireTest {
         assertTrue(Wire.handle("""{"token":"t","id":3}""", "t", echo).reply.contains("missing method"))
     }
 }
+
+class WireMalformedFieldsTest {
+    private val echo: (String, JsonObject) -> JsonObject = { m, _ -> buildJsonObject { put("method", JsonPrimitive(m)) } }
+
+    // A field of the wrong JSON kind used to throw out of handle(): the caller's catch then
+    // dropped the connection with no reply line at all (12-19).
+    @Test fun objectTokenIsABadTokenReplyNotAThrow() {
+        val o = Wire.handle("""{"token":{"t":1},"id":1,"method":"ping"}""", "t", echo)
+        assertTrue(o.close)
+        assertEquals("""{"id":1,"ok":false,"error":"bad token"}""", o.reply)
+    }
+
+    @Test fun arrayTokenIsABadTokenReplyNotAThrow() {
+        val o = Wire.handle("""{"token":["t"],"id":2,"method":"ping"}""", "t", echo)
+        assertTrue(o.close)
+        assertTrue(o.reply.contains("bad token"))
+    }
+
+    @Test fun objectMethodIsMissingMethodNotAThrow() {
+        val o = Wire.handle("""{"token":"t","id":3,"method":{"name":"tap"}}""", "t", echo)
+        assertFalse(o.close)
+        assertEquals("""{"id":3,"ok":false,"error":"missing method"}""", o.reply)
+    }
+
+    @Test fun nullTokenAndMethodStillBehave() {
+        assertTrue(Wire.handle("""{"token":null,"id":4,"method":"ping"}""", "t", echo).close)
+        assertTrue(Wire.handle("""{"token":"t","id":5,"method":null}""", "t", echo).reply.contains("missing method"))
+    }
+}

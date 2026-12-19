@@ -6,8 +6,32 @@ import asyncio
 import re
 import json
 import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from test_core import make_app, run
+
+
+@pytest.fixture
+def _box_in_utc(monkeypatch):
+    """HIS 21:00, NOT THE BOX'S (12-19). The schedule is due in cfg.timezone,
+    and these tests read it with time.localtime - the box's clock - so they
+    passed on his IST laptop and read 15:30 on a UTC box. The box is held in a
+    zone that is NOT his and the row is read in his zone, so a product that
+    went back to the box's clock reds on any box. monkeypatch puts TZ back;
+    tzset() tells the C library."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def _his_hm(app, ts) -> str:
+    return datetime.fromtimestamp(ts, ZoneInfo(app.cfg.timezone)) \
+        .strftime("%H:%M")
 
 
 def _cards(app):
@@ -65,7 +89,7 @@ def _answers_by_content():
     return front
 
 
-def test_correction_to_pending_card_amends_it(tmp_path):
+def test_correction_to_pending_card_amends_it(tmp_path, _box_in_utc):
     """The full repro: remind 21:00 -> card -> 'actually make it 22:00'
     -> superseded card + corrected card -> approve -> ONE schedule at
     22:00, zero stale pending_msgs, correction answered."""
@@ -145,7 +169,7 @@ def test_correction_to_pending_card_amends_it(tmp_path):
         "SELECT id, text, next_due, active FROM schedules").fetchall()
     live = [r for r in rows if r["active"] == 1]
     assert len(live) == 1, [dict(r) for r in rows]
-    local = time.strftime("%H:%M", time.localtime(live[0]["next_due"]))
+    local = _his_hm(app, live[0]["next_due"])
     assert local == "22:00", local
     # THE APPROVAL IS CONFIRMED FROM THE ROW (main 12-17). This used to assert
     # the front model's own sentence, and approving the corrected card produced
@@ -195,7 +219,7 @@ def test_correction_to_pending_card_amends_it(tmp_path):
     assert not any("Reminder set for" in str(b) for b in _later), _later
 
 
-def test_unrelated_message_leaves_the_card_alone(tmp_path):
+def test_unrelated_message_leaves_the_card_alone(tmp_path, _box_in_utc):
     app, srv = make_app(tmp_path, {"front": [_answers_by_content()],
                                    "worker": [lambda body: {"content": "done"}]})
 
@@ -220,8 +244,7 @@ def test_unrelated_message_leaves_the_card_alone(tmp_path):
     live = app.store.db.execute(
         "SELECT next_due FROM schedules WHERE active=1").fetchall()
     assert len(live) == 1
-    assert time.strftime("%H:%M", time.localtime(
-        live[0]["next_due"])) == "21:00"
+    assert _his_hm(app, live[0]["next_due"]) == "21:00"
     srv.stop()
 
 

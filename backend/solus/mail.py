@@ -113,10 +113,50 @@ def _header(msg: Message, name: str) -> str:
 
 def _addresses(msg: Message, name: str) -> list[str]:
     try:
-        return [a for _n, a in email.utils.getaddresses(msg.get_all(name) or [])
-                if a]
+        pairs = email.utils.getaddresses(msg.get_all(name) or [])
     except Exception:               # noqa: BLE001
         return []
+    out = []
+    for _n, a in pairs:
+        if "=?" in a:
+            a = _encoded_address(a)
+        if a:
+            out.append(a)
+    return out
+
+
+def _encoded_address(word: str) -> str:
+    """The address inside an encoded word, or "" when there is none.
+
+    AN ENCODED WORD WHERE THE ADDRESS GOES IS STILL AN ADDRESS (12-19). Some
+    senders encode the whole header - name, brackets and address - as one
+    RFC 2047 word: From: =?utf-8?b?Wm/DqyA8em9lQGV4YW1wbGUuY29tPg==?=. The
+    address parser sees no address in it and handed back the encoded word
+    itself, so the sender of that mail read as "=?utf-8?q?Zo=C3=AB_=3C..."
+    and a reply to it went nowhere. The word is decoded and parsed again, and
+    taken only when it holds exactly one real address; anything else is
+    dropped rather than shown as a sender.
+    """
+    try:
+        parts = email.header.decode_header(word)
+    except Exception:               # noqa: BLE001
+        return ""
+    text = ""
+    for value, charset in parts:
+        if isinstance(value, bytes):
+            try:
+                text += value.decode(charset or "latin-1", "replace")
+            except (LookupError, UnicodeDecodeError):
+                text += value.decode("utf-8", "replace")
+        else:
+            text += value
+    try:
+        got = [a for _n, a in email.utils.getaddresses([text]) if a]
+    except Exception:               # noqa: BLE001
+        return ""
+    if len(got) != 1 or "@" not in got[0] or "=?" in got[0]:
+        return ""
+    return got[0]
 
 
 def decode_message(raw: bytes) -> dict:

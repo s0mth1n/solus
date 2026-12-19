@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.solus.core.AgentEvent
 import dev.solus.core.Approval
+import dev.solus.core.ApprovalCards
 import dev.solus.core.Reactions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -104,7 +105,13 @@ object Session {
                     Log.i(TAG, "react $em on item ${items[idx].id}")
                 }
             }
-            "approval" -> e.approval?.let { a -> if (approvals.none { it.id == a.id }) approvals.add(a) }
+            // A card answered on Telegram, by a link, by timeout or by a stopped task closes with
+            // approval_resolved; without it the card stayed with live buttons, and every old card
+            // came back after a restart's replay (12-19). The folding rule lives in core, tested.
+            "approval", "approval_resolved" -> {
+                val next = ApprovalCards.apply(approvals, e)
+                if (next != approvals.toList()) { approvals.clear(); approvals.addAll(next) }
+            }
             // A turn can end without a reply (error, stop); never leave the working bubble on.
             "turn_end", "stop" -> working = false
             else -> Unit
@@ -153,6 +160,13 @@ object Session {
             try {
                 a.approve(approval.id, yes)
                 approvals.removeAll { it.id == approval.id }
+            } catch (e: AgentApi.HttpError) {
+                // Already answered elsewhere (409) or expired (404): the card is dead, so drop it
+                // rather than leave buttons that can only fail again (12-19).
+                if (e.code == 404 || e.code == 409) {
+                    approvals.removeAll { it.id == approval.id }
+                    add("Solus", "(that approval was already answered or has expired)")
+                } else add("Solus", "(approval failed) ${e.message}")
             } catch (e: Exception) { add("Solus", "(approval failed) ${e.message}") }
         }
     }

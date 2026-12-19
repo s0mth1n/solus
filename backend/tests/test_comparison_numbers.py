@@ -226,11 +226,29 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
     # cannot gain one: appending a second test to it leaves the row with no
     # code named, so the count does not move and this property cannot be
     # shown on it (row 85 was the first such row, 12-19).
-    target = next(r[0] for r in rows
-                  if not (r[A.FIT] or "").strip().lower().startswith(
-                      "0 not relevant")
-                  and any((m.get("code") or m.get("stub")) and not m.get("test")
-                          for m in A.markers_of(raw[r[0]])))
+    def scored(r):
+        return not (r[A.FIT] or "").strip().lower().startswith("0 not relevant")
+    target = next((r[0] for r in rows if scored(r)
+                   and any((m.get("code") or m.get("stub")) and not m.get("test")
+                           for m in A.markers_of(raw[r[0]]))), None)
+    if target is None:
+        # THE POOL CAN RUN DRY (12-19): row 87 was the last scored row naming
+        # code with no test, so once it gained one there was no row left to
+        # show the property on and next() raised. The property does not depend
+        # on such a row existing: take a pinned row, remove the tests from its
+        # marker to make it "built with no test named", and give one back. The
+        # row has to carry one marker, because a test only pins code named in
+        # the same marker.
+        target = next(r[0] for r in rows if scored(r)
+                      and raw[r[0]].count("<!--claim:") == 1
+                      and any((m.get("code") or m.get("stub")) and m.get("test")
+                              for m in A.markers_of(raw[r[0]])))
+        stripped = re.sub(r"\s*\\?\|\s*test=[^|]*?(?=\s*(?:\\?\||-->))", "",
+                          raw[target])
+        assert stripped != raw[target] and "test=" not in stripped.split(
+            "<!--claim:")[-1], stripped
+        raw = dict(raw, **{target: stripped})
+        before = A.completion(rows, raw)
     line = raw[target]
     i = line.rindex("-->")
     gained = (line[:i].rstrip() + " | test=tests/test_score_audit.py -->"

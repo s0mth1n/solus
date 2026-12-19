@@ -10,7 +10,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * Line protocol of the phone-control socket (agent to app). One JSON object per line.
@@ -31,9 +30,9 @@ object Wire {
             return Outcome(fail(JsonNull, "bad request"), false)
         }
         val id: JsonElement = req["id"] ?: JsonNull
-        val given = req["token"]?.jsonPrimitive?.contentOrNull ?: ""
+        val given = text(req["token"]) ?: ""
         if (token.isEmpty() || !same(given, token)) return Outcome(fail(id, "bad token"), true)
-        val method = req["method"]?.jsonPrimitive?.contentOrNull
+        val method = text(req["method"])
             ?: return Outcome(fail(id, "missing method"), false)
         val params = (req["params"] as? JsonObject) ?: JsonObject(emptyMap())
         return try {
@@ -43,6 +42,14 @@ object Wire {
             Outcome(fail(id, e.message ?: e.javaClass.simpleName), false)
         }
     }
+
+    /**
+     * A field's text, or null when it is absent, null, an object or an array.
+     * `.jsonPrimitive` throws on an object or array, and that throw left handle()
+     * before any reply: the socket's catch then dropped the connection with no
+     * line at all, against the one-reply-per-request contract (12-19).
+     */
+    private fun text(e: JsonElement?): String? = (e as? JsonPrimitive)?.contentOrNull
 
     private fun fail(id: JsonElement, msg: String): String =
         buildJsonObject { put("id", id); put("ok", JsonPrimitive(false)); put("error", JsonPrimitive(msg)) }.toString()

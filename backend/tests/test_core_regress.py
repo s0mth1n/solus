@@ -3,6 +3,8 @@ tool-failure reporting, approval flow, reply attribution."""
 import asyncio
 import os
 
+import pytest
+
 from solus import reacts  # noqa: F401
 from tests.test_core import make_app, run, ordered_workers  # noqa: F401
 
@@ -140,6 +142,7 @@ def _approval_script(cmd="git push origin main"):
         {"content": "Pick skip. Did not run it."}]
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_deny_blocks_command_and_task_still_ends(tmp_path, monkeypatch):
     # THE MARKER NAMES A PATH THAT CAN RUN IN THE MODE THE TEST RUNS IN
     # (main 12-12): the app runs confined, so a marker outside anything bwrap
@@ -168,6 +171,7 @@ def test_deny_blocks_command_and_task_still_ends(tmp_path, monkeypatch):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_stale_approval_tap_after_resolution_is_harmless(tmp_path):
     app, srv = make_app(tmp_path, _approval_script())
     ordered_workers(app)
@@ -191,6 +195,7 @@ def test_stale_approval_tap_after_resolution_is_harmless(tmp_path):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_never_always_commands_do_not_get_standing_rule(tmp_path):
     app, srv = make_app(tmp_path, _approval_script("git push --force origin main"))
     ordered_workers(app)
@@ -256,6 +261,7 @@ def test_three_denials_cancel_task(tmp_path):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_text_approve_command_answers_pending_ask(tmp_path):
     app, srv = make_app(tmp_path, _approval_script())
     ordered_workers(app)
@@ -381,6 +387,7 @@ async def _drive(app, events, answer="deny"):
                          + repr(app.store.tasks()))
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_two_risky_calls_in_one_step_both_get_asked(tmp_path, monkeypatch):
     """A model can emit two risky tool calls in one turn: each is asked, in
     the model's order, and neither runs when both are denied."""
@@ -403,6 +410,7 @@ def test_two_risky_calls_in_one_step_both_get_asked(tmp_path, monkeypatch):
     srv.stop()
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_two_risky_calls_each_run_only_after_its_own_approval(tmp_path,
                                                               monkeypatch):
     """The approve path: the second command may not start while the first

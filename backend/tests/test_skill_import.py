@@ -406,12 +406,31 @@ def test_bom_is_stripped_and_github_blob_urls_get_a_hint(tmp_path):
 
 def test_live_raw_githubusercontent_import(tmp_path):
     """One real import through the real resolver, pinned-IP TLS and
-    redirect path. Skipped when the machine is offline."""
+    redirect path. Skipped when the machine cannot reach the host.
+
+    A TCP CONNECT WAS NOT "ONLINE" (main 12-19). The probe used to open a
+    bare socket to port 443, which succeeds on a box whose outbound traffic
+    goes through an HTTPS proxy that then refuses the host (403) - so the
+    test ran, the import got httpx.ProxyError, and a network fact read as a
+    failed import. The probe now makes the same kind of request the import
+    makes - one HTTPS GET to the host's resolved address, with the host's
+    name for TLS, in this process's environment (proxy included) - and any
+    answer at all, even a 4xx from the origin, counts as reachable. It is
+    the test's own request, not solus's, so a broken import still fails
+    here on a machine that can reach the host."""
     import socket
+
+    import httpx
+    host = "raw.githubusercontent.com"
     try:
-        socket.create_connection(("raw.githubusercontent.com", 443), 5).close()
-    except OSError:
-        pytest.skip("offline")
+        ip = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)[0][4][0]
+        lit = f"[{ip}]" if ":" in ip else ip
+        with httpx.Client(timeout=5, follow_redirects=False) as c:
+            c.get(f"https://{lit}/", headers={"Host": host},
+                  extensions={"sni_hostname": host})
+    except (OSError, httpx.HTTPError) as e:
+        pytest.skip(f"offline: this machine cannot reach {host} "
+                    f"({type(e).__name__}: {str(e)[:80]})")
     out = run(skillimport.import_skill(
         str(tmp_path), "https://raw.githubusercontent.com/anthropics/skills/"
         "main/skills/brand-guidelines/SKILL.md"))

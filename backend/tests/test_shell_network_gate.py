@@ -58,8 +58,12 @@ def test_the_network_is_never_granted_by_the_first_word(tmp_path):
     out = asyncio.run(tools.run_tool("shell", {"command": PY_RUN},
                                      _ctx(str(d))))
     assert out.startswith("exit"), out
-    # it ran, and the note says the network was not shared with it
-    assert "no network" in out, out
+    # it ran, and the note says the network was not shared with it: "no
+    # network" under bubblewrap, and under the landlock floor (no bubblewrap)
+    # that its TCP connects are denied - the floor cannot claim "no network"
+    # because landlock has no UDP rule (main 12-19)
+    assert ("no network" in out or "denies its TCP connects" in out), out
+    assert "connects are allowed" not in out, out
 
 
 def test_the_sandbox_shares_the_network_only_for_the_approved_call():
@@ -137,6 +141,7 @@ def test_a_background_job_never_gets_the_network(tmp_path):
     assert not out.startswith("started"), out
 
 
+@pytest.mark.usefixtures("proven_sandbox")
 def test_the_turn_cards_the_network_and_the_grant_is_used_once(tmp_path):
     """The real gate: no card answer means nothing runs; a yes means this one
     command gets the network, and the next one starts without it."""
@@ -178,3 +183,48 @@ def test_the_turn_cards_the_network_and_the_grant_is_used_once(tmp_path):
     else:
         assert "cannot prove its sandbox" in out, out
     assert ctx.network_ok is False, "the grant outlived the one command"
+
+
+def test_the_turn_offers_no_card_on_a_box_that_cannot_prove_its_sandbox(
+        tmp_path, monkeypatch):
+    """The same task path as above, on the box the card test does not state
+    (main 12-16, pinned 12-19).
+
+    No proven sandbox means nothing to confine the network to, so there is no
+    card: the command is refused with the sandbox named and nothing waits for
+    a tap. The card test above opts into a proven sandbox; this one is the
+    refusal it used to trip over by accident. Delete the task path's
+    _network_without_a_sandbox check and a card is offered here: red.
+    """
+    monkeypatch.setattr(shellrun, "sandbox_state",
+                        lambda: {"state": "unavailable",
+                                 "reason": "launcher_missing", "launcher": ""})
+    monkeypatch.delenv("SOLUS_SHELL_NETWORK_UNSANDBOXED", raising=False)
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    tid = app.store.task_create("check the GitHub zen endpoint",
+                                "fetch " + CURL + " and report what it says")
+    ctx = tools.ToolContext(app.cfg, app.store)
+    call = {"function": {"name": "shell",
+                         "arguments": json.dumps({"command": CURL})}}
+
+    async def go():
+        run = asyncio.ensure_future(app._worker_tool_inner(call, ctx, tid))
+        for _ in range(100):
+            if run.done() or app.pending_approvals:
+                break
+            await asyncio.sleep(0.02)
+        cards = dict(app.pending_approvals)
+        if not run.done():
+            run.cancel()
+            return None, cards
+        return await run, cards
+
+    try:
+        out, cards = asyncio.run(go())
+    finally:
+        srv.stop()
+    assert not cards, f"a card was offered with no sandbox to pair it: {cards}"
+    assert out is not None, "the call is still waiting on something"
+    assert "cannot prove its sandbox" in str(out), out
+    assert "Nothing was run" in str(out), out
+    assert not getattr(ctx, "network_ok", False)

@@ -1627,6 +1627,15 @@ PY
   # install, a failed proof fails the install instead of printing and leaving
   # with 0.
   SANDBOX_UNPROVEN=0
+  # the no-unit proof, as the service user with the workspace the unit gets:
+  # one definition, so the fallback and the no-systemd path cannot drift apart
+  proof_as_user() {
+    runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
+         set -a; [ -f $envfile ] && . $envfile; set +a; \
+         SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
+         PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python \
+         $proof_py $SHELL_WORK" 2>&1
+  }
   proof_py=/tmp/solus-install-proof-$$.py
   ( umask 022; cat > "$proof_py" <<'PROOF'
 import os, shutil, sys, tempfile, time
@@ -1689,11 +1698,21 @@ PROOF
         --property=WorkingDirectory="$PREFIX/backend" \
         "$PREFIX/venv/bin/python" "$proof_py" "$SHELL_WORK" 2>&1) || true
   else
-    proof_out=$(runuser -u "$USER_NAME" -- sh -c "cd $PREFIX/backend && \
-         set -a; [ -f $envfile ] && . $envfile; set +a; \
-         SOLUS_WORKSPACE_ROOT=$SHELL_WORK SOLUS_SHELL_USER=$SHELL_USER \
-         PYTHONPATH=$PREFIX/backend exec $PREFIX/venv/bin/python \
-         $proof_py $SHELL_WORK" 2>&1) || true
+    proof_out=$(proof_as_user) || true
+  fi
+  # A SYSTEMD-RUN THAT CANNOT REACH THE BUS IS NOT A BROKEN SANDBOX (12-19).
+  # systemd-run is on PATH in containers and chroots where systemd is not PID 1
+  # (this box: "System has not been booted with systemd as init system" /
+  # "Failed to connect to bus: Host is down"), so the unit's own context cannot
+  # be measured there at all - and the install failed on that, with a message
+  # about a sandbox it had never been able to test. The no-unit path below is
+  # the one written for a box with no systemd; it now gets used, and the line
+  # says which proof this was.
+  if [ "$proof_in_unit" = "1" ] && printf '%s\n' "$proof_out" \
+      | grep -Eq 'System has not been booted with systemd|Failed to connect to bus'; then
+    proof_in_unit=0
+    proof_how="without the unit's capabilities: systemd-run could not reach the bus"
+    proof_out=$(proof_as_user) || true
   fi
   rm -f "$proof_py"
   sandbox_why=$(printf '%s\n' "$proof_out" | sed -n 's/^sandbox: //p' | head -1)
