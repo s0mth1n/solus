@@ -462,7 +462,7 @@ def test_status_and_cancel_know_about_watches(tmp_path):
                     break
                 await asyncio.sleep(0.05)
             await app.handle({"text": "cancel that watch",
-                              "message_id": 2})
+                              "message_id": _mid()})
             for _ in range(400):
                 if any("stopped watching" in t.lower()
                        for t in _texts(app)):
@@ -666,7 +666,7 @@ def test_move_the_morning_one_asks_or_names_never_guesses(tmp_path):
         delivery = asyncio.create_task(app._delivery_loop())
         try:
             await app.handle({"text": "move the morning one to 11",
-                              "message_id": 2})
+                              "message_id": _mid()})
             for _ in range(400):
                 if _texts(app):
                     return
@@ -695,7 +695,7 @@ def test_move_a_named_reminder_keeps_its_meridiem(tmp_path):
     assert _hour_in(app, r["due"]).hour == 16
     assert "4:00 PM" in app.tg.sent[-1][1]
     run(app._plain_command("move the visa one to 9:30",
-                           {"message_id": 2}))
+                           {"message_id": _mid()}))
     r = app.store.reminders_upcoming(10)[0]
     lt = _hour_in(app, r["due"])
     assert (lt.hour, lt.minute) == (9, 30)
@@ -728,7 +728,7 @@ def test_move_the_morning_one_on_a_utc_box(tmp_path):
         app.store.db.commit()
         app.tg.sent.clear()
         run(app._plain_command("move the morning one to 11",
-                               {"message_id": 2}))
+                               {"message_id": _mid()}))
         out = app.tg.sent[-1][1]
         assert "call the bank" in out and "11:00 AM" in out
         r = app.store.reminders_upcoming(10)[0]
@@ -839,7 +839,7 @@ def test_move_finds_a_schedule_set_by_the_real_reminder_path(tmp_path):
     app.store.db.execute("DELETE FROM schedules WHERE text='Submit the form'")
     app.store.db.commit()
     app.tg.sent.clear()
-    run(app._plain_command("move the morning one to 11", {"message_id": 2}))
+    run(app._plain_command("move the morning one to 11", {"message_id": _mid()}))
     out = app.tg.sent[-1][1]
     assert "Call the bank" in out and "11:00 AM" in out
     row = app.store.db.execute(
@@ -857,7 +857,7 @@ def test_link_followup_resolves_to_the_saved_link(tmp_path):
     run(app._plain_command("https://www.youtube.com/watch?v=dQw4w9WgXcQ",
                            {"message_id": _mid()}))
     app.tg.sent.clear()
-    run(app._plain_command("u know what to do", {"message_id": 2}))
+    run(app._plain_command("u know what to do", {"message_id": _mid()}))
     srv.stop()
     texts = [t for k, t in app.tg.sent if k == "text"]
     # he handed over the decision: the obvious action is taken, and the
@@ -1016,14 +1016,14 @@ def test_undo_that_reverses_the_last_action_not_a_standing_rule(tmp_path):
 
     # a second undo takes the rule back
     app.tg.sent.clear()
-    run(app._plain_command("undo that", {"message_id": 2}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     out2 = app.tg.sent[-1][1]
     assert "rule is gone" in out2
     assert app.store.constraints() == []
 
     # and with nothing left to undo it says so
     app.tg.sent.clear()
-    run(app._plain_command("undo that", {"message_id": 3}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     assert app.tg.sent[-1][1] == "Nothing recent to undo."
 
 
@@ -1185,9 +1185,9 @@ def test_destructive_ask_confirms_before_any_worker(tmp_path):
     out = app.tg.sent[-1][1]
     assert "won't delete everything" in out and "specific folder" in out
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
-    run(app._plain_command("delete all my old photos", {"message_id": 2}))
+    run(app._plain_command("delete all my old photos", {"message_id": _mid()}))
     assert "permanently delete" in app.tg.sent[-1][1]
-    run(app._plain_command("no", {"message_id": 3}))
+    run(app._plain_command("no", {"message_id": _mid()}))
     assert app.store.db.execute("SELECT count(*) FROM tasks").fetchone()[0] == 0
     assert "left everything" in app.tg.sent[-1][1]
     srv.stop()
@@ -1226,7 +1226,7 @@ def test_model_made_reminder_uses_his_clock_and_undo_removes_it(tmp_path):
     d = datetime.fromtimestamp(row["next_due"], ZoneInfo("Asia/Calcutta"))
     assert (d.hour, d.minute) == (18, 0)
     assert "18:00" in out
-    run(app._plain_command("undo that", {"message_id": 5}))
+    run(app._plain_command("undo that", {"message_id": _mid()}))
     assert "water the plants" in app.tg.sent[-1][1]
     assert app.store.db.execute(
         "SELECT 1 FROM schedules WHERE id=?", (row["id"],)).fetchone() is None
@@ -1360,7 +1360,7 @@ def test_compare_direct_pick_first_and_what_did_you_do(tmp_path):
     tid = app.store.task_add("remove all the duplicates from my notes",
                              "b", 1) if hasattr(app.store, "task_add") else None
     app.store.reminder_add(__import__("time").time() + 600, "stretch")
-    run(app._plain_command("what did you just do for me?", {"message_id": 2}))
+    run(app._plain_command("what did you just do for me?", {"message_id": _mid()}))
     said = app.tg.sent[-1][1]
     srv.stop()
     assert "set a reminder" in said and "Nothing yet" not in said
@@ -2023,6 +2023,16 @@ def test_a_bare_question_mark_still_gets_a_line(tmp_path):
 # send every statement as mid=1, so only the first reached the composer and
 # the rest were skipped in silence - which read as a supersede bug for a
 # while. Every statement a test sends gets its own id.
+#
+# AND ONLY FROM HERE (main 12-19). The counter is shared by the whole module,
+# so the id _mid() hands out depends on how many tests ran before in the same
+# process. A test that took its first id from _mid() and wrote "message_id": 2
+# for the next collided whenever exactly one id had been handed out before it
+# (an xdist worker's order, or one earlier test): the second message was a
+# replay, skipped in silence, and the test failed only under parallel load.
+# test_status_and_cancel_know_about_watches and
+# test_move_the_morning_one_asks_or_names_never_guesses did. A test that mixes
+# the two takes every id from _mid(); one that uses only literals is fine.
 _MIDS = itertools.count(1)
 
 
