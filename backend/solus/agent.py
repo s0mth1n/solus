@@ -9797,8 +9797,10 @@ class Solus:
                     r"(?i)\s*(every|daily|\*|\d+\s+\S+\s+\S+\s+\S+)", when):
                 self.trace("when_from_turn", model=when[:40], used=_tw)
                 when = _tw
+        from .tools import hinglish_remind_ask as _hi_ask
         if task_id is None and _turn and not (_TIME_ASK.search(_turn)
-                                               or _TIME_IMPERATIVE.search(_turn)):
+                                               or _TIME_IMPERATIVE.search(_turn)
+                                               or _hi_ask(_turn)):
             # no reminder cue in his message: no schedule and no card
             # (owner ruling 12-09: "chai break, back in 20" fired one)
             self.trace("schedule_not_asked", when=when[:40])
@@ -36273,10 +36275,13 @@ def _is_a_reminder_request(turn: str) -> bool:
     # day is wrong" - each of which wrote a row with the complaint as its
     # text. A list of exclusions always has one more sentence in it, so the
     # gate now requires a REQUEST SHAPE and everything else goes to the model.
-    if not re.search(r"(?i)(\bremind\s+(me|us)\b|"
-                     r"\bset\b[^.!?]{0,24}\breminder\b|"
-                     r"\b(?:don'?t|do\s+not)\s+forget\b|"
-                     r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
+    from .tools import hinglish_remind_ask as _hi_ask
+    _hinglish = _hi_ask(t)
+    if not _hinglish and not re.search(
+            r"(?i)(\bremind\s+(me|us)\b|"
+            r"\bset\b[^.!?]{0,24}\breminder\b|"
+            r"\b(?:don'?t|do\s+not)\s+forget\b|"
+            r"\btell\s+me\b[^.!?]{0,60}\bto\b)", t):
         return False
     # "DON'T FORGET THE PLUMBER COMES TUESDAY" IS A SAVE, NOT A REMINDER
     # (main 12-19). This list takes any "don't forget ..." as a reminder
@@ -36304,7 +36309,9 @@ def _is_a_reminder_request(turn: str) -> bool:
     # those.
     _polite = bool(re.match(r"(?i)^\s*(?:please\s+)?(?:can|could|would|"
                             r"will|are|do)\s+you\b", t))
-    if not _polite and re.match(
+    # The English question openers are English: "do baje yaad dila dena" is
+    # "remind me at two", and "do" there is the number (12-19).
+    if not _polite and not _hinglish and re.match(
             r"(?i)^\s*(what|why|when|where|who|how|did|do|does|is|are|"
             r"was|were|can|could|should|would|will|have|has|am)\b", t):
         return False
@@ -36940,8 +36947,13 @@ _WORD_CLOCK = (r"(?:" + _NAMED_CLOCK + r"|half\s+(?:past\s+)?" + _WORD_HOUR +
                r"|quarter\s+(?:past|to)\s+" + _WORD_HOUR + r"|" +
                _WORD_HOUR + r"(?:\s+" + _WORD_MINUTE + r")?)")
 
+# "baje" is his o'clock (12-19): "kal subah 7 baje" is a clock the resolver
+# reads through dates.when, and without the mark no window of a Hinglish
+# sentence was ever handed to it, so a reminder he set in Hinglish fell to the
+# schedule lane, where quiet hours hold it, instead of firing when he said.
 _CLOCK_MARK = re.compile(
     r"(?i)(\b" + _NAMED_CLOCK + r"\b|(?<![a-z])(?:am|pm)\b|o'?clock|"
+    r"\bbaje\b|\u092c\u091c\u0947|"
     r"\b\d{1,2}:\d{2}\b|\bat\s+(?:\d|" + _WORD_CLOCK + r"))")
 
 

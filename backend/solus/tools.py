@@ -10339,6 +10339,26 @@ _REMIND_CUE = re.compile(
     r"(?i)\b(?:remind|reminder|reminders|nudge|alert me|ping me|"
     r"wake me|check back|check in with me|follow up with me|"
     r"don'?t let me forget|do not let me forget|make sure i)\b")
+# HIS HINGLISH ASK IS AN ASK (12-19). "kal subah 7 baje yaad dilana" is
+# "remind me tomorrow at 7", and every cue check knew only the English words,
+# so the model's set_reminder for it came back "his message asks for no
+# reminder" and he got nothing. "yaad dila..." / "yaad karwa..." is the ask,
+# read in Latin through dates.in_latin so the Devanagari the ASR writes is the
+# same words ("yad dilan" is what the transliterator makes of the infinitive).
+# "yaad hai" (I remember) is not an ask, and neither is the past "dilaya"
+# (you reminded me).
+_HI_REMIND_CUE = re.compile(
+    r"\bya+d\s+(?:dil(?!ay)[a-z]*|kar(?:wa|va|a)[a-z]*)")
+
+
+def hinglish_remind_ask(text: str) -> bool:
+    """Does his message ask, in Hinglish, to be reminded?"""
+    if not text:
+        return False
+    from . import dates as _dates
+    return bool(_HI_REMIND_CUE.search(_dates.in_latin(text)))
+
+
 _REMIND_TIME = re.compile(
     r"(?i)\b(?:at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|"
     r"\d{1,2}(?::\d{2})?\s*(?:am|pm)|"
@@ -10358,7 +10378,7 @@ def _reminder_asked(text: str) -> bool:
     and a word list alone would refuse those, which looks like being
     ignored. A reminder with no cue and no time is still refused."""
     t = text or ""
-    if _REMIND_CUE.search(t):
+    if _REMIND_CUE.search(t) or hinglish_remind_ask(t):
         return True
     # a question is never a request to be reminded, and the test comes
     # before the shape test or "tell me at 6 what the weather is" passes
