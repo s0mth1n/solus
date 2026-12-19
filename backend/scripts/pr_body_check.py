@@ -26,9 +26,25 @@ def named(body: str) -> list:
     return sorted({int(n) for n in ISSUE.findall(body or "")})
 
 
+# A CLAIM IS THE PR SAYING IT FIXES SOMETHING, and it has to be the PR
+# speaking: at the start of a line ("Fixes the router...") or as "this PR
+# fixes the...". A verb anywhere in a paragraph is not a claim - "the first PR
+# to touch them fixes it for everyone" is a sentence about a hypothetical PR,
+# and "so #57 is closed as not reproducing" is a report about a decision. The
+# first cut fired on any of those and refused 16 of 47 open PRs, several of
+# them correct.
+CLAIM = re.compile(
+    r"(?im)(?:^|\n)\s*(?:fixes|closes|resolves)\s+(?:the|a|an)\b"
+    r"|\bthis\s+(?:pr\s+)?(?:fixes|closes|resolves)\s+(?:the|a|an)\b")
+
+
 def verdict(body: str) -> tuple:
-    """(ok, message). A body with no issue number passes: not every PR has
-    one, and this check is about the ones that do."""
+    """(ok, message).
+
+    Fires only on the shape that leaves an orphan: the PR says it fixes
+    something, names an issue, and carries no closing line. A body that
+    mentions issues without claiming to fix one passes - it is not the defect,
+    and refusing it turns correct PRs red over wording."""
     body = body or ""
     nums = named(body)
     if not nums:
@@ -38,11 +54,15 @@ def verdict(body: str) -> tuple:
     if REFS.search(body):
         return True, ("a Refs line names the issue and no closing line: "
                       "linked, not closed, on purpose")
+    if not CLAIM.search(body):
+        return True, ("the body names " + ", ".join(f"#{n}" for n in nums)
+                      + " and does not claim to fix one: a discussion, not an "
+                      "orphan")
     return False, (
         "the body names " + ", ".join(f"#{n}" for n in nums)
-        + " and carries no closing line. If this PR fixes one, add "
-        "'Closes #N' to the body (a Closes line in a comment closes nothing). "
-        "If it only relates, say 'Refs #N'.")
+        + " and says it fixes something, with no closing line. If this PR "
+        "fixes one, add 'Closes #N' to the body (a Closes line in a comment "
+        "closes nothing). If it only relates, say 'Refs #N'.")
 
 
 def main(argv: list) -> int:
