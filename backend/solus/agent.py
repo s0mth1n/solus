@@ -21392,8 +21392,18 @@ class Solus:
             # voice note cannot be corrected once sent, so the guard chain
             # reads the words here, before synthesis, as the backstop does
             said = self._guard_spoken(reply, reply_to)
-            parts = _tts.chunks(said.strip(), _tts.SPOKEN_MAX)
-            spoken = parts[0] if parts else said.strip()
+            # A LONG REPLY IS SPOKEN IN PIECES AS THEY ARE MADE (#151): the
+            # first note goes out while the next piece is still being
+            # synthesized, instead of after the whole reply has been. A reply
+            # that fits one piece takes the old path below, line for line.
+            pieces = _tts.chunks(_tts.speech_text(said),
+                                 _tts.chunk_chars(self.cfg))
+            if not pieces:
+                return False
+            if len(pieces) > 1:
+                return await self._speak_pieces(pieces, reply_to, how, lang,
+                                                want, plan, reply)
+            spoken = pieces[0]
             got = await _tts.synthesize(spoken, self.cfg, trace=self.trace,
                                         voice=plan.get("voice") or "",
                                         language=lang, want=want)
@@ -21421,6 +21431,106 @@ class Solus:
             self.trace("tts_failed", error=f"{type(e).__name__}: {e}"[:160])
             return False
 
+
+    async def _speak_pieces(self, pieces, reply_to, how, lang, want, plan,
+                            reply) -> bool:
+        """A long reply spoken in order, one piece at a time (#151, row 73).
+
+        The next piece is synthesized while the one before it is uploading,
+        so the first note reaches him long before the last one exists. A
+        piece that cannot be spoken goes out as its own words, in its place,
+        so a broken piece costs that piece and not the reply. A reply with
+        more pieces than MAX_NOTES has the rest written after the notes
+        rather than dropped.
+
+        True means the reply was delivered (notes, or words where a note
+        failed). False means nothing went out, so the caller sends the whole
+        reply as text - and nothing is sent twice.
+        """
+        from . import tts as _tts
+        cap = _tts.max_notes(self.cfg)      # 0 means no limit
+        speaking = list(pieces[:cap]) if cap else list(pieces)
+        rest = list(pieces[cap:]) if cap else []
+        queue: asyncio.Queue = asyncio.Queue(maxsize=2)
+        _done = object()
+
+        async def _produce():
+            try:
+                for piece in speaking:
+                    # one piece that raises costs that piece: the pieces after
+                    # it are still synthesized and spoken in their place
+                    try:
+                        got = await _tts.synthesize(
+                            piece, self.cfg, trace=self.trace,
+                            voice=plan.get("voice") or "", language=lang,
+                            want=want)
+                    except Exception as e:  # noqa: BLE001 - one piece
+                        self.trace("tts_piece_failed",
+                                   error=f"{type(e).__name__}: {e}"[:160])
+                        got = None
+                    await queue.put((piece, got))
+            finally:
+                await queue.put(_done)
+
+        job = asyncio.create_task(_produce())
+        heard = 0
+        waiting = []        # pieces that could not be spoken, in order
+        first = True        # the first thing out answers his message
+
+        async def _say_piece(words):
+            nonlocal first
+            said = await self._say(words, reply_to=reply_to if first else None)
+            first = False
+            return said
+
+        try:
+            while True:
+                item = await queue.get()
+                if item is _done:
+                    break
+                piece, got = item
+                if not got:
+                    waiting.append(piece)
+                    continue
+                audio, ext = got
+                if waiting and how != "voice+text":
+                    # the words of the pieces before this one, in their place
+                    for words in waiting:
+                        await _say_piece(words)
+                    waiting = []
+                ok = await self._say_voice(
+                    audio, ext, caption="",
+                    reply_to=reply_to if first else None)
+                if not ok:
+                    self.trace("tts_send_failed", piece=len(piece))
+                    waiting.append(piece)
+                    continue
+                first = False
+                heard += 1
+        finally:
+            job.cancel()
+            try:
+                await job
+            except BaseException:       # noqa: BLE001 - its error is traced
+                pass
+        if not heard:
+            # nothing was spoken: the caller sends the whole reply as text,
+            # and the pieces above are not sent again
+            return False
+        self._voice_done.add(reply_to)
+        if how == "voice+text":
+            # a link, a number or a file: the words go beside the notes, and
+            # they carry every piece, including the ones that were not spoken
+            await self._say(reply, reply_to=None)
+        else:
+            for words in waiting:
+                await _say_piece(words)
+            if rest:
+                await _say_piece(" ".join(rest))
+        self.trace("voice_reply", mode=how, language=lang,
+                   chars=sum(len(p) for p in speaking), pieces=heard,
+                   words_in_place=len(waiting))
+        return True
 
     def _record_transcript(self, message_id, text: str) -> None:
         """Keep what was heard against the message it came from.
