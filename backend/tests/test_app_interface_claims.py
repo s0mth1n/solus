@@ -12,9 +12,12 @@ the top. These are the six sentences that read as specification:
   4. /v1/usage also returns `unpriced_calls`, `estimated_calls` and `warnings`.
   5. `python3 -m evals` runs end-to-end scenarios against a scripted model.
   6. GET /v1/device returns `all_files_access`, absent until it is reported.
+  7. a card closes with an "approval_resolved" event carrying its id and
+     status, and the file above names that event, so a client can fold it.
 """
 import json
 import os
+import re
 import pathlib
 import subprocess
 import sys
@@ -24,7 +27,7 @@ import pytest
 from solus import mcp
 from solus.store import Store
 from test_appapi import make, req
-from test_core import run
+from test_core import make_app, run
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -128,3 +131,50 @@ def test_device_payload_carries_all_files_access_only_after_it_is_reported(tmp_p
     assert s1 == 200 and s3 == 200, (before, after)
     assert "all_files_access" not in before, before
     assert after.get("all_files_access") is True, after
+
+
+def test_a_card_closes_with_an_approval_resolved_event_the_doc_names(tmp_path):
+    """The sentence the app's own fix depends on: a resolved card is closed by
+    an event, and the interface file says so.
+
+    Why this is here and not in Kotlin: the app half of this contract cannot be
+    run where the Python suite runs (no Gradle, no network for the Android
+    dependencies), so the half that CAN be pinned is pinned - what the server
+    emits when a card is answered elsewhere, and whether the file the app is
+    written against names that event at all. It did not: the event list stopped
+    at "approval", with no status field and no closing event, which is exactly
+    why an app could hold a card that had already been answered.
+    """
+    app, srv = make_app(tmp_path, {"front": [], "worker": []})
+    seen = []
+
+    class Recorder:
+        def emit(self, type_, **kw):
+            seen.append((type_, kw))
+
+    app.appapi = Recorder()
+    try:
+        for status in ("approved", "denied", "timeout", "cancelled"):
+            app._resolved("ap-7", status, {"choice": "once"} if status ==
+                          "approved" else None)
+    finally:
+        srv.stop()
+    assert [t for t, _ in seen] == ["approval_resolved"] * 4, seen
+    for (_, kw), status in zip(seen, ("approved", "denied", "timeout",
+                                      "cancelled")):
+        body = kw.get("approval") or {}
+        assert body.get("id") == "ap-7", body
+        assert body.get("status") == status, body
+    assert seen[0][1]["approval"].get("choice") == "once", seen[0]
+
+    text = (ROOT / "docs" / "APP_INTERFACE.md").read_text(encoding="utf-8")
+    # IN THE EVENT LIST, NOT JUST SOMEWHERE IN THE FILE (12-19): a sentence
+    # that mentions the name is not the contract a client codes against. The
+    # type enumeration is where an app reads which events it must handle, so
+    # that is what has to name it.
+    m = re.search(r'"type":(.*?)\}', text, re.S)
+    assert m, "the interface file has no event type list"
+    assert "approval_resolved" in m.group(1), \
+        "the event list does not name the event that closes a card"
+    for status in ("approved", "denied", "timeout", "cancelled"):
+        assert status in text, status
