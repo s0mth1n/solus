@@ -111,6 +111,7 @@ done, this file is the only place they live.
 - **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
 - **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
+- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link. <!--claim: secret_form_is_built | code=solus/agent.py::async def request_secret_link(self, name: str, hosts: list, | file=solus/consent.py | test=tests/test_secret_link_needs_a_public_origin.py::test_request_secret_with_no_public_origin_refuses_and_sends_nothing --><!--claim: secret_form_is_reachable_from_a_tool | code=solus/tools.py::await app.request_secret_link(name, list(hosts), why) -->
 - **The owner's word wins over any record,** and the record is still checked against the world before it is used.
 - **Only the allowed users get answers;** everyone else is ignored.
 - **The app stays, and it is last:** chat on one VPS and Telegram is what is built, and the phone app is built only after everything else is implemented - "Keep the app but at the last priority after all is implemented then work on it should be done" (his words, 19 Dec 2026). It is not removed, and it does not compete with the chat path: it is the last item in the queue. That is how this rule and rules 02 and 05 hold together - the app is a front door that comes last, and phone and desktop control stay off until he says otherwise.
@@ -139,7 +140,6 @@ owner's instruction behind them: everything Instinct can do, solus should be
 able to do as well. They are the target, not a description of the product
 today, and they are kept here so the work has something to build against.
 
-- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link.
 - **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
 - **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
 
