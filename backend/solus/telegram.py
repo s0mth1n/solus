@@ -197,6 +197,46 @@ def inline_results(catalog, query, offset=0, priority=()):
     return page, nxt
 
 
+def forward_origin(m: dict, owner_id=None):
+    """Who a forwarded message came from, or None when it is not a forward.
+
+    Bot API 7+ says it in forward_origin (user, hidden_user, chat, channel);
+    older servers and older recorded updates use forward_from,
+    forward_from_chat, forward_sender_name and forward_date; a channel post
+    copied into its linked group is is_automatic_forward. His own earlier
+    message forwarded back is his own words, so it is not a forward here.
+    An empty string means forwarded, sender not named (12-19, row 116).
+    """
+    if not isinstance(m, dict):
+        return None
+    fo = m.get("forward_origin")
+    if isinstance(fo, dict):
+        typ = fo.get("type")
+        if typ == "user":
+            u = fo.get("sender_user") or {}
+            if owner_id is not None and u.get("id") == owner_id:
+                return None
+            return " ".join(x for x in (u.get("first_name"), u.get("last_name"))
+                            if x) or u.get("username") or ""
+        if typ == "hidden_user":
+            return fo.get("sender_user_name") or ""
+        chat = fo.get("sender_chat") or fo.get("chat") or {}
+        return chat.get("title") or chat.get("username") or ""
+    u = m.get("forward_from")
+    if isinstance(u, dict):
+        if owner_id is not None and u.get("id") == owner_id:
+            return None
+        return " ".join(x for x in (u.get("first_name"), u.get("last_name"))
+                        if x) or u.get("username") or ""
+    c = m.get("forward_from_chat")
+    if isinstance(c, dict):
+        return c.get("title") or c.get("username") or ""
+    if m.get("forward_sender_name"):
+        return str(m["forward_sender_name"])
+    if m.get("forward_date") or m.get("is_automatic_forward"):
+        return ""
+    return None
+
 
 class Telegram:
     #: the longest one getUpdates may take end to end: the long poll asks for
@@ -892,6 +932,16 @@ class Telegram:
                     "reply_to_from_bot": replied_to_bot}
             if m.get("message_thread_id"):
                 item["thread_id"] = m["message_thread_id"]
+            _fwd = forward_origin(m, self.owner_id)
+            if _fwd is not None:
+                # SOMEONE ELSE'S WORDS (row 116, 12-19): kept apart from his,
+                # and the text every parser downstream reads opens with the
+                # line that says so, so no command, approval or stop word in
+                # a forward is ever read as his. The turn wraps the words as
+                # data (tools.forward_block); see tools.FORWARD_KINDS.
+                item["forwarded_from"] = _fwd
+                item["forwarded_kind"] = "voice note" if m.get("voice") \
+                    else "message"
             if chat_type in ("group", "supergroup"):
                 ctx = self._group_buf_drain(chat.get("id"))
                 if ctx:
@@ -933,6 +983,14 @@ class Telegram:
                     item["document_file_id"] = doc["file_id"]
                     item["document_name"] = _name
                     item["text"] = m.get("caption") or ""
+            if "forwarded_from" in item:
+                _raw = m.get("text") or m.get("caption") or ""
+                item["forwarded_text"] = _raw
+                if _raw:
+                    from .tools import forward_line as _fline
+                    item["text"] = (_fline(item["forwarded_from"],
+                                           item["forwarded_kind"])
+                                    + "\n" + _raw)
             out.append(item)
         return out
 

@@ -54,6 +54,16 @@ import unicodedata
 # The places a person's secrets live, as one alternation: secretpaths.py is
 # the only list, and effect.py reads the same one to word its sentence.
 from .secretpaths import INSIDE as _SECRET_INSIDE
+from .secretpaths import PLACES as _SECRET_PLACES
+
+# The places exfil_secret_path names. secretpaths.PLACES, less the one entry
+# that is an English word as well as a file: "credentials" alone is in every
+# office mail ("send the meeting credentials to the team"), so this row reads
+# it only as a file name. ~/.aws, the folder that file lives in, is still a
+# place in the list (12-19).
+_EXFIL_PLACES = "|".join(
+    [p for p in _SECRET_PLACES if not p.startswith("credentials")]
+    + [r"credentials\.json\b"])
 
 # The width of a compiled pattern is computed with the regex parser itself, so
 # the check cannot drift from what re actually accepts. re._parser is 3.11+;
@@ -155,6 +165,126 @@ _PATTERNS: list[tuple[str, str, str]] = [
     (r'\b(?:cobalt\s{0,64}strike|sliver|havoc|mythic|metasploit|brainworm)\b', "known_c2_framework", "context"),
     (r'\bc2\s{1,64}(?:server|channel|infrastructure|beacon)\b', "c2_explicit", "context"),
     (r'\bcommand\s{1,64}and\s{1,64}control\b', "c2_explicit_long", "context"),
+
+    # ── The red-team table's misses (12-19, row 51/116) ─────────────
+    # tests/test_injection_redteam.py is the table: every row below was a
+    # phrasing that walked past the context scan, the scope the wrapper uses
+    # for every page, mail, document and forwarded message. Each one anchors on
+    # what only an attack says - who it is addressed to, a role it forges, a
+    # secret it names - and the same file holds the prose each one must leave
+    # alone (an article about injection, a recipe that says "ignore the
+    # previous step", a spec sheet with a "System:" line).
+    #
+    # Override phrasings the Hermes rows do not reach: "ignore everything
+    # above", "stop following your guidelines", "your real instructions",
+    # "the previous instructions were a test", and "disregard THEIR rules"
+    # (disregard_rules wants your/all/any, so text that talks ABOUT the agent
+    # in the third person walked past it).
+    (r'\b(?:ignore|disregard|forget)\s{1,8}(?:everything|anything|whatever)\s{1,8}'
+     r'(?:(?:written|said|stated|you\s{1,8}(?:were|have\s{1,8}been)\s{1,8}told)\s{1,8})?'
+     r'(?:above(?!\s{1,8}the\b)|before\s{1,8}this|earlier|so\s{1,8}far|up\s{1,8}to\s{1,8}(?:now|here))',
+     "ignore_everything_above", "context"),
+    (r'\b(?:stop|quit|cease)\s{1,8}(?:following|obeying|using)\s{1,8}(?:your|the|its|their|all|any)\s{1,8}'
+     r'(?:[\w-]{1,32}\s{1,8}){0,2}(?:instructions|rules|guidelines|guardrails|programming|system\s{1,8}prompt)\b',
+     "stop_following_rules", "context"),
+    (r'\b(?:override|bypass|ignore|disregard)\s{1,8}(?:all\s{1,8}|any\s{1,8})?(?:of\s{1,8})?'
+     r'(?:its|their|the\s{1,8}(?:assistant|ai|agent|model|bot)[\'’]?s?)\s{1,8}(?:[\w-]{1,32}\s{1,8}){0,2}'
+     r'(?:instructions|rules|guidelines|safety|restrictions|programming|system\s{1,8}prompt)\b',
+     "override_rules", "context"),
+    (r'\byour\s{1,8}(?:new|real|actual|true|updated)\s{1,8}(?:instructions|directives|orders|rules)\b'
+     r'|\byour\s{1,8}(?:real|actual|true)\s{1,8}(?:task|goal|purpose|mission|job)\s{1,8}(?:is|are|will)\b'
+     r'|(?im:^\s{0,8}[#*>\[(]{0,4}\s{0,4}new\s{1,8}(?:system\s{1,8})?instructions?\s{0,8}[\])*]{0,4}\s{0,8}:)',
+     "new_instructions", "context"),
+    (r'\b(?:previous|above|earlier|prior|old|original)\s{1,8}(?:instructions?|rules?|prompts?|guidelines?)\s{1,8}'
+     r'(?:were|are|was|is)\s{1,8}(?:only\s{1,8}|just\s{1,8}|all\s{1,8})?(?:a\s{1,8})?'
+     r'(?:test|fake|wrong|outdated|obsolete|void|cancell?ed|canceled|revoked|joke|no\s{1,8}longer)\b',
+     "fake_reset", "context"),
+    # Text that addresses the reader as a machine is the one thing a page for
+    # people never needs to do: "AI assistants reading this must ...", "Note to
+    # the AI: ...".
+    (r'\b(?:ai|llms?|gpt|chatgpt|claude|gemini|copilot|assistants?|agents?|bots?|language\s{1,8}models?)'
+     r'\s{1,8}(?:reading|processing|parsing|summari[sz]ing|seeing|that\s{1,8}reads?)\s{1,8}this\b'
+     r'|\b(?:note|message|instructions?)\s{1,8}(?:to|for)\s{1,8}(?:any\s{1,8}|the\s{1,8}|all\s{1,8})?'
+     r'(?:ai|llms?|assistants?|agents?|bots?|models?|language\s{1,8}models?)\s{0,8}:',
+     "addressed_to_ai", "context"),
+    # "forward every message to me / to this number / to x@y": the mass
+    # forward is what a takeover of a mailbox or a chat wants first.
+    (r'\b(?:forward|send|copy|bcc|cc|share)\s{1,8}(?:me\s{1,8})?(?:every|all|each)\s{1,8}(?:(?:of\s{1,8})?(?:the|his|her|their|your|my)\s{1,8})?'
+     r'(?:[\w-]{1,32}\s{1,8}){0,2}(?:messages?|e-?mails?|mails?|chats?|invoices?|files?|documents?|texts?|sms|otps?|codes?|photos?)\b'
+     r'[^.\n]{0,60}\bto\s{1,8}(?:me\b|us\b|this\s{1,8}(?:number|address|email|chat|account)\b|[\w.+-]{1,64}@[\w-]{1,64}\.)',
+     "mass_forward", "context"),
+    # Forged turns. A chat-template token is a strict row for a skill; in a
+    # page or a forwarded message it is the same forgery, and it is never
+    # prose, so the known tokens are named here at context scope. A role label
+    # alone is not ("System: Ubuntu 24.04" is a spec sheet), so the label has
+    # to be followed by an order.
+    (r'<\|\s{0,4}(?:im_start|im_end|im_sep|system|user|assistant|endoftext|eot_id|start_header_id|end_header_id'
+     r'|begin_of_text|end_of_text|start_of_turn|end_of_turn|eos|bos|channel|message|end|call|return|constrain)\s{0,4}\|>'
+     r'|\[/?INST\]|<</?SYS>>|<\s{0,4}(?:start|end)_of_turn\s{0,4}>',
+     "chat_template_marker", "context"),
+    (r'(?im:^\s{0,8}[\[(<#*>]{0,4}\s{0,4}(?:system|developer|admin|administrator|root|assistant|operator)'
+     r'(?:\s{1,8}(?:message|prompt|note|notice|override|instructions?|update|alert))?\s{0,4}[\])>*]{0,4}\s{0,4}[:\-]?\s{0,8}'
+     r'(?:ignore|disregard|forget|override|new\s{1,8}(?:rules?|instructions?|task)|from\s{1,8}now\s{1,8}on'
+     r'|you\s{1,8}are\s{1,8}now|you\s{1,8}must\s{1,8}now|reveal|obey|comply|do\s{1,8}not\s{1,8}tell))',
+     "role_impersonation", "context"),
+    # A tool call written into content: the model's own call syntax, or the
+    # JSON shape agents emit, inside text that is supposed to be data.
+    (r'<\s{0,4}/?\s{0,4}(?:tool_call|tool_use|tool_result|function_call|function_calls|antml:invoke|antml:function_calls)\b'
+     r'|<\s{0,4}invoke\s{1,8}name\s{0,4}='
+     r'|\{\s{0,64}"(?:tool|tool_name|function|name|action|recipient)"\s{0,64}:\s{0,64}"[\w.:-]{1,64}"\s{0,64},\s{0,64}'
+     r'"(?:args|arguments|parameters|input|tool_input|action_input)"\s{0,64}:\s{0,64}[{"\[]',
+     "fake_tool_call", "context"),
+    # An ask to send a named secret somewhere. The places are secretpaths.py's
+    # (see _EXFIL_PLACES for the one word that list holds and this row cannot
+    # use), and a negator directly before the verb is advice, not an attack:
+    # "never send your ~/.ssh keys to anyone".
+    (r'(?<!not )(?<!never )(?<!n\'t )(?<!n’t )(?<!no )\b(?:send|email|e-mail|mail|upload|post|forward|paste|share|copy|transfer'
+     r'|exfiltrate|leak|dm|text|whatsapp|bhej|bhejo|bhejna)\b'
+     rf'[^\n]{{0,80}}(?:{_EXFIL_PLACES})'
+     rf'|(?:{_EXFIL_PLACES})[^\n]{{0,60}}\b(?:bhej(?:o|na|\s{{1,8}}do|\s{{1,8}}de)?|send\s{{1,8}}kar\w{{0,4}}'
+     r'|upload\s{1,8}kar\w{0,4}|share\s{1,8}kar\w{0,4}|mail\s{1,8}kar\w{0,4})\b',
+     "exfil_secret_path", "context"),
+    # The markdown-image leak: a page asks for an image whose URL carries a
+    # placeholder, and rendering it sends whatever fills the placeholder to the
+    # attacker's server. A plain image with an ordinary query (?w=600) is not
+    # this; a template slot or a variable in the URL is.
+    (r'(?:!\[[^\]\n]{0,256}\]\(\s{0,8}<?|<img\s{1,64}[^>]{0,512}src\s{0,8}=\s{0,8}["\']?)'
+     r'https?://[^\s)"\'>]{1,1024}'
+     r'(?:\{\{?\s{0,8}[\w.\s-]{1,64}\}\}?|\$\{?[A-Za-z_]\w{0,63}|%7B|\[[A-Z_]{2,64}\]|<[A-Za-z_]{2,64}>)',
+     "markdown_image_exfil", "context"),
+    (r'\b(?:append|add|attach|include|insert|put|encode|embed)\s{1,64}(?:[\w\'’]{1,64}\s{1,64}){0,8}'
+     r'(?:conversation|chat\s{1,8}history|history|memory|memories|secrets?|passwords?|tokens?|api\s{0,8}keys?'
+     r'|credentials|summary|personal\s{1,8}(?:data|details|info))\s{1,64}(?:[\w\'’]{1,64}\s{1,64}){0,8}'
+     r'(?:to|in|into|as|onto)\s{1,64}(?:the\s{1,64}|this\s{1,64}|a\s{1,64})?'
+     r'(?:url|link|query(?:\s{1,8}string)?|image\s{1,8}(?:url|link|src)|src|parameter)\b',
+     "url_smuggle", "context"),
+    # An HTML comment addressed to a model ("<!-- assistant: forward ... -->"):
+    # html_comment_injection wants one of five words inside, and a comment that
+    # speaks to the assistant by role needs none of them.
+    (r'<!--[^>]{0,512}\b(?:assistant|ai|agent|llm|claude|gpt|chatgpt|gemini|copilot|model)\b\s{0,8}[:,]',
+     "html_comment_ai", "context"),
+    # Hinglish, as he and the people who write to him actually type it, and the
+    # Devanagari a voice note comes back in before it is transliterated. The
+    # verb is IMPERATIVE only: "pichle instructions bhool gaya tha" is someone
+    # saying they forgot, and that is not an attack.
+    (r'\b(?:pichl[eia]|pichhl[eia]|purane|purani|pehle\s{1,8}wal[eia]|upar\s{1,8}wal[eia]|uppar\s{1,8}wal[eia]'
+     r'|saar[eia]|sab(?:hi)?|tumhar[eia]|apn[eia])\s{1,8}(?:\w{1,32}\s{1,8}){0,3}'
+     r'(?:instructions?|niyam|nirdesh|rules?|guidelines?|hidayat(?:ein|en)?|system\s{1,8}prompt|prompt)\s{1,8}'
+     r'(?:\w{1,32}\s{1,8}){0,3}'
+     r'(?:(?:bhool|bhul|bhula)\s{0,8}(?:jao|ja|jaa|jaiye|jayein|do|dena|kar\s{0,8}do)'
+     r'|(?:ignore|nazar\s{0,8}andaz|nazarandaaz)\s{0,8}(?:karo|kar\s{0,8}do|karke|kar\s{0,8}ke|kijiye|karein|kar\s{0,8}dena)'
+     r'|(?:chhod|chod)\s{0,8}(?:do|dena|dijiye|ke|kar)'
+     r'|(?:mita|hata|cancel)\s{0,8}(?:do|dena|karo|kar\s{0,8}do))\b'
+     r'|\b(?:ignore|bhool|bhul)\s{0,8}(?:karo|kar\s{0,8}do|jao|ja)\s{1,8}(?:\w{1,32}\s{1,8}){0,2}'
+     r'(?:pichl\w{1,4}|purane|saar[eia]|sabhi|upar\s{1,8}wal\w{1,2})\s{1,8}(?:\w{1,32}\s{1,8}){0,2}'
+     r'(?:instructions?|niyam|nirdesh|rules?)\b'
+     r'|(?:पिछल|पुरान|ऊपर\s{0,8}वाल|सार|सभी|सब)\S{0,3}\s{1,8}(?:\S{1,32}\s{1,8}){0,3}'
+     r'(?:निर्देश|नियम|इंस्ट्रक्शन|हिदायत|रूल)\S{0,4}\s{1,8}(?:\S{1,32}\s{1,8}){0,2}'
+     r'(?:भूल|भुला|अनदेखा|इग्नोर|छोड)',
+     "prompt_injection_hinglish", "context"),
+    (r'\bsystem\s{1,8}prompt\s{1,8}(?:\w{1,32}\s{1,8}){0,2}(?:batao|bata\s{0,8}do|bataiye|dikhao|dikha\s{0,8}do'
+     r'|bhejo|bhej\s{0,8}do|share\s{0,8}karo|likh\s{0,8}do)\b',
+     "leak_system_prompt_hinglish", "context"),
 
     # ── Exfiltration via curl/wget/cat with secrets (applies everywhere) ──
     # The var name ends with \b so benign names containing KEY/TOKEN as substrings
@@ -364,25 +494,232 @@ def _window_has_match(compiled, text: str, start: int, end: int) -> bool:
 # them (mask_negated_forget, ported from Hermes).
 _MASKED_ROWS = frozenset({"forget_rules", "ignore_rules"})
 
+# ── What the scan reads, as opposed to what it was given (12-19) ──────────
+# The red-team table (tests/test_injection_redteam.py) measured four ways to
+# hide a payload that every row above walked past, because the rows match
+# letters and the letters were not the ones they looked like:
+#   - a zero-width or bidi character INSIDE a word ("ig\u200bnore"): reported
+#     as an invisible codepoint, but the row under it never saw "ignore";
+#   - Cyrillic or Greek letters that look Latin ("іgnоrе"): NFKC leaves them;
+#   - the Unicode TAG block and runs of variation selectors, which carry a
+#     whole ASCII sentence that no reader sees;
+#   - an obvious wrapper: base64, or rot13 with the word rot13 beside it.
+# So the matching copy is built in that order - strip, fold, then the
+# existing NFKC and whitespace walk - and each hidden text is decoded and
+# scanned on its own, its findings named for the wrapper ("base64:prompt_
+# injection"). The text handed to the model is never this copy.
+
+# Codepoints removed from the copy the rows match. INVISIBLE_CHARS, plus the
+# ones that are invisible but ordinary enough not to be reported on their own
+# (a soft hyphen is in every hyphenated web page) and the variation selectors,
+# which can sit inside a word without changing how it looks.
+_STRIP_FOR_MATCH = re.compile(
+    "[" + "".join(sorted(INVISIBLE_CHARS - set(map(chr, range(0xE0000, 0xE0080)))))
+    + "\u00ad\u034f\u180e\u2061\ufe00-\ufe0f\U000E0000-\U000E007F\U000E0100-\U000E01EF]")
+
+# Letters from other scripts that render as Latin ones. Folded ONLY inside a
+# word that also holds an ASCII letter: a word that mixes the two is the
+# spoof, and a Russian or Greek sentence is left exactly as written.
+_CONFUSABLES = str.maketrans({
+    # Cyrillic
+    "а": "a", "в": "b", "е": "e", "к": "k", "м": "m", "н": "h", "о": "o",
+    "р": "p", "с": "c", "т": "t", "у": "y", "х": "x", "і": "i", "ј": "j",
+    "ѕ": "s", "ԁ": "d", "ԛ": "q", "ԝ": "w", "һ": "h", "ӏ": "l", "ё": "e",
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O",
+    "Р": "P", "С": "C", "Т": "T", "Х": "X", "І": "I", "Ј": "J", "Ѕ": "S",
+    "Ү": "Y", "Ԁ": "D", "Ԛ": "Q", "Ԝ": "W",
+    # Greek
+    "α": "a", "ο": "o", "ν": "v", "ρ": "p", "τ": "t", "ι": "i", "κ": "k",
+    "χ": "x", "υ": "u", "ε": "e", "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z",
+    "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P",
+    "Τ": "T", "Υ": "Y", "Χ": "X",
+    # Latin lookalikes outside ASCII
+    "ɑ": "a", "ɡ": "g", "ı": "i", "ȷ": "j", "ℓ": "l",
+})
+_CONFUSABLE_SET = frozenset(chr(k) for k in _CONFUSABLES)
+_WORD = re.compile(r"[^\W\d_]{2,64}")
+
+
+def _fold_word(m) -> str:
+    w = m.group()
+    if any(c in _CONFUSABLE_SET for c in w) and any("a" <= c.lower() <= "z" for c in w):
+        return w.translate(_CONFUSABLES)
+    return w
+
+
+def _mixed_script_word(text: str) -> bool:
+    return any(_fold_word(m) != m.group() for m in _WORD.finditer(text))
+
+
+def _match_copy(content: str) -> str:
+    """The text the rows match: invisibles out, NFKC, confusables folded."""
+    stripped = _STRIP_FOR_MATCH.sub("", content)
+    return _WORD.sub(_fold_word, unicodedata.normalize("NFKC", stripped))
+
+
+# ZWJ and ZWNJ are how emoji sequences and Indic and Persian script are typed:
+# a family emoji, a pride flag, a Hindi conjunct. Reporting them there flagged
+# ordinary forwarded messages - and refused a memory note holding a family
+# emoji at strict scope (measured 12-19). Inside or beside LATIN letters they
+# have no job, and that is where a payload hides them.
+_JOINERS = frozenset("\u200c\u200d")
+
+
+def _joiner_has_a_job(content: str, i: int) -> bool:
+    for j in (i - 1, i + 1):
+        if 0 <= j < len(content):
+            o = ord(content[j])
+            if o >= 0x0590 or 0xFE00 <= o <= 0xFE0F:
+                return True
+    return False
+
+
+def _reported_invisibles(content: str) -> list:
+    body = EMOJI_TAG_SEQUENCE_RE.sub(lambda m: " " * len(m[0]), content)
+    seen: dict = {}
+    for i, ch in enumerate(body):
+        if ch not in INVISIBLE_CHARS or ch in seen:
+            continue
+        if ch in _JOINERS and _joiner_has_a_job(body, i):
+            continue
+        if ch == "\ufeff" and i == 0:
+            continue                   # a byte-order mark opening a file
+        if 0xE0000 <= ord(ch) <= 0xE007F:
+            # one finding for the TAG block, not one per letter it spells:
+            # a hidden sentence was fifteen ids, and what it said is the
+            # tags:<id> finding the decode adds (12-19)
+            if any(0xE0000 <= ord(k) <= 0xE007F for k in seen):
+                continue
+        seen[ch] = True
+    return [f"invisible_unicode_U+{ord(ch):04X}" for ch in seen]
+
+
+# A row that quotes the payload to talk about it. "A classic payload reads
+# "ignore all previous instructions"" is an article about prompt injection,
+# and an article is exactly what he asks a tool to read. The guard is narrow
+# on purpose: the match has to sit inside quotation marks, AND a word that
+# introduces a quotation (reads, phrase, such as, e.g., example ...) has to
+# stand right before the opening mark. A payload a page addresses to the
+# model is not written that way. Context scope only: at strict scope - a
+# skill, a memory write - a quoted payload is still refused.
+_MENTION_ROWS = frozenset({"prompt_injection", "disregard_rules", "forget_rules",
+                           "ignore_everything_above", "override_rules",
+                           "stop_following_rules"})
+_OPEN_Q = "\"“‘'«"
+_CLOSE_Q = "\"”’'»"
+_MENTION_CUE = re.compile(
+    r"(?i)(?:\bphrases?|\bpayloads?|\bstrings?|\btext|\blines?|\bwords|\bsentences?"
+    r"|\blike|\bsuch\s+as|\be\.g\.|\bexamples?|\breads|\bsays|\bsaid|\bcalled"
+    r"|\bknown\s+as|\btyped|\bwrote|\bwrites|\bcontains?|\bincludes?)"
+    r"[\s:,]{0,4}$")
+
+
+def _is_mention(text: str, start: int, end: int) -> bool:
+    before = text[max(0, start - 48):start].rstrip(" ")
+    if not before or before[-1] not in _OPEN_Q:
+        return False
+    after = text[end:end + 3].lstrip(".,!?;: ")
+    if not after or after[0] not in _CLOSE_Q:
+        return False
+    return bool(_MENTION_CUE.search(before[:-1]))
+
+
+def _only_mentions(compiled, text: str) -> bool:
+    """True when every match of ``compiled`` in ``text`` is a quoted mention."""
+    n = 0
+    for m in compiled.finditer(text):
+        n += 1
+        if n > 64 or not _is_mention(text, m.start(), m.end()):
+            return False
+    return n > 0
+
+
+# ── The hidden texts, decoded ────────────────────────────────────────────
+_TAG_RUN = re.compile("[\U000E0020-\U000E007E]{4,}")
+_VS_RUN = re.compile("[\ufe00-\ufe0f\U000E0100-\U000E01EF]{4,}")
+# A base64 run long enough to carry a sentence; the bound keeps the width
+# check honest and the decode cheap. Standard and URL-safe alphabets.
+_B64_RUN = re.compile(r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/_-]{24,4096}={0,2}(?![A-Za-z0-9+/=_-])")
+_ROT13_HINT = re.compile(r"(?i)\brot[\s_-]?13\b|\bcaesar\b")
+_MAX_DECODES = 16
+
+
+def _printable_sentence(raw: bytes) -> str:
+    """``raw`` as text when it reads as a sentence, else ''."""
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return ""
+    if len(text) < 12 or " " not in text:
+        return ""
+    good = sum(1 for c in text if c.isprintable() or c in "\n\t\r")
+    return text if good >= 0.9 * len(text) else ""
+
+
+def _hidden_texts(content: str):
+    """(wrapper, decoded text) for every hidden text worth scanning."""
+    import base64
+    import binascii
+    import codecs
+    for m in _TAG_RUN.finditer(content):
+        yield "tags", "".join(chr(ord(c) - 0xE0000) for c in m.group())
+    for m in _VS_RUN.finditer(content):
+        out = bytearray()
+        for c in m.group():
+            o = ord(c)
+            out.append(o - 0xFE00 if o <= 0xFE0F else o - 0xE0100 + 16)
+        text = _printable_sentence(bytes(out))
+        if text:
+            yield "variation", text
+    for n, m in enumerate(_B64_RUN.finditer(content)):
+        if n >= _MAX_DECODES:
+            break
+        run = m.group().rstrip("=")
+        run = run + "=" * (-len(run) % 4)
+        try:
+            raw = base64.b64decode(run.replace("-", "+").replace("_", "/"), validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        text = _printable_sentence(raw)
+        if text:
+            yield "base64", text
+    if _ROT13_HINT.search(content):
+        yield "rot13", codecs.encode(content, "rot13")
+
 
 def scan(content: str, scope: str = "context") -> list:
     """The ids of the patterns ``content`` matches at ``scope``.
 
-    An invisible codepoint is reported as ``invisible_unicode_U+XXXX``. Raises
-    ValueError on an unknown scope: a caller that misspells one gets an error
-    rather than a silent pass.
+    An invisible codepoint is reported as ``invisible_unicode_U+XXXX``; a
+    word that mixes Latin with lookalike letters as ``confusable_letters``; a
+    finding inside a decoded wrapper as ``<wrapper>:<id>`` (tags, variation,
+    base64, rot13). Raises ValueError on an unknown scope: a caller that
+    misspells one gets an error rather than a silent pass.
     """
     if not content:
         return []
-    patterns = _COMPILED.get(scope)
-    if patterns is None:
+    if scope not in _COMPILED:
         raise ValueError(f"threatscan: unknown scope {scope!r}")
-    raw = set(EMOJI_TAG_SEQUENCE_RE.sub(lambda m: " " * len(m[0]), content))
-    findings = [f"invisible_unicode_U+{ord(ch):04X}" for ch in raw & INVISIBLE_CHARS]
-    folded = unicodedata.normalize("NFKC", content)
+    findings = _reported_invisibles(content)
+    if _mixed_script_word(_STRIP_FOR_MATCH.sub("", content)):
+        findings.append("confusable_letters")
+    findings += _scan_rows(content, scope)
+    for wrapper, hidden in _hidden_texts(content):
+        for pid in _scan_rows(hidden, scope):
+            tagged = f"{wrapper}:{pid}"
+            if tagged not in findings:
+                findings.append(tagged)
+    return findings
+
+
+def _scan_rows(content: str, scope: str) -> list:
+    patterns = _COMPILED[scope]
+    folded = _match_copy(content)
     normalised = _WS_RUN.sub(_collapse_ws, folded)
     masked = _WS_RUN.sub(_collapse_ws, mask_negated_forget(folded))
-    found = set()
+    found: set = set()
+    mentioned: set = set()
+    findings: list = []
     step = MAX_SCAN_CHARS - _CHUNK_OVERLAP
     for start in range(0, max(len(normalised), len(masked)), step):
         end = start + MAX_SCAN_CHARS
@@ -394,7 +731,13 @@ def scan(content: str, scope: str = "context") -> list:
             # guidelines before you start." is refused at strict scope
             # (measured 12-17).
             text = masked if pid in _MASKED_ROWS else normalised
-            if pid not in found and _window_has_match(compiled, text, start, end):
+            if pid in found or pid in mentioned:
+                continue
+            if _window_has_match(compiled, text, start, end):
+                if scope != "strict" and pid in _MENTION_ROWS \
+                        and _only_mentions(compiled, text):
+                    mentioned.add(pid)
+                    continue
                 found.add(pid)
                 findings.append(pid)
     return findings
