@@ -112,3 +112,19 @@ def test_the_preference_is_what_puts_it_first(tmp_path, monkeypatch):
         assert not any(h.get("other_file") for h in hits), hits
     finally:
         st.close()
+
+
+def test_the_named_file_gets_its_own_look(tmp_path):
+    """The review hold: with the boiler passage outranking the kitchen one at
+    limit 1, the answer told him his own file says nothing about a question it
+    answers. The named file is read before it is called silent."""
+    st = _indexed(tmp_path)
+    try:
+        said = docanswer.said(docanswer.answer(
+            st, "in kitchen.txt, what did the plumber charge", limit=1))
+    finally:
+        st.close()
+    assert "says nothing" not in said, said
+    assert "does not mention" not in said, said
+    assert "kitchen.txt page 1" in said, said
+    assert "1800" in said, said
