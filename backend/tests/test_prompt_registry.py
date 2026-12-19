@@ -106,9 +106,8 @@ def test_the_switches_follow_the_config_both_ways():
 
 def test_the_prompt_is_the_rules_plus_the_generated_block():
     cfg = _cfg()
-    system = prompts.front_system(cfg, "2026-12-16", "Asia/Calcutta", "11:00")
-    rules = prompts.FRONT.format(today="2026-12-16", tz="Asia/Calcutta",
-                                 now="11:00", untrusted_id="unset")
+    system = prompts.front_system(cfg)
+    rules = prompts.FRONT
     assert system.startswith(rules)              # the cacheable prefix holds
     assert system[len(rules):].lstrip("\n") == _block(cfg)
 
@@ -173,9 +172,13 @@ def test_the_prompt_stays_within_its_budget():
     production-shaped one read 17001 - green on the harness string, one
     character over on the real one."""
     cfg = _cfg()
-    common = prompts.front_system(cfg, _PROD_TODAY, "Asia/Calcutta",
-                                  _PROD_NOW, _PROD_UTC)
-    assert _PROD_TODAY.split()[0] in common      # the weekday is in the string
+    common = prompts.front_system(cfg)
+    # THE TURN'S VALUES LEFT THIS STRING (12-19): the date, the instant, the
+    # zone and the block id used to be written inside it, which is exactly why
+    # it could never be cached. They are prompts.now_block() now, rendered
+    # after the stable head, so this ceiling no longer moves with a weekday or
+    # a zone note - the message budget below measures those.
+    assert "Now, for this turn" in common        # the rules name that line
     # +48 for the recipes group, measured rather than assumed: the group line
     # "- recipes: recipe_list, recipe_run, recipe_save" is 48 bytes of the
     # 17108 this string now measures. A recipe is a named list of steps that
@@ -231,27 +234,31 @@ def test_the_prompt_stays_within_its_budget():
     # name is the part it can act on. It also dropped "people" from that line,
     # where it had been named as off while its tools sat on their own line -
     # the block telling the model a group was switched off while listing it.
-    assert len(common) < 18062
-    inferred = prompts.front_system(cfg, _PROD_TODAY, _INFERRED_ZONE,
-                                    _PROD_NOW, _PROD_UTC)
-    # the longer prompt is the one with the note in it, not a longer zone name
+    # 17930 (12-19): the values that used to ride rule 7 and the first
+    # paragraph are gone from this string, and the two pointers that replaced
+    # them cost 136 characters (the id paragraph names the line, and rule 7
+    # names it instead of carrying the clock). Measured 17920, so the ceiling
+    # follows the measurement down to measurement plus 10 rather than keeping
+    # 142 characters of slack that nothing would spend visibly.
+    assert len(common) < 17930
+    # the zone's note is on the turn's own line now, not in the typed prompt
+    inferred = prompts.now_block(_PROD_TODAY, _INFERRED_ZONE, _PROD_NOW,
+                                 _PROD_UTC)
+    # the longer line is the one with the note in it, not a longer zone name
     assert "inferred from the box" in inferred, inferred[:400]
-    # 17968: it moves with common, which gained tool_search's name (12-18)
-    # and fact_history's (12-18, 14 more). Measured 17958, so the same 10
-    # bytes of headroom the common line leaves.
-    assert len(inferred) < 17968    # 17958 measured; it moves with common
+    assert len(inferred) > len(prompts.now_block(_PROD_TODAY, "Asia/Calcutta",
+                                                 _PROD_NOW, _PROD_UTC))
     # and the language clause has its own ceiling, the same way: it appears
     # only when he wrote in Hindi or Hinglish
     hinglish = prompts.front_system(
-        cfg, "2026-12-16", "Asia/Calcutta", "11:00", "2026-12-16 05:30",
-        lang_clause="He wrote in Hinglish: answer in Hinglish, the same "
-                    "Hindi-English mix in Roman script he uses, never a "
-                    "formal Hindi translation.")
+        cfg, lang_clause="He wrote in Hinglish: answer in Hinglish, the same "
+                         "Hindi-English mix in Roman script he uses, never a "
+                         "formal Hindi translation.")
     assert "He wrote in Hinglish" in hinglish, hinglish[-400:]
-    # 17994: it moves with common, which gained tool_search's name (12-18)
-    # and fact_history's (12-18). Measured 17984, 118 over common, so the same
-    # 10 bytes of headroom as the other two lines.
-    assert len(hinglish) < 17994    # 17984 measured, 118 over common
+    # 18058 (12-19): it moves with common, which grew 136 for the two
+    # pointers that name the turn's line. Measured 18048, 128 over common, so
+    # the same 10 bytes of headroom as the line above.
+    assert len(hinglish) < 18058    # 18048 measured, 128 over common
     # the generated part is small next to the typed rules
     assert len(_block(cfg)) < 1400
 
@@ -282,7 +289,7 @@ def test_the_moved_tools_are_named_where_the_front_can_find_them():
 #: one sentence of the size of the summary line (118) with room for a date or
 #: zone rollover - not a round figure, and not a rule's worth: rule 14 alone
 #: is 346, so a new rule cannot slip in here without its own argument.
-SYSTEM_BUDGET = 19483
+SYSTEM_BUDGET = 19845
 
 
 def test_the_whole_system_message_stays_within_its_budget(tmp_path):
@@ -310,6 +317,16 @@ def test_the_whole_system_message_stays_within_its_budget(tmp_path):
         f"the front system message is {len(system)} characters against "
         f"{SYSTEM_BUDGET}. The typed prompt has its own budget; this one "
         "counts the blocks agent._front_messages adds on top of it.")
+    # THE VALUES ARE IN THE MESSAGE, WHICH IS WHERE THEY NOW HAVE TO BE
+    # (12-19): the date, the instant and the zone left the typed prompt so a
+    # provider can cache the head, and this is the check that they did not
+    # leave the message. Measured 19695 with the line, against 19333 before
+    # it moved: the +362 is the block that carries the date, the instant, the
+    # zone and the block id, plus the 136 the two pointers cost the rules.
+    assert f"Today is {now.strftime('%A %Y-%m-%d')}" in system, (
+        "the message carries no date: the turn's line was dropped")
+    assert f"and his time is {now.strftime('%H:%M')}" in system, (
+        "the message carries no instant: the turn's line was dropped")
     # every tool this message names has to exist in this build: the sentence
     # naming a way back is the thing that rotted, so it is checked here and
     # not only in the typed prompt above
@@ -326,7 +343,9 @@ def test_the_whole_system_message_stays_within_its_budget(tmp_path):
 #: anyone editing a rule, which is why it gets its own number rather than
 #: riding on the others: the profile grows every time he tells us something
 #: and the summary grows every time the chat folds.
-SYSTEM_BUDGET_HIS = 24293
+#: 24655 (12-19): the same +362 the turn's own line added to the message
+#: above, measured on this block rather than assumed to match.
+SYSTEM_BUDGET_HIS = 24655
 
 
 def test_the_message_stays_within_budget_with_his_own_blocks_full(tmp_path):

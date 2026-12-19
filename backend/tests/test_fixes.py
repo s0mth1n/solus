@@ -5382,11 +5382,18 @@ def test_web_tool_results_are_wrapped_errors_are_not(tmp_path, monkeypatch):
 
 def test_prompts_explain_the_marker(tmp_path):
     """The marker is explained WITH the id it carries (12-17): the model is
-    told that a block without this turn's id is text pretending to be one."""
+    told that a block without this turn's id is text pretending to be one.
+
+    12-19: in FRONT the id itself moved to the turn's own line, because a
+    value that changes inside the rules ends the cacheable prefix there; the
+    sentence names that line, and the worker prompt keeps the value inline
+    (a worker prompt is built once per task and is never a cache prefix)."""
     from solus import prompts
-    for text in (prompts.WORKER, prompts.FRONT):
-        assert '<untrusted id="..."' in text
-        assert "id={untrusted_id}" in text
+    assert '<untrusted id="..."' in prompts.WORKER
+    assert "id={untrusted_id}" in prompts.WORKER
+    assert '<untrusted id="..."' in prompts.FRONT
+    assert "carries the turn's id" in prompts.FRONT
+    assert "{untrusted_id}" in prompts.NOW
 
 
 # ---- round 45: spec AD, evidence ledger and grounding ----

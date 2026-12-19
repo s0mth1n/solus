@@ -27156,10 +27156,7 @@ class Solus:
         _lt = self._local_now()
         system = _sysp.Recorder()
         system += prompts.front_system(
-            self.cfg, self._today_str(), self._zone_for_prompt(),
-            _lt.strftime("%H:%M"), _utc_stamp(_lt),
-            lang_clause=self._lang_clause(text),
-            untrusted_id=tools.untrusted_boundary())
+            self.cfg, lang_clause=self._lang_clause(text))
         if front:
             # BC-22 (captest15): the small front model cannot count weekdays
             # ahead ("Dec 18, 2026 is a Friday" - it is not). Hand it the
@@ -27184,6 +27181,18 @@ class Solus:
         if front:
             system += self._worker_note()
         system += "\nVoice (from SOUL.md):\n" + self._soul() + "\n"
+        # THE TURN'S OWN VALUES GO AFTER THE HEAD (12-19). The block id and the
+        # clock change on every message, so rendering them inside the rules cut
+        # the byte-identical prefix to 301 characters and no provider could
+        # reuse the head. They are rendered here instead, still in the same
+        # message and still the only place either value is given, and the
+        # untrusted-block paragraph and rule 7 both name this line. It is one
+        # fixed segment (sysprompt.classify), so a small window never drops
+        # the clock.
+        system += prompts.now_block(
+            self._today_str(), self._zone_for_prompt(),
+            _lt.strftime("%H:%M"), _utc_stamp(_lt),
+            untrusted_id=tools.untrusted_boundary())
         if front:
             system += memfiles.prompt_block(self.cfg.data_dir)
             people = self.store.people_render()

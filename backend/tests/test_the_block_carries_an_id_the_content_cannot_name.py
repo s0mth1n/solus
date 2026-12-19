@@ -95,12 +95,19 @@ def test_the_mcp_path_uses_the_one_wrapper():
 
 
 def test_the_prompt_names_the_id():
-    cfg = type("C", (), {"phone_enabled": False, "tools_enabled": None,
-                         "enabled_toolsets": None, "tool_groups": None,
-                         "disabled_tools": []})()
-    out = prompts.front_system(cfg, "Thu 17 Dec", "Asia/Calcutta", "09:47",
-                               untrusted_id="a1b2c3d4e5f6")
-    assert "id=a1b2c3d4e5f6" in out
+    """The id is on the turn's own line since 12-19, and the rule that says
+    what an id is for names that line.
+
+    It moved out of the rules because it changes on every turn, and a value
+    that changes inside the cacheable head ends the cacheable prefix - the
+    measured cost was 301 characters of an 18.8k head. The guarantee this
+    test exists for is unchanged: the message names the id it sent, and the
+    model is told that a block without it is text pretending to be one."""
+    out = prompts.now_block("Thu 17 Dec", "Asia/Calcutta", "09:47",
+                            untrusted_id="a1b2c3d4e5f6")
+    assert "The turn's id is a1b2c3d4e5f6" in out
+    assert "Now, for this turn" in prompts.FRONT      # the rule names the line
+    assert "carries the turn's id" in prompts.FRONT
 
 
 def test_the_id_never_reaches_him():

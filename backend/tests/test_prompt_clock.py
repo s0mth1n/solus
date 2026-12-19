@@ -32,10 +32,13 @@ def test_today_str_uses_his_zone():
 
 
 def test_front_prompt_directs_relative_date_math():
-    out = prompts.FRONT.format(today="Tuesday 2026-12-08", tz="UTC",
-                                 now="06:35", untrusted_id="unset")
-    assert "Today is Tuesday 2026-12-08" in out
-    assert "counting from this exact weekday and date" in out
+    """12-19: the date itself is on the turn's own line, and the rule names
+    that line and still says to count from its weekday and date."""
+    out = prompts.FRONT
+    assert "The \"Now, for this turn\" line in this message gives today's" in out
+    assert "counting from that exact weekday and date" in out
+    block = prompts.now_block("Tuesday 2026-12-08", "UTC", "06:35")
+    assert "Today is Tuesday 2026-12-08" in block
 
 
 def test_front_prompt_speaks_to_him_not_about_him():
@@ -59,21 +62,38 @@ def test_the_front_prompt_carries_the_instant_not_only_the_date():
     so "what time is it right now" was answered from the model's guess -
     19:42 when it was 06:35, and 9:30 AM in New York when it was 7:56 PM
     there. An instant is a value the prompt has to hold; a conversion is
-    arithmetic on it."""
+    arithmetic on it.
+
+    12-19: the value is no longer written inside rule 7. It is rendered by
+    prompts.now_block() after the stable head, because a clock inside the
+    rules changed on every turn and cut the cacheable prefix to 301
+    characters. The guarantee is the same one: the message carries the
+    instant, beside the date and the zone, and a rule says what to do with
+    it. Both halves are checked here - the rule, and the value."""
     from solus import prompts
-    src = prompts.FRONT
-    assert "{now}" in src, "the prompt has no instant in it"
-    line = [ln for ln in src.splitlines() if "{now}" in ln][0]
-    assert "{today}" in line and "{tz}" in line, line
-    assert "what time is it" in line.lower(), line
-    assert "convert" in line.lower(), line
-    # and every format site supplies it
+    lines = [ln for ln in prompts.FRONT.splitlines()
+             if "what time is it" in ln.lower()]
+    assert lines, "no rule says what to do with the instant"
+    rule = lines[0]
+    assert "Now, for this turn" in rule, rule     # the rule names the value
+    assert "convert" in rule.lower(), rule
+    block = prompts.now_block("Tuesday 2026-12-08", "UTC", "06:35",
+                              "2026-12-08 01:05", untrusted_id="a1b2c3d4")
+    assert "Today is Tuesday 2026-12-08" in block
+    assert "his time is 06:35, which is 2026-12-08 01:05 UTC" in block
+    assert "His timezone is UTC" in block
+    # the rules themselves carry no volatile value any more
+    assert "{now}" not in prompts.FRONT and "{today}" not in prompts.FRONT
+    assert "{tz}" not in prompts.FRONT
+    assert "{untrusted_id}" not in prompts.FRONT
+    # and one builder renders it for every lane: _system_parts is the only
+    # place a system message is built, so a lane cannot lose the clock
     import inspect
     from solus import agent as ag
     code = inspect.getsource(ag)
-    n = code.count("prompts.FRONT.format")
-    assert code.count("now=self._local_now()") >= n, (n, code.count(
-        "now=self._local_now()"))
+    assert code.count("prompts.now_block(") == 1, code.count(
+        "prompts.now_block(")
+    assert "def _system_parts" in code[:code.index("prompts.now_block(")]
 
 
 def test_a_time_in_another_zone_is_computed_not_recalled(tmp_path):
