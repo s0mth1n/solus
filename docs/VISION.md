@@ -46,7 +46,7 @@ done, this file is the only place they live.
 - **It decides what to keep, summarise, recall or forget itself,** out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
 - **Two statements about one subject with different numbers are a correction only when a quantity word comes before the number, or the number carries its own currency or unit.** Otherwise they are two things.
 - **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
-- **An undated standing fact that carries money, a quantity or an obligation is pinned at write** and does not fade; everything else fades.
+- **An undated standing fact that carries money, a quantity or an obligation is marked standing at write** and does not fade; everything else fades. It is standing, not pinned: a pinned row is excluded from the query that retires a corrected fact, so pinning a debt would make the debt impossible to correct.
 - **The memory floor refuses to store an instruction, small talk about the world, a tag question, and a conditional instruction.** An instruction stored as a fact comes back later as something he never claimed.
 
 ### Grounding
