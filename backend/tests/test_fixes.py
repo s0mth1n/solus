@@ -7006,8 +7006,18 @@ def test_a_two_worker_ask_delivers_once(tmp_path):
     # answer count is asserted exactly.
     answers = [t for t in delivered if "4,999" in t]
     assert len(answers) == 1, delivered
-    acks = [t for t in delivered if "send you the result" in t]
-    assert len(acks) == len(set(acks)) == 2, delivered   # one per ask, no repeat
+    # THE ACK IS "NOT THE ANSWER", NOT A PROMISE (12-19). This filtered for
+    # "send you the result", the promise 29019ba5 removed from every ack at
+    # the owner's 12-19 ruling, so it found no ack at all and the assertion
+    # read 0 == 2 at 973f876a, af6c0c33 and e9b21c72 alike - the same defect
+    # on every head, not a different one per head. What the rule is about has
+    # not changed: one ack per ask, two different asks giving two different
+    # acks, no ack repeated, and the answer arriving once.
+    acks = [t for t in delivered if t not in answers]
+    assert len(acks) == 2, delivered
+    assert len(set(acks)) == 2, delivered          # two asks, two acks
+    for a in acks:
+        assert delivered.count(a) == 1, delivered  # and no ack repeated
 
 
 def test_an_answer_never_states_a_number_its_own_document_lacks():
