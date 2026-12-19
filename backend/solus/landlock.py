@@ -310,6 +310,13 @@ def allow_list(cfg, workspace: str) -> list:
                                  "network"),
             ("/etc/localtime", "the clock a command prints"),
             ("/etc/ssl/certs", "TLS roots for a command given the network"),
+            # OPENSSL READS ITS CONFIG AT STARTUP (main 12-19): node treats an
+            # unreadable one as fatal ("OpenSSL configuration error", exit
+            # 13) even for a command that never opens a socket, and Debian's
+            # /usr/lib/ssl/openssl.cnf is a symlink to this file. One file,
+            # not /etc/ssl: the private keys folder sits beside it.
+            ("/etc/ssl/openssl.cnf", "OpenSSL's config, read when any TLS "
+                                     "library starts"),
             ("/etc/alternatives", "which interpreter a name points at"),
     ):
         add(rule(path, "file_ro", why))
@@ -337,6 +344,16 @@ def allow_list(cfg, workspace: str) -> list:
              "which hosts ssh already trusts"),
     ):
         add(rule(path, "file_ro", why))
+    # DEBIAN AND UBUNTU KEEP PART OF PYTHON IN /etc (main 12-19, found on a
+    # box with no bubblewrap, where this wall is the floor):
+    # /usr/lib/python3.X/sitecustomize.py is a symlink to
+    # /etc/python3.X/sitecustomize.py, and landlock checks the resolved path.
+    # So every python child printed "Error in sitecustomize ...
+    # PermissionError" before its own first line - on exactly the distro his
+    # VPS runs. The link's own target is allowed, read-only and as one file,
+    # so nothing else in /etc comes with it.
+    for target, why in sitecustomize_targets():
+        add(rule(target, "file_ro", why))
     # a command's python may import packages installed for the user, and an
     # ImportError is the same class of breakage as git's fatal config
     try:
@@ -359,6 +376,27 @@ def allow_list(cfg, workspace: str) -> list:
                     "the interpreter and ordinary tools read it; NOTE this "
                     "leaves /proc/<pid>/environ readable to the same uid, "
                     "which the unconfined floor refuses by name"))
+    return out
+
+
+def sitecustomize_targets() -> list:
+    """[(real path, why)] for every python startup hook that lives outside
+    the trees the wall already allows - in practice Debian's and Ubuntu's
+    /etc/python3.X/sitecustomize.py, reached through a symlink in
+    /usr/lib/python3.X. Read off this box, so a box without the link gets no
+    line at all."""
+    import glob
+    out = []
+    links = set(glob.glob("/usr/lib/python3*/sitecustomize.py"))
+    links |= set(glob.glob("/usr/local/lib/python3*/sitecustomize.py"))
+    for link in sorted(links):
+        if not os.path.islink(link):
+            continue
+        real = os.path.realpath(link)
+        if real != link and os.path.isfile(real):
+            out.append((real, "python's startup hook: " + link +
+                        " is a symlink to it, and an unreadable one is an "
+                        "error in every python child"))
     return out
 
 

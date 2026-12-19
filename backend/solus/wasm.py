@@ -126,6 +126,85 @@ def runtime() -> str:
     return shutil.which("node") or ""
 
 
+def runtime_tree(exe: str) -> str:
+    """The install prefix the runtime really lives in, or "".
+
+    /usr/local/bin/node is often a symlink into /opt/node22/bin/node, or the
+    binary sits under ~/.nvm/versions/node/vX/bin - and landlock checks the
+    RESOLVED path. So the prefix is the parent of the real binary's bin/.
+
+    ONLY A bin/ FOLDER'S PARENT, AND NEVER HOME OR / (main 12-19, review of
+    PR #76). This used to fall back to the binary's own folder when it was
+    not in a bin/, so ~/node gave $HOME - and ~/bin/node gives $HOME as
+    bin/'s parent - which put ~/.ssh/id_*, ~/.git-credentials and ~/.netrc
+    in the floor's wall, the files allow_list keeps out on purpose.
+    covers_store only guards the data folder. So a binary outside a bin/
+    gets no tree, and a tree that is or holds the home folder, is /, or
+    holds /etc is refused: the runner then starts node with the floor's own
+    allowlist and nothing added.
+    """
+    if not exe:
+        return ""
+    real = os.path.realpath(exe)
+    bindir = os.path.dirname(real)
+    if os.path.basename(bindir) != "bin":
+        return ""
+    tree = os.path.dirname(bindir)
+    return "" if _too_wide(tree) else tree
+
+
+def _homes() -> set:
+    """Every folder that could be this user's home: $HOME and the passwd
+    entry's, since a child can be handed either."""
+    out = {os.path.expanduser("~")}
+    try:
+        import pwd
+        out.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        pass
+    return {h for h in out if h and h != "~"}
+
+
+def _too_wide(tree: str) -> bool:
+    """True when allowing *tree* would allow the home folder or /etc: it is
+    one of them, holds one, or is /. Resolved paths, "/"-boundary compare."""
+    tree = os.path.realpath(tree)
+    if tree == "/":
+        return True
+    prefix = tree.rstrip("/") + "/"
+    for target in _homes() | {"/etc"}:
+        target = os.path.realpath(target)
+        if target == tree or target.startswith(prefix):
+            return True
+    return False
+
+
+def runtime_wall(exe: str, here: str, data_dir: str):
+    """The landlock wall for one module run: the shell's own allowlist for
+    the scratch folder, plus the runtime's own prefix, executable.
+
+    WHY THIS EXISTS (main 12-19): on a box with no bubblewrap the landlock
+    wall is the floor, and its allowlist names /usr, /bin and /lib - so a
+    node installed under /opt or ~/.nvm (reached through a /usr/local/bin
+    symlink) was refused at exec and every module "did not run (exit 126)".
+    The runner knows exactly which binary it starts, so it allows that
+    binary's prefix and nothing else. None when the wall cannot be built,
+    which leaves shellrun to build (or refuse) its own.
+    """
+    try:
+        from . import confinement, landlock
+        wall = list(confinement.landlock_rules(here, data_dir))
+        tree = runtime_tree(exe)
+        if tree and os.path.isdir(tree) and not landlock.covers_store(
+                data_dir, tree):
+            wall.append(landlock.rule(tree, "exec",
+                                      "the WebAssembly runtime this module "
+                                      "runs under, where it is installed"))
+        return wall
+    except Exception:                      # noqa: BLE001 - shellrun decides
+        return None
+
+
 def run_module(module_path: str, export: str = "", args=None,
                timeout: int = 20, *, data_dir: str) -> dict:
     """Run one module and return {"value": ...} or {"error": ...}.
@@ -180,7 +259,10 @@ def run_module(module_path: str, export: str = "", args=None,
                 exe, host, module, export or "",
                 json.dumps(list(args or [])), json.dumps(granted)))
             rc, note = shellrun.run(cmd, here, timeout, out, sandbox=True,
-                                    net=False, data_dir=data_dir)
+                                    net=False, data_dir=data_dir,
+                                    landlock_allow=runtime_wall(
+                                        exe, here, data_dir),
+                                    landlock_deny_network=True)
             out.seek(0)
             lines = (out.read() or "").strip().splitlines()
         if rc != 0:
