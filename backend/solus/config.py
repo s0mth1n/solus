@@ -588,12 +588,25 @@ class Config:
         if os.path.commonpath([data, p]) != data or p == data:
             return "userbot.session must be a file under the data dir"
         bot_files = {os.path.realpath(os.path.join(data, n))
-                     for n in ("telegram_token", "telegram.json")}
+                     for n in ("telegram_token", "telegram.json",
+                               "solus.db", "solus.db-wal", "solus.db-shm")}
         env_file = os.environ.get("SOLUS_TG_TOKEN_FILE", "").strip()
         if env_file:
             bot_files.add(os.path.realpath(env_file))
         if p in bot_files:
             return "userbot.session must not be the bot token's file"
+        # a hard link has its own name and no symlink for realpath to follow:
+        # compare the files themselves
+        for f in bot_files:
+            try:
+                if os.path.samefile(p, f):
+                    return "userbot.session must not be the bot token's file"
+            except OSError:
+                continue
+        # both user-session libraries name their file *.session; the suffix
+        # also keeps it off every file Solus itself keeps in the data dir
+        if not p.endswith(".session"):
+            return "userbot.session must be a *.session file"
         return ""
 
     @property

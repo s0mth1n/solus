@@ -100,7 +100,15 @@ def switch_path(data_dir: str) -> str:
 
 
 def switched_off(data_dir: str) -> bool:
-    return os.path.exists(switch_path(data_dir))
+    """True when the off file is there, and also when it cannot be told: a
+    switch that cannot be read counts as off, never as on."""
+    try:
+        os.stat(switch_path(data_dir))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return True
 
 
 def disable(data_dir: str) -> str:
@@ -160,7 +168,11 @@ class UserBot:
         """Send `text` to `chat_id` from his own account. Returns a result
         dict: ok True with the message id, or ok False with a reason code and
         a sentence saying why nothing went."""
-        chat_id = int(chat_id)
+        try:
+            chat_id = int(chat_id)
+        except (TypeError, ValueError):
+            return _refused("bad_chat", f"{chat_id!r} is not a chat id, so "
+                            "nothing was sent and no card was shown.")
         text = str(text or "")
         if not text.strip():
             return _refused("empty", "There were no words to send.")
@@ -191,7 +203,17 @@ class UserBot:
                     "never_spoke",
                     f"His account has never written to {chat_id}, so it will "
                     "not DM them. Nothing was sent and no card was shown.")
-        granted = bool(await self._ask(chat_id, text))
+        try:
+            granted = bool(await self._ask(chat_id, text))
+        except Exception as e:          # noqa: BLE001 - no card, no send
+            # a card that could not be put up (too long, no target, a
+            # transport error) is not a yes, and it must not raise into the
+            # caller's turn either
+            self._trace("userbot_card_failed", chat=chat_id,
+                        err=type(e).__name__)
+            return _refused("card_failed",
+                            f"The approval card could not be shown "
+                            f"({type(e).__name__}), so nothing was sent.")
         if not granted:
             self._trace("userbot_denied", chat=chat_id)
             return _refused("denied", "He said no to the card, so nothing "

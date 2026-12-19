@@ -296,3 +296,62 @@ def test_one_file_switches_it_off_without_a_restart(tmp_path):
     res = run(ub.send(42, "d"))
     assert res["reason"] == "disabled"
     assert client.sent == [(42, "a"), (42, "c")]
+
+
+def test_the_session_check_cannot_be_walked_around(tmp_path, monkeypatch):
+    """Links and odd names do not get the userbot onto the bot's files or
+    the store: a symlink resolves to its target, a hard link is the same
+    file, and anything that is not a *.session file is refused."""
+    monkeypatch.delenv("SOLUS_TG_TOKEN_FILE", raising=False)
+    tok = tmp_path / "telegram_token"
+    tok.write_text("123:abc")
+    (tmp_path / "solus.db").write_text("")
+    os.symlink(str(tok), str(tmp_path / "soft.session"))
+    os.link(str(tok), str(tmp_path / "hard.session"))
+    os.link(str(tmp_path / "solus.db"), str(tmp_path / "store.session"))
+    for bad in ("soft.session", "hard.session", "store.session",
+                "solus.db", "notes.txt", "sub/../../x.session",
+                str(tmp_path.parent / "x.session")):
+        cfg = make_cfg(tmp_path, _provs(), userbot_on=True,
+                       userbot_session=bad)
+        assert cfg.userbot_session_path == "", bad
+        with pytest.raises(ValueError, match="userbot.session"):
+            cfg.validate()
+    ok = make_cfg(tmp_path, _provs(), userbot_on=True,
+                  userbot_session="sub/me.session")
+    assert ok.userbot_session_path == os.path.realpath(
+        str(tmp_path / "sub" / "me.session"))
+
+
+def test_a_card_that_cannot_be_shown_sends_nothing_and_does_not_raise(
+        tmp_path):
+    client = FakeClient(spoke={42})
+
+    async def broken(chat_id, text):
+        raise RuntimeError("card too long")
+    ub = userbot.UserBot(client, str(tmp_path), ask=broken,
+                         bot_chats=lambda: [])
+    res = run(ub.send(42, "x" * 5000))
+    assert res["ok"] is False and res["reason"] == "card_failed"
+    assert client.calls == 0
+    # a chat id that is not one is refused, not raised, and shows no card
+    ub2, asked = _bot(tmp_path, client)
+    res = run(ub2.send("@someone", "hi"))
+    assert res["ok"] is False and res["reason"] == "bad_chat"
+    assert asked == [] and client.calls == 0
+
+
+def test_an_unreadable_off_switch_counts_as_off(tmp_path, monkeypatch):
+    client = FakeClient(spoke={42})
+    ub, asked = _bot(tmp_path, client)
+    real = os.stat
+    off = userbot.switch_path(str(tmp_path))
+
+    def stat(path, *a, **kw):
+        if os.fspath(path) == off:
+            raise PermissionError(13, "denied", path)
+        return real(path, *a, **kw)
+    monkeypatch.setattr(os, "stat", stat)
+    res = run(ub.send(42, "a"))
+    assert res["ok"] is False and res["reason"] == "disabled"
+    assert asked == [] and client.calls == 0
