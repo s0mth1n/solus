@@ -14420,8 +14420,18 @@ class Solus:
             # told him "I did not keep what you told me about 'remind me to
             # check the box at 12:30'" one line before the reminder it had
             # just set. The row is the record; the gap check is for facts.
+            # A DECLINED SECRET IS NOT A DROPPED FACT (B16, 12-19). "remember
+            # my pin is 4321" is refused whole by the secret guard, which says
+            # "keep it out of chat and I'll treat it as unsaid"; this check
+            # then read the PIN as a value that never landed and said "I did
+            # not keep what you told me about ... Say it again and I will" -
+            # an invitation to type it again, with a card's digits half
+            # redacted in the quote. Not storing it was the decision, and the
+            # refusal already said so.
+            _declined = isinstance(text, str) and tools.looks_secret(text)
             gap = ({"stated": [], "missing": []}
-                   if isinstance(text, str) and _schedule_imperative(text)
+                   if isinstance(text, str) and (
+                       _schedule_imperative(text) or _declined)
                    else self.store.stated_not_stored(text, msg_id))
             # A QUESTION STATES NOTHING (12-19): the extraction's question gate is
             # anchored at the first word, so a lead-in ("hmm, what did I") walked
@@ -43334,12 +43344,30 @@ _SECRET_REFUSAL = re.compile(
     r"|[^.!?\n]*\bI won'?t save that[^.!?\n]*[.!?]?", re.I)
 
 
+# A CREDENTIAL WORD THAT NAMES SOMETHING ELSE (B16, 12-19). "remember my pin
+# code is 411001" got "Keep PINs and codes out of chat. I won't save that.
+# Got it" and the row was stored: a PIN code is the Indian postal code, and
+# the bare word "pin" kept the model's refusal. A clinic's "token number" and
+# "secret santa" were kept the same way. These compounds are taken out before
+# the word check, so the words left are the ones that name a credential. A pin
+# with a bank's word in front of it (upi, atm, card...) is never a postcode,
+# so it is not taken out, and neither is any other credential word beside it.
+_NOT_A_CREDENTIAL = re.compile(
+    r"\b(?<!upi )(?<!atm )(?<!card )(?<!bank )(?<!sim )(?<!debit )"
+    r"(?<!credit )(?<!phone )(?<!login )"
+    r"pin(?:\s*-?\s*code)?\b(?:\s+\w+){0,4}?\s*[:#-]?\s*[1-9]\d{2}\s?\d{3}"
+    r"(?!\d)"
+    r"|\btoken\s+(?:number|no\b\.?|#)"
+    r"|\bsecret\s+santa\b", re.I)
+
+
 def _drop_false_secret_refusal(reply: str, owner_text: str) -> str:
     """The model sometimes refuses to save a secret the owner never sent
     (a colour, a sister's name) and then saves it anyway. A refusal only
     stands when the message really carries a secret."""
     if not reply or tools.looks_secret(owner_text) \
-            or _SECRETISH_WORDS.search(owner_text):
+            or _SECRETISH_WORDS.search(
+                _NOT_A_CREDENTIAL.sub(" ", owner_text)):
         return reply
     out = _SECRET_REFUSAL.sub("", reply)
     # tidy the gap the removed sentence leaves, and NOTHING else. This was
