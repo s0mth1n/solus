@@ -236,3 +236,31 @@ def test_an_override_that_cannot_run_is_not_a_suggestion(tmp_path):
     assert out.returncode == 2, (out.returncode, out.stdout, out.stderr)
     assert "could not be failed" not in out.stdout, out.stdout
     assert "CANFAIL_PYTHON" in out.stderr, out.stderr
+
+
+def test_no_check_is_registered_twice():
+    """ONE NAME, ONE CHECK (12-19). The registry can carry the same entry
+    twice - two entries with the same name, or two that are byte-identical
+    after whitespace is normalised - and every other test in this file reads
+    each entry in isolation, so a mutation registered twice counts twice and
+    nothing says so. The number of mutations is a figure people quote, so it
+    has to be the number of DISTINCT checks.
+    """
+    import json
+    import re as _re
+    names = {}
+    bodies = {}
+    twice, same = [], []
+    for e in entries():
+        name = str(e.get("name") or "")
+        if name in names:
+            twice.append(name)
+        names[name] = 1
+        body = _re.sub(r"\s+", " ", json.dumps(e, sort_keys=True))
+        if body in bodies:
+            same.append((bodies[body], name))
+        bodies[body] = name
+    assert not twice, "these names are registered more than once: %s" % (
+        sorted(set(twice)),)
+    assert not same, ("these entries are the same check twice (first name, "
+                      "repeat): %s" % (same[:5],))
