@@ -47,7 +47,12 @@ _NAME_VALUE = re.compile(r"^[A-Z][A-Z0-9]*_[A-Z0-9_]+$")
 # A URL-encoded & is %26, so a real value never contains a bare one.
 _ASSIGN_EQ = re.compile(
     r"(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})\s*=\s*"
-    r"(?P<val>\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'|[^\s,;)&#]{1,200})")
+    r"(?P<val>\"[^\"\n]{1,200}\"|'[^'\n]{1,200}'"
+    # A HASH INSIDE A VALUE IS THE VALUE (12-19): '#' ended the value so a
+    # comment after it stayed readable, and DJANGO_SECRET=k#9xq!2mz... came
+    # out as "=[redacted]#9xq!2mz..." - one character hidden, the rest kept.
+    # A comment starts after whitespace; a '#' glued to the value is in it.
+    r"|(?:[^\s,;)&#]|(?<=[^\s=])#){1,200})")
 _ASSIGN_COLON = re.compile(
     r"(?P<kq>[\"'])(?P<key>[A-Za-z_][A-Za-z0-9_.\-]{0,60})(?P=kq)\s*:\s*"
     r"(?P<vq>[\"'])(?P<val>[^\"\n']{1,200})(?P=vq)")
@@ -158,6 +163,121 @@ def _redact_assignments(text: str) -> str:
     return _ASSIGN_COLON.sub(_colon, _ASSIGN_EQ.sub(_eq, text))
 
 
+# A CHEAP LOOK BEFORE A SCAN (12-19): each shape below is a full regex pass
+# over the text, about a millisecond per 60 KB, and the egress scrub runs on
+# every string of every model request - a worker's system prompt included.
+# Thirty passes that each start with a literal prefix are thirty substring
+# checks first; a shape whose prefix is absent cannot match, so its scan is
+# skipped. (Measured: without this the worker's first model call grew enough
+# for a 50 ms ack timer in tests/test_fixes.py to fire before the answer.)
+_HINTS: dict = {}
+
+
+def _hint(needles, pattern):
+    _HINTS[pattern] = tuple(needles)
+    return pattern
+
+
+def _sub_shapes(text: str, shapes, repl: str = "[redacted]") -> tuple:
+    """Every shape over the text, skipping a shape whose prefix is absent.
+    Returns (text, count)."""
+    n = 0
+    for pat in shapes:
+        hints = _HINTS.get(pat)
+        if hints and not any(h in text for h in hints):
+            continue
+        text, k = pat.subn(repl, text)
+        n += k
+    return text, n
+
+
+# THE PREFIX ENDS AT A SEPARATOR (12-19): the rule read "sk", "pk" or "AIza"
+# followed by fifteen token characters, so skeleton_animation_controller,
+# skill_catalog_entries and pkg_resources_entry_points were redacted from a
+# stored message and failed the deliverable scan. Every issuer that uses these
+# prefixes puts a '-' or '_' after them (sk-, sk_live_, pk_test_, nvapi-,
+# xoxb-), and an AIza key is AIza plus 35 (30 to 40 taken, for a key that
+# lost or gained a character in a paste).
+_GENERIC_PREFIX = _hint(
+    ("sk-", "sk_", "pk-", "pk_", "rk-", "rk_", "nvapi", "xox", "AIza"),
+    re.compile(r"\b(?:(?:sk|pk|rk|nvapi|xox[abeprs])[-_][A-Za-z0-9_-]{14,}"
+               r"|AIza[A-Za-z0-9_-]{30,40}(?![A-Za-z0-9_-]))"))
+
+_NAMED_PREFIXES = _hint(
+    ("sk-", "hf_", "glpat-", "npm_", "shpat_", "_live_", "SG.", "ya29.",
+     "dop_v1_", "xapp-", "AKID", "sq0atp-"),
+    re.compile(r"\b(?:sk-ant-|sk-or-v1-|sk-proj-|hf_|glpat-|npm_|"
+               r"shpat_|rk_live_|sk_live_|pk_live_|SG\.|ya29\.|"
+               r"dop_v1_|xapp-|AKID|sq0atp-)[A-Za-z0-9._-]{12,}"))
+
+# ---- issuer shapes (rows 24 and 52, 12-19) ----
+# Each of these came out of every path on main - the stored row, the summary,
+# the worker report, the model egress, the tool result and the deliverable
+# scan (tests/test_secret_leak_table.py has the table). The prefix carries the
+# confidence, so these are also the shapes a chat reply is scrubbed of. The
+# list is the reading of the gitleaks and Hermes rule sets for issuers a
+# personal agent meets; the regexes are ours. A legacy Mailgun "key-" plus
+# hex is left out on purpose: "cache key-<md5>" is the same shape.
+_VENDOR_SHAPES = [
+    _hint(("1//0",),  # Google refresh
+          re.compile(r"\b1//0[A-Za-z0-9_-]{30,}")),
+    _hint(("GOCSPX-",),  # Google client
+          re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{20,}")),
+    _hint(("hooks.slack.com",),
+          re.compile(r"\bhttps://hooks\.slack\.com/(?:services|workflows|triggers)"
+                     r"/[A-Za-z0-9/_-]{20,}")),
+    _hint(("discord", "Discord", "DISCORD"),
+          re.compile(r"(?i)\bhttps://(?:ptb\.|canary\.)?discord(?:app)?\.com/api"
+                     r"/webhooks/\d+/[A-Za-z0-9_-]{20,}")),
+    # a Discord bot token: base64 of the bot's numeric id (so a digit in the
+    # first part), a six-character timestamp, an HMAC
+    _hint((".",),
+          re.compile(r"\b[MNO](?=[A-Za-z0-9_-]{0,26}\d)[A-Za-z0-9_-]{23,27}"
+                     r"\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}(?![A-Za-z0-9_-])")),
+    _hint(("hvs.", "hvb.", "hvr."),  # Vault
+          re.compile(r"\bhv[sbr]\.[A-Za-z0-9_-]{20,}")),
+    _hint(("ATATT3",),  # Atlassian
+          re.compile(r"\bATATT3[A-Za-z0-9_=-]{20,}")),
+    _hint(("sbp_", "sb_secret_"),  # Supabase
+          re.compile(r"\bsb(?:p|_secret)_[A-Za-z0-9_-]{32,}")),
+    _hint(("shpat_", "shpss_", "shpca_", "shppa_"),  # Shopify
+          re.compile(r"\bshp(?:at|ss|ca|pa)_[0-9a-fA-F]{32}\b")),
+    _hint(("SK",),  # Twilio API key
+          re.compile(r"\bSK[0-9a-f]{32}\b")),
+    _hint(("SG.",),  # SendGrid
+          re.compile(r"\bSG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}")),
+    _hint(("AGE-SECRET-KEY-1",),
+          re.compile(r"\bAGE-SECRET-KEY-1[0-9A-Z]{58}\b")),
+    _hint(("PMAK-",),  # Postman
+          re.compile(r"\bPMAK-[0-9a-f]{24}-[0-9a-f]{34}\b")),
+    _hint(("NRAK-",),  # New Relic
+          re.compile(r"\bNRAK-[A-Z0-9]{27}\b")),
+    _hint(("dapi",),  # Databricks
+          re.compile(r"\bdapi[0-9a-f]{32}(?:-\d)?\b")),
+    _hint(("whsec_",),  # Stripe webhook
+          re.compile(r"\bwhsec_[A-Za-z0-9+/=]{24,}")),
+    _hint(("xapp-",),  # Slack app
+          re.compile(r"\bxapp-\d-[A-Za-z0-9-]{20,}")),
+    _hint(("pplx-", "xai-"),
+          re.compile(r"\b(?:pplx|xai)-[A-Za-z0-9]{32,}")),
+    _hint(("sntry",),  # Sentry
+          re.compile(r"\bsntry[su]_[A-Za-z0-9_=+/-]{30,}")),
+    # short prefixes that a snake_case name could start with: a digit in the
+    # tail as well, so glc_config_default_values stays a name
+    _hint(("dckr_pat_", "lin_api_", "ntn_", "figd_", "glsa_", "glc_", "r8_"),
+          re.compile(r"\b(?:dckr_pat|lin_api|ntn|figd|glsa|glc|r8)_"
+                     r"(?=[A-Za-z0-9_-]*\d)[A-Za-z0-9_-]{20,}")),
+    _hint(("pypi-AgE",),
+          re.compile(r"\bpypi-AgE[A-Za-z0-9_-]{50,}")),
+    _hint(("doo_v1_", "dop_v1_", "dor_v1_"),  # DigitalOcean
+          re.compile(r"\bdo[opr]_v1_[0-9a-f]{64}\b")),
+    # a DSN or webhook URL whose userinfo is a bare token: the long-token
+    # half of the URL rule in _PATTERNS, which redact() alone had
+    _hint(("@",),
+          re.compile(r"(?:(?<=http://)|(?<=https://))[A-Za-z0-9_-]{20,}(?=@)")),
+]
+
+
 _PATTERNS = [
     # Groq keys, AWS access key ids, bare JWTs (three base64url parts)
     re.compile(r"\bgsk_[A-Za-z0-9]{20,}"),
@@ -215,22 +335,19 @@ _PATTERNS = [
     # a long id as a string and kept the same number as an int.)
     # GitHub tokens
     re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    # an opaque credential of any issuer: a long unbroken run of token
-    # characters with a digit and an upper-case letter in it. The app's own
-    # 44-byte token reached the log verbatim because every pattern above
-    # expects a recognisable prefix (live 12-11). Not preceded by a URL
-    # character, so a long path or URL still reads.
-    re.compile(r"(?<![A-Za-z0-9/._:=-])"
-               r"(?=[A-Za-z0-9_-]{32,}(?![A-Za-z0-9_-]))"
-               r"(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Z])"
-               r"[A-Za-z0-9_-]{32,}"),
+    # (an opaque credential of any issuer - the app's own 44-byte token that
+    # reached the log verbatim, live 12-11 - is the entropy gate's job, in
+    # _scrub_credential_classes below. The ungated pattern that stood here
+    # took any 32 token characters with a digit and a capital, so a long class
+    # name, an IMG_2024... filename and the body of a data:image were
+    # redacted too, and the deliverable scan refused those files (12-19).)
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
     # Authorization headers
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{10,}"),
     # Telegram bot token: 123456789:AAH...
     re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"),
     # common API key shapes: sk-..., nvapi-..., AIza..., xoxb-...
-    re.compile(r"\b(?:sk|pk|nvapi|xox[baprs]|AIza)[A-Za-z0-9_-]{15,}\b"),
+    _GENERIC_PREFIX,
     # --- wider set (comparison row 52; shapes from Hermes redact_*) ---
     # Authorization / proxy / api-key header lines, any scheme
     re.compile(r"(?i)(\b(?:proxy-)?authorization\s*[:=]\s*[\"']?"
@@ -255,9 +372,7 @@ _PATTERNS = [
                r"PASSWD|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?)\s*=\s*"
                r"[\"']?)[^\s\"']{6,}"),
     # more vendor shapes
-    re.compile(r"\b(?:sk-ant-|sk-or-v1-|sk-proj-|hf_|glpat-|npm_|"
-               r"shpat_|rk_live_|sk_live_|pk_live_|SG\.|ya29\.|"
-               r"dop_v1_|xapp-|AKID|sq0atp-)[A-Za-z0-9._-]{12,}"),
+    _NAMED_PREFIXES,
     # a key cut short for display: sk-or-v1-ab12cd34... or ghp_ab12**** :
     # prefix + 6 or more chars + an ellipsis or masking
     re.compile(r"\b(?:sk-ant-|sk-or-v1-|sk-proj-|sk-|hf_|gh[pousr]_|"
@@ -316,6 +431,14 @@ def forget_secret(value: str) -> None:
 # ("secret:SHOP_PW" looks like a labelled secret to every one of them). Hold
 # placeholders aside, scrub, put them back.
 _PLACEHOLDER = re.compile(r"\{\{\s*secret:[A-Za-z0-9_.-]{1,40}\s*\}\}")
+# AN INLINE PICTURE IS BYTES, NOT TEXT (12-19): the body of a data:image was
+# read as a run of token characters and redacted, so an HTML deliverable with
+# an inline chart failed the secret scan. It is held aside with the
+# placeholders. Only media types: a data:text URI can carry a key in clear,
+# and it is scrubbed like any other text.
+_HELD = re.compile(_PLACEHOLDER.pattern
+                   + r"|\bdata:(?:image|audio|video|font)/[A-Za-z0-9.+-]+"
+                     r";base64,[A-Za-z0-9+/]+={0,2}")
 
 
 def hold_placeholders(text: str) -> tuple:
@@ -325,7 +448,7 @@ def hold_placeholders(text: str) -> tuple:
         held.append(m.group(0))
         return "\x00ph%d\x00" % (len(held) - 1)
 
-    return _PLACEHOLDER.sub(keep, text), held
+    return _HELD.sub(keep, text), held
 
 
 def release_placeholders(text: str, held: list) -> str:
@@ -335,15 +458,27 @@ def release_placeholders(text: str, held: list) -> str:
 
 
 def redact_literals(text: str) -> str:
-    """Egress scrub for owner-facing chat (S8): exact registered secrets
-    and private-key blocks only. The prose patterns stay off this path so
-    a legitimate recall reply ("your gate code is 48291") still reads."""
+    """Egress scrub for owner-facing chat (S8): exact registered secrets,
+    private-key blocks, and keys that carry their issuer's prefix. The prose
+    patterns stay off this path so a legitimate recall reply ("your gate
+    code is 48291") still reads, and so does the entropy gate: a file link's
+    token or a booking reference is something he is meant to read.
+
+    A PREFIXED KEY IS NEVER ECHOED (rows 24 and 52, 12-19): this path knew
+    only registered literals, so an sk-proj- or ghp_ key that reached a reply
+    by any route the other scrubs missed - a worker's own words, a model that
+    reconstructed one, a value no scrub had seen - went to his chat as
+    written. The prefix is the confidence: sk-, ghp_, xoxb-, AIza and the
+    rest of _KEY_SHAPES are not words."""
     if not text:
         return text
     for lit in sorted(_LITERALS, key=len, reverse=True):
         if lit in text:
             text = text.replace(lit, "[redacted]")
-    return _redact_pem(text)
+    text = _redact_pem(text)
+    text, held = hold_placeholders(text)
+    text = _sub_shapes(text, _CHAT_SHAPES)[0]
+    return release_placeholders(text, held)
 
 
 def redact(text: str) -> str:
@@ -374,14 +509,19 @@ def redact(text: str) -> str:
 # query strings, so a gate code or a recall answer stays verbatim (his
 # words are stored as written; only credential shapes are scrubbed).
 _KEY_SHAPES = [
-    re.compile(r"\bgsk_[A-Za-z0-9]{20,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b"),
-    re.compile(r"\b(?:sk|pk|nvapi|xox[baprs]|AIza)[A-Za-z0-9_-]{15,}\b"),
-]
+    _hint(("gsk_",), re.compile(r"\bgsk_[A-Za-z0-9]{20,}")),
+    _hint(("AKIA", "ASIA"), re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b")),
+    _hint(("eyJ",), re.compile(
+        r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")),
+    _hint(("ghp_", "gho_", "ghu_", "ghs_", "ghr_"),
+          re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
+    _hint(("github_pat_",), re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    _hint((":",), re.compile(r"\b\d{6,12}:[A-Za-z0-9_-]{30,}\b")),
+    _GENERIC_PREFIX,
+] + _VENDOR_SHAPES
+
+# what a chat reply is scrubbed of besides literals (see redact_literals)
+_CHAT_SHAPES = _KEY_SHAPES + [_NAMED_PREFIXES]
 
 # ---- credential classes (12-16): hidden on every path a value leaves by ---
 # A log line, an error body and a tool result are three ways the same value
@@ -453,11 +593,29 @@ _CRED_CLASSES = [
 
 
 # an unbroken run long enough to be a credential with no label and no known
-# prefix. Shannon entropy over the run decides, with detect-secrets'
-# Base64HighEntropyString threshold (high_entropy_strings.py, Apache-2.0).
+# prefix. Shannon entropy over the run decides, after detect-secrets'
+# Base64HighEntropyString (high_entropy_strings.py, Apache-2.0); since 12-19
+# the threshold scales with the run's length and a word test sits beside it
+# (looks_random below).
+# A FULL STOP ENDS A SENTENCE, NOT A RUN (12-19): the run refused to match
+# when a '.' followed it, which kept a filename readable and also kept a key
+# that ended a sentence. A dot followed by a token character is a filename;
+# a dot followed by a space or the end is punctuation.
 _ENTROPY_RUN = re.compile(
-    r"(?<![A-Za-z0-9_/.:=+-])([A-Za-z0-9_+-]{24,})(?![A-Za-z0-9_+=.-])")
-ENTROPY_LIMIT = 4.5
+    r"(?<![A-Za-z0-9_/.:=+-])([A-Za-z0-9_+-]{24,})"
+    r"(?![A-Za-z0-9_+=/-])(?!\.[A-Za-z0-9])")
+# the same with the standard base64 alphabet: an AWS secret access key is 40
+# characters with '/' and '+' in it and matched none of the runs above. It
+# must hold a '/' or a '+' (otherwise the run above has it) and may not start
+# or end with '/', so a path is never read as one; a path is also wordy, which
+# the gate below refuses.
+_B64_RUN = re.compile(
+    r"(?<![A-Za-z0-9_/.:=+-])([A-Za-z0-9+][A-Za-z0-9+/]{22,}[A-Za-z0-9+]={0,2})"
+    r"(?![A-Za-z0-9_+/=-])(?!\.[A-Za-z0-9])")
+RUN_MAX = 256           # longer than any key: a payload, not a credential
+# an IPFS v0 content id is 46 base58 characters starting Qm: random by
+# construction and public by purpose
+_CID = re.compile(r"Qm[1-9A-HJ-NP-Za-km-z]{44}")
 
 
 def shannon_entropy(data: str) -> float:
@@ -473,17 +631,53 @@ def shannon_entropy(data: str) -> float:
     return -sum((c / n) * log2(c / n) for c in counts.values())
 
 
-def _credential_run(run: str) -> bool:
-    """A bare run that is a credential on its own: mixed case, a digit, and
-    high entropy. A git SHA is 40 hex characters and stays readable, and so
-    does an upper-case id such as a ULID."""
-    if not any(c.islower() for c in run) or not any(c.isupper() for c in run):
+_SEGMENTS = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+|[^A-Za-z0-9]")
+
+
+def _structure(run: str) -> float:
+    """The share of a run that reads as words, dates or separators: camel and
+    snake segments of four letters or more, digit groups of four or more, and
+    the punctuation between them. A class name or a camera filename is mostly
+    that (0.8 and up); a random token almost never is - measured on 5,000
+    random tokens per alphabet and length, the 99.9th percentile was 0.75 at
+    24 characters and lower above it."""
+    good = 0
+    for seg in _SEGMENTS.findall(run):
+        if len(seg) >= 4 or not seg.isalnum():
+            good += len(seg)
+    return good / len(run)
+
+
+def looks_random(run: str) -> bool:
+    """THE UNLABELLED GATE (rows 24 and 52, 12-19): is this run a credential
+    on its own, with no label and no issuer prefix to say so?
+
+    The old test was "mixed case, a digit, entropy over 4.5 bits", and 4.5 is
+    a ceiling a 24-character run can barely reach (log2(24) is 4.58), so a
+    random 24 to 30 character key was almost never caught while a long class
+    name was. Three questions instead, each measured on random tokens of the
+    alphabets keys use and on the identifiers, filenames and hashes a log
+    holds (tests/test_secret_leak_table.py): does it hold the character
+    classes a key holds, is its entropy near what a random string of its
+    length would have, and is it NOT made of words and dates. A hex run is a
+    hash or a SHA and stays readable, and so does an upper-case id shorter
+    than 32 (a ULID)."""
+    n = len(run)
+    if n < 24 or n > RUN_MAX:
         return False
-    if not any(c.isdigit() for c in run):
+    lower = any(c.islower() for c in run)
+    upper = any(c.isupper() for c in run)
+    if not any(c.isdigit() for c in run) or not upper:
         return False
-    if re.fullmatch(r"[0-9a-fA-F]+", run):
+    if not lower and n < 32:
         return False
-    return shannon_entropy(run) > ENTROPY_LIMIT
+    if re.fullmatch(r"[0-9a-fA-F]+", run) or _CID.fullmatch(run):
+        return False
+    from math import log2
+    ceiling = log2(min(n, 64 if lower else 36))
+    if shannon_entropy(run) < 0.8 * ceiling:
+        return False
+    return _structure(run) < 0.75
 
 
 def _scrub_credential_classes(text: str) -> str:
@@ -491,14 +685,23 @@ def _scrub_credential_classes(text: str) -> str:
         if m.lastindex:                      # keep the label, hide the value
             return m.group(1) + "[redacted]"
         return "[redacted]"
+    # the issuer shapes and the key shapes, on every path, and first (12-19):
+    # a JWT and a Telegram bot token were hidden from the model by _KEY_SHAPES
+    # and kept in a tool result and an error body, which read only the list
+    # below; and the short prefix rule there took "SG." plus the first part
+    # of a SendGrid key and left the second part for the reader
+    text = _sub_shapes(text, _KEY_SHAPES)[0]
     text = _redact_assignments(text)
     for p in _CRED_CLASSES:
         text = p.sub(_password_assign_sub if p is _PASSWORD_ASSIGN_RE
                      else _sub, text)
 
     def _run(m: re.Match) -> str:
-        return "[redacted]" if _credential_run(m.group(1)) else m.group(0)
-    return _ENTROPY_RUN.sub(_run, text)
+        return "[redacted]" if looks_random(m.group(1)) else m.group(0)
+    text = _ENTROPY_RUN.sub(_run, text)
+    return _B64_RUN.sub(
+        lambda m: _run(m) if ("/" in m.group(1) or "+" in m.group(1))
+        else m.group(0), text)
 
 
 def redact_credentials(text: str) -> str:
@@ -537,11 +740,7 @@ def scrub_ingest(text: str) -> tuple[str, int]:
     and /v1/history). Returns (scrubbed, count)."""
     if not text:
         return text, 0
-    n = 0
-    for p in _KEY_SHAPES:
-        text, k = p.subn(SECRET_MARKER, text)
-        n += k
-    return text, n
+    return _sub_shapes(text, _KEY_SHAPES, SECRET_MARKER)
 
 
 # A payload string that is an inline data URI is bytes in a string, not text
@@ -581,8 +780,8 @@ def redact_egress(text: str) -> str:
     text = _redact_pem(text)
     from . import secrets
     text = secrets.scrub(text)
-    for p in _KEY_SHAPES:
-        text = p.sub("[redacted]", text)
+    # (the key shapes run inside _scrub_credential_classes since 12-19; a
+    # second pass here was the same thirty scans twice on every request)
     text = _scrub_credential_classes(text)
     text = _SSN_RE.sub("[redacted]", text)
     return _scrub_cards(text)

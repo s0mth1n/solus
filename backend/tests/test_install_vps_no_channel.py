@@ -38,6 +38,26 @@ import pytest
 from install_vps_support import *  # noqa: F401,F403
 
 
+def _shim_systemd_run(bin_dir, tmp_path):
+    """A systemd-run that proves the sandbox, the way the suite's other step-9
+    cases shim it, and logs that it was asked.
+
+    THE HOST'S SYSTEMD-RUN IS NOT PART OF THIS CASE (main 12-19). These two
+    ran whatever systemd-run the host had: on a container with the binary and
+    no running systemd it said "System has not been booted with systemd", the
+    proof failed, and the install exited 1 for a reason that has nothing to do
+    with a channel; on a laptop it would ask polkit. The proof itself is
+    pinned in test_install_vps_defects.py; here it has to answer the same on
+    every host."""
+    log = tmp_path / "systemd-run.log"
+    _shim(bin_dir, "systemd-run", f"""\
+#!/bin/sh
+echo "$@" >> {log}
+printf 'sandbox: proven\\njob: ok\\n'
+""")
+    return log
+
+
 def test_an_install_with_no_working_channel_still_finishes(tmp_path):
     """The proof box installed fine and exited 1, because health could not
     reach Telegram with a fake token. A channel he has to replace is not a
@@ -69,6 +89,7 @@ exit 0
           'while [ "$1" != "--" ]; do shift; done\n'
           'shift\n'
           'exec "$@"\n')
+    unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
     env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
     env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
@@ -86,6 +107,7 @@ exit 0
     # the fake health says FAILED, so the install must say why and still finish
     assert "no channel can" in out, out
     assert "Put a working one in" in out, out
+    assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
     manifest = tmp_path / "root/etc/solus/install-manifest.txt"
     assert manifest.read_text().splitlines()[0].startswith("# complete"), \
         manifest.read_text()
@@ -119,6 +141,7 @@ exit 0
 """)
     _shim(bin_dir, "journalctl", '#!/bin/sh\necho "solus up"\nexit 0\n')
     _venv_shim(bin_dir)
+    unit_log = _shim_systemd_run(bin_dir, tmp_path)
     env = _env(tmp_path, repo, bin_dir)
     env.pop("SOLUS_TEST_FAST")            # step 9 runs for real
     env["SOLUS_SOAK_SECONDS"] = "10"      # exercised, at a cost a test can pay
@@ -137,6 +160,7 @@ exit 0
     assert "No module named solus" not in out, out
     assert "Solus is running" in out, out
     assert "restart solus" in log.read_text()
+    assert "--uid=solus" in unit_log.read_text()   # the shim, not the host's
 
 
 def test_a_failed_health_does_not_finish_as_success(tmp_path):
