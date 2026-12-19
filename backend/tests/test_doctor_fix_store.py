@@ -83,3 +83,34 @@ def test_a_dry_run_does_not_call_the_folder_it_would_create_missing(tmp_path):
         assert not any(k.startswith(("perm:data_dir", "tmp")) for k in got), got
     finally:
         srv.stop()
+
+
+def test_the_schema_repair_backs_up_the_database_it_read(tmp_path, monkeypatch):
+    """#160: the store open at a path other than <data_dir>/solus.db is the
+    one repaired and the one copied first; a solus.db sitting at the
+    configured path is not touched and is not what the backup is taken from.
+    """
+    from solus.store import Store
+    app, srv = _app(tmp_path)
+    try:
+        decoy = os.path.join(app.cfg.data_dir, "solus.db")
+        before = open(decoy, "rb").read()
+        other = Store(str(tmp_path / "elsewhere"))
+        app.store = other
+        migrations._set_version(other.db, migrations.CURRENT - 1)
+        other.db.commit()
+        seen = []
+        real = migrations.apply
+
+        def spy(db, db_path, data_dir, schema):
+            seen.append(db_path)
+            return real(db, db_path, data_dir, schema)
+        monkeypatch.setattr(migrations, "apply", spy)
+        got = _repairs(app)
+        assert got.get("schema", {}).get("ok"), got
+        real_path = os.path.realpath(str(tmp_path / "elsewhere" / "solus.db"))
+        assert [os.path.realpath(p) for p in seen] == [real_path], seen
+        assert migrations.version(other.db) == migrations.CURRENT
+        assert open(decoy, "rb").read() == before
+    finally:
+        srv.stop()

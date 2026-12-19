@@ -1678,6 +1678,24 @@ def _set_scalar(text: str, section: str | None, key: str, value) -> str | None:
     return None
 
 
+def _db_file(db, data_dir: str) -> str:
+    """The file the connection has open, read from the connection itself.
+
+    THE BACKUP IS OF THE DATABASE THAT IS MIGRATED (#160, 12-19): the schema
+    repair read the version through app.store.db and then handed migrations
+    a path rebuilt from cfg.data_dir, so a store open anywhere else had its
+    pre-migration copy taken from another file, or from none. The path is the
+    one SQLite reports for the main schema; only a connection that reports
+    none (an in-memory store) falls back to the configured one."""
+    try:
+        for row in db.execute("PRAGMA database_list").fetchall():
+            if row[1] == "main" and row[2]:
+                return str(row[2])
+    except Exception:           # noqa: BLE001 - fall back, the caller reports
+        pass
+    return os.path.join(data_dir, "solus.db")
+
+
 def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
     """Fix the safe problems doctor() reports, and only those: a missing
     data folder or subfolder, a mode loosened on the data folder or a
@@ -1795,8 +1813,7 @@ def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
                                  "SCHEMA", "")
                 do("schema",
                    f"applied migrations {found} -> {_mig.CURRENT}",
-                   lambda: _mig.apply(db, os.path.join(cfg.data_dir,
-                                                      "solus.db"),
+                   lambda: _mig.apply(db, _db_file(db, cfg.data_dir),
                                       cfg.data_dir, schema),
                    would=f"would apply migrations {found} -> {_mig.CURRENT}")
     except Exception as e:      # noqa: BLE001 - the store is not repaired here
