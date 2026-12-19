@@ -629,6 +629,37 @@ def shell_action_key(command: str) -> str:
     return ""
 
 
+# A STANDING RULE FOR A TOOL, NOT FOR ITS ARGUMENTS (#233, row 144). An MCP
+# or connector tool was carded every single time, because "the next call may
+# carry different arguments". True, and beside the point: what he is
+# vouching for is the tool. The rule is keyed by server and tool, so another
+# call to the same tool is covered and a different tool is not. What a rule
+# may never cover is a tool that sends, posts, pays, moves money, deletes or
+# acts on a device: those keep the card every time, and the card says why.
+_TOOL_NEVER_SAVE = re.compile(
+    r"(?i)(?:^|[_:\-.])(send|post|publish|pay|purchase|buy|order|book|"
+    r"delete|remove|destroy|drop|truncate|transfer|upload|sms|call|dial|"
+    r"tap|click|type|install|uninstall|invite|share|reply|comment|"
+    r"refund|open)(?:[_:\-.]|$)")
+
+
+def tool_standing_key(name: str, key: str = "") -> tuple[str, str]:
+    """(the key a standing approval would use for this tool, why it can
+    never have one). Keyed by the tool, never by its arguments (#233)."""
+    name = str(name or "")
+    if not name:
+        return "", "there is no tool to name"
+    if name.startswith("phone_"):
+        return "", "it acts on his phone"
+    m = _TOOL_NEVER_SAVE.search(name)
+    if m:
+        return "", "it can " + m.group(1)
+    k = (str(key or "") or ("tool:" + name)).strip()
+    if len(k) > 80:
+        return "", "its name is too long to key a rule on"
+    return k, ""
+
+
 def always_ask(command: str) -> bool:
     return any(p.search(command) for p in NEVER_ALWAYS)
 
@@ -20068,6 +20099,33 @@ class Solus:
         # the stop branch would end the running tasks instead; and first in
         # this function, because "carry on with the schedules" would otherwise
         # be read as a continuation of a running task.
+        # "ALWAYS RUN THAT ONE WITHOUT ASKING" IS THE SAME ANSWER AS THE
+        # BUTTON (#233). The Always tap writes a rule; saying it in plain
+        # words writes the same rule, for the tool he was last asked about.
+        # Only that tool, and only when it could be saved at all: a send or a
+        # delete is never covered, and the reply says why instead of quietly
+        # ignoring him.
+        if isinstance(text, str) and _ALWAYS_PLAIN.search(text):
+            _k = str(getattr(self, "_standing_key", "") or "")
+            _why = str(getattr(self, "_standing_key_why", "") or "")
+            if _k:
+                self.store.rule_grant(_k)
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "Done. I won't ask about that one again - it is the tool "
+                    "itself, not the arguments you just gave.",
+                    reply_to=item.get("message_id"), path="always_plain")
+                self.trace("always_plain", key=_k)
+                return True
+            if _why:
+                self.store.add_message(CHAT_SESSION, "user", text)
+                await self._send_and_record(
+                    "I can't stop asking about that one: " + _why
+                    + ". Sending, paying, deleting and anything that acts on "
+                    "a device are asked every time.",
+                    reply_to=item.get("message_id"), path="always_plain")
+                self.trace("always_plain_refused", why=_why)
+                return True
         if isinstance(text, str) and _PAUSE_PLAIN.match(text):
             self.pause(text.strip()[:200])
             self.store.add_message(CHAT_SESSION, "user", text)
@@ -36290,8 +36348,18 @@ class Solus:
                         "MCP tools). The owner can mark the job or goal for "
                         "full tools in the app.")
             if mcp.risky(name):
-                # asked every time: no "Always" button, no standing rule,
-                # because the next call may carry different arguments
+                # A RULE HE CAN KEEP, AND ONE HE CANNOT (#233). The tool is
+                # what he is asked about, so the rule is keyed by server and
+                # tool: another call to the same tool is covered, a different
+                # tool is not. A tool that sends, posts, pays, deletes or acts
+                # on a device is never covered, and the card says why.
+                _key, _why = tool_standing_key(
+                    name, getattr(mcp, "action_key", lambda _n: "")(name))
+                self._standing_key = _key
+                self._standing_key_why = _why
+                if _key and self.store.rule_allows(_key):
+                    self.trace("standing_rule_used", tool=name, key=_key)
+                    return await mcp.call(name, args)
                 card, complete = mcp.describe(name, args)
                 if not complete:
                     return ("denied: the arguments are too long to show "
@@ -36299,8 +36367,11 @@ class Solus:
                             "Retry with shorter arguments.")
                 try:
                     granted = await self._ask_approval(
-                        task_id, card, "", limit=1500,
-                        label=self._task_label(task_id), kind="command")
+                        task_id, card, _key, limit=1500,
+                        label=self._task_label(task_id), kind="command",
+                        wants=("A standing rule cannot cover this one: "
+                               + _why + ".") if _why else "",
+                        no_remember=_why)
                 except ApprovalTooLong:
                     # not the owner's refusal: no strike, the call is not made
                     return ("error: the approval card is too long for one "
@@ -39048,6 +39119,11 @@ _PAUSE_PLAIN = re.compile(
     r"|stop (?:" + _AUTO_WORK.replace("everything|", "") + r")(?: for now)?"
     r"|go quiet(?: for now)?"
     r")\s*[.!]*\s*$", re.I)
+_ALWAYS_PLAIN = re.compile(
+    r"(?i)\b(?:always|from now on|every time|going forward)\b"
+    r"[^.!?\n]{0,60}?\b(?:without asking|without asking me|don'?t ask|"
+    r"do not ask|no need to ask|stop asking|without a card|"
+    r"without checking with me)\b")
 _BARE_RESUME = re.compile(r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:resume|unpause)\s*[.!]*\s*$", re.I)
 _RESUME_PLAIN = re.compile(
     r"^\s*(?:(?:ok|okay|alright|right)[,. ]+)?(?:"
