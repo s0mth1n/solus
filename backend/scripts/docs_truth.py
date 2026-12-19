@@ -369,6 +369,20 @@ def check(docs=None) -> list:
                 yield {"doc": d, "claim": name, "line": i,
                        "status": got["status"], "detail": got["detail"]}
 
+    # A STATUS CELL THAT SAYS BUILT MUST NAME A FILE THAT IS THERE (issue #135).
+    # The mechanism-finds table's Status column is not a claim marker, so the
+    # loop above never reads it; a row whose file was renamed would keep saying
+    # "built" and a reader would follow a path that is gone.
+    if any(os.path.basename(d) == "COMPARISON.md" for d in docs):
+        import mechanism_status
+        for f in mechanism_status.findings(
+                texts.get("docs/COMPARISON.md", ""), BACKEND):
+            yield {"doc": "docs/COMPARISON.md",
+                   "claim": f"row_{f['row']} status", "line": f["line"],
+                   "status": "failed",
+                   "detail": (f"the row says built and names {f['path']}, "
+                              f"which is not in the tree")}
+
 
 def report(results: list) -> str:
     n = {k: sum(1 for r in results if r["status"] == k)
