@@ -132,14 +132,51 @@ def runtime_tree(exe: str) -> str:
     /usr/local/bin/node is often a symlink into /opt/node22/bin/node, or the
     binary sits under ~/.nvm/versions/node/vX/bin - and landlock checks the
     RESOLVED path. So the prefix is the parent of the real binary's bin/.
+
+    ONLY A bin/ FOLDER'S PARENT, AND NEVER HOME OR / (main 12-19, review of
+    PR #76). This used to fall back to the binary's own folder when it was
+    not in a bin/, so ~/node gave $HOME - and ~/bin/node gives $HOME as
+    bin/'s parent - which put ~/.ssh/id_*, ~/.git-credentials and ~/.netrc
+    in the floor's wall, the files allow_list keeps out on purpose.
+    covers_store only guards the data folder. So a binary outside a bin/
+    gets no tree, and a tree that is or holds the home folder, is /, or
+    holds /etc is refused: the runner then starts node with the floor's own
+    allowlist and nothing added.
     """
     if not exe:
         return ""
     real = os.path.realpath(exe)
     bindir = os.path.dirname(real)
-    if os.path.basename(bindir) == "bin":
-        return os.path.dirname(bindir)
-    return bindir
+    if os.path.basename(bindir) != "bin":
+        return ""
+    tree = os.path.dirname(bindir)
+    return "" if _too_wide(tree) else tree
+
+
+def _homes() -> set:
+    """Every folder that could be this user's home: $HOME and the passwd
+    entry's, since a child can be handed either."""
+    out = {os.path.expanduser("~")}
+    try:
+        import pwd
+        out.add(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError, OSError):
+        pass
+    return {h for h in out if h and h != "~"}
+
+
+def _too_wide(tree: str) -> bool:
+    """True when allowing *tree* would allow the home folder or /etc: it is
+    one of them, holds one, or is /. Resolved paths, "/"-boundary compare."""
+    tree = os.path.realpath(tree)
+    if tree == "/":
+        return True
+    prefix = tree.rstrip("/") + "/"
+    for target in _homes() | {"/etc"}:
+        target = os.path.realpath(target)
+        if target == tree or target.startswith(prefix):
+            return True
+    return False
 
 
 def runtime_wall(exe: str, here: str, data_dir: str):
