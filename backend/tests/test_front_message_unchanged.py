@@ -26,7 +26,14 @@ GOLDEN = (pathlib.Path(__file__).resolve().parent / "fixtures"
 
 
 def _norm(text: str) -> str:
-    return re.sub(r'id=[0-9a-f]{12}', "id=X", text)
+    # THE TURN'S ID MOVED INTO ITS OWN LINE (12-19). It used to appear only as
+    # `id=...` inside the wrapper sentence; the cache work moved it to the
+    # "Now, for this turn" block as "The turn's id is <hex>", which the old
+    # pattern does not match, so the golden baked in one run's random id and
+    # the test failed on every run after it. Both spellings are the same value
+    # and both are normalised here.
+    text = re.sub(r"id=[0-9a-f]{12}", "id=X", text)
+    return re.sub(r"The turn's id is [0-9a-f]{12}", "The turn's id is X", text)
 
 
 def _build(label: str) -> str:
