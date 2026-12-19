@@ -181,6 +181,16 @@ def test_the_shell_tool_refuses_when_its_folder_covers_the_store(
         tmp_path, monkeypatch, wall):
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     monkeypatch.setattr(tools, "_scratch", lambda ctx: str(data))
+    before = (data / "solus.db").read_bytes()
     out = _shell(ctx, "cat solus.db", data / "out")
     assert "covers the app's own data folder" in out, out
     assert "Nothing was run" in out, out
+    # THE SENTENCE IS NOT THE FACT (12-19): a shell that ran the command and
+    # then printed the refusal passes every line above. The claim is about
+    # the store, so read the store: its contents are not in the output, and
+    # a command that tries to write to it leaves it byte for byte as it was.
+    assert "HIS MEMORY" not in out, out
+    tamper = _shell(ctx, "sh -c 'echo TAMPERED >> solus.db'", data / "out")
+    assert "Nothing was run" in tamper, tamper
+    assert (data / "solus.db").read_bytes() == before, (
+        "the shell wrote to the store while saying it refused")

@@ -35,6 +35,12 @@ def test_an_unknown_store_still_withdraws_a_claim(tmp_path):
                               "ok": False, "gone": 0, "unknown": True}
     out = app._claim_guard(CLAIMING, mid)
     assert "did not save on my side" in out, out
+    # THE SENTENCE IS NOT THE FACT (12-19): the fact is that the guard stood
+    # the claim down. The claiming sentence is gone from the answer, and the
+    # same reply with no claim behind it is left exactly as it was.
+    assert CLAIMING not in out, out
+    assert app._claim_guard(CLAIMING, 9999) == CLAIMING, (
+        "the guard rewrote an answer that had no claim behind it")
 
 
 def test_a_known_no_change_still_replaces_a_plain_correction_answer(tmp_path):
