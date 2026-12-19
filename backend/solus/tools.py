@@ -12266,7 +12266,22 @@ def _history_search(args, ctx, app):
         return ("error: history_search needs a query to search, or ids to "
                 "open the messages behind the summary")
     hits = ctx.store.history_search(args["query"])
-    return "\n".join(hits) if hits else "no matching messages"
+    if hits:
+        return "\n".join(hits)
+    # AN HONEST NO SAYS WHERE IT LOOKED (12-19, #241). "no matching messages"
+    # named nothing: not the room, not the words, not the window - so a reader
+    # could not tell an empty history from a query that could never match, and
+    # the difference matters here because the store needs every word to
+    # appear, which a question phrased as a sentence usually will not do.
+    words = [w for w in str(args["query"]).split() if len(w) > 2]
+    used = words[:4]
+    more = (f" - the first four of the {len(words)} words it could search, "
+            "so a word later in the sentence was not looked for"
+            if len(words) > 4 else "")
+    return ("nothing matched in his chat history: searched the live "
+            "conversation, the archive and the rolling summaries for "
+            + (", ".join(repr(w) for w in used) if used else "the query")
+            + " over the last 365 days" + more + ". Nothing was changed.")
 
 
 def _history_open(args, ctx):
