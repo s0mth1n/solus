@@ -32040,7 +32040,7 @@ class Solus:
         whether the source moved and whether the delivered file differs
         (main 12-10)."""
         import shutil
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id, create=True)
         os.makedirs(scratch, exist_ok=True)
         dst = os.path.join(scratch, dest_name)
         before = self._sha(src)
@@ -33041,7 +33041,7 @@ class Solus:
         JSON lines and go through our tg, so reporting is unchanged."""
         from . import config as configmod
         from . import shellrun
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id, create=True)
         os.makedirs(scratch, exist_ok=True)
         env = shellrun.scrub_env()
         for p in self.cfg.providers:
@@ -33295,23 +33295,50 @@ class Solus:
         registered list is rebuilt from the task's event rows (shared
         store: the same rows a worker subprocess wrote)."""
         out = []
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        scratch = self._task_scratch(task_id)
         for e in self.store.task_events(task_id, 400):
             if e["kind"] != "file" or not e["ok"] or e["name"] != "file_done":
                 continue
             p = (e["detail"] or "").strip()
             if not p:
                 continue
+            # both scratch roots: the workspace one is where a worker
+            # writes today, the data dir is where a row written before the
+            # 12-16 move points, and a retry reads rows from either.
+            old = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
             cands = [p] if os.path.isabs(p) else [
                 os.path.join(self.cfg.data_dir, p),
                 os.path.join(scratch, os.path.basename(p)),
                 os.path.join(scratch, p),
+                os.path.join(old, os.path.basename(p)),
+                os.path.join(old, p),
                 os.path.join(self.cfg.data_dir, "out", os.path.basename(p)),
             ]
             hit = next((c for c in cands if os.path.isfile(c)), None)
             if hit and hit not in out:
                 out.append(hit)
         return out
+
+    def _task_scratch(self, task_id, create: bool = False) -> str:
+        """The folder this task's worker writes in.
+
+        Under the workspace since 12-16 (shellrun.scratch_root says why:
+        the data dir is 0750 and a sandboxed command runs as the shell
+        user), with the data dir kept as the fallback for a box with no
+        usable workspace. One function, because four readers answered
+        this from the data dir alone after the move and every one of them
+        was looking at a folder nothing writes to any more."""
+        try:
+            from . import shellrun as _sr
+            path = _sr.task_scratch(task_id)
+            if create:
+                _sr.make_scratch(path)
+            return path
+        except OSError:
+            path = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+            if create:
+                os.makedirs(path, exist_ok=True)
+            return path
 
     def _task_scratch_files(self, task_id: int, allow_text: bool = False,
                             exts: tuple | None = None,
@@ -33322,32 +33349,36 @@ class Solus:
         so an unrequested PDF a worker made on its own initiative stays
         undelivered (D901). Internal artifacts, dotfiles, empty files and
         the worker's bookkeeping never count."""
-        scratch = os.path.join(self.cfg.data_dir, "out", f"w{task_id}")
+        roots = [self._task_scratch(task_id),
+                 os.path.join(self.cfg.data_dir, "out", f"w{task_id}")]
         out = []
-        for root, dirs, names in os.walk(scratch):
-            depth = root[len(scratch):].count(os.sep)
-            # an abs-path write lands under <scratch>/rootfs/... after the
-            # reroute, which is deeper than the old 3-level prune reached:
-            # the scan looked in the wrong place for exactly the files it
-            # was added to find (live 12-09, runs 2/3/5)
-            if depth >= 6:
-                dirs[:] = []
+        for scratch in roots:
+            if not os.path.isdir(scratch):
                 continue
-            dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
-            for n in names:
-                if exts and not n.lower().endswith(exts):
-                    continue        # a pdf-only ask admits only pdfs
-                p = os.path.join(root, n)
-                try:
-                    if not os.path.isfile(p) or os.path.getsize(p) == 0:
+            for root, dirs, names in os.walk(scratch):
+                depth = root[len(scratch):].count(os.sep)
+                # an abs-path write lands under <scratch>/rootfs/... after the
+                # reroute, which is deeper than the old 3-level prune reached:
+                # the scan looked in the wrong place for exactly the files it
+                # was added to find (live 12-09, runs 2/3/5)
+                if depth >= 6:
+                    dirs[:] = []
+                    continue
+                dirs[:] = [d for d in dirs if not d.startswith((".", "~"))]
+                for n in names:
+                    if exts and not n.lower().endswith(exts):
+                        continue        # a pdf-only ask admits only pdfs
+                    p = os.path.join(root, n)
+                    try:
+                        if not os.path.isfile(p) or os.path.getsize(p) == 0:
+                            continue
+                    except OSError:
                         continue
-                except OSError:
-                    continue
-                if _internal_artifact(p, allow_text) or p in out:
-                    continue
-                out.append(p)
-                if len(out) >= limit:
-                    return out
+                    if _internal_artifact(p, allow_text) or p in out:
+                        continue
+                    out.append(p)
+                    if len(out) >= limit:
+                        return out
         return out
 
     def _task_model_get(self, task_id: int):
