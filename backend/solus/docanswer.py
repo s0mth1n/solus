@@ -258,7 +258,9 @@ def answer(store, question: str, claims: list | None = None,
             # (12-19): prefer_named only reorders what retrieval returned, so
             # a file that ranked out was reported as saying nothing about a
             # question it in fact answers.
-            extra = _docindex.passages_in(store, named, asked)
+            extra = _docindex.passages_in(
+                store, named, asked,
+                score=lambda text: len(asked & words(text)))
             if extra:
                 got = extra + [p for p in got
                                if p.get("document") not in named]

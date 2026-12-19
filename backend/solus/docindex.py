@@ -179,13 +179,19 @@ def named_documents(store, question: str) -> list:
     return [n for _at, n in found]
 
 
-def passages_in(store, names: list, want: set, limit: int = 3) -> list:
+def passages_in(store, names: list, want: set, limit: int = 3,
+                score=None) -> list:
     """The passages of these documents, ranked by how much of the question
     they carry.
 
     THE NAMED FILE GETS ITS OWN LOOK (12-19): prefer_named only reorders what
     retrieval already returned, so a file that ranked out was called silent
-    without being read. This reads it, whatever the search said."""
+    without being read. This reads it, whatever the search said.
+
+    ONE SCORER, NOT TWO (12-19): the ranking and the sentence about silence
+    have to agree on "how much of the question is in this text", so the caller
+    passes its own word function (docanswer.words, which strips punctuation
+    and stop words) rather than this splitting on whitespace beside it."""
     if not names:
         return []
     marks = ",".join("?" for _ in names)
@@ -196,12 +202,13 @@ def passages_in(store, names: list, want: set, limit: int = 3) -> list:
             "ORDER BY document, idx", tuple(names)).fetchall()
     except Exception:      # noqa: BLE001 - no index, nothing to read
         return []
+    if score is None:
+        def score(text):
+            return len(want & {w for w in str(text or "").lower().split()})
     scored = []
     for r in rows:
         hit = dict(r)
-        overlap = len(want & {w for w in str(hit.get("text") or "")
-                              .lower().split()}) if want else 0
-        scored.append((overlap, hit))
+        scored.append((score(hit.get("text") or "") if want else 0, hit))
     scored.sort(key=lambda pair: -pair[0])
     return [h for _n, h in scored[:limit]]
 
