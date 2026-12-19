@@ -94,7 +94,10 @@ def _fold(node, file_dir, consts=None, depth=0):
         if name in ("os.path.dirname", "dirname"):
             return os.path.dirname(args[0]) if args else None
         if name in ("Path", "pathlib.Path", "PurePath", "pathlib.PurePath"):
-            return args[0] if args else None
+            # Path(a, b) joins them, exactly like os.path.join: reading only
+            # the first argument folded Path(BACKEND, "solus") to backend and
+            # returned False instead of True - a silent pass in the fold
+            return _join(*args) if args else None
         if isinstance(node.func, ast.Attribute) \
                 and node.func.attr in ("resolve", "absolute", "expanduser"):
             return _fold(node.func.value, file_dir, consts, depth + 1)
@@ -174,8 +177,27 @@ def _paths_on_syspath(node, file_dir, consts):
     return [], True
 
 
-def _is_syspath(node):
-    return ast.unparse(node) == "sys.path"
+def _sys_aliases(tree):
+    """Every name this file binds the sys module to, aliases included.
+
+    Matching the literal text "sys.path" misses `import sys as _s; _s.path`,
+    which is the same mutation under another name. The binding is the fact,
+    the spelling is not.
+    """
+    names = {"sys"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for a in node.names:
+                if a.name == "sys":
+                    names.add(a.asname or "sys")
+    return names
+
+
+def _is_syspath(node, aliases=None):
+    aliases = aliases or {"sys"}
+    return (isinstance(node, ast.Attribute) and node.attr == "path"
+            and isinstance(node.value, ast.Name)
+            and node.value.id in aliases)
 
 
 def _syspath_mutations(tree):
@@ -188,20 +210,21 @@ def _syspath_mutations(tree):
     puts there is folded to a path.
     """
     consts = _module_constants(tree)
+    aliases = _sys_aliases(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             f = node.func
             if isinstance(f, ast.Attribute) and f.attr in (
-                    "insert", "append", "extend") and _is_syspath(f.value):
+                    "insert", "append", "extend") and _is_syspath(f.value, aliases):
                 if node.args:
                     arg = node.args[-1] if f.attr == "insert" else node.args[0]
                     yield node, arg, consts
             continue
         if isinstance(node, ast.Assign):
             for target in node.targets:
-                if _is_syspath(target):
+                if _is_syspath(target, aliases):
                     yield node, node.value, consts
-                elif isinstance(target, ast.Subscript) and _is_syspath(target.value):
+                elif isinstance(target, ast.Subscript) and _is_syspath(target.value, aliases):
                     yield node, node.value, consts
 
 
@@ -310,3 +333,40 @@ def test_the_check_lets_the_package_root_through():
 def test_an_expression_it_cannot_fold_is_a_failure_not_a_pass():
     """A guard that passes on what it does not understand is the defect."""
     assert _hits("import sys\nsys.path.insert(0, somewhere_else())\n") == [None]
+
+
+def test_the_fold_joins_every_path_argument_and_refuses_what_it_cannot_read():
+    """Unit-level canfail on `_fold` itself, not on a spelling of it.
+
+    `Path(a, b)` joins its arguments like `os.path.join`; reading only the
+    first folded `Path(BACKEND, "solus")` to `backend`, which made the verdict
+    False rather than True and never reached the fail-closed branch. That is
+    the case this pins.
+    """
+    consts = {"BACKEND": ast.parse('Path(__file__).resolve().parents[1]')
+              .body[0].value}
+    for src in ('Path(BACKEND, "solus")',
+                'os.path.join(BACKEND, "solus")',
+                'Path(BACKEND) / "solus"',
+                'f"{BACKEND}/solus"'):
+        node = ast.parse(src).body[0].value
+        folded = _fold(node, TESTS, consts)
+        assert folded is not None, src
+        assert os.path.normpath(folded) == os.path.normpath(str(PKG_DIR)), \
+            (src, folded)
+    for src in ("mystery()", "BACKEND / unknown", "SOME_OTHER"):
+        node = ast.parse(src).body[0].value
+        assert _fold(node, TESTS, consts) is None, src
+
+
+def test_the_syspath_check_follows_the_binding_not_the_name():
+    """`import sys as _s; _s.path.insert(...)` is the same mutation."""
+    tree = ast.parse("import sys as _s\n_s.path.insert(0, '/tmp')\n")
+    aliases = _sys_aliases(tree)
+    assert "sys" in aliases and "_s" in aliases, aliases
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    assert _is_syspath(calls[0].func.value, aliases) is True
+    # and the plain name still works
+    assert _is_syspath(ast.parse("sys.path").body[0].value, {"sys"}) is True
+    # something that is not the sys module is not the sys module
+    assert _is_syspath(ast.parse("other.path").body[0].value, aliases) is False
