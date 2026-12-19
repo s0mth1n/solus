@@ -42,11 +42,20 @@ def _no_plugin_tools_left():
 
 
 def _write(data_dir, name, body):
+    # WHY THE MODES ARE SET (main 12-19): the loader refuses a plugin file or
+    # folder that the group can write (the StrictModes rule), and a file made
+    # under a user-private-group umask of 002 (Debian/Ubuntu's default for a
+    # login user) is 664 in a 775 folder. Left to the umask, every "a good
+    # plugin loads" test here went red on such a box while passing under 022.
+    # The owner-only modes are what he would have; the test that pins the
+    # refusal sets the weak modes itself.
     d = os.path.join(str(data_dir), "plugins")
     os.makedirs(d, exist_ok=True)
+    os.chmod(d, 0o755)
     p = os.path.join(d, name + ".py")
     with open(p, "w", encoding="utf-8") as f:
         f.write(textwrap.dedent(body))
+    os.chmod(p, 0o644)
     return p
 
 
