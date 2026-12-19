@@ -1161,6 +1161,25 @@ _NOT_A_SUBJECT = set(_MONTHS.values()) | set(_MONTHS) | _WEEKDAYS \
                                     "next", "last", "this", "am", "pm"}
 
 
+# A capitalised word that can stand for a person or a subject. A hyphenated
+# name is one token: \b[A-Z][a-z]{2,}\b read "E-Cell" as the person "Cell",
+# so the person hop pulled every fact LIKE '%Cell%' ("my cell phone ...") and
+# the merge headed two E-Cell facts "Cell: ..." (12-19). The tail of a
+# hyphenated word and the head of "Tata-Motors" are not names; "Ravi-ji"
+# still reads as Ravi, since a lowercase suffix is an honorific, not a name.
+_NAME_WORD = re.compile(r"(?<![\w-])[A-Z][a-z]{2,}(?!\w|-[A-Za-z]*[A-Z])")
+# the kind-word of an organisation is never a person, even standing alone:
+# "the Anti-Ragging Cell" and "the Placement Cell" are not one person "Cell"
+_ORG_WORD = frozenset("""Cell Club Society Committee Council Team Department
+Dept College Institute University School Company Ltd Inc Group Board
+Association Foundation Office Ministry Chapter Forum""".split())
+
+
+def _name_words(text: str) -> list:
+    """The capitalised words in text that may name a person or a subject."""
+    return [w for w in _NAME_WORD.findall(text) if w not in _ORG_WORD]
+
+
 def _is_date_word(word: str) -> bool:
     """Whether a capitalised word is a date or a time rather than a thing."""
     return str(word or "").strip().lower().rstrip(".") in _NOT_A_SUBJECT
@@ -7212,7 +7231,7 @@ class Store:
                    if re.search(r"\b" + re.escape(n.lower()) + r"\b", ql)]
         names = list(dict.fromkeys(
             reached + [w for t in texts
-                       for w in re.findall(r"\b[A-Z][a-z]{2,}\b", t)]))
+                       for w in _name_words(t)]))
         seen = {_recall_id(r) for r in rows}
         extra, via = [], {}
         for n in names:
@@ -7256,7 +7275,7 @@ class Store:
             # next best evidence that both are about the same thing
             caps = {}
             for i, t in enumerate(texts):
-                for w in set(re.findall(r"\b[A-Z][a-z]{2,}\b", t)):
+                for w in set(_name_words(t)):
                     caps.setdefault(w, set()).add(i)
             for w, idxs in caps.items():
                 if len(idxs) >= 2 and not _is_date_word(w):
