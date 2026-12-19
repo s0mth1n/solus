@@ -122,3 +122,41 @@ def test_he_hears_one_line_for_each_watch_that_ends(tmp_path):
     assert "https://s.dev/price" in said[0]
     assert "14 days" in said[0], said[0]
     assert store.watch_list() == []
+
+
+def test_one_beat_ends_a_quiet_watch_and_says_so(tmp_path, monkeypatch):
+    """The beat, not only the pieces: this is the test that reds if the call
+    is taken out of `_watch_loop` (#96 review).
+
+    The rest of this file drives `watch_expire_quiet` and `_expire_quiet_watches`
+    directly, so removing the line that calls them in the loop left every test
+    green - a check that could not fail because it never touched the path it
+    stood for. One pass of the real loop is what closes that.
+    """
+    import contextlib
+
+    from test_core import FakeTG, make_app, run
+
+    app, srv = make_app(tmp_path, {"front": [{"content": "ok"}]})
+    try:
+        now = time.time()
+        wid = app.store.watch_add("https://s.dev/quiet", "changed", None, 3600,
+                                  now + 3600, created=now - 15 * 86400)
+        app._stopping = False
+
+        async def one_beat():
+            task = asyncio.create_task(app._watch_loop())
+            await asyncio.sleep(0.05)     # the body runs before the 20s wait
+            app._stopping = True
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+        run(one_beat())
+        assert [w["id"] for w in app.store.watch_list()] == [], \
+            "the quiet watch survived a beat"
+        said = [b for k, b in app.tg.sent if k == "text"]
+        assert any("nothing changed in" in s for s in said), said
+        assert wid not in [w["id"] for w in app.store.watch_list()]
+    finally:
+        srv.stop()
