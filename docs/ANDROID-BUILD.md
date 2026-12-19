@@ -156,3 +156,49 @@ B18 failure. Run it once before tapping "Allow in background" (expect
 timeouts) and once after (expect answers; the row should read Exempt and the
 whitelist grep should show the package).
 
+
+## 16 KB page sizes
+
+Android 15+ devices may use 16 KB memory pages, and Android refuses to install
+an app whose native code is not linked for them: the install shows "This app
+isn't 16 KB-compatible. ELF alignment check failed" and names the libraries
+(issue #189). A library is compatible when every `PT_LOAD` segment in its ELF
+program headers is aligned to at least 16384 bytes; the APK also has to keep
+its uncompressed `.so` entries 16 KB zip-aligned, which AGP does from 8.5.1.
+
+Check a built APK rather than reading the dialog:
+
+```sh
+python3 scripts/android_16kb_check.py android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+It reads every `.so` in the APK, including the ones inside Chaquopy's `.imy`
+requirement archives (those are extracted at first run, so a 4 KB library there
+fails on the device later and with a different message), and exits 1 if any is
+below 16 KB. It runs `zipalign -c -P 16` too when build-tools is on PATH.
+
+Measured on `app:assembleDebug`, arm64-v8a, 2026-12-19:
+
+| Build input | Libraries below 16 KB |
+| --- | --- |
+| Chaquopy 16.0.0 (what this repo pinned before) | 4: `libssl_chaquopy.so`, `libcrypto_chaquopy.so`, `libsqlite3_chaquopy.so` (all `p_align` 4096) and `chaquopy/lib/libfreetype.so` from the freetype wheel |
+| Chaquopy 17.2.0 | 1: `chaquopy/lib/libfreetype.so` |
+
+The three `_chaquopy` stub libraries are fixed by Chaquopy itself: 16.1.0 is
+the release that links OpenSSL and SQLite in 16 KB mode (chaquo/chaquopy#1324),
+and 17.0.0 rebuilt the runtime (chaquo/chaquopy#1171). `libpython3.12.so`,
+`libssl_python.so`, `libcrypto_python.so` and `libandroidx.graphics.path.so`
+were already aligned, so the dialog's list came from an older APK than a build
+of the current tree.
+
+What is left is upstream, not in this repo: `chaquopy-freetype` 2.9.1-2 is the
+newest Android wheel Chaquopy publishes (`https://chaquo.com/pypi-13.1/`), and
+its `libfreetype.so` is still linked at 4 KB. Pillow's Android wheel needs it
+and `fpdf2` needs Pillow, so the PDF path is the one that would still fail on a
+16 KB device until that wheel is rebuilt. `docgen.available()` and the pdf
+tool's refusal keep that a lost PDF rather than a crash, which
+`backend/tests/test_pdf_without_a_renderer.py` holds.
+
+`backend/tests/test_android_16kb.py` holds the version floor (Chaquopy 16.1.0,
+AGP 8.5.1) so a downgrade cannot take the app back off 16 KB devices without a
+red test.
