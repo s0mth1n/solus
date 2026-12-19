@@ -152,3 +152,31 @@ def test_scanned_pdf_says_so(tmp_path):
     assert docread.extract_text(p) == (
         "(this PDF looks scanned: no text layer; "
         "photograph the pages instead)")
+
+
+def test_scanned_pdf_note_and_corrupt_pdf_refusal_are_different(tmp_path):
+    """A scan's actionable note is distinct from a PDF the reader cannot
+    open: one is returned as a note, the other as a refusal."""
+    pytest.importorskip("pypdf")
+    from pypdf import PdfWriter
+    from solus import untrusted
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    writer.add_blank_page(width=200, height=200)
+    scanned = tmp_path / "scan.pdf"
+    with open(scanned, "wb") as f:
+        writer.write(f)
+
+    corrupt = tmp_path / "broken.pdf"
+    corrupt.write_bytes(
+        b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >>")
+
+    scan_text, scan_refusal = untrusted.extract(str(scanned))
+    corrupt_text, corrupt_refusal = untrusted.extract(str(corrupt))
+    assert scan_text.startswith("(this PDF looks scanned:"), scan_text
+    assert docread.unreadable_reason(scan_text) == "looks scanned"
+    assert not scan_refusal, scan_refusal
+    assert corrupt_text == "", corrupt_text
+    assert corrupt_refusal.startswith("refused: broken.pdf:"), corrupt_refusal
+    assert "could not read" in corrupt_refusal.lower(), corrupt_refusal

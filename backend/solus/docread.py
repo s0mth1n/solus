@@ -336,11 +336,11 @@ def _extract(path: str, max_pages: int = 300, max_depth: int = 12,
 
     The child applies its shape limits and rlimits before this is called; the
     reader's own caps (30 pages, MAX_CHARS) still bound what comes back, so
-    the two agree rather than one overriding the other. A reader that
-    answered with a note - an unsupported type, a scanned PDF, a file it
-    could not open - is a refusal here, not content: unreadable_reason
-    matches the notes by the reader's own words, so a short real document is
-    never mistaken for one (main 12-16).
+    the two agree rather than one overriding the other. A scanned PDF's
+    reader note is preserved as a note, not converted to a refusal: it gives
+    the user different advice from a file the reader could not open. Other
+    unreadable notes become refusals, matched by the reader's own words, so a
+    short real document is never mistaken for one (main 12-16).
     """
     lower = str(path).lower()
     ext = "." + lower.rsplit(".", 1)[-1] if "." in lower else ""
@@ -365,6 +365,11 @@ def _extract(path: str, max_pages: int = 300, max_depth: int = 12,
         # already complete, so it is not wrapped a second time
         return "", (str(text)[1:-1] if str(text).endswith(")") else str(text)[1:])
     why = unreadable_reason(text)
+    if why == "looks scanned":
+        # A scan is not a failed parse: keep the reader's own note so the
+        # caller can tell him to photograph the pages rather than resend the
+        # file in another format. unreadable_reason still marks it as a note.
+        return (text or "")[:int(max_chars or MAX_CHARS)], None
     if why:
         return "", why
     return (text or "")[:int(max_chars or MAX_CHARS)], None
