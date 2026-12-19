@@ -2415,6 +2415,31 @@ class Store:
         self._vec_checked = False
         self._purge_trash()             # startup: expired undo data goes
         self.db.commit()
+        # A DELETED ROW TAKES ITS INDEX ENTRY WITH IT (12-19). add_message,
+        # /compress and a resume keep vault_fts in step by hand; the budget's
+        # message cut and memory compaction, clear_session, the app's clear,
+        # a side thread's delete and group_forget_all did not, so the index
+        # grew without bound between boots, orphaned hits took search slots
+        # from live ones, every boot after a prune rebuilt the whole index,
+        # and a forgotten group's words stayed in it on disk. A trigger covers
+        # every path that deletes, agent.py's and budget.py's included. The
+        # MATCH finds the entry through the full-text index (a plain `ref=?`
+        # on FTS5 reads every row); the equality keeps it exact. Created here
+        # rather than in SCHEMA, whose tables migrations parse by regex.
+        # (tests/test_vault_unindex_on_delete.py)
+        for _src, _tbl in (("message", "messages"), ("memory", "memory")):
+            try:
+                self.db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {_tbl}_vault_unindex"
+                    f" AFTER DELETE ON {_tbl} BEGIN"
+                    " DELETE FROM vault_fts WHERE vault_fts MATCH"
+                    " 'ref : \"' || old.id || '\"'"
+                    f" AND source='{_src}' AND ref=CAST(old.id AS TEXT);"
+                    " END")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("vault_trigger_failed", table=_tbl,
+                               err=str(e)[:160])
         # the search index is derived: an empty one (fresh install, an
         # upgrade, a deleted db) re-derives from its sources once here
         try:
