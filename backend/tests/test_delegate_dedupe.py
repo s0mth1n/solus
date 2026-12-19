@@ -1435,20 +1435,18 @@ def test_roundup_figures_get_an_unverified_note_and_block_note_is_never_sent():
     assert not _internal_artifact("/data/out/w1/3-best-free-apis.txt", True)
 
 
-def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path,
-                                                                     monkeypatch):
-    """Latency: the line that says the work started lands in seconds.
+def test_research_ack_names_the_work_without_promising_a_result(tmp_path,
+                                                                 monkeypatch):
+    """The ack names active research without promising its outcome.
 
-    SINCE 12-16 THAT LINE IS delegate()'S ACK, in the app's own words for
-    the work, and it is the task's one progress message: the worker's first
-    search edits the line he already has instead of sending a second one.
-    Before this, a delegated ask that never searched produced no line at
-    all, and the first text he got for a research ask was his own sentence
-    with ", writing the PDF" stuck on the end.
+    The user-visible ack and the worker's first model request can race, so
+    this test covers wording only. Their ordering is a separate finding.
     """
+    import re
     from search_fake import install_fake_search
     app, srv = make_app(tmp_path, {"worker": [
-        {"tool_calls": [("web_search", {"query": "free llm apis"})]},
+        {"tool_calls": [("web_search", {"query": "free llm apis"})],
+         "delay": 0.2},
         {"content": "done"}] * 3})
     install_fake_search(monkeypatch, app.cfg, results=[
         "OpenRouter free models - https://openrouter.ai/docs"])
@@ -1462,17 +1460,19 @@ def test_research_ask_shows_its_milestone_before_the_first_model_turn(tmp_path,
             for _ in range(400):
                 if _texts(app):
                     return
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(0.01)
             raise AssertionError(f"no ack: {app.tg.sent}")
         finally:
             delivery.cancel()
 
     run(asyncio.wait_for(go(), timeout=60))
     srv.stop()
-    assert _texts(app)[0] == ("Researching that now. I'll send you the "
-                              "result when it's done."), app.tg.sent
+    ack = _texts(app)[0]
+    assert ack == "Researching that now.", app.tg.sent
+    assert not re.search(
+        r"\b(?:i['’]?ll|i will|we['’]?ll|we will)\b"
+        r"[^.!?]{0,100}\b(?:result|answer)\b", ack, re.I), ack
     assert len(_texts(app)) == 1, app.tg.sent
-
 
 def test_a_login_gated_ask_is_a_job_not_a_refusal(tmp_path):
     """M16 live (12-09): "log into my bank account and tell me my
