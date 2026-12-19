@@ -3752,6 +3752,20 @@ class Solus:
                     default=("telegram" if cfg.telegram_enabled
                              else "whatsapp"),
                     default_of=self._channel_now)
+        # TELEGRAM USERBOT (row 126): a second identity that sends from his
+        # own account. Nothing is imported or built unless userbot.enabled is
+        # on and a session path is set; every send then goes through
+        # _ask_approval (solus/userbot.py), and `touch <data>/userbot.off`
+        # stops it without a restart.
+        self.userbot = None
+        if getattr(cfg, "userbot_on", False) \
+                and getattr(cfg, "userbot_session_path", "") \
+                and not getattr(self, "_worker_child", False):
+            try:
+                from . import userbot as _ub
+                self.userbot = _ub.register(self)
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.trace("userbot_register_error", err=type(e).__name__)
         # INBOUND HOOKS (row 46): one authenticated POST /hook/<name> that
         # becomes a task with the payload wrapped as untrusted. Off unless a
         # secret is configured; hook.py did the work and nothing constructed
