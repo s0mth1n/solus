@@ -1,5 +1,6 @@
 package dev.solus.core
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -24,7 +25,44 @@ data class AgentEvent(
     val approval: Approval? = null,
     val name: String? = null,
     val ok: Boolean? = null,
+    /** react: whose message it is on ("user" = the owner's), and that message's /v1/history id. */
+    val target: String? = null,
+    @SerialName("msg_id") val msgId: Long? = null,
 )
+
+/**
+ * Where a "react" event lands in the chat list.
+ *
+ * A reaction is the agent's mark on the OWNER's message (12-19): mirror.py
+ * sends {"type":"react","emoji","target":"user","msg_id": <history id of the
+ * owner's bubble>}, and it comes first, before the reply. The app stamped it
+ * on the agent's previous answer instead, so the 👀 for a new question showed
+ * under the last reply, and in an empty chat it became an emoji-only agent
+ * bubble. Owner bubbles carry the history id POST /v1/message returned.
+ */
+object Reactions {
+    /** One chat bubble as far as placing a reaction goes. */
+    data class Bubble(val owner: Boolean, val historyId: Long?)
+
+    /** Index into [bubbles] the reaction belongs to, or -1 to drop it (never a new bubble). */
+    fun target(bubbles: List<Bubble>, e: AgentEvent): Int {
+        if (e.type != "react" || e.emoji.isNullOrEmpty()) return -1
+        if (e.target != null && e.target != "user") return -1
+        val id = e.msgId
+        if (id != null) {
+            val exact = bubbles.indexOfLast { it.owner && it.historyId == id }
+            if (exact >= 0) return exact
+            // The stream can beat the POST's answer: the newest owner bubble still waiting
+            // for its id is the one this reaction is on.
+            val last = bubbles.indexOfLast { it.owner }
+            return if (last >= 0 && bubbles[last].historyId == null) last else -1
+        }
+        // target "user" with no id: the message was written on Telegram and has no bubble here.
+        if (e.target == "user") return -1
+        // An older agent sends neither field; its reactions were on the owner's message too.
+        return bubbles.indexOfLast { it.owner }
+    }
+}
 
 /** Feeds an SSE stream line by line; returns an event when a blank line ends one. Comments and other fields are ignored. */
 class SseReader {
