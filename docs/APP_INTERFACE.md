@@ -338,6 +338,17 @@ front door to the same agent loop, same chat id, same store.
   each token, the action digest, who answered (source + identity) and the
   append-only ledger: requested / approved / denied / timed_out / used /
   refused.
+- Vault use on another site (same /c/ page, issue 100): a fill of a saved
+  item on an origin it is not saved for types nothing and opens one
+  approve gate naming the item and that origin; the owner is sent its
+  /c/ link. GET renders Allow once (decision=approve, choice=once),
+  Always allow (decision=approve, choice=always) and Deny. Allow once lets
+  the next fill of that item on that origin through, once. Always allow
+  stores the origin on the item as allowed_by_tap (listed by GET
+  /v1/secret and browser_vault list) until browser_vault action=revoke
+  removes it. Every answer and every use is a ledger row with item=,
+  origin= and choice= (granted and revoked rows too). No public_base_url
+  means no gate and a refusal that says so.
 
 ## Phone control (agent -> app)
 The app already serves a loopback JSON-line socket on 127.0.0.1:7788

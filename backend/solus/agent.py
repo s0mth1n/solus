@@ -1683,6 +1683,12 @@ class Solus:
                            getattr(cfg, "public_base_url", "") or "",
                            int(getattr(cfg, "consent_ttl_minutes", 15)
                                or 15) * 60)
+        # issue 100, piece 1: how a fill on another site reaches him
+        try:
+            from . import vaultgate as _vg
+            _vg.set_notifier(self._vault_link_notify)
+        except Exception:                 # noqa: BLE001 - never block boot
+            pass
         from . import visible as _vis
         _vis.set_data_dir(cfg.data_dir)
         self.store = store
@@ -5517,6 +5523,17 @@ class Solus:
                    else "secret_link_not_sent",
                    name=name, gate=g.get("id"))
         return link
+
+    async def _vault_link_notify(self, text: str, name: str = "",
+                                 gate: str = "") -> bool:
+        """Send the owner a vault approval link (issue 100, piece 1) and say
+        whether it reached him. vaultgate builds the line; the trace names
+        the item and the gate, never the link."""
+        _went = await self._say(text)
+        ok = self._went_ok(_went)
+        self.trace("vault_link_sent" if ok else "vault_link_not_sent",
+                   name=name, gate=gate)
+        return ok
 
     async def generate_password_link(self, name: str, hosts: list,
                                      why: str = "", length: int = 24) -> dict:
