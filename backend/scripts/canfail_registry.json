@@ -280,6 +280,13 @@
     "test": "tests/test_a_message_row_that_could_not_be_saved.py::test_a_report_still_counts_as_owed_when_his_row_was_lost"
   },
   {
+    "name": "a held line leaves no send marker behind",
+    "file": "backend/solus/agent.py",
+    "find": "                self._delivery_started_clear(tid)\n                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
+    "replace": "                self.trace(\"deliver_step\", id=tid, step=\"marked_held\",",
+    "test": "tests/test_quiet_hours.py::test_a_held_line_does_not_leave_a_send_marker_behind"
+  },
+  {
     "name": "a message row that could not be saved is named, and a bare store is guarded",
     "file": "backend/solus/store.py",
     "find": "        try:\n            rid = self._add_message_unguarded(session, role, content, msg_id)\n        except StoreOrphaned as e:",
