@@ -23,7 +23,7 @@ import re
 import sqlite3
 import time
 
-CURRENT = 5          # the schema version this build writes
+CURRENT = 6          # the schema version this build writes
 
 
 class MigrationError(Exception):
@@ -388,6 +388,43 @@ def _photo_cache_down(db, schema: str = "") -> None:
     db.execute("DROP TABLE IF EXISTS photo_cache")
 
 
+# ----------------------------------------------------------------- migration 6
+def _memory_standing(db, schema: str = "") -> None:
+    """memory.standing: a fact that stays true until something changes it.
+
+    THE COLUMN WENT INTO SCHEMA FIRST AND NOWHERE ELSE (12-19). The argument
+    for that was that the adoption pass runs on every open, so a store that
+    already exists would get the column without a migration. The argument
+    holds for one path and one only - an open that runs adoption - and
+    adoption is a general sweep whose failure is a log line, not a version.
+    Every read-only open runs no DDL at all, and the schema text reaches no
+    store that has ever been opened before. docs/MIGRATIONS.md states the
+    rule this restores: a new column is a new numbered migration, not another
+    branch of the baseline.
+
+    A test found it rather than a box: test_memory_across_chats switches the
+    adoption pass off to prove migration 4 carries chat_id and words, and
+    with adoption off nothing could bring standing, so the store would not
+    open at all."""
+    have = _columns(db, "memory")
+    if not have or "standing" in have:
+        return
+    # NOT NULL with a DEFAULT, so a table that already holds rows takes it
+    db.execute("ALTER TABLE memory ADD COLUMN standing INTEGER NOT NULL"
+               " DEFAULT 0")
+
+
+def _memory_standing_down(db, schema: str = "") -> None:
+    """Undoing 6 drops the flag. No fact is touched: what is lost is the
+    difference between a debt and a dated arrangement, so every row goes back
+    to fading on its age."""
+    if "standing" in _columns(db, "memory"):
+        try:
+            db.execute("ALTER TABLE memory DROP COLUMN standing")
+        except sqlite3.Error:
+            pass
+
+
 # ------------------------------------------------------------------- the list
 class Migration:
     def __init__(self, version: int, name: str, up, *, data: bool = False,
@@ -418,6 +455,11 @@ MIGRATIONS = [
               down=_photo_cache_down, what=(
                   "a manifest for photos kept so they can be looked at twice, "
                   "so the cache has a lifetime and a clear can delete them")),
+    Migration(6, "memory.standing", _memory_standing, data=False,
+              down=_memory_standing_down, what=(
+                  "give every stored fact the flag that says it stays true "
+                  "until something changes it, so a debt is still there in "
+                  "March instead of fading like a dated arrangement")),
 ]
 
 

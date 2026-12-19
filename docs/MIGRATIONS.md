@@ -15,10 +15,18 @@ python -m solus --migrations          # the list, in order, with what each does
 | --- | --- | --- | --- |
 | 1 | baseline | no | adds every column the current schema declares that a stored table lacks, and rebuilds the derived memory index. This is the blind "add what is missing" pass that used to run on every open, now named and numbered |
 | 2 | tasks.delivered | yes | marks tasks already `done` as delivered, so the outbox does not re-send work he asked for days ago |
-| 3 | tasks.ack_sent | yes | marks pre-upgrade tasks as acked, so a boot is not a burst of announcements. This is the last one, and the only one with a way down |
+| 3 | tasks.ack_sent | yes | marks pre-upgrade tasks as acked, so a boot is not a burst of announcements |
+| 4 | memory.chat_id | no | gives every stored fact the chat it was said in and his own words, so an answer can say where a fact came from |
+| 5 | photo_cache | no | a manifest for photos kept so they can be looked at twice, so the cache has a lifetime and a clear can delete them |
+| 6 | memory.standing | no | gives every stored fact the flag that says it stays true until something changes it, so a debt is still there in March instead of fading like a dated arrangement |
 
 A new column added from here on is a new numbered migration, not another
-branch of the baseline.
+branch of the baseline. The open also adopts columns SCHEMA declares that a
+stored table lacks, but that pass is a sweep whose failure is a log line and
+it does not run on a read-only open; the migration is what makes the column
+arrive on a store that already exists. `memory.standing` was added to SCHEMA
+first with no migration (12-19), and the only reason it was noticed is a test
+that switches adoption off and could then no longer open the store at all.
 
 ## The rules
 
@@ -48,9 +56,12 @@ branch of the baseline.
 
 ## Downgrading the last one
 
-`tasks.ack_sent` has a down: it sets `ack_sent` back to 0. That loses no
-data; the cost is a burst of announcements at the next boot, which is why it
-is the one that may be undone and the others are not.
+`memory.standing` has a down: it drops the column, and no fact is touched -
+what is lost is the difference between a debt and a dated arrangement, so
+every row goes back to fading on its age. The one before it, `photo_cache`,
+drops the manifest table and leaves the photos on disk. The one before that,
+`tasks.ack_sent`, sets `ack_sent` back to 0: that loses no data either, and
+its cost is a burst of announcements at the next boot.
 
 ## Tests
 
@@ -62,3 +73,11 @@ backfills applied, and the verified backup holding the shape from before. It
 also covers a failing migration (store left at its version, plain line), a
 store from a newer build (refused, untouched), the one-step downgrade and the
 refusal past it.
+
+`backend/tests/test_memory_standing_migration.py` builds the store the build
+before `memory.standing` left behind (the real table from `ac553206`, at the
+version that build stamped) and opens it with this one: the column arrives,
+the old rows default to 0, a debt written afterwards is flagged and a dated
+plan is not. Two of its tests switch the adoption pass off so the migration
+is the only thing that can bring the column, and one cuts the migration out
+to show the store then cannot open.
