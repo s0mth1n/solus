@@ -178,26 +178,35 @@ def _paths_on_syspath(node, file_dir, consts):
 
 
 def _sys_aliases(tree):
-    """Every name this file binds the sys module to, aliases included.
+    """Every name this file binds sys.path to, by either import form.
 
     Matching the literal text "sys.path" misses `import sys as _s; _s.path`,
-    which is the same mutation under another name. The binding is the fact,
-    the spelling is not.
+    and matching only that form misses `from sys import path as _p; _p.insert`.
+    Both are the same mutation under another name: the binding is the fact, the
+    spelling is not. A guard that covers one import form and not the other gets
+    read as covering both, which is worse than covering neither.
     """
-    names = {"sys"}
+    modules = {"sys"}
+    paths = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for a in node.names:
                 if a.name == "sys":
-                    names.add(a.asname or "sys")
-    return names
+                    modules.add(a.asname or "sys")
+        elif isinstance(node, ast.ImportFrom) and node.module == "sys":
+            for a in node.names:
+                if a.name == "path":
+                    paths.add(a.asname or "path")
+    return modules, paths
 
 
 def _is_syspath(node, aliases=None):
-    aliases = aliases or {"sys"}
+    modules, paths = aliases or ({"sys"}, set())
+    if isinstance(node, ast.Name):
+        return node.id in paths
     return (isinstance(node, ast.Attribute) and node.attr == "path"
             and isinstance(node.value, ast.Name)
-            and node.value.id in aliases)
+            and node.value.id in modules)
 
 
 def _syspath_mutations(tree):
@@ -362,11 +371,29 @@ def test_the_fold_joins_every_path_argument_and_refuses_what_it_cannot_read():
 def test_the_syspath_check_follows_the_binding_not_the_name():
     """`import sys as _s; _s.path.insert(...)` is the same mutation."""
     tree = ast.parse("import sys as _s\n_s.path.insert(0, '/tmp')\n")
-    aliases = _sys_aliases(tree)
-    assert "sys" in aliases and "_s" in aliases, aliases
+    modules, paths = _sys_aliases(tree)
+    assert "sys" in modules and "_s" in modules, modules
     calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
-    assert _is_syspath(calls[0].func.value, aliases) is True
+    assert _is_syspath(calls[0].func.value, (modules, paths)) is True
     # and the plain name still works
-    assert _is_syspath(ast.parse("sys.path").body[0].value, {"sys"}) is True
+    assert _is_syspath(ast.parse("sys.path").body[0].value) is True
     # something that is not the sys module is not the sys module
-    assert _is_syspath(ast.parse("other.path").body[0].value, aliases) is False
+    assert _is_syspath(ast.parse("other.path").body[0].value,
+                       (modules, paths)) is False
+
+
+def test_a_from_import_of_path_is_the_same_binding():
+    """`from sys import path as _p; _p.insert(...)` is the same mutation as
+    `sys.path.insert(...)`, and the guard must not cover one import form and
+    not the other."""
+    tree = ast.parse("from sys import path as _p\n_p.insert(0, '/tmp')\n")
+    modules, paths = _sys_aliases(tree)
+    assert "_p" in paths, (modules, paths)
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)]
+    assert _is_syspath(calls[0].func.value, (modules, paths)) is True
+    # and without the alias too
+    tree2 = ast.parse("from sys import path\npath.append('/tmp')\n")
+    m2, p2 = _sys_aliases(tree2)
+    assert "path" in p2, (m2, p2)
+    calls2 = [n for n in ast.walk(tree2) if isinstance(n, ast.Call)]
+    assert _is_syspath(calls2[0].func.value, (m2, p2)) is True
