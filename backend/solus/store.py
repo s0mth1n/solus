@@ -3217,6 +3217,28 @@ class Store:
         except sqlite3.Error as e:
             self._log_line("schema_index_failed", index="idx_messages_msg",
                            err=str(e)[:160])
+        # THE LOOKUPS EVERY TURN MAKES HAVE AN INDEX (12-19). turns gets a
+        # row per inbound message and tasks one per job, nothing deletes
+        # either, and every turn asks both by columns that had no index:
+        # turn_seen_answered and turns_open on turns, last_delivered_task,
+        # running_tasks and open_tasks_of on tasks. Each was a scan of the
+        # whole table, a cost that grows for as long as the box runs (4.4 and
+        # 5.5 ms a call at 50,000 turns, measured). Built here, after the
+        # adopt step, for the reason idx_messages_msg is: a store old enough
+        # to lack a column must not have its open fail on the index. How the
+        # rows are written and swept is unchanged; only how they are found
+        # (tests/test_hot_turn_indexes.py).
+        for _name, _ddl in (
+                ("idx_turns_stage", "turns(stage)"),
+                ("idx_turns_msg", "turns(msg_id, chat)"),
+                ("idx_tasks_status", "tasks(status, finished)"),
+                ("idx_tasks_origin", "tasks(origin_msg)")):
+            try:
+                self.db.execute(f"CREATE INDEX IF NOT EXISTS {_name} ON {_ddl}")
+                self.db.commit()
+            except sqlite3.Error as e:
+                self._log_line("schema_index_failed", index=_name,
+                               err=str(e)[:160])
         # and the store is then asked whether it can be read at all: a
         # column that is still missing is a store this build cannot run, and
         # it says so here, once, with the column named.
