@@ -29894,7 +29894,17 @@ class Solus:
                 # HIS text and removed where they are, so what is left is the
                 # object whatever the resolver made of the time.
                 _obj = _strip_leading_time(_obj) or _obj
+                # a day of the month is removed as one span, with the "on" in
+                # front of it, and its "the"/"of" are not stripped word by
+                # word below - "pay the rent" keeps its "the" (12-19)
+                _monthly = bool(_MONTHLY_TURN.search(_obj))
+                if _monthly:
+                    _obj = _MONTHLY_TURN.sub(" ", _obj)
+                    _obj = re.sub(r"(?i)\bon\s+(?=\s|at\b|to\b|$)", " ",
+                                  _obj)
                 for _w in _det_when.split():
+                    if _monthly and _w in ("the", "of"):
+                        continue
                     _obj = re.sub(rf"(?i)\b{re.escape(_w)}\b", "", _obj)
                 _obj = re.sub(r"\s{2,}", " ", _obj).strip(" ,.-")
                 # "remind me at 12:30 every day TO check the box": the cue
@@ -36248,10 +36258,26 @@ _WEEKDAYS = {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4,
 _TURN_CLOCK = r"(\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})"
 
 
+# every 2 hours / every 45 minutes / every hour / hourly (12-19)
+_INTERVAL_TURN = re.compile(
+    r"(?i)\b(?:every\s+(\d{1,3})\s*(hours?|hrs?|minutes?|mins?)\b|"
+    r"every\s+hour\b|hourly\b)")
+
+
+# "every weekend" and "every other tuesday" are cadences the parser reads, so
+# the reader the cadence guard asks reads them too (12-19)
 _RECURRENCE_TURN = re.compile(
-    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|"
+    r"(?i)\b(every\s*day|each\s*day|daily|every\s+weekday|every\s+weekend|"
+    r"every\s+(?:other|second|2nd)\s+(?:monday|tuesday|wednesday|thursday|"
+    r"friday|saturday|sunday|week)|"
     r"every\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|"
     r"sunday))\b")
+
+# the 1st of every month / every month on the 1st / monthly on the 1st
+_MONTHLY_TURN = re.compile(
+    r"(?i)\bthe\s+(\d{1,2})(?:st|nd|rd|th)?\s+of\s+(?:every|each)\s+month\b"
+    r"|\b(?:(?:every|each)\s+month|monthly)\s+on\s+the\s+"
+    r"(\d{1,2})(?:st|nd|rd|th)?\b")
 
 
 def _is_a_reminder_request(turn: str) -> bool:
@@ -36345,8 +36371,38 @@ def _recurrence_from_turn(turn: str):
     are handed to _parse_when whole.
     """
     t = (turn or "").lower()
+    # AN INTERVAL IS A CADENCE HE GAVE (12-19). "remind me every 2 hours to
+    # drink water" names how often and needs no clock: it starts from now.
+    # This reader knew only the day cadences, so the cadence guard in
+    # set_reminder answered that message with "his message gives no cadence".
+    # Minutes and hours only: "every 2 days" with no clock would fire at
+    # whatever minute he happened to send it, which is a time he never chose.
+    iv = _INTERVAL_TURN.search(t)
+    if iv:
+        if iv.group(1) is None:
+            return "every hour"
+        n = int(iv.group(1))
+        unit = "hour" if iv.group(2).startswith("h") else "minute"
+        if n == 1 and unit == "hour":
+            return "every hour"
+        return f"every {n} {unit}" + ("s" if n != 1 else "")
     m = _RECURRENCE_TURN.search(t)
-    if not m:
+    # A DAY OF THE MONTH IS A CADENCE TOO (12-19). The parser has read "the
+    # 1st of every month at 9am" since it learned day-of-month crons, and this
+    # reader - which the cadence guard asks - never did, so "remind me on the
+    # 1st of every month at 9am to pay rent" was refused as "no cadence". Both
+    # of his word orders are read and handed on in the parser's one form.
+    mo = _MONTHLY_TURN.search(t)
+    if mo:
+        start, end = mo.start(), mo.end()
+        n = int(mo.group(1) or mo.group(2))
+        suf = "th" if 10 <= n % 100 <= 20 else \
+            {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        word = f"the {n}{suf} of every month"
+    elif m:
+        start, end = m.start(), m.end()
+        word = " ".join(m.group(1).split())
+    else:
         return None
     # A BARE HOUR IS A TIME HE GAVE TOO (gate 12-17): "remind me every day
     # at 8" has no am/pm, so this returned None, the reminder lane's no-time
@@ -36359,7 +36415,7 @@ def _recurrence_from_turn(turn: str):
     # with "at" optional and the number unbounded, "every day 8 times" became
     # 08:00 and "every day 2 hours of study" became 02:00. A number with am
     # or pm is a time without the "at" ("every day 8am").
-    rest = t[m.end():]
+    rest = t[end:]
     _bare = r"(?:[01]?\d|2[0-3])(?::[0-5]\d)?"
     clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", rest) \
         or re.search(rf"\b({_bare})\s*(am|pm)\b", rest)
@@ -36371,10 +36427,9 @@ def _recurrence_from_turn(turn: str):
         # refused the call. The rule that follows the cadence word applies
         # in front of it too: "at" is required for a bare hour, the hour is
         # bounded, and am/pm stands on its own.
-        head = t[:m.start()]
+        head = t[:start]
         clock = re.search(rf"\bat\s+({_bare})\s*(am|pm)?\b", head) \
             or re.search(rf"\b({_bare})\s*(am|pm)\b", head)
-    word = " ".join(m.group(1).split())
     if not clock:
         # A CLOCK SAID IN WORDS (main 12-17). "remind me every day at nine to
         # stretch" returned no cadence at all, so the reminder lane answered a
@@ -36385,7 +36440,7 @@ def _recurrence_from_turn(turn: str):
         # digits and read "every day 8 times" as 08:00, the exact bug the
         # comment above about "at" being required for a bare hour records.
         # Word forms only here; a digit clock still needs its "at".
-        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:m.start()])
+        hm = _word_clock_to_hm(rest) or _word_clock_to_hm(t[:start])
         if not hm:
             return None
         return f"{word} at {hm[0]:02d}:{hm[1]:02d}"
@@ -36566,10 +36621,17 @@ def _parse_when(when: str, tz: str, now: float | None = None):
         n = int(m.group(1))
         mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
         return None, _now + n * mult, None
-    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|day)s?", w)
+    # "every hour", "hourly" and "hrs" are the same cadence as "every 1 hour"
+    # (12-19): none of them parsed, so the plainest repeating reminder came
+    # back unreadable. A bare "every day" is NOT read as an interval from now:
+    # it names no time of day, and that stays a question.
+    if re.match(r"(?:every\s+hour|hourly)\b", w):
+        return 3600, _now + 3600, None
+    m = re.match(r"every\s+(\d+)\s*(minute|min|hour|hr|day)s?\b", w)
     if m:
         n = int(m.group(1))
-        mult = {"minute": 60, "min": 60, "hour": 3600, "day": 86400}[m.group(2)]
+        mult = {"minute": 60, "min": 60, "hour": 3600, "hr": 3600,
+                "day": 86400}[m.group(2)]
         every = n * mult
         return every, _now + every, None
     # Hinglish day and clock words: "kal shaam paanch baje" - his
