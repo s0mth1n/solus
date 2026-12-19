@@ -52,7 +52,18 @@ def test_same_ok_call_repeated_is_cut_and_task_ends(tmp_path):
         finally:
             d.cancel()
     run(asyncio.wait_for(go(), 90))
-    assert app.store.tasks()[0]["status"] in ("done", "failed")
+    # A REPEAT STOP IS BLOCKED (main 12-18, 1e6c7a8b). The row ended "failed"
+    # when this was written and the vocabulary had no word for a run that ran
+    # out of new things to try; the seal files that stop as blocked now, and
+    # test_fixes::test_identical_calls_hard_break_forces_final pins the same
+    # shape by name. The property this test exists for is unchanged: the loop
+    # is cut (the command does not run eight times) and the task ends instead
+    # of staying "running".
+    assert app.store.tasks()[0]["status"] == "blocked"
+    # AND HE IS TOLD WHY: a blocked row with generic wording would lose the
+    # one fact he can act on - that the run kept asking for the same step.
+    said = "\n".join(_texts(app))
+    assert "repeating" in said.lower(), said
     # must not have executed the command 8 times
     assert len([r for r in srv.requests]) < 14
     srv.stop()
