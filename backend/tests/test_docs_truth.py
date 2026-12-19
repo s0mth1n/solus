@@ -4,6 +4,7 @@ A checker that can be satisfied by a typo is worse than none: the marker has
 to fail loudly when its backing is gone, when the behaviour it names is gone,
 and when a row claims a feature the build ships switched off.
 """
+import dataclasses
 import importlib.util
 import os
 import sys
@@ -214,3 +215,52 @@ def test_a_moved_anchor_fails_as_changed_and_a_gone_one_as_missing(tmp_path):
     assert "MISSING" in gone and "CHANGED" not in gone, gone
     assert "def vanished(x):" in gone
     assert DT.main(["--doc", str(doc)]) == 1
+
+
+def _config_counts():
+    """What the board's sentence has to say: the Config dataclass's own
+    figures, counted the way the sentence counts them."""
+    from solus.config import Config
+    fields = dataclasses.fields(Config)
+    return (len(fields),
+            sum(1 for f in fields
+                if f.default is not dataclasses.MISSING
+                or f.default_factory is not dataclasses.MISSING))
+
+
+def test_a_row_whose_config_count_matches_the_dataclass_passes(tmp_path):
+    """Row 104 states how many fields the Config dataclass has and how many
+    carry a default. Both figures are recomputed from the dataclass, so the
+    sentence passes only while it is the tree's."""
+    total, defaulted = _config_counts()
+    body = (f"| 104 | Config model | mapped onto one dataclass: {total} "
+            f"fields, {defaulted} of them defaulted, the three that are not "
+            f"being the ones a run cannot invent | "
+            f"<!--claim: row_104 | count=fields --> |\n")
+    res = list(DT.check([_doc(tmp_path, body)]))
+    assert _statuses(res) == {"row_104": "checked"}, res
+
+
+def test_a_config_count_that_has_moved_is_a_red(tmp_path):
+    """The failure this check exists for: fields land and the sentence keeps
+    its old figures. Row 104 read 168 and 165 against a dataclass of 172 and
+    169, and no instrument compared them. The detail names both numbers, so
+    the reader is told what to write instead of being sent to count."""
+    total, defaulted = _config_counts()
+    body = (f"| 104 | Config model | mapped onto one dataclass: {total - 4} "
+            f"fields, {defaulted - 4} of them defaulted | "
+            f"<!--claim: row_104 | count=fields --> |\n")
+    res = list(DT.check([_doc(tmp_path, body)]))
+    assert res[0]["status"] == "failed", res
+    assert f"has {total} and {defaulted}" in res[0]["detail"], res[0]["detail"]
+    assert f"{total - 4} fields" in res[0]["detail"], res[0]["detail"]
+
+
+def test_a_count_target_this_checker_does_not_read_is_a_red(tmp_path):
+    """count= takes one target. A made-up one must fail rather than pass as
+    a marker the checker quietly skipped."""
+    body = ("| 104 | Config model | 172 fields, 169 of them defaulted | "
+            "<!--claim: row_104 | count=everything --> |\n")
+    res = list(DT.check([_doc(tmp_path, body)]))
+    assert res[0]["status"] == "failed", res
+    assert "count=fields" in res[0]["detail"], res[0]["detail"]
