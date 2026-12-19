@@ -197,6 +197,109 @@ def _tracked_sources(repo):
     return got
 
 
+def _child_groups(pid: int) -> set:
+    """The process groups of pid's direct children, other than our own."""
+    import os
+    mine = os.getpgid(0)
+    out = set()
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return out
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as fh:
+                parts = fh.read().rsplit(b")", 1)[-1].split()
+            if int(parts[1]) == pid and int(parts[2]) != mine:
+                out.add(int(parts[2]))
+        except (OSError, IndexError, ValueError):
+            continue
+    return out
+
+
+def _group_members(groups: set) -> set:
+    """Pids of the processes in these process groups."""
+    out = set()
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as fh:
+                parts = fh.read().rsplit(b")", 1)[-1].split()
+            if int(parts[2]) in groups:
+                out.add(int(name))
+        except (OSError, IndexError, ValueError):
+            continue
+    return out
+
+
+def _running(pids: set) -> set:
+    """The ones still running: not gone, not a zombie waiting to be reaped."""
+    out = set()
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                if fh.read().rsplit(b")", 1)[-1].split()[0] != b"Z":
+                    out.add(pid)
+        except (OSError, IndexError):
+            continue
+    return out
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
+def test_a_terminated_audit_takes_its_test_run_with_it():
+    """Input: the real audit, the way the score answer runs it (--json
+    --no-tests, which still proves rows with a pytest per row), sent SIGTERM
+    once it has a test run going - what the answer's cap and the agent's exit
+    send. Pass: the audit exits on it and the pytest it started, which sits
+    in a session of its own where the signal to the audit's group cannot
+    reach it, is gone too. Before 12-19 that pytest was left running."""
+    import signal
+    import subprocess
+    import time
+
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    p = subprocess.Popen([sys.executable, "scripts/score_audit.py", "--json",
+                          "--no-tests"],
+                         cwd=os.path.join(repo, "backend"),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    groups = set()
+    try:
+        deadline = time.time() + 120
+        while not groups and time.time() < deadline and p.poll() is None:
+            time.sleep(0.2)
+            groups = _child_groups(p.pid)
+        if not groups:
+            pytest.skip("the audit finished or started no test run within "
+                        "two minutes, so there was nothing to end")
+        kids = _group_members(groups)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(timeout=30)
+        # a second, not five: a proof's pytest finishes a short file in a few
+        # seconds on its own, and waiting that long would pass a leak
+        deadline = time.time() + 1.0
+        while _running(kids) and time.time() < deadline:
+            time.sleep(0.02)
+        assert not _running(kids), \
+            f"its test run outlived it: {sorted(_running(kids))}"
+        # it exited on the signal, through its finally blocks
+        assert p.returncode == 128 + signal.SIGTERM, p.returncode
+    finally:
+        for pg in groups | {p.pid}:
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def test_a_killed_audit_leaves_every_source_file_byte_identical():
     """A proof breaks source code on purpose. The real tree must never be
     that code: a run killed with SIGKILL cannot run a finally, and every
@@ -219,13 +322,25 @@ def test_a_killed_audit_leaves_every_source_file_byte_identical():
     p = subprocess.Popen([sys.executable, "scripts/score_audit.py"],
                          cwd=os.path.join(repo, "backend"),
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    groups = set()
     try:
         # long enough to be inside a proof on any machine, short enough not
         # to wait for the whole run
         time.sleep(20)
+        # ITS TEST RUN GOES TOO (12-19). The audit runs each test file in a
+        # pytest of its own session, so killing the audit leaves that pytest
+        # (and what it started) running for up to ten minutes after the suite
+        # is over - a run was found holding one. Note the audit's children
+        # before the kill; their groups are killed after it.
+        groups = _child_groups(p.pid)
         p.kill()                      # SIGKILL: no finally, no atexit
     finally:
         p.wait(timeout=60)
+        for pg in groups:
+            try:
+                os.killpg(pg, 9)
+            except OSError:
+                pass
     after = _tracked_sources(repo)
     changed = sorted(set(before) ^ set(after)) + \
         sorted(k for k in before if k in after and before[k] != after[k])
@@ -1050,7 +1165,21 @@ def test_a_pytest_that_rejects_its_own_invocation_is_not_a_red(monkeypatch):
         stdout = "error: unrecognized arguments: --timeout=180\n"
         stderr = ""
 
+    class _DoneProc(_Done):
+        """The prover's own shape since it runs pytest in a process group of
+        its own (12-19): Popen and communicate, not subprocess.run. Patching
+        only run stopped faking the test run at all, so this case ran the real
+        pytest and read its green as the answer."""
+        pid = 0
+
+        def __init__(self, args, *a, **k):
+            self.args = args
+
+        def communicate(self, timeout=None):
+            return self.stdout, None
+
     monkeypatch.setattr(A.subprocess, "run", lambda *a, **k: _Done())
+    monkeypatch.setattr(A.subprocess, "Popen", _DoneProc)
     ok, why = A.run_test_file("tests/test_toolsets.py", {}, disk=False)
     assert ok is False, why
     assert A.CANNOT_RUN in why and "exit 4" in why, why

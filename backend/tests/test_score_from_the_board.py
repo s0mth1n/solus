@@ -183,10 +183,19 @@ def test_the_score_command_answers_in_chat(tmp_path, monkeypatch):
     app, srv = make_app(tmp_path, {"front": [], "quick": []})
     monkeypatch.setattr(scoreboard, "repo_root",
                         staticmethod(lambda d=None: os.path.dirname(REPO)))
+    # NO REAL AUDIT FROM A CHAT TEST (12-19). With no artifact /score starts
+    # one, and this test let it: a detached score_audit --resolve against the
+    # whole repo, which ran pytest file by file for ten minutes after the
+    # suite had exited. Starting it is pinned by recording the call, as the
+    # other /score tests here do; the audit itself is score_audit's to test.
+    started = []
+    monkeypatch.setattr(scoreboard, "start",
+                        lambda d, r: started.append(r) or "started")
     try:
         run(app._command("/score", {"message_id": 1}))
         said = [b for k, b in app.tg.sent if k == "text"][-1]
         want = str(scoreboard.figure(_board_text())["percent"])
         assert want in said and "board now" in said, said
+        assert started == [os.path.dirname(REPO)], started
     finally:
         srv.stop()

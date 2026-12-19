@@ -347,6 +347,40 @@ def _kill_group(proc) -> None:
             pass
 
 
+# THE TEST RUN GOES WITH THE AUDIT (12-19). Each test file runs in a session
+# of its own (below), so a signal to the audit's group does not reach it: an
+# audit ended by the chat answer's cap or the agent's exit left its pytest
+# running for minutes. SIGTERM now kills the test run in flight and unwinds
+# the audit through its finally blocks; only SIGKILL skips that, and the one
+# caller that sends it (scoreline) sends SIGTERM first and waits.
+# A SIGTERM that lands while a test run is being started is held until that
+# run is on the list: raised inside Popen, the exit would leave the new pytest
+# running with nothing left to kill it (a suite run caught exactly that).
+_RUNNING: set = set()
+_TERM = {"spawning": False, "signum": 0}
+
+
+def _on_term(signum, frame):
+    _TERM["signum"] = signum
+    for proc in list(_RUNNING):
+        _kill_group(proc)
+    if not _TERM["spawning"]:
+        raise SystemExit(128 + signum)
+
+
+def _spawn_test_run(*args, **kwargs):
+    """Popen, with the new run on _RUNNING before a SIGTERM can act."""
+    _TERM["spawning"] = True
+    try:
+        proc = subprocess.Popen(*args, **kwargs)
+        _RUNNING.add(proc)
+    finally:
+        _TERM["spawning"] = False
+    if _TERM["signum"]:
+        _on_term(_TERM["signum"], None)
+    return proc
+
+
 def run_test_file(rel: str, cache: dict, root: str | None = None,
                   disk: bool = True, counts: dict | None = None):
     """(ok, why). One file, serially: this box is shared.
@@ -404,7 +438,7 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
         # box. A suite run was found with a score_audit --resolve, the pytest
         # it started and a sleep 31337 still alive after it exited, and none of
         # them was the process the timeout knew about.
-        proc = subprocess.Popen(
+        proc = _spawn_test_run(
             [sys.executable, "-m", "pytest", rel_path, "-q", "-p",
              "no:cacheprovider", "--timeout=180"],
             cwd=cwd, env=env, stdout=subprocess.PIPE,
@@ -419,6 +453,8 @@ def run_test_file(rel: str, cache: dict, root: str | None = None,
                 pass
             cache[key] = (False, f"{rel} timed out")
             return cache[key]
+        finally:
+            _RUNNING.discard(proc)
         got = subprocess.CompletedProcess(proc.args, proc.returncode, out, "")
     except Exception as e:
         cache[key] = (False, f"{rel} could not run ({type(e).__name__})")
@@ -2219,6 +2255,7 @@ def write_gap_list(path: str, rows: list, raw: dict | None = None,
 
 
 def main() -> int:
+    signal.signal(signal.SIGTERM, _on_term)
     ap = argparse.ArgumentParser()
     ap.add_argument("--no-tests", action="store_true",
                     help="resolve artefacts only, do not run test files")

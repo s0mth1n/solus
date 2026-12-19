@@ -41,10 +41,17 @@ def test_a_missing_workspace_folder_is_said_in_the_box_line(tmp_path,
                                                             monkeypatch):
     """The doc's second quoted line: "no workspace folder: <root> is not
     there, so a command has nowhere to write"."""
-    missing = str(tmp_path / "not-there")
+    # A FOLDER THAT CANNOT BE MADE, NOT THE HOST'S DEFAULT (12-19). This
+    # cleared the variable and relied on /var/lib/solus-work not existing and
+    # not being creatable: the report's sandbox check calls ensure_workspace,
+    # so on a root run it CREATED the live workspace and the line then said
+    # nothing was missing. Its parent is a regular file, so makedirs fails on
+    # any box, root or not.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("a file, so no folder can be made under it\n")
+    missing = str(blocker / "not-there")
     monkeypatch.setenv("SOLUS_WORKSPACE_ROOT", missing)
     assert shellrun.workspace_ready() is False
-    monkeypatch.delenv("SOLUS_WORKSPACE_ROOT", raising=False)
     cfg = tmp_path / "config.json"
     cfg.write_text(json.dumps({
         "telegram_token_env": "X", "allowed_users": [1],
@@ -57,5 +64,6 @@ def test_a_missing_workspace_folder_is_said_in_the_box_line(tmp_path,
     line = next(sec["line"] for sec in rep["sections"]
                 if sec["name"] == "shell")
     root = shellrun.workspace_root()
+    assert root == missing, root
     assert f"no workspace folder: {root} is not there" in line, line
     assert "nowhere to write" in line, line

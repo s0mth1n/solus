@@ -27,9 +27,11 @@ quoted back at him a week later.
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -58,6 +60,35 @@ def _num(x) -> str:
 
 # ---------- the run ----------
 
+GRACE = 10              # seconds the audit gets to unwind after SIGTERM
+_LIVE: dict = {}        # repo -> the audit process running for it now
+
+
+def _signal_group(p, sig) -> None:
+    """Send sig to the audit's group (it leads one), or to it alone where
+    there are no groups."""
+    try:
+        if hasattr(os, "killpg"):
+            os.killpg(p.pid, sig)
+        elif sig == getattr(signal, "SIGKILL", None):
+            p.kill()
+        else:
+            p.terminate()
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+
+
+def _end(p, grace: float = GRACE) -> None:
+    """End an audit and its group: SIGTERM, so it can kill its own test run
+    and unwind, then SIGKILL for whatever is still there after `grace`."""
+    _signal_group(p, signal.SIGTERM)
+    deadline = time.monotonic() + grace
+    while p.poll() is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+    # the group, even when the leader is gone: what it left is still in it
+    _signal_group(p, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
 def run(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
     """One run of the audit script, and what it printed.
 
@@ -72,20 +103,44 @@ def run(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> dict:
     cmd = [sys.executable, script, "--json"]
     if not tests:
         cmd.append("--no-tests")
+    # THE AUDIT AND EVERYTHING IT STARTED END WITH THE RUN (main 12-19).
+    # subprocess.run's timeout SIGKILLs the one process it started. Even with
+    # --no-tests the audit runs a pytest per row for its proofs, in a session
+    # of its own, and a full pass outlasts the 120-second cap on a small box -
+    # so a score ask that hit the cap left that pytest running for minutes
+    # after the answer, and a run still going when the agent stopped was left
+    # with nobody waiting on it. The audit now gets a group of its own; the
+    # cap, stop() and the agent's exit end that group with SIGTERM (the audit
+    # kills its own test run and unwinds on it), then SIGKILL after a grace.
     try:
-        p = subprocess.run(cmd, cwd=os.path.join(root, "backend"),
-                           capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return {"ok": False,
-                "error": f"the audit ran past {timeout:g} seconds"}
+        p = subprocess.Popen(cmd, cwd=os.path.join(root, "backend"),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             text=True, start_new_session=True)
     except OSError as exc:
         return {"ok": False, "error": f"the audit could not start ({exc})"}
+    _LIVE[root] = p
+    if getattr(threading.current_thread(), "stopped", False):
+        _end(p)             # stop() came between the thread and the process
+    try:
+        try:
+            stdout, stderr = p.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _end(p)
+            try:
+                p.communicate(timeout=GRACE)
+            except (subprocess.TimeoutExpired, ValueError, OSError):
+                pass
+            return {"ok": False,
+                    "error": f"the audit ran past {timeout:g} seconds"}
+    finally:
+        if _LIVE.get(root) is p:
+            del _LIVE[root]
     if p.returncode != 0:
-        lines = (p.stderr or p.stdout or "").strip().splitlines()
+        lines = (stderr or stdout or "").strip().splitlines()
         return {"ok": False, "error": (lines[-1][:200] if lines else
                                        f"the audit exited {p.returncode}")}
     try:
-        out = json.loads(p.stdout)
+        out = json.loads(stdout)
         a = out["audited"]
         scored = int(a["scored"])
         fresh = {"ok": True, "score": float(a["score"]), "scored": scored,
@@ -249,6 +304,8 @@ def start(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> bool:
         except Exception as exc:               # noqa: BLE001 - a thread that
             r = {"ok": False,                     # dies silently would leave
                  "error": f"the audit could not run ({exc})"}   # no answer
+        if getattr(threading.current_thread(), "stopped", False):
+            return      # stopped on purpose: its exit is not the tree's score
         _DONE[key] = {"fresh": r if r.get("ok") else None,
                       "error": None if r.get("ok") else
                       (r.get("error") or "the audit printed no score"),
@@ -258,6 +315,40 @@ def start(repo=None, tests: bool = False, timeout: int = TIMEOUT) -> bool:
     _BG[key] = t
     t.start()
     return True
+
+
+def stop(repo=None, grace: float = GRACE) -> bool:
+    """End the background audit for `repo` (every repo when None) and wait
+    for it. A stopped run records nothing: the answer after it is the dated
+    figure again, not "the audit did not run". True when one was running.
+
+    The agent's exit calls this, and so does a test that let a real run
+    start: a daemon thread dies with the interpreter, but the process it was
+    waiting on does not."""
+    keys = [_repo(repo)] if repo is not None else list(set(_BG) | set(_LIVE))
+    stopped = False
+    for key in keys:
+        t = _BG.get(key)
+        if t is not None and t.is_alive():
+            t.stopped = True
+        p = _LIVE.get(key)
+        if p is None or p.poll() is not None:
+            continue
+        stopped = True
+        _signal_group(p, signal.SIGTERM)
+        if t is not None and t is not threading.current_thread():
+            t.join(grace)
+        else:
+            deadline = time.monotonic() + grace
+            while p.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.05)
+        _signal_group(p, getattr(signal, "SIGKILL", signal.SIGTERM))
+        if t is not None and t is not threading.current_thread():
+            t.join(5)
+    return stopped
+
+
+atexit.register(stop, None, 3)
 
 
 def _aged_text(fresh: dict) -> str:

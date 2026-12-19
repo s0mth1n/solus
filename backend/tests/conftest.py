@@ -31,6 +31,36 @@ def _ctxvars():
     return _CTXVARS
 
 
+@_pytest.fixture(autouse=True)
+def _no_host_side_effects():
+    """A test neither writes a live path nor leaves a process running.
+
+    The machinery and the reasons are in tests/host_guard.py (12-19). First in
+    this file on purpose: autouse fixtures are set up before the ones a test
+    asks for, so this one's teardown runs after theirs, once every fixture has
+    stopped what it started.
+    """
+    import host_guard as _hg
+    hits_before = len(_hg.HITS)
+    tag = _hg.new_tag()
+    os.environ[_hg.TAG_VAR] = tag
+    try:
+        yield
+    finally:
+        os.environ.pop(_hg.TAG_VAR, None)
+        left = _hg.reap(tag)
+        hits = _hg.HITS[hits_before:]
+        problems = []
+        if hits:
+            problems.append("it touched a live path (refused): " + "; ".join(
+                f"{event} {path}" for event, path in hits))
+        if left:
+            problems.append("it left processes running (killed now): "
+                            + "; ".join(left))
+        if problems:
+            _pytest.fail("\n".join(problems), pytrace=False)
+
+
 @_pytest.fixture(autouse=True, scope="session")
 def _suite_workspace_root(tmp_path_factory):
     """The suite never uses the host's real workspace folder.
@@ -328,6 +358,9 @@ REACHED_TOOLS: set[str] = set()
 
 
 def pytest_configure(config):
+    # the live-path guard is armed before any test can run (tests/host_guard.py)
+    import host_guard as _hg
+    _hg.arm()
     # the slow marker is registered here, in the one configure hook this file
     # has: a second def of the same name would replace this one and take the
     # tool-reach counter with it (it did, for one branch on 12-17)
