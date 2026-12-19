@@ -28,6 +28,73 @@ _MATRIX = ("- **Score: 41 out of 100 against the best-of-field on each row** "
            "carrying weight 210, in docs/SCORE-AUDIT.md)\n")
 
 
+@pytest.fixture(autouse=True)
+def _no_audit_outlives_its_test():
+    """A REAL RUN STARTED HERE IS STOPPED HERE (12-19). Two tests in this file
+    ask the real tree for its score, and the answer starts the real audit in
+    the background on purpose - it takes minutes. The host guard found that
+    audit, and the pytest it runs for its proofs, still going after the test
+    was over. The answer not waiting is the behaviour under test; the run it
+    started is ended the way the agent's own exit ends it."""
+    yield
+    scoreline.stop()
+
+
+def _alive(pid: int) -> bool:
+    """A process that is running, not one that is gone or a zombie."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as fh:
+            return fh.read().rsplit(b")", 1)[-1].split()[0] != b"Z"
+    except (OSError, IndexError):
+        return False
+
+
+def _gone(*pids, within=5.0) -> bool:
+    deadline = time.time() + within
+    while time.time() < deadline:
+        if not any(_alive(p) for p in pids):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _holding_tree(tmp_path):
+    """A tree whose audit starts a helper and then never finishes, the way a
+    full audit outlasts the cap on a small box. Both pids are written down."""
+    root = fake_tree(tmp_path)
+    pids = tmp_path / "pids"
+    script = Path(root) / "backend" / "scripts" / "score_audit.py"
+    script.write_text(
+        "import os, subprocess, time\n"
+        "h = subprocess.Popen(['sleep', '300'], stdout=subprocess.DEVNULL,\n"
+        "                     stderr=subprocess.DEVNULL)\n"
+        f"open({str(pids)!r}, 'w').write(f'{{os.getpid()}} {{h.pid}}')\n"
+        "time.sleep(300)\n")
+    return root, pids
+
+
+def _pids(path, within=10.0):
+    deadline = time.time() + within
+    while time.time() < deadline:
+        try:
+            got = [int(x) for x in path.read_text().split()]
+            if len(got) == 2:
+                return got
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.05)
+    raise AssertionError("the audit never started")
+
+
+def _kill(*pids):
+    import signal as _sig
+    for p in pids:
+        try:
+            os.kill(p, _sig.SIGKILL)
+        except OSError:
+            pass
+
+
 def _score() -> str:
     """The matrix's own figure, formatted the way the answer writes it. No
     test pins the score of the day: it moves when a row is fixed."""
@@ -439,3 +506,48 @@ def test_a_run_that_passes_its_cap_says_stale_and_quotes_the_percentage(tmp_path
     assert "did not run" in got["text"]
     assert "54.0 out of 100" in got["text"], got["text"]
     assert "122.5 out of 100" not in got["text"], got["text"]
+
+
+# ---------- what a run leaves behind ----------
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
+def test_a_run_past_its_cap_leaves_nothing_running(tmp_path):
+    """Input: a score ask whose audit outlasts the cap and has started a
+    helper of its own, as the real audit starts a pytest per row. Pass: the
+    answer says the run did not finish, and neither the audit nor its helper
+    is still running. Before 12-19 the cap killed the audit alone and the
+    helper ran on with nobody waiting for it."""
+    root, pids = _holding_tree(tmp_path)
+    audit = helper = None
+    try:
+        got = scoreline.answer(repo=root, timeout=2, wait=True)
+        audit, helper = _pids(pids)
+        assert got["state"] == "stale" and "ran past 2 seconds" in got["text"], got
+        assert _gone(audit, helper), \
+            f"left running after the cap: audit {_alive(audit)}, helper {_alive(helper)}"
+    finally:
+        if audit:
+            _kill(audit, helper)
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
+def test_stopping_a_run_ends_it_and_records_nothing(tmp_path):
+    """Input: a run going in the background when the agent stops. Pass: stop()
+    ends the audit and its helper, and the next answer is the dated figure,
+    not "the audit did not run" - a run ended on purpose says nothing about
+    the tree."""
+    root, pids = _holding_tree(tmp_path)
+    audit = helper = None
+    try:
+        a = scoreline.answer(repo=root)
+        assert a["state"] == "stale" and "going now" in a["text"], a["text"]
+        audit, helper = _pids(pids)
+        assert scoreline.stop(root) is True
+        assert _gone(audit, helper), \
+            f"left running after stop: audit {_alive(audit)}, helper {_alive(helper)}"
+        assert scoreline.last_failure(root) is None
+        assert scoreline.last_run(root) is None
+        assert scoreline.stop(root) is False        # nothing left to stop
+    finally:
+        if audit:
+            _kill(audit, helper)

@@ -219,6 +219,87 @@ def _child_groups(pid: int) -> set:
     return out
 
 
+def _group_members(groups: set) -> set:
+    """Pids of the processes in these process groups."""
+    out = set()
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open(f"/proc/{name}/stat", "rb") as fh:
+                parts = fh.read().rsplit(b")", 1)[-1].split()
+            if int(parts[2]) in groups:
+                out.add(int(name))
+        except (OSError, IndexError, ValueError):
+            continue
+    return out
+
+
+def _running(pids: set) -> set:
+    """The ones still running: not gone, not a zombie waiting to be reaped."""
+    out = set()
+    for pid in pids:
+        try:
+            with open(f"/proc/{pid}/stat", "rb") as fh:
+                if fh.read().rsplit(b")", 1)[-1].split()[0] != b"Z":
+                    out.add(pid)
+        except (OSError, IndexError):
+            continue
+    return out
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="reads /proc")
+def test_a_terminated_audit_takes_its_test_run_with_it():
+    """Input: the real audit, the way the score answer runs it (--json
+    --no-tests, which still proves rows with a pytest per row), sent SIGTERM
+    once it has a test run going - what the answer's cap and the agent's exit
+    send. Pass: the audit exits on it and the pytest it started, which sits
+    in a session of its own where the signal to the audit's group cannot
+    reach it, is gone too. Before 12-19 that pytest was left running."""
+    import signal
+    import subprocess
+    import time
+
+    repo = os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))))
+    p = subprocess.Popen([sys.executable, "scripts/score_audit.py", "--json",
+                          "--no-tests"],
+                         cwd=os.path.join(repo, "backend"),
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+    groups = set()
+    try:
+        deadline = time.time() + 120
+        while not groups and time.time() < deadline and p.poll() is None:
+            time.sleep(0.2)
+            groups = _child_groups(p.pid)
+        if not groups:
+            pytest.skip("the audit finished or started no test run within "
+                        "two minutes, so there was nothing to end")
+        kids = _group_members(groups)
+        os.killpg(p.pid, signal.SIGTERM)
+        p.wait(timeout=30)
+        # a second, not five: a proof's pytest finishes a short file in a few
+        # seconds on its own, and waiting that long would pass a leak
+        deadline = time.time() + 1.0
+        while _running(kids) and time.time() < deadline:
+            time.sleep(0.02)
+        assert not _running(kids), \
+            f"its test run outlived it: {sorted(_running(kids))}"
+        # it exited on the signal, through its finally blocks
+        assert p.returncode == 128 + signal.SIGTERM, p.returncode
+    finally:
+        for pg in groups | {p.pid}:
+            try:
+                os.killpg(pg, signal.SIGKILL)
+            except OSError:
+                pass
+        try:
+            p.wait(timeout=30)
+        except subprocess.TimeoutExpired:
+            pass
+
+
 def test_a_killed_audit_leaves_every_source_file_byte_identical():
     """A proof breaks source code on purpose. The real tree must never be
     that code: a run killed with SIGKILL cannot run a finally, and every
