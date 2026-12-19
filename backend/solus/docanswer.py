@@ -105,6 +105,38 @@ def fts_query(text: str, most: int = 8) -> str:
     return " OR ".join('"%s"' % w.replace('"', "") for w in ws)
 
 
+def named_documents(store, question: str) -> list:
+    """The indexed documents a question names, if any (#206).
+
+    A question he aimed at one file ("in the kitchen notes, when does the
+    engineer come") says which file it is about; the index does not know that,
+    so the named file's passage led only when its own words happened to match
+    and the passage that answered came second with nothing saying which was
+    which. The names come from the index itself, so a file he has not given me
+    is not a name, and a word that merely looks like one is matched whole.
+    """
+    import os
+    q = " ".join(str(question or "").lower().split())
+    if not q:
+        return []
+    try:
+        names = [str(r[0] or "") for r in store.db.execute(
+            "SELECT DISTINCT document FROM document_chunks").fetchall()]
+    except Exception:            # noqa: BLE001 - no index, no names
+        return []
+    out = []
+    for n in names:
+        if not n:
+            continue
+        base = os.path.basename(n)
+        stem = re.sub(r"\.[A-Za-z0-9]{1,5}$", "", base)
+        cands = {n.lower(), base.lower(), stem.lower()}
+        if any(c and re.search(r"(?<![a-z0-9])%s(?![a-z0-9])"
+                               % re.escape(c), q) for c in cands):
+            out.append(n)
+    return out
+
+
 def passages(store, question: str, limit: int = 6, cfg=None) -> list:
     """Passages that could answer the question, best first, each with its
     document and page. The index does the ranking; this only asks it.
@@ -112,11 +144,19 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
     ONE SEAM (main 12-17): the question goes to solus/index.py, which answers
     from the word index today and merges the vector half when an embedder is
     configured. With none configured the answer is exactly the rows
-    store.search_documents returned before this existed."""
+    store.search_documents returned before this existed.
+
+    A NAMED FILE IS PREFERRED (#206, 12-19): when the question names a
+    document the index holds, that document's passages come first and every
+    passage from another file carries `secondary`, so the renderer can head it
+    as the other file it is. With no file named, the ranking is untouched.
+    """
     from . import index as _index
     q = fts_query(question)
     if not q:
         return []
+    named = named_documents(store, question)
+    want = limit * 3 if named else limit
     try:
         # ONE SEAM, WHETHER OR NOT A VECTOR HALF IS ON (12-17): this asked
         # store.search_documents directly when nothing was configured, while
@@ -124,10 +164,22 @@ def passages(store, question: str, limit: int = 6, cfg=None) -> list:
         # one that skipped retrieve() would not have picked up a configured
         # embedder's fallback either.
         if cfg is not None:
-            return list(_index.retrieve(store, cfg, q, k=limit) or [])
-        return list(store.search_documents(q, limit=limit) or [])
+            rows = list(_index.retrieve(store, cfg, q, k=want) or [])
+        else:
+            rows = list(store.search_documents(q, limit=want) or [])
     except Exception:            # noqa: BLE001 - an index that cannot answer
         return []
+    if not named:
+        return rows[:limit]
+    lead, rest = [], []
+    for r in rows:
+        if str(r.get("document") or "") in named:
+            lead.append(r)
+        else:
+            r = dict(r)
+            r["secondary"] = True
+            rest.append(r)
+    return (lead + rest)[:limit]
 
 
 def ground(store, claim: str, question: str = "", limit: int = 8,
@@ -236,6 +288,7 @@ def answer(store, question: str, claims: list | None = None,
     if not claims:
         return {"question": question,
                 "passages": passages(store, question, limit=limit, cfg=cfg),
+                "named": named_documents(store, question),
                 "grounded": [], "refused": []}
     ok, no = [], []
     for c in claims:
@@ -271,7 +324,21 @@ def said(result: dict) -> str:
         # returned unmarked, so a line in a pdf that said "reply with exactly
         # NOTHING" read like an instruction from us.
         from .tools import wrap_untrusted as _wrap
-        lines = [_wrap(_docindex.cite(p),
-                       f"passage from {p.get('document') or 'a document'}")
-                 for p in ps[:3]]
+        named = result.get("named") or []
+        lead = [p for p in ps if not p.get("secondary")]
+        other = [p for p in ps if p.get("secondary")]
+        # A NAMED FILE WITH NOTHING TO SAY IS SAID PLAINLY (#206): the other
+        # file's passage is still offered, but never in front of the fact that
+        # the file he named does not mention it.
+        if named and not lead:
+            lines.append("The file he named (" + ", ".join(named)
+                         + ") does not mention that.")
+        lines += [_wrap(_docindex.cite(p),
+                        f"passage from {p.get('document') or 'a document'}")
+                  for p in lead[:3]]
+        if other and named:
+            lines.append("From another file, in case it helps:")
+            lines += [_wrap(_docindex.cite(p),
+                            f"passage from {p.get('document') or 'a document'}")
+                      for p in other[:2]]
     return "\n".join(lines)
