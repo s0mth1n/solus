@@ -300,6 +300,45 @@ def _vision_failure(exc) -> dict:
     return out
 
 
+# OUR OWN NAMES FOR A PROVIDER THAT WILL NOT ANSWER FOR A REASON A WAIT
+# CANNOT FIX (issue #62, #59). These are the strings llm._down_reason writes
+# (llm.py: "bad API key, disabled" for a 401/403, "quota/billing, disabled Nh"
+# for a billing refusal, and "parked: bad API key" from _fail). The provider's
+# own text is never matched here: a 429 that says "quota exceeded per minute"
+# is a wait, and reading the body for "quota" would turn it into a top-up.
+_KEY_TROUBLE = re.compile(r"(?i)^(?:parked: )?bad api key\b")
+_CREDIT_TROUBLE = re.compile(r"(?i)^(?:parked: )?quota/billing\b")
+
+
+def _trouble_line(reasons) -> str:
+    """What he is told when no model can answer for a reason waiting cannot
+    fix: the key was rejected, or the account is out of credit.
+
+    Measured at main 72e472dc (issues #62, #59): a 403 and a 402 both reached
+    him as "still rate-limited, back in about 240 min" and "this answers
+    itself as soon as one frees up", with the turn queued against a clock
+    that changes nothing. The product knew - `_down_reason` said "bad API
+    key, disabled" on the same turn - and told him the opposite. A rejected
+    key never frees up and a spent account does not refill, so neither line
+    may promise a time; each names the one thing that fixes it.
+
+    Returns "" when every reason is a wait that does end by itself.
+    """
+    said = {str(k): str(v or "") for k, v in (reasons or {}).items()}
+    key = [k for k, v in said.items() if _KEY_TROUBLE.match(v)]
+    credit = [k for k, v in said.items() if _CREDIT_TROUBLE.match(v)]
+    who = ", ".join(sorted(set(key + credit))[:3]) or "the model"
+    if key:
+        return (f"{who} rejected the API key it is set up with, so nothing "
+                "here can answer until that key is replaced. This does not "
+                "clear on its own.")
+    if credit:
+        return (f"{who} is out of credit on its account, so nothing here can "
+                "answer until it is topped up. This does not clear on its "
+                "own.")
+    return ""
+
+
 def _reject_line(model: str, reason: str) -> str:
     """What he is told when the provider rejected the request itself.
 
@@ -14091,6 +14130,13 @@ class Solus:
                 w = e.retry_after
                 human = (f"about {max(1, round(w / 60))} min" if w >= 90
                          else f"about {max(1, round(w))}s")
+                _trouble = self._key_trouble()
+                if _trouble:
+                    # ten retries against a key that will never be accepted
+                    # is not a rate limit (issue #62, #59)
+                    self.trace("queued_retry_key_trouble")
+                    await self._say(_trouble, reply_to=reply_to)
+                    return
                 await self._say(
                     f"{model} is still rate-limited, back in {human}. "
                     "Say it again then and I'll pick it up.",
@@ -26445,8 +26491,15 @@ class Solus:
                 # line exists to explain a wait, so it is said when there is
                 # one. What it is not allowed to do is depend on a 30-second
                 # threshold, which is what made an outage silent.
+                #
+                # AND A REASON A WAIT CANNOT FIX IS NOT A WAIT (#62, #59): a
+                # rejected key and a spent account never free up, so neither
+                # is described as one that answers itself.
                 if float(getattr(e, "retry_after", 0) or 0) >= 1.0:
-                    _park = self._parked_line(e)
+                    _trouble = self._key_trouble()
+                    _park = _trouble or self._parked_line(e)
+                    if _trouble:
+                        self.trace("turn_parked_key_trouble")
                     self.store.add_message(CHAT_SESSION, "assistant", _park)
                     await self._say(_park, reply_to=reply_to)
                 t = asyncio.create_task(
@@ -28615,6 +28668,14 @@ class Solus:
                  "at": time.strftime("%Y-%m-%dT%H:%M:%S")}))
         return (body or reply), dropped
 
+    def _key_trouble(self) -> str:
+        """The sentence for a provider that cannot answer for a reason a wait
+        will not fix, or "" (issues #62, #59)."""
+        try:
+            return _trouble_line(getattr(self.llm, "_down_reason", {}))
+        except Exception:                  # noqa: BLE001 - a line, not a gate
+            return ""
+
     async def _note_rate_limit_wait(self, wait_s: float, provider: str = "",
                                     model: str = "") -> None:
         """A turn that sits out a rate-limit retry says so, once for that
@@ -28632,6 +28693,14 @@ class Solus:
                  else f"about {max(1, round(wait_s))}s")
         self.trace("rate_limit_wait_noted", wait=round(wait_s, 1),
                    provider=provider)
+        _trouble = self._key_trouble()
+        if _trouble:
+            # a rejected key or a spent account is not a wait (issue #62,
+            # #59): the number below would name a time that changes nothing
+            self.trace("key_trouble_noted")
+            await self._say(_trouble,
+                            reply_to=getattr(self, "_current_msg_id", None))
+            return
         await self._say(f"{name} is still rate-limited, back in {human}.",
                         reply_to=getattr(self, "_current_msg_id", None))
 
