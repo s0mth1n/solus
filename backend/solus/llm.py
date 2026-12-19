@@ -969,7 +969,10 @@ class LLM:
                 continue
             if not honor_pin and p.name == self._pin and p.catalog:
                 continue
-            if self._down_until.get(p.name, 0) > now:
+            # A COOLING KEY IS NOT A CANDIDATE (row 89): this is what makes a
+            # 429 on one interchangeable key move the turn to the next one
+            # and keep it there while the first cools.
+            if self._down_until.get(p.name, 0) > now:  # cooling: skip key
                 continue
             if self._setaside.get(p.name, 0) > now:
                 continue
@@ -1150,8 +1153,10 @@ class LLM:
         """The success accounting every winning call gets."""
         self._record_usage(p, out, send)
         self._empties_seen = 0
-        self._fails.pop(p.name, None)   # success resets the ladder
+        _cleared = self._fails.pop(p.name, None) is not None
         self.__dict__.get("_bg_fails", {}).pop(p.name, None)
+        if _cleared:
+            self._save_cleared_streak()
         self._learn_ok(p)
         self.last_served = p.name
         self.last_account = p.account or p.api_key_env
@@ -1537,10 +1542,12 @@ class LLM:
                                 timeout=p.timeout + _CALL_GRACE)
                     self._record_usage(p, out, send)
                     self._empties_seen = 0
-                    self._fails.pop(p.name, None)   # success resets the ladder
+                    _cleared = (self._fails.pop(p.name, None) is not None) \
+                        | (self._setaside.pop(p.name, None) is not None)
                     self._key_429s.pop(p.name, None)
-                    self._setaside.pop(p.name, None)
                     self._setaside_reason.pop(p.name, None)
+                    if _cleared:
+                        self._save_cleared_streak()
                     self.__dict__.get("_bg_fails", {}).pop(p.name, None)
                     self._learn_ok(p)
                     self.last_served = p.name
@@ -2048,6 +2055,20 @@ class LLM:
                     cb("pool_state_save_failed", err=type(e).__name__)
                 except Exception:
                     pass
+
+    def _save_cleared_streak(self) -> None:
+        """A success resets the ladder, so the record hears it too.
+
+        THE CLEAR WAS NEVER WRITTEN (row 89, 12-19): _fail saved the streak
+        on every failure and the success that popped it saved nothing, so a
+        key that 429'd once and then served for hours came back from a
+        restart still on its old rung - the next 429 got five minutes instead
+        of one, and a key that had reached the third rung before recovering
+        was parked on its first failure after the restart. Written only when something was
+        cleared, so a healthy key's turn costs no store write.
+        Pinned by tests/test_row_89_pool.py::
+        test_a_key_that_recovered_does_not_come_back_with_its_old_streak."""
+        self.save_pool_state()
 
     def load_pool_state(self) -> None:
         """Read it back: absolute deadlines, expired ones dropped, and only the
