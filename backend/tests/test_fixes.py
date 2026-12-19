@@ -611,10 +611,47 @@ def test_pdf_renders_markdown_markers(tmp_path):
     assert "Day 1" in text and "Beach walk" in text and "star bullet" in text
 
 
+def _public_dns(monkeypatch, *hosts):
+    """These names answer one public address; every other name resolves as
+    the host would resolve it.
+
+    THE STUBBED FETCH WAS NEVER REACHED ON A BOX WITHOUT DNS (main 12-19).
+    Every fetch goes through solus/egress.py, which resolves the name once,
+    judges the answer and pins it before a client is built - so a name that
+    does not resolve is refused ("refused (address)") ahead of the mocked
+    httpx get these tests install. On a laptop with a resolver the real
+    answer happened to be public and the tests passed; in a container with
+    no outbound DNS every engine was "refused (address)" and the search
+    tests failed on the host, not on search. Only the RESOLVER is stubbed:
+    the address rule, the pin and the record still run on the answer, the
+    same seam tests/test_web_research.py uses for its invented names.
+
+    Names, not "everything": test_fetch_error_is_clear depends on x.test
+    NOT resolving, so the stub answers only for the hosts a test names.
+    """
+    import socket
+    real = socket.getaddrinfo
+    names = tuple(h.lower().rstrip(".") for h in hosts)
+
+    def fake_dns(host, port=None, *a, **kw):
+        h = (host or "").lower().rstrip(".")
+        if any(h == n or h.endswith("." + n) for n in names):
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                     ("93.184.216.34", port or 0))]
+        return real(host, port, *a, **kw)
+
+    monkeypatch.setattr(socket, "getaddrinfo", fake_dns)
+
+
 @pytest.fixture(autouse=False)
 def fresh_search(monkeypatch):
     monkeypatch.setattr(tools, "_ENGINE_DOWN", {})
     monkeypatch.setattr(tools, "_SEARCH_CACHE", {})
+    # every engine host answers a public address, so the mocked get below is
+    # what each engine reaches - whatever this machine's resolver can do
+    import urllib.parse
+    _public_dns(monkeypatch, *{urllib.parse.urlsplit(t).hostname
+                               for _n, t, _p in tools._ENGINES})
 
 
 DDG_OK = '<a class="result__a" href="https://x.test/a">Goa guide</a>'
@@ -13965,6 +14002,7 @@ def test_a_page_under_the_extract_budget_is_still_stored(monkeypatch, tmp_path):
             + ("Delhi to Goa 4,899 rupees one way. " * 400)
             + "</p></body></html>")
     _mock_get(monkeypatch, {"makemytrip.com": (200, body)}, [])
+    _public_dns(monkeypatch, "makemytrip.com")   # the fetch, not the resolver
     ctx = tools.ToolContext(app.cfg, app.store)
     url = "https://www.makemytrip.com/flights/"
     out = run(tools._web_fetch({"url": url}, ctx, app))
@@ -15203,6 +15241,7 @@ def test_a_fetched_page_keeps_the_lines_the_page_lays_out(monkeypatch,
             "<div>2h 5m</div><div>Non Stop</div><div>03:55</div>"
             "<div>\u20b910,500</div></body></html>")
     _mock_get(monkeypatch, {"ixigo.com": (200, body)}, [])
+    _public_dns(monkeypatch, "ixigo.com")        # the fetch, not the resolver
     ctx = tools.ToolContext(app.cfg, app.store)
     url = "https://ixigo.com/flights/pune-new_delhi-indigo-6e-flights"
     out = run(tools._web_fetch({"url": url}, ctx, app))
