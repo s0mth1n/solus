@@ -3825,6 +3825,12 @@ class Solus:
                 # HIS OWN MAILBOX IS NOT GOOGLE (12-18): offered when config
                 # names an imap_host, because that is when it can work.
                 self._extra_tools += tools.mailbox_tools()
+        # HIS HOME HUB (row 81): off by default. home_tools is [] unless a
+        # base URL, a token env var and at least one entity are configured.
+        _home_tools = tools.home_tools(cfg)
+        if _home_tools:
+            self._extra_tools += _home_tools
+            self.trace("home_tools_on", tools=len(_home_tools))
 
     # ---------- emergency stop (idea: hermes agent/estop.py, MIT, which
     # ported gastown's estop.go) ----------
@@ -29669,6 +29675,18 @@ class Solus:
             if _g:
                 base_front_tools = list(base_front_tools) + _g
                 self.trace("google_turn_in_front", tools=len(_g))
+        # HIS HOME HUB ON THE TURN THAT ASKS ABOUT IT (row 81), in the google
+        # turn's shape. Nothing is added unless a hub is configured. The front
+        # context carries no cfg, so the home gate in tools.tool_allowed reads
+        # this flag, set from the same predicate on every turn.
+        from . import home as _home_mod
+        fc.home_ok = _home_mod.configured(self.cfg)
+        if isinstance(user_content, str) and not page_turn and fc.home_ok:
+            if _home_mod.asks_about_home(user_content, self.cfg):
+                _h = tools.home_tools(self.cfg)
+                if _h:
+                    base_front_tools = list(base_front_tools) + _h
+                    self.trace("home_turn_in_front", tools=len(_h))
         if isinstance(user_content, str) and not page_turn \
                 and getattr(self, "mcp", None):
             # A CONFIGURED SERVER'S TOOLS ARE OFFERED ON THE TURN THAT NAMES
@@ -35302,6 +35320,8 @@ class Solus:
             return bool(risk.browser_outward(name, args))
         if name in ("mail_send", "mailbox_send"):
             return True
+        if name in ("home_turn_on", "home_turn_off", "home_set_temperature"):
+            return True      # acts in his house (row 81)
         if name == "calendar_manage" and str(args.get("action", "")).lower() \
                 in ("create", "update", "delete", "respond"):
             return True

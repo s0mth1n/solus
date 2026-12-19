@@ -1509,6 +1509,44 @@ def mailbox_tools() -> list:
     return list(MAILBOX_TOOLS)
 
 
+# HIS HOME HUB (row 81, solus/home.py). Reads and writes are separate tools,
+# one per action, and every write asks him on a card inside the tool before
+# anything reaches the hub. Offered only when home.configured(cfg): the "home"
+# group is refused by tool_allowed otherwise, so an unconfigured box neither
+# shows these nor runs them.
+HOME_TOOLS = [
+    _fn("home_devices",
+        "List his configured home devices (lights, plugs, sensors, "
+        "thermostat): the only ones the home tools can reach. Contacts "
+        "nothing.", {}, []),
+    _fn("home_state",
+        "Read one of his configured home devices: on/off, temperature, a "
+        "sensor value. device is its name or entity id from home_devices.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_turn_on",
+        "Turn one of his configured home devices on. Always shown to him on "
+        "an approval card first, naming the device; nothing changes until he "
+        "says yes.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_turn_off",
+        "Turn one of his configured home devices off. Always shown to him on "
+        "an approval card first, naming the device; nothing changes until he "
+        "says yes.",
+        {"device": {"type": "string"}}, ["device"]),
+    _fn("home_set_temperature",
+        "Set his configured thermostat to a temperature. Always shown to him "
+        "on an approval card first, naming the device and the temperature.",
+        {"device": {"type": "string"}, "temperature": {"type": "number"}},
+        ["device", "temperature"]),
+]
+
+
+def home_tools(cfg) -> list:
+    """The home schemas, or [] when no hub is configured (the default)."""
+    from . import home as _home
+    return list(HOME_TOOLS) if _home.configured(cfg) else []
+
+
 def google_tools() -> list:
     """The mail, calendar, Drive and Docs schemas, for the front on a
     matching turn and for a worker when the Google credential is set up."""
@@ -1575,6 +1613,10 @@ TOOLSETS = {
     "drive": {"drive_search", "drive_read", "drive_list", "drive_upload"},
     "sheets": {"sheet_create", "sheet_read", "sheet_update"},
     "docs": {"docs_read", "docs_structure", "docs_create", "google_connect"},
+    # his home hub (solus/home.py, row 81): two reads, three writes, and the
+    # whole group is refused by tool_allowed until a hub is configured
+    "home": {"home_devices", "home_state", "home_turn_on", "home_turn_off",
+             "home_set_temperature"},
     "tasks": {"delegate_task", "delegate_group", "task_status",
               "list_tasks", "stop_task", "note_task", "plan_update",
               "briefcase", "need_access"},
@@ -1807,6 +1849,19 @@ def tool_allowed(name: str, ctx) -> bool:
     dis = getattr(ctx, "disabled_toolsets", None) if ctx is not None else None
     if dis and group in dis:
         return False
+    if group == "home":
+        # NOT CONFIGURED MEANS NOT OFFERED (row 81): with no hub in config the
+        # home tools are neither in a schema nor runnable, rather than offered
+        # and failing. home.configured is the one predicate.
+        # The front's context has no cfg and carries home_ok instead, set
+        # by agent.py from home.configured on every turn.
+        from . import home as _home
+        ok = getattr(ctx, "home_ok", None) if ctx is not None else None
+        if ok is None:
+            ok = _home.configured(getattr(ctx, "cfg", None)
+                                  if ctx is not None else None)
+        if not ok:
+            return False
     return True
 
 
@@ -2137,7 +2192,7 @@ class ToolContext:
 
 _REQUIRED = {t["function"]["name"]: tuple(
     t["function"]["parameters"].get("required", ()))
-    for t in (FRONT_TOOLS + WORKER_TOOLS + GOOGLE_TOOLS)}
+    for t in (FRONT_TOOLS + WORKER_TOOLS + GOOGLE_TOOLS + HOME_TOOLS)}
 
 
 # A PLUGIN'S TOOL GOES THROUGH THE SAME DOOR AS EVERY OTHER TOOL (row 75).
@@ -2393,6 +2448,7 @@ GROUP_GUEST_BLOCKED = {
     "send_person", "delegate_task", "delegate_group", "schedule_task",
     "watch", "set_reminder", "request_secret", "forget", "use_toolsets",
     "browser", "device_status", "group_state",
+    "home_turn_on", "home_turn_off", "home_set_temperature",
 }
 
 
@@ -2403,6 +2459,7 @@ GROUP_PRIVATE_READERS = {
     "history_search", "memory_file", "self_report", "commitment",
     "constraint", "briefcase", "person", "forget", "task_status",
     "list_tasks", "note_task", "stop_task",
+    "home_devices", "home_state",
 }
 
 
@@ -13316,6 +13373,10 @@ _IMPLS["sheet_create"] = _google_impl("gsheets", "sheet_create")
 _IMPLS["sheet_read"] = _google_impl("gsheets", "sheet_read")
 _IMPLS["sheet_update"] = _google_impl("gsheets", "sheet_update")
 _IMPLS["drive_upload"] = None      # set below: it needs the path guards
+# the home hub's tools live in solus/home.py and are found there by name
+for _home_name in ("home_devices", "home_state", "home_turn_on",
+                   "home_turn_off", "home_set_temperature"):
+    _IMPLS[_home_name] = _google_impl("home", _home_name)
 
 
 def _drive_upload(args, ctx, app=None):
