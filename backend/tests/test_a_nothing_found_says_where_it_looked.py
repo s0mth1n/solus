@@ -66,6 +66,15 @@ def test_an_empty_search_names_the_account_the_criteria_and_the_depth(
     assert "Nothing was moved, marked or deleted" in out, out
 
 
+def test_no_query_says_no_search_term_not_the_protocols_word(monkeypatch):
+    """With no query the criteria default to IMAP's ALL, and "searched for
+    'ALL'" is the server's word in his sentence."""
+    out = _search(monkeypatch, _FakeIMAP(), {})
+    assert "no search term" in out, out
+    assert "'ALL'" not in out, out
+    assert "Nothing was moved, marked or deleted" in out, out
+
+
 def test_the_search_still_reads_and_never_mutates(monkeypatch):
     fake = _FakeIMAP()
     _search(monkeypatch, fake, {"query": "invoice", "limit": 5})

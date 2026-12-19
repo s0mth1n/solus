@@ -443,9 +443,18 @@ async def mailbox_search(args, ctx, app=None) -> str:
         # criteria as they went to the server.
         who = str(account.get("user") or account.get("imap_host") or "").strip()
         folder = str(account.get("folder") or "INBOX").strip()
+        # NO SEARCH TERM IS NOT A SEARCH FOR "ALL" (12-19 review): with no
+        # query the criteria default to IMAP's ALL, and "searched for 'ALL'"
+        # puts the protocol's word in his sentence. With no term the server
+        # lists the folder, so an empty answer means the folder held nothing
+        # this search could list.
+        if crit.upper() == "ALL":
+            how = ("the folder was read with no search term, and it held no "
+                   "message this search could list")
+        else:
+            how = f"the whole folder was searched for {crit!r}"
         return (f"nothing matched in {who or 'the mailbox'}, folder {folder}: "
-                f"the whole folder was searched for {crit!r}. Nothing was "
-                "moved, marked or deleted.")
+                + how + ". Nothing was moved, marked or deleted.")
     return _render(found)
 
 
