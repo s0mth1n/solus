@@ -2044,7 +2044,11 @@ def main() -> int:
     ap.add_argument("--completion", action="store_true",
                     help="rewrite the board's completion sentence with the "
                          "figures from the table and the head this tree is "
-                         "at, then stop")
+                         "at, then stop. Run it AFTER committing a table "
+                         "change, in its own commit: the head it writes is "
+                         "the commit whose table the figures describe, so a "
+                         "run before the commit names a table that does not "
+                         "have them yet and the guard reds")
     a = ap.parse_args()
     if a.completion:
         # THE HEAD IN THAT SENTENCE IS GENERATED, NOT TYPED (main 12-19): the
