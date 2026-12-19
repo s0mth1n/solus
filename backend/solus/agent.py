@@ -44363,7 +44363,7 @@ def _report_reply(text: str) -> str:
         out = "\n".join(lines).strip("\n").strip()
     if not out:
         return ""
-    out = out[:1].upper() + out[1:]
+    out = _case_lead(out)
     if src:
         out = f"{out}\nSources: {src.strip()}"
     return out
@@ -44396,7 +44396,7 @@ def _answer_reply(text: str) -> str:
     if is_list:
         out = re.sub(r"(?i)\bcurrently\s+", "", out, count=1)
     out = _cut_at_item(out, 2000) if is_list else _cut_sentence(out, 400)
-    return out[:1].upper() + out[1:]
+    return _case_lead(out)
 
 
 def _polish_delivery(text: str, title: str = "", has_files: bool = False) -> str:

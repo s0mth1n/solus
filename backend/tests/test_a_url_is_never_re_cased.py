@@ -11,7 +11,7 @@ Both directions are here on purpose: a guard that stopped capitalising
 altogether would pass the link cases and leave every reply lower-case.
 """
 
-from solus.agent import _drop_scaffold_ref
+from solus.agent import _answer_reply, _drop_scaffold_ref, _report_reply
 from solus.style import case_lead, clean_reply
 
 
@@ -62,3 +62,23 @@ def test_an_ordinary_sentence_is_still_capitalised():
     assert clean_reply("Absolutely! here is the plan") == "Here is the plan"
     assert _drop_scaffold_ref(
         "Based on the task brief, here is the plan") == "Here is the plan"
+
+
+# the two passes that build the reply he actually reads, reached from
+# _deliver_inner: a worker's report and a worker's answer (main 12-19)
+def test_a_report_that_opens_with_a_link_keeps_its_scheme():
+    for link in LINKS[:2]:
+        said = f"{link} is up and serving"
+        assert _report_reply(said) == said
+
+
+def test_an_answer_that_is_only_a_link_keeps_its_scheme():
+    for link in LINKS[:2]:
+        assert _answer_reply(link) == link
+
+
+def test_a_report_and_an_answer_still_capitalise_an_ordinary_sentence():
+    assert _report_reply("here is the plan for the week") \
+        == "Here is the plan for the week"
+    assert _answer_reply("here is the plan for the week") \
+        == "Here is the plan for the week"
