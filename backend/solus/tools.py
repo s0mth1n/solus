@@ -12274,14 +12274,27 @@ def _history_search(args, ctx, app):
     # the difference matters here because the store needs every word to
     # appear, which a question phrased as a sentence usually will not do.
     words = [w for w in str(args["query"]).split() if len(w) > 2]
+    if not words:
+        # NOTHING WAS SEARCHED, SO NOTHING MAY BE CLAIMED (12-19 review). The
+        # store returns [] before it builds a clause when no word is longer
+        # than two letters, so a sentence naming the rooms and the window
+        # would describe a search that never ran - the same fault this
+        # sentence exists to fix, one layer in.
+        return ("nothing matched: the query has no word longer than two "
+                "letters, which is all this search can look for, so nothing "
+                "was searched. Nothing was changed.")
     used = words[:4]
     more = (f" - the first four of the {len(words)} words it could search, "
             "so a word later in the sentence was not looked for"
             if len(words) > 4 else "")
+    # THE SUMMARIES HAVE NO AGE LIMIT (12-19 review): the 365 days is the
+    # message search's cutoff, and the rolling summaries are matched without
+    # one, so the window is stated for the messages it belongs to.
     return ("nothing matched in his chat history: searched the live "
-            "conversation, the archive and the rolling summaries for "
-            + (", ".join(repr(w) for w in used) if used else "the query")
-            + " over the last 365 days" + more + ". Nothing was changed.")
+            "conversation and the archive for "
+            + ", ".join(repr(w) for w in used)
+            + " over the last 365 days, and the rolling summaries for the "
+            "same words with no age limit" + more + ". Nothing was changed.")
 
 
 def _history_open(args, ctx):
