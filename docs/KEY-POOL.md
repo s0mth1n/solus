@@ -22,8 +22,12 @@ which case the keys share one ceiling).
 1. the key that was rate limited goes on its own cooldown (its `Retry-After`
    when the server sends one), and the next key serves the call;
 2. if the same key is rate limited `key_setaside_after` times (default 3), it
-   is **set aside** for `key_setaside_minutes` (default 30) rather than tried
-   again every turn;
+   is **set aside** for as long as its own limit runs (its `Retry-After`, or
+   until its daily cap resets, or a minute when the provider says nothing),
+   doubling with each further 429 but never past five minutes unless the
+   provider's own window or daily cap is longer, rather than tried again
+   every turn. There is no setting for this length: it comes from the
+   provider (`LLM._count_429` in llm.py);
 3. a success clears both the count and the set-aside, so a key that recovers
    comes straight back;
 4. when nothing can serve, he gets one line with the count and the wait.
