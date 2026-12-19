@@ -644,10 +644,15 @@ class Telegram:
             updates = await asyncio.wait_for(
                 self._post(
                     "getUpdates",
+                    # EVERY KIND poll() ACTS ON IS ASKED FOR (12-19): this
+                    # list is a filter on Telegram's side, and my_chat_member
+                    # was handled below but never listed, so being added to
+                    # or removed from a group never arrived on the real API.
                     json={"offset": self._offset, "timeout": 30,
                           "allowed_updates": ["message", "edited_message",
                                               "callback_query",
-                                              "inline_query"]},
+                                              "inline_query",
+                                              "my_chat_member"]},
                     timeout=httpx.Timeout(self.POLL_TOTAL_S * 2,
                                           connect=15.0),
                 ),
