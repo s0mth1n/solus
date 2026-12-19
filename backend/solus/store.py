@@ -2500,6 +2500,127 @@ def _record_backup(data_dir: str, backup_path: str, schema: int = 0) -> None:
         pass
 
 
+# THE SEARCH INDEXES AND THEIR OWN REPAIRS, IN ONE PLACE (row 99, 12-19).
+# Every index here is derived: memory_fts from memory, document_fts from
+# document_chunks, vault_fts from memory, messages and the vault pages. A
+# derived index can therefore be thrown away and re-derived with nothing
+# lost, which is what makes "rebuild the stale index" a safe repair at all.
+# The Store asks these at boot and `solus doctor --fix` asks them on a box
+# that is not running; two spellings of one rebuild command is how the two
+# answers drift apart, so both go through the functions below.
+_MEMORY_CHECK_SQL = ("INSERT INTO memory_fts(memory_fts, rank) "
+                     "VALUES('integrity-check', 1)")
+_DOCUMENT_CHECK_SQL = ("INSERT INTO document_fts(document_fts, rank) "
+                       "VALUES('integrity-check', 1)")
+_MEMORY_REBUILD_SQL = "INSERT INTO memory_fts(memory_fts) VALUES('rebuild')"
+_DOCUMENT_REBUILD_SQL = ("INSERT INTO document_fts(document_fts) "
+                         "VALUES('rebuild')")
+# a row with no text is not indexed, so it is not a missing entry either
+_BLANK = "char(9)||char(10)||char(11)||char(12)||char(13)||' '"
+
+
+def _count(conn, sql: str, params: tuple = ()) -> int:
+    """One number from one statement, on a raw connection or the guarded one."""
+    r = conn.execute(sql, params).fetchone()
+    return int(r[0]) if r else 0
+
+
+def _check(conn, sql: str) -> bool:
+    """FTS5's own integrity-check, which is an INSERT and so opens a write
+    transaction: it writes nothing that should persist, so it is rolled back
+    rather than left open holding the write lock (main 12-17)."""
+    try:
+        conn.execute(sql)
+        return True
+    except sqlite3.DatabaseError:
+        return False
+    finally:
+        try:
+            raw = getattr(conn, "_raw", conn)
+            if raw.in_transaction:
+                conn.rollback()
+        except sqlite3.Error:
+            pass
+
+
+def indexes_intact(conn) -> dict:
+    """{name: does this search index still agree with its rows}.
+
+    memory_fts and document_fts answer it themselves (the 1 argument makes
+    the external-content check compare against the content table, not just
+    the index's own structure). vault_fts is not external-content, so what
+    can go wrong there is a row with no entry and an entry with no row; both
+    move a count, so the count is the question - with the blind spot the
+    Store's own docstring names: a swap leaves both counts right."""
+    out = {"memory": _check(conn, _MEMORY_CHECK_SQL),
+           "document": _check(conn, _DOCUMENT_CHECK_SQL)}
+    try:
+        ok = True
+        for source, sql in (
+                ("memory", "SELECT count(*) FROM memory WHERE "
+                           f"superseded_by IS NULL AND trim(text, {_BLANK}) "
+                           "!= ''"),
+                ("message", "SELECT count(*) FROM messages WHERE "
+                            f"trim(content, {_BLANK}) != ''")):
+            indexed = _count(conn, "SELECT count(*) FROM vault_fts "
+                                   "WHERE source = ?", (source,))
+            ok = ok and indexed == _count(conn, sql)
+        out["vault"] = ok
+    except sqlite3.Error:
+        out["vault"] = False
+    return out
+
+
+def rebuild_indexes(conn, data_dir: str = "", names=None) -> dict:
+    """Re-derive each named search index from the rows it comes from.
+
+    names defaults to all three. Rebuilding the vault index rebuilds the
+    document index with it, as the Store always has: the chunks are the
+    record and the index is what is searched, so leaving one behind is how a
+    document that was indexed reads as one that was never seen (12-16)."""
+    want = list(names or ("memory", "document", "vault"))
+    out = {}
+    if "memory" in want:
+        conn.execute(_MEMORY_REBUILD_SQL)
+        out["memory"] = _count(conn, "SELECT count(*) FROM memory")
+    if "document" in want or "vault" in want:
+        conn.execute(_DOCUMENT_REBUILD_SQL)
+        out["document"] = _count(conn, "SELECT count(*) FROM document_chunks")
+    if "vault" in want:
+        conn.execute("DELETE FROM vault_fts")
+        n = 0
+        for r in conn.execute("SELECT id, text FROM memory WHERE "
+                              "superseded_by IS NULL").fetchall():
+            conn.execute("INSERT INTO vault_fts(source, ref, text) "
+                         "VALUES ('memory', ?, ?)",
+                         (str(r[0]), " ".join(r[1].split())[:2000]))
+            n += 1
+        for r in conn.execute("SELECT id, content FROM messages").fetchall():
+            # every row, including one whose text is empty: the index and the
+            # table are then countable against each other
+            t = " ".join(str(r[1]).split())[:2000]
+            conn.execute("INSERT INTO vault_fts(source, ref, text) "
+                         "VALUES ('message', ?, ?)", (str(r[0]), t))
+            n += 1
+        try:
+            from . import vault
+            for kind, slug in vault.list_pages(data_dir):
+                p = vault.read(data_dir, kind, slug)
+                if p:
+                    body = " ".join([p["title"]] + p["facts"]
+                                    + p["archived"])
+                    conn.execute("INSERT INTO vault_fts(source, ref, text) "
+                                 "VALUES ('page', ?, ?)",
+                                 (f"{kind}/{slug}",
+                                  " ".join(body.split())[:2000]))
+                    n += 1
+        except Exception:      # noqa: BLE001 - pages are an extra, not the index
+            pass
+        out["vault"] = n
+    conn.commit()
+    return out
+
+
 class Store:
     def __init__(self, data_dir: str, read_only: bool = False):
         os.makedirs(data_dir, exist_ok=True)
@@ -5670,15 +5791,7 @@ class Store:
         behind it or a memory row has no index row. The plain form without the
         1 checks only the index's own internal structure, which is why the
         argument matters for an external content table."""
-        try:
-            self.db.execute(
-                "INSERT INTO memory_fts(memory_fts, rank) "
-                "VALUES('integrity-check', 1)")
-            return True
-        except sqlite3.DatabaseError:
-            return False
-        finally:
-            self._close_fts_check()
+        return indexes_intact(self.db)["memory"]
 
     def vault_fts_intact(self) -> bool:
         """Does the vault index still agree with the rows it indexes?
@@ -5736,26 +5849,13 @@ class Store:
         row has no chunk behind it or a chunk has no index row
         (sqlite.org/fts5.html; sqlite-utils uses the same family of commands
         for rebuild in sqlite_utils/db.py, rebuild_fts)."""
-        try:
-            self.db.execute(
-                "INSERT INTO document_fts(document_fts, rank) "
-                "VALUES('integrity-check', 1)")
-            return True
-        except sqlite3.DatabaseError:
-            return False
-        finally:
-            self._close_fts_check()
+        return indexes_intact(self.db)["document"]
 
     def rebuild_memory_fts(self) -> int:
         """Re-derive the memory index from the memory table, which is the
         record. The external-content table re-derives itself with its own
         rebuild command; deleting rows from it by hand leaves it malformed."""
-        self.db.execute(
-            "INSERT INTO memory_fts(memory_fts) VALUES('rebuild')")
-        n = self.db.execute(
-            "SELECT count(*) c FROM memory").fetchone()["c"]
-        self.db.commit()
-        return n
+        return rebuild_indexes(self.db, names=["memory"])["memory"]
 
     def rebuild_document_fts(self) -> int:
         """Re-derive the document index from document_chunks, which is the
@@ -5763,12 +5863,7 @@ class Store:
         # the external-content table re-derives itself from document_chunks
         # with its own rebuild command; deleting rows from it by hand leaves
         # it malformed
-        self.db.execute(
-            "INSERT INTO document_fts(document_fts) VALUES('rebuild')")
-        n = self.db.execute(
-            "SELECT count(*) c FROM document_chunks").fetchone()["c"]
-        self.db.commit()
-        return n
+        return rebuild_indexes(self.db, names=["document"])["document"]
 
     def rebuild_vault_fts(self) -> int:
         """Drop and re-derive the whole index from its sources. Runs when

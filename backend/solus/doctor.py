@@ -1068,6 +1068,24 @@ def doctor(app, cfg_path: str = "") -> dict:
             add("lock", "ok", "The data folder is not in use.")
     except Exception:      # noqa: BLE001 - a check never fails the report
         pass
+    # A STALE SEARCH INDEX (row 99, 12-19). Every index is derived from rows
+    # that are the record, so a drifted one is not lost data - it is a search
+    # that answers with what used to be true, or with nothing at all. The
+    # store repairs this at boot; a box that is never restarted (or one whose
+    # operator is looking at the report right now) needs it named here, and
+    # named before the restart rather than after.
+    try:
+        broken = _stale_indexes(cfg.data_dir)
+        if broken:
+            add("fts", "warn",
+                "The " + ", ".join(broken) + " search index no longer agrees "
+                "with the rows it is derived from, so a search can miss a row "
+                "that is there or return one that is gone. Nothing is lost: "
+                "every index here is rebuilt from its rows.",
+                "Rebuild it (solus doctor --fix does, and the next start does "
+                "too).")
+    except Exception:      # noqa: BLE001 - a check never fails the report
+        pass
     # the config file parses: the running process has a config, so this is
     # about the file a restart will read
     path = cfg_path or getattr(cfg, "_loaded_from", "")
@@ -1686,6 +1704,49 @@ def _set_scalar(text: str, section: str | None, key: str, value) -> str | None:
     return None
 
 
+def _db_path(data_dir: str) -> str:
+    return os.path.join(data_dir, "solus.db")
+
+
+def _stale_indexes(data_dir: str) -> list:
+    """Which search indexes no longer agree with their rows, named.
+
+    Read through the store's own check (store.indexes_intact), so the report
+    and the repair cannot disagree about what is broken. An absent database is
+    not a stale index: a fresh box has nothing to rebuild, and saying so would
+    teach the operator to ignore the line.
+
+    THE CHECK ITSELF IS AN INSERT (12-19). FTS5's integrity-check is a command
+    written into the table, so a read-only connection refuses it - and refusing
+    it raised for every index, which made a healthy box report all three as
+    broken. The connection is therefore writable and the command is rolled
+    back by the store's own check, which writes nothing that should persist."""
+    import sqlite3
+    from . import store as _store
+    path = _db_path(data_dir)
+    if not os.path.exists(path):
+        return []
+    con = sqlite3.connect(path, timeout=2.0)
+    con.row_factory = sqlite3.Row
+    try:
+        return [name for name, ok in _store.indexes_intact(con).items()
+                if not ok]
+    finally:
+        con.close()
+
+
+def _rebuild_indexes(data_dir: str, names) -> dict:
+    """Re-derive the named search indexes from the rows that are the record."""
+    import sqlite3
+    from . import store as _store
+    con = sqlite3.connect(_db_path(data_dir), timeout=5.0)
+    con.row_factory = sqlite3.Row
+    try:
+        return _store.rebuild_indexes(con, data_dir, names)
+    finally:
+        con.close()
+
+
 def _db_file(db, data_dir: str) -> str:
     """The file the connection has open, read from the connection itself.
 
@@ -1826,6 +1887,20 @@ def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
                    would=f"would apply migrations {found} -> {_mig.CURRENT}")
     except Exception as e:      # noqa: BLE001 - the store is not repaired here
         bad("store", e)
+    # THE SEARCH INDEXES (row 99, 12-19): the repair the issue names that was
+    # missing here, because the store only does it on a boot. Read first on a
+    # read-only connection and only written on the real pass, the same shape
+    # as the two store repairs above; every index is derived, so a rebuild
+    # cannot lose a row and the dry run can promise it plainly.
+    try:
+        broken = _stale_indexes(cfg.data_dir)
+        if broken:
+            do("fts", "rebuilt the " + ", ".join(broken) + " search index",
+               lambda: _rebuild_indexes(cfg.data_dir, broken),
+               would="would rebuild the " + ", ".join(broken)
+                     + " search index")
+    except Exception as e:      # noqa: BLE001 - the entry is the report
+        bad("fts", e)
     # stale temp files a crash left behind: provably ours, provably safe
     # (every writer here writes <name>.tmp then renames it). Only when there
     # is a folder: a listing must not report the absent one as a failure.
