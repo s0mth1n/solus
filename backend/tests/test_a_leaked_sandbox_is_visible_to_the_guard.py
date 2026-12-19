@@ -21,6 +21,7 @@ environment and would be found either way - so it also asserts that a
 sandboxed command is actually running.
 """
 import os
+import signal
 import threading
 import time
 
@@ -69,10 +70,30 @@ def _start(tmp_path, scope="leaked"):
 
 
 def _stop(scope="leaked"):
+    """Stop the job, then make sure nothing of it is left.
+
+    The scope kill is the product's own stop, and it is what a test should
+    reach for. It is not enough on its own here: on a loaded runner it had
+    not finished by the time the test returned (measured on CI, run
+    50545800505, where this test was one of six reported as leaving
+    "bwrap ...; sleep 30" behind), and the autouse guard fails a test that
+    leaves anything. So the tag this test exists to make visible is also the
+    thing that lets it clean up deterministically: kill what still carries it
+    and wait until nothing does.
+    """
     shellrun.kill_scope(scope)
-    deadline = time.time() + 10
-    while time.time() < deadline and shellrun.running():
-        time.sleep(0.02)
+    tag = os.environ.get(host_guard.TAG_VAR, "")
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        left = host_guard.tagged(tag) if tag else []
+        if not left and not shellrun.running():
+            return
+        for pid in left:
+            try:
+                os.kill(int(pid), signal.SIGKILL)
+            except (OSError, ValueError):
+                pass
+        time.sleep(0.05)
 
 
 def test_a_running_sandboxed_command_carries_the_suites_tag(tmp_path):
