@@ -5049,7 +5049,7 @@ def test_memory_update_over_cap_rejected_with_length(tmp_path):
 # ---- round 44: batch 7 Q, one progress message edited in place ----
 
 
-def test_progress_message_edited_at_milestones(tmp_path):
+def test_progress_message_edited_at_milestones(tmp_path, monkeypatch):
     """A fast task says ONE thing, and it is the answer (main 12-17).
 
     THIS DRIVE USED TO PIN A PROGRESS LINE and there is no longer one to pin:
@@ -5077,7 +5077,19 @@ def test_progress_message_edited_at_milestones(tmp_path):
                                            "filename": "prices.pdf"})]},
                   {"tool_calls": [("file_done", {"path": "out/prices.pdf"})]},
                   {"content": "Plain answer: made the pdf."}]}
+    # THE SEARCH ANSWERS FROM HERE, AND THE HOLD IS THE SHIPPED ONE (12-19).
+    # The real web_search went out to the search engines: on a box that cannot
+    # reach them the run ended partial on a failed tool and the line was
+    # closed "- stopped.". And make_cfg shortens the start line's hold to
+    # 0.05s for the whole suite, so on a loaded box the ack fired before this
+    # fast task answered and became the "Writing the PDF now" line. Whether a
+    # fast task says one thing is a question about the shipped hold, the same
+    # fix test_never_silent and test_one_ask_one_message got.
+    monkeypatch.setitem(tools._IMPLS, "web_search",
+                        lambda a, c, ap: "1. Phone A - 20,000 - https://a.test")
+    from solus.config import Config
     app, srv = make_app(tmp_path, script)
+    app.cfg.ack_delay_s = Config.__dataclass_fields__["ack_delay_s"].default
     _drive(app)
     kinds = [k for k, b in app.tg.sent]
     texts = [str(b) for k, b in app.tg.sent]

@@ -455,29 +455,44 @@ def _fast_python(tmp: str, env: dict) -> str:
 def old_rev_needs(src: str | None = None) -> list:
     """What this box lacks to install OLD_REV, in words; empty when nothing.
 
-    THE OLD REVISION'S NEEDS, SAID BEFORE IT IS INSTALLED (main 12-19). Two
-    things stopped the upgrade and rollback rehearsals on a box that was not
-    broken, and both read as an install defect:
-    - a shallow clone does not have OLD_REV, and `git branch` failing on it was
-      ignored, so the install died later at `git clone --branch rehearsal-old`
-      with "Remote branch rehearsal-old not found";
-    - OLD_REV's own preflight refuses to start without bubblewrap (the
-      landlock fallback came later), and history cannot be changed.
+    THE OLD REVISION'S NEEDS, SAID BEFORE IT IS INSTALLED (main 12-19). One
+    thing stopped the upgrade and rollback rehearsals on a box that was not
+    broken, and it read as an install defect: a shallow clone does not have
+    OLD_REV, and `git branch` failing on it was ignored, so the install died
+    later at `git clone --branch rehearsal-old` with "Remote branch
+    rehearsal-old not found". That is still checked here.
+
+    BUBBLEWRAP IS NOT ONE OF ITS NEEDS (12-19, measured). OLD_REV does refuse
+    to start when SOLUS_REQUIRE_SANDBOX is in its environment and bubblewrap is
+    absent - its __main__ raises SystemExit for exactly that - but in a
+    rehearsal the variable never reaches it: install.sh writes the flag into
+    /etc/solus/solus.env and only sources that file on the start path guarded
+    by SOLUS_NO_SYSTEMD != 1, which a rehearsal never takes, and the agent is
+    started by _start() with the rehearsal's own env, which carries no flag.
+    Measured with bubblewrap hidden from PATH: run_upgrade_rehearsal is ok with
+    22 of 22 checks. So a box without bubblewrap can run both rehearsals, and
+    skipping them there hid a passing run.
     """
     src = src or _source()[0]
     out = []
     r = subprocess.run(["git", "-C", src, "cat-file", "-e",
                         OLD_REV + "^{commit}"], capture_output=True)
+    shallow = subprocess.run(["git", "-C", src, "rev-parse",
+                              "--is-shallow-repository"],
+                             capture_output=True, text=True).stdout.strip()
+    # IN A SHALLOW CLONE THE OBJECT CAN BE HERE AND STILL NOT TRAVEL (12-19).
+    # A deepen or a fetch by sha leaves OLD_REV in the object store behind the
+    # shallow boundary; cat-file finds it, but `git clone --bare` of this repo
+    # copies only what HEAD's cut history reaches, so _fixture_origin then
+    # failed at "not a valid branch point". Bubblewrap's skip used to hide
+    # this. In a shallow clone the revision counts only when HEAD reaches it.
+    if r.returncode == 0 and shallow == "true":
+        r = subprocess.run(["git", "-C", src, "merge-base", "--is-ancestor",
+                            OLD_REV, "HEAD"], capture_output=True)
     if r.returncode != 0:
-        shallow = subprocess.run(["git", "-C", src, "rev-parse",
-                                  "--is-shallow-repository"],
-                                 capture_output=True, text=True).stdout.strip()
         out.append(f"the revision {OLD_REV} is not in {src}"
                    + (" (a shallow clone: `git fetch --unshallow` brings it)"
                       if shallow == "true" else ""))
-    if shutil.which("bwrap") is None:
-        out.append(f"bubblewrap is not installed, and {OLD_REV}'s preflight "
-                   "refuses to start without it")
     return out
 
 
