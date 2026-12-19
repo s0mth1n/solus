@@ -324,7 +324,24 @@ def test_quiet_hours_use_the_configured_timezone(tmp_path):
 
 # ---- watch actions and resume limits ----
 
-def test_watch_action_asks_before_armed(tmp_path):
+def test_watch_action_asks_before_armed(tmp_path, monkeypatch):
+    # THE BASELINE FETCH IS NOT WHAT THIS TEST IS ABOUT (12-19). A granted
+    # watch takes one baseline fetch before it says "watch set", and that
+    # went to the real example.com: on a box with no outbound DNS the egress
+    # guard refused the name and the watch was cancelled, so the test failed
+    # on the host's resolver rather than on the ask. The fetch is stubbed at
+    # the same seam tests/test_a_stop_reaches_the_command.py uses; the ask,
+    # the denial and the arming are all still the real path.
+    from solus import egress
+
+    class _Page:
+        status_code = 200
+        text = "<html><body>a page</body></html>"
+        headers = {}
+
+    async def baseline(*a, **k):
+        return _Page()
+    monkeypatch.setattr(egress, "guarded_get", baseline)
     st = Store(str(tmp_path))
     denied = bare_agent(st, granted=False)
     out = run(run_tool("watch", {"url": "https://example.com",
