@@ -33,6 +33,7 @@ PAGE = ("Boiler service record. The boiler service is on 3 March. "
 
 
 def _indexed(tmp_path, text=PAGE, name="boiler.txt"):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     st = Store(str(tmp_path))
     p = tmp_path / name
     p.write_text(text, encoding="utf-8")
@@ -115,20 +116,34 @@ def test_the_documents_check_reads_a_spelled_number(tmp_path, claim, carried,
 
 
 def test_the_spelled_reader_is_what_grounds_the_digits(tmp_path, monkeypatch):
-    """It bites both ways: with the spelled reader taken out, "within 2 days"
-    is refused again (the false refusal), and "within two days" is grounded
+    """It bites both ways, one page each so a figure cannot be borrowed from
+    another sentence: with the spelled reader taken out, "within 2 days" is
+    refused again (the false refusal) and "within two days" is grounded
     against a page saying thirty (the false pass)."""
-    st = _indexed(tmp_path, "Payment is due within thirty days of the invoice "
-                            "date. The engineer will come within two days.")
+    digits_st = _indexed(tmp_path / "a", "The engineer will come within two "
+                                           "days.")
+    spelled_st = _indexed(tmp_path / "b", "Payment is due within thirty days "
+                                           "of the invoice date.")
+    digits_claim = "The engineer will come within 2 days"
+    spelled_claim = "Payment is due within two days of the invoice date"
     try:
+        # with the reader in place: the digits are carried, the spelled one is
+        # refused against a page that says thirty
+        ok = docanswer.ground(digits_st, digits_claim,
+                              question="when will the engineer come")
+        no = docanswer.ground(spelled_st, spelled_claim,
+                              question="when is payment due")
+        assert ok["grounded"] is True, ok
+        assert no["grounded"] is False, no
+        # take the reader out and both verdicts flip: that is the bite
         monkeypatch.setattr(figures, "_spelled_value", lambda phrase: None)
-        digits = docanswer.ground(st, "The engineer will come within 2 days",
+        digits = docanswer.ground(digits_st, digits_claim,
                                   question="when will the engineer come")
-        spelled = docanswer.ground(
-            st, "Payment is due within two days of the invoice date",
-            question="when is payment due")
+        spelled = docanswer.ground(spelled_st, spelled_claim,
+                                   question="when is payment due")
     finally:
-        st.close()
+        digits_st.close()
+        spelled_st.close()
     assert digits["grounded"] is False, digits
     assert spelled["grounded"] is True, spelled
 
