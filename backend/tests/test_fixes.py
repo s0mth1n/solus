@@ -1555,6 +1555,7 @@ def test_duplicate_of_finished_task_is_told_not_silent(tmp_path):
     app, srv = make_app(tmp_path, {"front": front, "worker": []})
     tid = app.store.task_create("Redis vs Valkey PDF", "b", origin_msg=1)
     app.store.task_finish(tid, "done", "ok", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     sent = []
 
     async def send(text, reply_to=None, buttons=None):
@@ -1693,6 +1694,7 @@ def test_exact_resend_after_finish_is_deduped(tmp_path):
         "Pune weekend getaways PDF",
         "Also list five weekend getaways from Pune as a PDF", origin_msg=1)
     app.store.task_finish(tid, "done", "ok", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     sent = []
 
     async def send(text, reply_to=None, buttons=None):
@@ -1816,6 +1818,7 @@ def _dup_app(tmp_path, front):
         "Pune weekend getaways PDF",
         "List five weekend getaways from Pune as a PDF", origin_msg=7)
     app.store.task_finish(tid, "done", "ok", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     sent = []
 
     async def send(text, reply_to=None, buttons=None):
@@ -1885,6 +1888,7 @@ def test_report_prefix_and_was_built_cleaned():
 def _finished(app, title, brief, origin, ago):
     tid = app.store.task_create(title, brief, origin_msg=origin)
     app.store.task_finish(tid, "done", "Here is the full answer you asked for.", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
                          (time.time() - ago, tid))
     app.store.db.commit()
@@ -1941,6 +1945,7 @@ def test_resend_matches_stored_owner_text(tmp_path):
     run(asyncio.sleep(0.5))
     tid = app.store.db.execute("SELECT id FROM tasks").fetchone()["id"]
     app.store.task_finish(tid, "done", "ok", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     run(app.handle({"text": text, "message_id": 611}))
     run(asyncio.sleep(0.3))
     assert app.store.db.execute(
@@ -2885,6 +2890,7 @@ def test_dedupe_requires_named_subjects(tmp_path):
         "4K Bangalore video PDF", "make me a PDF containing the actual 4K "
         "video of Bangalore city streets", origin_msg=7)
     app.store.task_finish(tid, "done", "r", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     old = ("make me a PDF containing the actual 4K video of Bangalore "
            "city streets")
     app.store.kv_set("origin_text", _j.dumps({str(tid): old}))
@@ -3204,6 +3210,7 @@ def test_dedupe_blocks_only_for_a_short_window(tmp_path):
     tid = app.store.task_create("History of the Kushan empire", "b",
                                 origin_msg=1)
     app.store.task_finish(tid, "done", "r", [])
+    app.store.task_mark_delivered(tid)   # it reached him (B17)
     app.store.db.execute("UPDATE tasks SET finished=? WHERE id=?",
                          (time.time() - 20, tid))
     app.store.db.commit()
@@ -19494,6 +19501,7 @@ def test_reg262_control_a_second_document_ask_is_its_own_task(tmp_path):
         origin_msg=5)
     app.store.task_finish(t1, "done", "the window notice is in n1.pdf",
                           ["/tmp/n1.pdf"])
+    app.store.task_mark_delivered(t1)   # it reached him (B17)
     new = ("make me a one page pdf notice about the damp patch on my "
            "bedroom ceiling")
     assert app._find_duplicate("One page pdf notice", new, 50) is None
