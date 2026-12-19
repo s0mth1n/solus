@@ -265,6 +265,9 @@ class AppAPI:
         self.port = port
         self._now = now
         self._fails: dict = {}          # peer ip -> (count, locked_until)
+        # agent-to-agent gateway (solus/a2a.py, row 79). None unless
+        # a2a.enabled is on: register() is the only place that builds it
+        self.a2a = None
         self._server = None
         self._loop = None
         self._wake = None
@@ -638,6 +641,15 @@ class AppAPI:
                 return await self._download_link(method, url, writer)
             if "origin" in headers:
                 raise _Bad(403, "browser origin refused")
+            if self.a2a is not None and (
+                    url.path == self.a2a.path
+                    or url.path.startswith(self.a2a.path + "/")):
+                # A PEER IS NOT THE OWNER (row 79): it never holds the app's
+                # token, so its own pinned key is checked by the gateway, from
+                # the headers, before its body is parsed. Only reached when
+                # a2a.enabled is on; off, the path falls through to the
+                # owner's token like any unknown route.
+                return await self._a2a(method, url, headers, body, writer)
             self._auth(peer, headers.get("authorization", ""))
             await self._route(method, url, headers, body, writer)
         except _Bad as e:
@@ -2476,6 +2488,19 @@ class AppAPI:
             print(f"[appapi] deliver failed: {type(e).__name__}: {e}\n"
                   + traceback.format_exc()[-800:], flush=True)
 
+    async def _a2a(self, method, url, headers, body, writer) -> None:
+        """POST /a2a submits one envelope; GET /a2a/task/<id> is that peer's
+        own task state. The gateway answers both, identity first."""
+        if url.path == self.a2a.path and method == "POST":
+            status, payload = await self.a2a.submit(headers, body)
+            return await self._json(writer, status, payload)
+        pre = self.a2a.path + "/task/"
+        if url.path.startswith(pre) and method == "GET":
+            status, payload = self.a2a.status(
+                headers, unquote(url.path[len(pre):]))
+            return await self._json(writer, status, payload)
+        raise _Bad(404, "not found")
+
     async def _approval(self, writer, obj: dict) -> None:
         aid, dec = obj.get("id"), obj.get("decision")
         choice, reason = obj.get("choice"), obj.get("reason")
@@ -2492,6 +2517,13 @@ class AppAPI:
         if reason is not None and (not isinstance(reason, str)
                                    or len(reason) > 500):
             raise _Bad(400, "reason is text up to 500 characters")
+        if self.a2a is not None and self.a2a.owns(aid):
+            # a card a peer's request put in front of him: decided here, so
+            # agent.py never holds a peer's task
+            r = await self.a2a.decide(aid, dec == "yes")
+            if r == "answered":
+                raise _Bad(409, "already answered")
+            return await self._json(writer, 200, {"ok": True})
         if self.on_approval is None:
             raise _Bad(404, "unknown approval")
         extra = {k: v for k, v in (("choice", choice), ("reason", reason))
@@ -2512,7 +2544,10 @@ class AppAPI:
         r = self.on_approval_pending() if self.on_approval_pending else []
         if asyncio.iscoroutine(r):
             r = await r
-        await self._json(writer, 200, {"ok": True, "approvals": r or []})
+        r = list(r or [])
+        if self.a2a is not None:
+            r += self.a2a.pending_cards()
+        await self._json(writer, 200, {"ok": True, "approvals": r})
 
     async def _stream(self, writer, since: int) -> None:
         writer.write(
@@ -2809,6 +2844,11 @@ def register(app) -> AppAPI:
     api.import_timezone = getattr(cfg, "import_timezone", "")
     api.provider_envs = {p.api_key_env for p in getattr(cfg, "providers", [])
                          if getattr(p, "api_key_env", "")}
+    # OFF BY DEFAULT (row 79): with a2a.enabled unset the module is not even
+    # imported, and api.a2a stays None, so nothing answers a peer
+    if getattr(cfg, "a2a_enabled", False):
+        from . import a2a as _a2a
+        api.a2a = _a2a.build(cfg, app.store, emit=api.emit, app=app)
     app.appapi = api
     return api
 
