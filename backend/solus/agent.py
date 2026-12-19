@@ -19697,6 +19697,12 @@ class Solus:
         phrase = _referent_head_phrase(text)
         if not phrase:
             return False
+        if _SCHEDULE_HEAD.search(phrase):
+            # A SCHEDULE ASK IS NOT A FILE ASK (issue #268): this lane answers
+            # about files, and the sentence it has for "no such file" tells him
+            # his reminder does not exist. The turn goes on and the schedule
+            # path (manage_schedule) answers it.
+            return False
         cands = self._referent_candidates(phrase)
         out = _referent_which_line(phrase, cands)
         self.store.add_message(CHAT_SESSION, "user", text)
@@ -46412,6 +46418,14 @@ decks? branches? ones? one""".split())
 _DESTRUCT_VERB = re.compile(
     r"(?i)\b(?:delete|deleting|remove|removing|erase|erasing|wipe|wiping|"
     r"trash|discard|get rid of|clear out|empty)\b")
+
+# A REMINDER IS A SCHEDULE, NOT A FILE (issue #268). "reminders" is in the
+# referent noun list because a file may be named a reminder; the ASK decides.
+# "delete that reminder" was answered by the file lane with "I have nothing
+# here named a reminder ... name the file", which is a true sentence about the
+# wrong object and a false one about his reminder - manage_schedule never ran.
+# A noun that names a schedule row belongs to the schedule path.
+_SCHEDULE_HEAD = re.compile(r"(?i)\b(?:reminders?|alarms?|schedules?)\b")
 
 _REFERENT_VERB = re.compile(
     r"(?i)\b(?:move|shift|reschedule|postpone|push|tidy|clean|clear|sort|"
