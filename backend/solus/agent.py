@@ -57,6 +57,7 @@ from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
 from . import loops as loopsmod
 from .plan import Plan, RepeatGuard
 from .store import Store
+from .style import case_lead as _case_lead
 from .store import MemoryWriteFailed, StoreOrphaned
 from .store import strip_imperative as _store_strip_imperative
 from .store import first_person_fact as _store_first_person_fact, access_slug
@@ -38535,9 +38536,7 @@ def _drop_scaffold_ref(reply):
         return reply
     out = _SCAFFOLD_LEAD.sub("", reply)
     if out != reply:
-        out = out.lstrip()
-        if out:
-            out = out[0].upper() + out[1:]
+        out = _case_lead(out.lstrip())
     return out
 
 
