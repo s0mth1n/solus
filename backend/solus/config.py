@@ -398,6 +398,17 @@ class Config:
     # routes, off by default like the Anthropic one: the OpenAI-compatible
     # endpoint works until he holds a native key (row 87)
     gemini_native: bool = False
+    # MCP SERVER MODE (row 64): another MCP client on this box may call a
+    # NAMED few of his tools. Off by default, and off means no listener at
+    # all, not one that refuses. On, it binds a loopback address only (a
+    # 0.0.0.0 here is how a single-owner box becomes a public one by typo),
+    # offers only the tools named in mcp_server_tools, judges every call with
+    # a chat turn's own context, and a client he has not approved gets his
+    # approval card before any result (solus/mcp_server.py)
+    mcp_server: bool = False
+    mcp_server_host: str = "127.0.0.1"
+    mcp_server_port: int = 8791
+    mcp_server_tools: list = field(default_factory=list)
 
     def validate(self) -> None:
         """Fail fast on config that would break at runtime."""
@@ -489,6 +500,12 @@ class Config:
             problems.append("no front door: set a Telegram token and "
                             "allowed_users, or turn on services.app_api, "
                             "or whatsapp.enabled")
+        if self.mcp_server:
+            # read only when the mode is on: off, the module is not imported
+            from . import mcp_server as _mcp_srv
+            _why = _mcp_srv.bind_problem(self.mcp_server_host)
+            if _why:
+                problems.append(_why)
         if problems:
             raise ValueError("bad config: " + "; ".join(problems))
 
@@ -783,6 +800,11 @@ def load(path: str) -> Config:
             (raw.get("telemetry") or {}).get("otlp_endpoint", "") or ""),
         anthropic_native=bool(raw.get("anthropic_native", False)),
         gemini_native=bool(raw.get("gemini_native", False)),
+        mcp_server=bool(raw.get("mcp_server", False)),
+        mcp_server_host=str(raw.get("mcp_server_host", "127.0.0.1") or ""),
+        mcp_server_port=int(raw.get("mcp_server_port", 8791)),
+        mcp_server_tools=[str(t) for t in (raw.get("mcp_server_tools")
+                                           or [])],
         net_allow=list((raw.get("net") or {}).get("allow") or []),
         net_deny=list((raw.get("net") or {}).get("deny") or []),
         deny_paths=list((raw.get("paths") or {}).get("deny") or []),
