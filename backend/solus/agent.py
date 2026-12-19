@@ -38204,7 +38204,16 @@ _JOB_DENIAL = re.compile(
 # because the ask was a one-off background job ... The job is already running
 # (task 41)". The denial was true and the claim beside it was not, so the
 # sentence is cut into clauses and each one is judged on its own.
-_CLAUSE_SPLIT = re.compile(
+#
+# ITS OWN NAME, BECAUSE THE NAME IT HAD WAS TAKEN (issue #267, 12-19). This
+# was `_CLAUSE_SPLIT`, and a second module-level `_CLAUSE_SPLIT` further down
+# this file - the fact splitter, which cuts on "and" and ";" - replaced it at
+# import. So the guard above was cutting on "and" only: a denial in one
+# sentence covered every claim after it in the same answer, and the live retry
+# ("I did not call a tool because ... The job is already running (task 41)")
+# reached him with the guard firing on something else in the same turn. Two
+# constants with one name is a rule that silently becomes the other rule.
+_JOB_CLAUSE_SPLIT = re.compile(
     r"(?<=[.!?])\s+|[,;:]\s+|\s+(?:and|but|so|because|while|though|"
     r"although|which|then|plus)\s+", re.I)
 
@@ -38235,7 +38244,7 @@ def _asserts_job_state(sentence: str) -> bool:
     s = (sentence or "").strip()
     if not s or s.endswith("?"):
         return False
-    for clause in _CLAUSE_SPLIT.split(s):
+    for clause in _JOB_CLAUSE_SPLIT.split(s):
         c = (clause or "").strip()
         if not c or c.endswith("?"):
             continue
