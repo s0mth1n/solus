@@ -125,7 +125,10 @@ LOOPS = {
 
 #: loop-shaped functions that are not background loops
 NOT_A_BACKGROUND_LOOP = {"_typing_loop", "_front_loop",
-                         "_in_event_loop", "_delivery_loop_inner"}
+                         "_in_event_loop", "_delivery_loop_inner",
+                         # the hook coalescer's own window timer: started by
+                         # hooks.start, drained and stopped by hooks.stop
+                         "_coalesce_window_loop"}
 
 
 def beat(agent, name: str) -> None:

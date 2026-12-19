@@ -110,6 +110,7 @@ Every mode it has:
 | `smoke` | the deploy path end to end with a fake token and a mocked model |
 | `update` | whether this box can update itself, and `update now` to run the same upgrade `/update` runs, behind the same approval in chat |
 | `logs` | follow the journal |
+| `doctor` | the self-check, and with `--fix` the repairs that cannot lose data: a missing data folder, wrong modes, a stale lock, a schema version behind this build. `--dry-run` lists what it would change and changes nothing; `--json` for a machine |
 | `restart`, `start`, `stop`, `status` | the systemd unit |
 
 A mode the installer does not write is a bug in this table, and a mode this

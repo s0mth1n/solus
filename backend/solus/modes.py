@@ -21,14 +21,17 @@ DIR_MODE = 0o700
 FILE_MODE = 0o600
 
 
-def _tighten(path: str, want: int) -> tuple:
-    """(changed, was) for one path."""
+def _tighten(path: str, want: int, dry_run: bool = False) -> tuple:
+    """(changed, was) for one path. With dry_run the answer is what it would
+    be and the mode is left alone, so a listing never repairs."""
     try:
         was = os.stat(path).st_mode & 0o777
     except OSError:
         return False, 0
     if was == want:
         return False, was
+    if dry_run:
+        return True, was
     try:
         os.chmod(path, want)
     except OSError:
@@ -46,7 +49,7 @@ def _group(path: str) -> int:
         return -1
 
 
-def harden(data_dir: str) -> list:
+def harden(data_dir: str, dry_run: bool = False) -> list:
     """Make the data folder private: 0700 on every folder, 0600 on every file.
 
     Everything under the data folder carries something of his - the store, the
@@ -70,7 +73,7 @@ def harden(data_dir: str) -> list:
     if not data_dir or not os.path.isdir(data_dir):
         return changed
     base_group = _group(data_dir)
-    ok, was = _tighten(data_dir, DIR_MODE)
+    ok, was = _tighten(data_dir, DIR_MODE, dry_run)
     if ok:
         changed.append((data_dir, was, DIR_MODE))
     for root, dirs, files in os.walk(data_dir):
@@ -82,7 +85,7 @@ def harden(data_dir: str) -> list:
             if _group(path) != base_group:
                 keep.append(name)          # shared with the shell user
                 continue
-            ok, was = _tighten(path, DIR_MODE)
+            ok, was = _tighten(path, DIR_MODE, dry_run)
             if ok:
                 changed.append((path, was, DIR_MODE))
             keep.append(name)
@@ -93,7 +96,7 @@ def harden(data_dir: str) -> list:
             if os.path.islink(path):
                 continue
             want = SHARED_FILE_MODE if shared else FILE_MODE
-            ok, was = _tighten(path, want)
+            ok, was = _tighten(path, want, dry_run)
             if ok:
                 changed.append((path, was, want))
     return changed

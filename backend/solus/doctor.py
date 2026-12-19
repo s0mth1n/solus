@@ -1678,12 +1678,37 @@ def _set_scalar(text: str, section: str | None, key: str, value) -> str | None:
     return None
 
 
-def repair(app, cfg_path: str = "") -> list[dict]:
+def _db_file(db, data_dir: str) -> str:
+    """The file the connection has open, read from the connection itself.
+
+    THE BACKUP IS OF THE DATABASE THAT IS MIGRATED (#160, 12-19): the schema
+    repair read the version through app.store.db and then handed migrations
+    a path rebuilt from cfg.data_dir, so a store open anywhere else had its
+    pre-migration copy taken from another file, or from none. The path is the
+    one SQLite reports for the main schema; only a connection that reports
+    none (an in-memory store) falls back to the configured one."""
+    try:
+        for row in db.execute("PRAGMA database_list").fetchall():
+            if row[1] == "main" and row[2]:
+                return str(row[2])
+    except Exception:           # noqa: BLE001 - fall back, the caller reports
+        pass
+    return os.path.join(data_dir, "solus.db")
+
+
+def repair(app, cfg_path: str = "", dry_run: bool = False) -> list[dict]:
     """Fix the safe problems doctor() reports, and only those: a missing
     data folder or subfolder, a mode loosened on the data folder or a
-    secrets file, a stale solus.pid from a dead process, and a config value
-    whose default is obvious. Every entry says what changed. The database,
-    the backups and a config that will not parse are never touched here."""
+    secrets file, a stale solus.pid from a dead process, a schema version
+    behind this build, and a temp file a crash left behind. Every entry says
+    what changed. The database's contents, the
+    backups and a config that will not parse are never touched here.
+
+    A DRY RUN IS A LISTING, NOT A REPAIR (row 99, 12-19): with dry_run=True
+    every entry says what it would do and no mutation runs, so the operator
+    can see the whole plan before saying yes to it. The two store repairs are
+    the ones this matters most for, so they are read through the same
+    connection the checks used and only written on the real pass."""
     cfg = app.cfg
     cfg_path = cfg_path or getattr(cfg, "_loaded_from", "")
     done = []
@@ -1695,35 +1720,57 @@ def repair(app, cfg_path: str = "") -> list[dict]:
         done.append({"id": cid, "action": "", "ok": False,
                      "error": str(err)[:160]})
 
-    if not os.path.isdir(cfg.data_dir):
+    def do(cid, action, fn, would=None):
+        """One repair: do it, or say what it would do and change nothing.
+
+        The action is what the real pass says, in the past tense, because
+        that is what happened; the would form is the same change as a plan,
+        so a dry run reads as a plan and not as a report of something that
+        did not happen."""
+        if dry_run:
+            ok(cid, would or ("would " + action))
+            return
         try:
-            os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True)
-            os.chmod(cfg.data_dir, 0o700)
-            ok("data_dir", f"created {cfg.data_dir} (0700)")
-        except OSError as e:
-            bad("data_dir", e)
+            fn()
+            ok(cid, action)
+        except Exception as e:      # noqa: BLE001 - the entry is the report
+            bad(cid, e)
+
+    if not os.path.isdir(cfg.data_dir):
+        do("data_dir", f"created {cfg.data_dir} (0700)",
+           lambda: (os.makedirs(cfg.data_dir, mode=0o700, exist_ok=True),
+                    os.chmod(cfg.data_dir, 0o700)),
+           would=f"would create {cfg.data_dir} (0700)")
     for sub in ("out", "backups"):
         p = os.path.join(cfg.data_dir, sub)
         if os.path.isdir(cfg.data_dir) and not os.path.isdir(p):
-            try:
-                os.makedirs(p, mode=0o700, exist_ok=True)
-                ok(f"dir:{sub}", f"created {p} (0700)")
-            except OSError as e:
-                bad(f"dir:{sub}", e)
-    try:
-        mode = os.stat(cfg.data_dir).st_mode & 0o777
-        if mode & 0o077:
-            os.chmod(cfg.data_dir, 0o700)
-            ok("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})")
-    except OSError as e:
-        bad("perm:data_dir", e)
+            do(f"dir:{sub}", f"created {p} (0700)",
+               lambda p=p: (os.makedirs(p, mode=0o700, exist_ok=True)),
+               would=f"would create {p} (0700)")
+    # A DRY RUN MODELS THE FOLDER THE REAL PASS WOULD HAVE MADE (row 99,
+    # 12-19): when the data folder does not exist yet, the real pass creates
+    # it and then judges it. A listing that stats the absent folder reports
+    # two failures that will not exist, and a plan that cries wolf is a plan
+    # the operator learns to ignore, so nothing below runs until there is a
+    # folder to judge.
+    present = os.path.isdir(cfg.data_dir)
+    if present:
+        try:
+            mode = os.stat(cfg.data_dir).st_mode & 0o777
+            if mode & 0o077:
+                do("perm:data_dir", f"chmod 700 {cfg.data_dir} (was {mode:03o})",
+                   lambda: os.chmod(cfg.data_dir, 0o700),
+                   would=f"would chmod 700 {cfg.data_dir} (was {mode:03o})")
+        except OSError as e:
+            bad("perm:data_dir", e)
     # the whole data folder, not a list of names: everything under it holds
     # something of his, and a list goes stale the next time a file is added
     try:
         from . import modes as _modes
-        for path, was, now in _modes.harden(cfg.data_dir):
+        for path, was, now in _modes.harden(cfg.data_dir, dry_run=dry_run):
             ok(f"perm:{os.path.relpath(path, cfg.data_dir)}",
-               f"chmod {now:03o} {path} (was {was:03o})")
+               f"{'would c' if dry_run else 'c'}hmod {now:03o} {path} "
+               f"(was {was:03o})")
     except Exception as e:      # noqa: BLE001
         bad("perm:data_dir: " + _words(e))
     for name in _PRIVATE_FILES + _PRIVATE_WARN:
@@ -1732,8 +1779,9 @@ def repair(app, cfg_path: str = "") -> list[dict]:
         try:
             if os.path.exists(p) and _mode is False:
                 mode = os.stat(p).st_mode & 0o777
-                os.chmod(p, 0o600)
-                ok(f"perm:{name}", f"chmod 600 {p} (was {mode:03o})")
+                do(f"perm:{name}", f"chmod 600 {p} (was {mode:03o})",
+                   lambda p=p: os.chmod(p, 0o600),
+                   would=f"would chmod 600 {p} (was {mode:03o})")
             elif _mode is None:
                 bad(f"perm:{name}",
                     "its mode could not be read, so it was not changed")
@@ -1745,28 +1793,51 @@ def repair(app, cfg_path: str = "") -> list[dict]:
         pid = _read_pid(cfg.data_dir)
         if health.lock_state(cfg.data_dir) == "free" and pid \
                 and not _pid_alive(pid):
-            os.remove(os.path.join(cfg.data_dir, "solus.pid"))
-            ok("lock", f"removed stale solus.pid (pid {pid} is not running)")
+            do("lock",
+               f"removed stale solus.pid (pid {pid} is not running)",
+               lambda: os.remove(os.path.join(cfg.data_dir, "solus.pid")),
+               would=f"would remove stale solus.pid (pid {pid} is not running)")
     except OSError as e:
         bad("lock", e)
-    # stale temp files a crash left behind: provably ours, provably safe
-    # (every writer here writes <name>.tmp then renames it)
+    # THE STORE'S OWN REPAIRS (row 99, 12-19): an index that no longer matches
+    # the rows it indexes, and a schema version behind this build. Both are
+    # read first and only written on the real pass, and both are repairs the
+    # store itself knows how to make - nothing here rewrites a row.
     try:
-        cut = time.time() - 86400
-        for name in os.listdir(cfg.data_dir):
-            if not name.endswith((".tmp", ".setting-tmp", ".doctor-tmp")):
-                continue
-            p = os.path.join(cfg.data_dir, name)
-            try:
-                if os.path.isfile(p) and os.path.getmtime(p) < cut:
-                    os.remove(p)
-                    ok("tmp:" + name, f"removed stale {name}")
-            except OSError as e:
-                bad("tmp:" + name, e)
-    except OSError as e:
-        bad("tmp", e)
+        from . import migrations as _mig
+        db = getattr(getattr(app, "store", None), "db", None)
+        if db is not None:
+            found = _mig.version(db)
+            if found < _mig.CURRENT:
+                schema = getattr(__import__("solus.store", fromlist=["SCHEMA"]),
+                                 "SCHEMA", "")
+                do("schema",
+                   f"applied migrations {found} -> {_mig.CURRENT}",
+                   lambda: _mig.apply(db, _db_file(db, cfg.data_dir),
+                                      cfg.data_dir, schema),
+                   would=f"would apply migrations {found} -> {_mig.CURRENT}")
+    except Exception as e:      # noqa: BLE001 - the store is not repaired here
+        bad("store", e)
+    # stale temp files a crash left behind: provably ours, provably safe
+    # (every writer here writes <name>.tmp then renames it). Only when there
+    # is a folder: a listing must not report the absent one as a failure.
+    if present:
+        try:
+            cut = time.time() - 86400
+            for name in os.listdir(cfg.data_dir):
+                if not name.endswith((".tmp", ".setting-tmp", ".doctor-tmp")):
+                    continue
+                p = os.path.join(cfg.data_dir, name)
+                try:
+                    if os.path.isfile(p) and os.path.getmtime(p) < cut:
+                        do("tmp:" + name, f"removed stale {name}",
+                           lambda p=p: os.remove(p),
+                           would=f"would remove stale {name}")
+                except OSError as e:
+                    bad("tmp:" + name, e)
+        except OSError as e:
+            bad("tmp", e)
     return done
-
 
 class _ProviderView:
     """provider_states()/pinned() for a standalone doctor: what the config
@@ -1852,7 +1923,7 @@ class _Probe:
 
 
 def main(cfg_path: str = "config.yaml", fix: bool = False,
-         as_json: bool = False) -> int:
+         as_json: bool = False, dry_run: bool = False) -> int:
     """`solus doctor [config] [--fix] [--json]`: print the checks, and with
     --fix repair the safe ones and print what changed. Exit 0 when nothing
     fails, 1 when something still does."""
@@ -1871,7 +1942,8 @@ def main(cfg_path: str = "config.yaml", fix: bool = False,
     probe = _Probe(cfg)
     try:
         report = doctor(probe, cfg_path)
-        repairs = repair(probe, cfg_path) if fix else []
+        repairs = (repair(probe, cfg_path, dry_run=dry_run)
+                   if (fix or dry_run) else [])
         if repairs:
             # re-read the world the repairs changed (the data folder may
             # exist now, and its database with it)

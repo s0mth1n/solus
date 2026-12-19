@@ -539,7 +539,8 @@ if __name__ == "__main__":
               if not a.startswith("--") and a != "doctor"]
         sys.exit(doctor_mod.main(_a[0] if _a else "config.yaml",
                                  fix="--fix" in sys.argv,
-                                 as_json="--json" in sys.argv))
+                                 as_json="--json" in sys.argv,
+                                 dry_run="--dry-run" in sys.argv))
     if "--check" in sys.argv:
         _a = [a for a in sys.argv[1:] if not a.startswith("--")]
         sys.exit(check(_a[0] if _a else "config.yaml"))

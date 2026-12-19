@@ -1160,5 +1160,33 @@
     "find": "        return n < 0 and bool(getattr(self, \"appapi\", None))",
     "replace": "        return False  # mutation: an app id is unreplyable again",
     "test": "tests/test_a_blocked_report_reaches_the_app_it_came_from.py::test_a_blocked_report_for_an_app_request_lands_in_the_conversation"
+  },
+  {
+    "name": "a coalesced hook burst carries only its first payload",
+    "file": "backend/solus/hooks.py",
+    "find": "    if len(turns) == 1:\n        return _task_text(name, turns[0])",
+    "replace": "    if True:\n        return _task_text(name, turns[0])",
+    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
+  },
+  {
+    "name": "a coalesced hook burst is delivered newest first",
+    "file": "backend/solus/hook_coalesce.py",
+    "find": "        self._pending.setdefault(name, []).append(turn)",
+    "replace": "        self._pending.setdefault(name, []).insert(0, turn)",
+    "test": "tests/test_hook_coalesce.py::test_five_deliveries_inside_the_window_make_one_turn_in_order"
+  },
+  {
+    "name": "a full hook queue accepts what it cannot hold",
+    "file": "backend/solus/hook_coalesce.py",
+    "find": "        if self._count >= self.queue:\n            return False",
+    "replace": "        if False:\n            return False",
+    "test": "tests/test_hook_coalesce.py::test_a_full_queue_refuses_and_the_refused_delivery_is_not_recorded"
+  },
+  {
+    "name": "the MCP event bridge is on with no flag set",
+    "file": "backend/solus/hooks.py",
+    "find": "    if mcp_on() and \"mcp\" not in got:",
+    "replace": "    if \"mcp\" not in got:",
+    "test": "tests/test_hook_coalesce.py::test_an_mcp_event_is_404_while_the_bridge_is_off"
   }
 ]
