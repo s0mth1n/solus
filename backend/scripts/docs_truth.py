@@ -60,6 +60,9 @@ DOCS = ["README.md", "docs/COMPARISON.md", "docs/DESIGN.md",
         # guard). Only the rules that name something checkable carry a marker;
         # a marker on prose nobody can falsify would make the file look guarded.
         "docs/VISION.md",
+        # the doc that tells an agent where to get work: its links are
+        # checked even though it carries no claim markers (12-19)
+        "docs/HANDOFF.md",
         "docs/PROGRESS.md", "docs/CAPABILITIES.md"]
 # Documents this checker does not open, and why. Without this list the coverage
 # reads as complete when it is not: docs/SCORE-AUDIT.md is nothing but claims
@@ -78,6 +81,7 @@ OUT_OF_SCOPE = {
                            "figures derived and stamped with their commit",
 }
 
+LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 MARKER = re.compile(r"<!--\s*claim:\s*(?P<body>.*?)-->")
 # stub= and frozen= are code= with a different mutation (12-17): a body stub
 # or a value freeze proves behaviour, where a rename only proves the test
@@ -420,6 +424,27 @@ def check(docs=None) -> list:
                    "status": "failed",
                    "detail": (f"the row says built and names {f['path']}, "
                               f"which is not in the tree")}
+
+
+    # A LINK IN A CHECKED DOC MUST POINT AT SOMETHING THAT EXISTS (12-19). A
+    # dead relative link is a claim about the tree that nothing re-read: the
+    # BACKLOG.md link in HANDOFF.md is how an agent is told where to get work,
+    # and pointing it at a file that is not there broke nothing at all.
+    for d in docs:
+        if not d.endswith(".md"):
+            continue
+        for i, line in enumerate(texts.get(d, "").splitlines(), 1):
+            for target in LINK.findall(line):
+                if target.startswith(("http://", "https://", "#", "mailto:")):
+                    continue
+                target = target.split("#")[0].strip()
+                if not target:
+                    continue
+                base = os.path.dirname(os.path.join(ROOT, d))
+                if not os.path.exists(os.path.join(base, target)):
+                    yield {"doc": d, "claim": f"link:{target}", "line": i,
+                           "status": "failed",
+                           "detail": f"the link points at {target}, which is not there"}
 
 
 def report(results: list) -> str:

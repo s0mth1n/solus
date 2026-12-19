@@ -66,7 +66,7 @@ The pin is the clone date, not a commit: the tree these rows were read against w
 
 *Measured at `ab83f8df` on 2026-12-17. Every number and every claim in this section was true at that commit; a row read at a different commit says which one in its own cell.*
 
-**Strengths (verified in code or in PARITY.md):** memory that cannot be poisoned easily (trust tags, quote-verified nightly pass, supersede with history, forget that scrubs); free-tier survival (learned 429 pacing, hedged first token, permanent-4xx class, light-model routing); honest worker reports with code-checked status; instant ack, fragment stitching and a front that never blocks; secrets the model never sees; one-owner pairing; a small deploy that restarts cleanly.
+**Strengths (verified in code):** memory that cannot be poisoned easily (trust tags, quote-verified nightly pass, supersede with history, forget that scrubs); free-tier survival (learned 429 pacing, hedged first token, permanent-4xx class, light-model routing); honest worker reports with code-checked status; instant ack, fragment stitching and a front that never blocks; secrets the model never sees; one-owner pairing; a small deploy that restarts cleanly.
 
 **Weaknesses:** shell runs with the full environment and a classifier with known misses; WhatsApp is built but off until its Meta credentials exist; one dropped memory write (K2); no in-loop summarising for small-context models; one key per provider on rpm-bound tiers; no egress check on tool calls.
 
@@ -94,7 +94,7 @@ The pin is the clone date, not a commit: the tree these rows were read against w
 | Bryti (larsderidder) | AGPL-3.0 | Chat-first peer: WhatsApp and Telegram, built on the pi SDK. src/ module list read (active-hours, crash-recovery, supervisor, compaction, memory, trust, voice, workers). Not run |
 | humux, Rook, Khoj | see repos | Chat-first peers cloned and counted only (humux Python self-hosted agent, Rook Telegram assistant with Google services, Khoj second-brain app). Light read; used in the J rows only where stated |
 | LettaBot | Apache-2.0 | Deprecated by its authors (README says use Letta Code Channels); counted, not compared |
-| Instinct | n/a | Observable behaviour only, from the 56 PARITY.md checks (50 pass, 6 fail on 369b7fe). Anything not in those checks is marked Unknown. No internals described |
+| Instinct | n/a | Observable behaviour only, from the checks recorded in `backend/evals/parity_gate.json`. Anything not in those checks is marked Unknown. No internals described |
 
 Not done: none of the other agents were installed or run (Zig, Rust and Kotlin toolchains are not available here). Only Solus was exercised (the shell risk classifier, 18 commands). Everything about other agents is from code or docs, tagged below. The agent list came from the 2026 comparison articles (pournasserian.com/writing/open-source-personal-agents-2026, amajor.ai/compare/personal-agent-comparison, bitdoze.com/openclaw-alternatives); Pi, NemoClaw, QClaw and WorkBuddy were named there and not examined. Moltis and TinyClaw came from a second search (michaellivs.com/blog/personal-ai-agents-compared, personalagentbench.com/open-source-personal-agents).
 
