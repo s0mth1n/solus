@@ -16171,8 +16171,14 @@ class Solus:
                 if target is None:
                     names = " or ".join(_clip(t["title"], 40)
                                         for t in running[:3])
+                    # running is oldest first, so the first one named is the
+                    # one that has been running longest: that is the pick,
+                    # and the reason is the fact that decided it
                     await self._say(
-                        f"Which one should I park: {names}?",
+                        _with_a_pick(
+                            f"Which one should I park: {names}?",
+                            _clip(running[0]["title"], 40),
+                            "it's the one that's been running longest"),
                         reply_to=msg_id)
                     self.store.add_message(CHAT_SESSION, "user", text)
                     self._react_pick(msg_id, reacts.UNCLEAR)
@@ -46658,16 +46664,39 @@ def _referent_which_line(phrase: str, cands: list) -> str:
         return ("Which one? I'd be guessing if I picked, so name the file (or "
                 "the folder it is in) and I'll delete just that.")
     if len(names) == 1:
-        return ("I found one" + kind + ": " + names[0] + " ("
-                + _referent_where(cands[0]) + "). That deletes just that file "
-                "and it can't be undone. Reply yes to go ahead, or no to "
-                "leave it.")
+        return _with_a_pick(
+            "I found one" + kind + ": " + names[0] + " ("
+            + _referent_where(cands[0]) + "). That deletes just that file "
+            "and it can't be undone. Reply yes to go ahead, or no to "
+            "leave it.", names[0], "the only one there")
     if len(names) == 2:
         listed = names[0] + " and " + names[1]
     else:
         listed = ", ".join(names[:-1]) + " and " + names[-1]
-    return ("Which" + kind + "? I found " + str(len(names)) + ": " + listed
-            + ". Name the one you mean and I'll delete just that.")
+    return _with_a_pick(
+        "Which" + kind + "? I found " + str(len(names)) + ": " + listed
+        + ". Name the one you mean and I'll delete just that.",
+        names[0], "the newest match")
+
+
+def _with_a_pick(line: str, pick: str, why: str = "") -> str:
+    """A question that asks him to choose carries a pick (12-19, backlog
+    block 2: "asks only for his decisions, and brings a pick").
+
+    A question with options and no recommendation hands the whole judgement
+    back to him, which is the one thing an assistant exists to save him. The
+    pick is always one of the options the same sentence names, and the reason
+    is the fact that decided it (newest, longest running, only one), so the
+    recommendation is grounded in what the look found rather than guessed.
+
+    Nothing is picked FOR him here: the question still waits for his answer,
+    and an empty pick leaves the line exactly as it was.
+    """
+    pick = " ".join(str(pick or "").split())
+    if not line or not pick:
+        return line
+    tail = "I'd go with " + pick + ((" - " + why) if why else "") + "."
+    return line.rstrip() + "\n\n" + tail
 
 
 def _which_one_line(cands: list) -> str:
@@ -46678,7 +46707,10 @@ def _which_one_line(cands: list) -> str:
         listed = names[0] + " or " + names[1]
     else:
         listed = ", ".join(names[:-1]) + " or " + names[-1]
-    return "Which one: " + listed + "?"
+    # the candidates are newest first, so the pick is a fact about the look
+    # rather than a preference of mine
+    return _with_a_pick("Which one: " + listed + "?",
+                        names[0] if names else "", "the most recent one")
 
 
 def _pick_candidate(text: str, cands: list):
