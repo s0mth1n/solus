@@ -381,6 +381,87 @@ def pytest_configure(config):
     _t._reach_counted = True
 
 
+# THE REACH CHECK UNDER XDIST (main 12-19). REACHED_TOOLS is per process, and
+# under `pytest -n N` (the gate's and the owner's usual run) each worker sees
+# only the tool calls of its own share of the tests. The check in
+# tests/test_zz_impls_reached.py ran inside one worker and judged that share
+# as if it were the suite: on a -n 4 run it named ~85 tools as unreached that
+# other workers had reached. So a worker now ships what it saw to the
+# controller, the in-worker check steps aside, and the controller judges the
+# union of every worker's calls once the run is over. A serial run is
+# unchanged: the test itself still judges there.
+REACH_MIN_ITEMS = 500           # below this the run is not the suite
+_REACH_NODES = {"started": 0, "reports": []}
+_REACH_FINDING: list = []
+
+
+def reach_verdict(started: int, reports: list):
+    """(unreached, why) for the union of the workers' reports.
+
+    unreached is a sorted list (empty when everything was reached) or None
+    when the run cannot be judged, with why saying so. A worker that crashed
+    or never reported took its calls with it, and judging without them would
+    name tools as unreached that a test did reach."""
+    if not reports:
+        return None, "no worker reported"
+    items = max(int(r.get("items", 0)) for r in reports)
+    if items < REACH_MIN_ITEMS:
+        return None, f"{items} tests: not the whole suite"
+    if len(reports) != started:
+        return None, (f"{len(reports)} of {started} workers reported their "
+                      "tool calls: a crashed worker's calls are lost")
+    reached, impls = set(), set()
+    for r in reports:
+        reached.update(r.get("reached", ()))
+        impls.update(r.get("impls", ()))
+    return sorted(impls - reached), ""
+
+
+@_pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    # controller side: one per worker started, restarts included
+    _REACH_NODES["started"] += 1
+
+
+@_pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    out = getattr(node, "workeroutput", None) or {}
+    if "solus_reach" in out:
+        _REACH_NODES["reports"].append(out["solus_reach"])
+
+
+def pytest_sessionfinish(session, exitstatus):
+    out = getattr(session.config, "workeroutput", None)
+    if out is not None:                 # a worker: ship what it saw
+        from solus import tools as _t
+        out["solus_reach"] = {"items": len(getattr(session, "items", ())),
+                              "reached": sorted(REACHED_TOOLS),
+                              "impls": sorted(_t._IMPLS)}
+        return
+    if not _REACH_NODES["started"]:     # serial: the test judged already
+        return
+    unreached, why = reach_verdict(_REACH_NODES["started"],
+                                   _REACH_NODES["reports"])
+    if unreached is None:
+        if not why.endswith("not the whole suite"):
+            _REACH_FINDING.append(("could not judge", why))
+        return
+    if unreached:
+        _REACH_FINDING.append((
+            "FAILED", "these tools have an impl that no test reaches, so "
+            "nothing would notice if the wiring disappeared: "
+            + ", ".join(unreached)))
+        if session.exitstatus == _pytest.ExitCode.OK:
+            session.exitstatus = _pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter):
+    for head, line in _REACH_FINDING:
+        terminalreporter.section("every registered impl is reached (all "
+                                 "workers)", red=head == "FAILED")
+        terminalreporter.write_line(f"{head}: {line}")
+
+
 # A SLOW TEST IS EXCLUDED BY DEFAULT, AND RUNNABLE BY NAME (main 12-17).
 # The only `slow` test pays the deploy's real 120-second soak, which is the
 # point of it: it exists so the property the rehearsals stopped paying is still
