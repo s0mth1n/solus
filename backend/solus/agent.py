@@ -19948,6 +19948,24 @@ class Solus:
                 else f"{len(lines)} things you have changed, newest first:")
         return head + "\n" + "\n".join(lines)
 
+    def _can_do_line(self) -> str:
+        """What he can ask for, in plain words and with no command names.
+
+        VISION.md: "What can you do?" gets a plain answer, in a few lines of
+        what to ask for, not a list of commands. Every line here names work the
+        product really does, so it is a description of what to ask for and
+        never a menu of mechanisms to learn."""
+        return (
+            "Anything you would ask a person to do.\n"
+            "Look something up and tell you where it came from. Book a table, "
+            "a flight or a room, or buy something - I check with you before "
+            "any money moves. Write a message or a document and send it. Set "
+            "a reminder, or watch a page and tell you when it changes. Sort "
+            "through your mail, files and calendar. Fix something in your "
+            "code and show you the test that proves it.\n"
+            "You can also ask what I remember about you, what I am doing "
+            "right now, or what I have got planned. Plain words are enough.")
+
     def _instructions_line(self) -> str:
         """What he has told me to do and never to do, in force now.
 
@@ -20107,6 +20125,18 @@ class Solus:
             self.store.add_message(CHAT_SESSION, "assistant", out)
             await self._send_and_record(out, reply_to=mid, path="clock")
             self.trace("clock_plain", text=text[:40])
+            return True
+        if isinstance(text, str) and _CAN_DO_Q.match(text):
+            # "what can you do?" is answered here, before any model call, so
+            # the answer is the same every time and never turns into a menu of
+            # commands or a list of steps (VISION.md, "How it should feel to
+            # talk to")
+            mid = item.get("message_id")
+            out = self._can_do_line()
+            self.store.add_message(CHAT_SESSION, "user", text)
+            self.store.add_message(CHAT_SESSION, "assistant", out)
+            await self._send_and_record(out, reply_to=mid, path="can_do")
+            self.trace("can_do_plain", text=text[:40])
             return True
         if isinstance(text, str) and _INSTRUCTIONS_ASK.search(text):
             # what he told me to do, and never to do, is in the preference
@@ -48110,6 +48140,21 @@ def _pin_split(text: str) -> tuple:
     if len(tail.split()) < 2:
         return q, ""
     return head, tail
+
+
+# "WHAT CAN YOU DO?" IS A PLAIN QUESTION, NOT A COMMAND (VISION.md: it gets a
+# plain answer, in a few lines of what to ask for). A whole-message match, so
+# "what can you do about the leak in the roof" is still a question about the
+# roof and goes to the model.
+_CAN_DO_Q = re.compile(
+    r"(?i)^\s*(?:so\s+|ok\s+|okay\s+|hey\s+)?"
+    r"(?:what|which things)\s+(?:can|could)\s+you\s+"
+    r"(?:do|help(?:\s+me)?\s+with|handle)"
+    r"(?:\s+(?:for\s+me|these\s+days|now|anyway|exactly))?"
+    r"\s*[?.!]*\s*$"
+    r"|^\s*what\s+are\s+you\s+able\s+to\s+do\s*[?.!]*\s*$"
+    r"|^\s*what\s+do\s+you\s+do\s*[?.!]*\s*$"
+    r"|^\s*what\s+can\s+you\s+help(?:\s+me)?\s+with\s*[?.!]*\s*$")
 
 
 _INSTRUCTIONS_ASK = re.compile(
