@@ -1,3 +1,5 @@
+**Design notes, not behaviour.** The rules live in [VISION.md](VISION.md); this file holds the decisions behind the shape - parity, the WhatsApp import, deployment, the sandbox, environment parity.
+
 # Solus design notes
 
 Constraints that hold for everything below: free models and free tools only (NIM and OpenRouter free tiers), always on under systemd on a headless Linux VPS he runs himself, the live interface is a Telegram chat plus a WhatsApp Cloud API channel that is built and starts only once Meta's three credentials exist (docs/WHATSAPP.md; a dedicated number and Meta's free conversation allowance are the owner's to supply) - no web UI, no app, nothing device-side. Every capability (chat, worker reports, reminders, imports, approvals, memory review) must be reachable and usable through chat messages alone. No hardcoded provider rates (configured or learned), every behavior knob lives in config.yaml with a default, and secrets never go through chat. The Android tree stays in the repo but is not part of this product; the on-device deploy doc is docs/legacy/.
