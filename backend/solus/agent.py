@@ -3466,6 +3466,35 @@ class Solus:
         notice again. The record is the guard: a task that already has one is
         not set aside a second time and is not spoken for a second time,
         whoever calls this and however often.
+
+        TWO SET-ASIDE NAMESPACES, ONE PER ROW TYPE (main 12-19). This record
+        is kv dead_letter:<task id>, and every reader of it uses the task id:
+        the delivery sweep's skip, this method's own once-only read, the
+        silence sweep and the boot re-queue (which walks tasks_undelivered, so
+        it only ever holds task rows). A delivery ROW's set-aside is a
+        different record in a different store: delivery.state in the SQL
+        delivery table, keyed by the delivery row id, written by the
+        transports (telegram.py delivery_dead / delivery_stale /
+        delivery_dup_risk, whatsapp.py, and _delivery_close_unconfirmed here)
+        and read by the loops that can re-say such a row - the transports'
+        pending, untold and stale handling, /status through _gap_lines, and
+        /ack.
+
+        A DELIVERY ROW IS PROTECTED BY ITS STATE, AND THIS RECORD GUARDS A
+        TASK, SO THE TWO NEVER MEET: the delivery table has no task_id column
+        at all, so dead_letter:<id> is not a join to a delivery row, and a
+        delivery row's own state (sent, stale, dead, dup_risk, unconfirmed) is
+        what stops it being said again. Live 12-19, rows 96-102 were every one
+        of them state=sent with their apology sentence stored, and the only
+        dead_letter key in that window was for the task they were about.
+
+        Which means, by construction: no kv guard can see a delivery-row
+        set-aside, and no delivery-table state can stop this sweep. That is
+        correct for two row types, and it is the trap for the next reader: a
+        kv write keyed by a delivery row id would be invisible to every reader
+        here, and a set-aside that moved between the two would look written
+        and never be found. If a row type ever needs both, it needs both
+        writes, named as such.
         """
         tid = row["id"]
         try:
