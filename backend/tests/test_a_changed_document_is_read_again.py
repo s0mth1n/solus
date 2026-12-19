@@ -222,3 +222,40 @@ def test_one_changed_figure_is_a_correction_and_two_is_a_sibling(tmp_path):
         assert "invoice-other.txt" not in got, got
     finally:
         st.close()
+
+
+def test_identical_files_are_not_a_correction(tmp_path):
+    """The floor: zero changes is a copy or a re-download, not a correction,
+    and must not record one as replacing the other."""
+    st, inbox = _store(tmp_path)
+    first = inbox / "boiler.txt"
+    copy = inbox / "boiler copy.txt"
+    first.write_text(OLD, encoding="utf-8")
+    copy.write_text(OLD, encoding="utf-8")
+    os.utime(str(first), (1000, 1000))
+    os.utime(str(copy), (2000, 2000))
+    try:
+        docindex.backfill(st, str(tmp_path))
+        assert docindex.superseded_map(st) == {}
+    finally:
+        st.close()
+
+
+def test_a_changed_digit_in_the_letterhead_is_not_a_correction(tmp_path):
+    """A GSTIN is one edit away from another GSTIN and is not the document's
+    content: the amount and the subject are."""
+    st, inbox = _store(tmp_path)
+    a = inbox / "invoice.txt"
+    b = inbox / "invoice-gstin.txt"
+    a.write_text(_invoice("INV-101", "12 January 2026", "1800"),
+                 encoding="utf-8")
+    b.write_text(_invoice("INV-101", "12 January 2026", "1800")
+                 .replace("27AABCU9603R1ZM", "27AABCU9603R2ZM"),
+                 encoding="utf-8")
+    os.utime(str(a), (1000, 1000))
+    os.utime(str(b), (2000, 2000))
+    try:
+        docindex.backfill(st, str(tmp_path))
+        assert docindex.superseded_map(st) == {}
+    finally:
+        st.close()

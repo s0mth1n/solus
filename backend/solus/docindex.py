@@ -19,6 +19,7 @@ page 1 on a 40-page document is worse than no citation at all.
 from __future__ import annotations
 
 import os
+import re
 
 CHUNK_SIZE = 500          # characters, their default
 CHUNK_OVERLAP = 100       # characters, their default
@@ -311,6 +312,39 @@ SUPERSEDE_MAX_CHARS = 200_000
 # non-equal opcodes decides, and the direction comes from the files' mtimes
 # rather than the order the scan reached them.
 SUPERSEDE_MAX_EDITS = 2
+# AT LEAST ONE REAL CHANGE, AND NOT IN THE LETTERHEAD (12-19). The ceiling
+# alone let two identical files record one as replacing the other, and a
+# single changed digit inside the GSTIN is one edit but is not a correction of
+# the document. So a change counts only when it touches something that is not
+# an identifier: a word, or a number short enough to be an amount rather than
+# an account number.
+_IDENTIFIER = re.compile(r"^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9\-/]{6,}$")
+_ACCOUNT_NUMBER = re.compile(r"^\d{6,}$")
+
+
+def _token_at(text: str, start: int, end: int) -> str:
+    """The whole token(s) a changed stretch sits inside.
+
+    difflib isolates the differing characters, so a changed digit in a GSTIN
+    arrives as "1" against "2" and looks like an amount. Expanding to token
+    boundaries is what makes the identifier recognisable as one."""
+    while start > 0 and re.match(r"[A-Za-z0-9\-/]", text[start - 1]):
+        start -= 1
+    while end < len(text) and re.match(r"[A-Za-z0-9\-/]", text[end]):
+        end += 1
+    return text[start:end]
+
+
+def _content_change(a_seg: str, b_seg: str) -> bool:
+    """Whether this changed stretch touches the document's content rather
+    than its letterhead: an amount, a date, a name - not a GSTIN, an IFSC, an
+    account or invoice number."""
+    for seg in (a_seg, b_seg):
+        for tok in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]*", seg or ""):
+            if _IDENTIFIER.match(tok) or _ACCOUNT_NUMBER.match(tok):
+                continue
+            return True
+    return False
 
 
 def _documents_text(store) -> dict:
@@ -380,9 +414,14 @@ def _note_supersede(store, document: str, superseded: dict,
             continue
         if sm.ratio() < SUPERSEDE_RATIO:
             continue
-        edits = sum(1 for op in sm.get_opcodes() if op[0] != "equal")
-        if edits > SUPERSEDE_MAX_EDITS:
-            continue        # a sibling document, not a correction
+        changes = [op for op in sm.get_opcodes() if op[0] != "equal"]
+        if not changes or len(changes) > SUPERSEDE_MAX_EDITS:
+            continue        # identical is not a correction, and neither is a
+                            # sibling document
+        if not any(_content_change(_token_at(mine, op[1], op[2]),
+                                   _token_at(text, op[3], op[4]))
+                   for op in changes):
+            continue        # the change is in the letterhead, not the content
         other_at = float(mtimes.get(other) or 0.0)
         if mine_at >= other_at:
             superseded[other] = document
