@@ -68,3 +68,11 @@ Status: **built** (code and a test exist), **partly** (some of it exists, the ga
 
 ## Bugs found by Instinct (fix in this order unless one is claimed)
 #253 silent park when providers fail · #249 #257 a key or quota problem reported as a rate limit · #239 a new ask swallowed by the resend router · #268 a reminder delete answered as a file delete · #270 an enrolment link kept out of the chat · #242 #238 URLs and secret placeholders mangled on the way out · #251 #258 #225 #226 board sentences and markers · #187 #192 #214 #173 #174 #170 #171 #189 #222 #223 earlier handoffs
+
+## App (after everything else)
+
+The app is in scope, but deferred until every other backlog and VISION item is built. The owner's words: "Keep the app but at the last priority after all is implemented then work on it should be done."
+
+- **16 KB page compatibility (#79):** align the Android app's native libraries and verify the build on a 16 KB device.
+- **Android test CI (#87):** identify which CI command runs android/core's Kotlin tests and whether `ApprovalCardsTest` passes.
+- **App surface and board coverage (#88):** review the Android app surface and its place on the board. The app's scope is settled: it stays.
