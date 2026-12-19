@@ -2481,6 +2481,12 @@ async def run_tool(name: str, args: dict, ctx: ToolContext, app=None,
                 ctx.trace("tool_path_denied", tool=name)
             except Exception:
                 pass
+            # This owner-specific sentence says why a protected file will not
+            # be read, but a shell call also needs to say what happened to the
+            # command as a whole. Keep the file refusal verbatim and make clear
+            # that no part of the shell command ran.
+            if name == "shell" and why.startswith("I will not read that file."):
+                why += " Nothing was run."
             return why
         why = _egress.inspect(name, args, _cfg)
         if why:

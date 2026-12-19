@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from solus import shellrun, tools
+from solus import shellrun, tools, egress
 from solus.store import Store
 
 from test_core import make_app
@@ -97,14 +97,27 @@ def test_a_network_command_after_a_card_runs_and_still_cannot_reach_the_keys(
     monkeypatch.setenv("SOLUS_ENV_FILE", str(envfile))
     ctx = _ctx(str(d))
     ctx.network_ok = True
+    egress_calls = []
+    inspect_egress = egress.inspect
+
+    def record_egress(name, args, cfg=None):
+        egress_calls.append(args.get("command"))
+        return inspect_egress(name, args, cfg)
+
+    monkeypatch.setattr(egress, "inspect", record_egress)
     out = asyncio.run(tools.run_tool("shell", {"command": CURL}, ctx))
     assert out.startswith("exit"), out
+    assert egress_calls == [CURL], egress_calls
 
     ctx.network_ok = True
+    key_command = CURL + " ; cat " + str(envfile)
     keys = asyncio.run(tools.run_tool(
-        "shell", {"command": CURL + " ; cat " + str(envfile)}, ctx))
+        "shell", {"command": key_command}, ctx))
     assert not keys.startswith("exit"), keys
-    assert "denied" in keys.lower() or "Nothing was run" in keys, keys
+    assert keys.startswith("I will not read that file."), keys
+    assert "Nothing was run" in keys, keys
+    assert egress_calls == [CURL], \
+        "the protected-file rule should stop this before egress inspection"
 
     ctx.network_ok = True
     outside = asyncio.run(tools.run_tool(
