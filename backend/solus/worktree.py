@@ -35,6 +35,8 @@ import os
 import re
 import subprocess
 
+from . import gitrun
+
 _TIMEOUT = 30
 _LANE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 
@@ -42,18 +44,12 @@ _LANE = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 def _env() -> dict:
     """git with no prompts and no hooks: this runs unattended, and a repo's
     own .git/config must not get to run code because we asked it a question."""
-    env = dict(os.environ)
-    env.update({"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1",
-                "GIT_ASKPASS": "/bin/true"})
-    return env
+    return gitrun.env()
 
 
 def _git(args, cwd, hooks_off=True):
     """Run git; never raises on a non-zero exit, and never raises at all."""
-    argv = ["git"]
-    if hooks_off:
-        argv += ["-c", "core.hooksPath=/dev/null"]
-    argv += list(args)
+    argv = gitrun.argv(args, hooks_off=hooks_off)
     try:
         return subprocess.run(argv, cwd=cwd, capture_output=True, text=True,
                               timeout=_TIMEOUT, env=_env())

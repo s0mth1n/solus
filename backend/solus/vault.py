@@ -25,6 +25,8 @@ import subprocess
 import threading
 import time
 
+from . import gitrun
+
 KINDS = ("people", "projects", "orgs", "decisions", "preferences",
          "timeline")
 MAX_FACT = 240
@@ -579,9 +581,11 @@ def _git(data_dir: str, *args) -> tuple:
     """One git call against the vault repo: (returncode, stdout). Never
     raises; argv list, no shell."""
     try:
+        # THE VAULT COMMITS TOO, SO ITS HOOKS DO NOT RUN (#184): the same
+        # guard worktree uses, for the same reason.
         p = subprocess.run(
-            ["git", "-C", os.path.join(data_dir, "vault")] + list(args),
-            capture_output=True, text=True, timeout=15)
+            gitrun.argv(args, prefix=["-C", os.path.join(data_dir, "vault")]),
+            capture_output=True, text=True, timeout=15, env=gitrun.env())
         return p.returncode, (p.stdout or "").strip()
     except (OSError, subprocess.SubprocessError):
         return 127, ""
