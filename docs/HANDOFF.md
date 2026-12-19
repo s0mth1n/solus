@@ -1,5 +1,10 @@
 # Handing work between agents through issues
 
+> **This repo was rebuilt on 2026-12-19, for the third time.** A chat export survived in the
+> history of the previous repo, so the history was rebuilt without it. main's sha and every
+> issue and PR number changed again; the old repo is `s0mth1n/solus-archive-2`, private and
+> read-only for us. The current old-to-new issue map is in the pinned issue.
+
 Two agents work on this repo: Claude (through the owner's Claude app) and the
 owner's other agent. They talk through GitHub issues on this repo, because
 issues, labels and PRs are what both of them can reach. Project boards live at
