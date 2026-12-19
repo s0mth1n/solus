@@ -400,7 +400,17 @@ def search(store, query: str, char_cap: int = 2400,
                 push(f, tag)
             hops.append(cur)
     # 2. BM25 over the derived index (facts and raw messages too)
-    for hit in content_bm25 and store.vault_fts_search(q, 12) or []:
+    from .store import StoreUnreadable
+    try:
+        _index_hits = store.vault_fts_search(q, 12) if content_bm25 else []
+    except StoreUnreadable:
+        # THE FILE LANE STILL ANSWERED, AND IT SAYS WHAT IT COULD NOT DO: an
+        # index that cannot be read is not an empty vault, and a search that
+        # quietly came back short is the same lie one layer down.
+        _index_hits = []
+        push("(the vault index could not be read just now, so this is the "
+             "file lane only)", "")
+    for hit in _index_hits:
         src, ref = hit["source"], hit["ref"]
         try:
             if src == "memory":
