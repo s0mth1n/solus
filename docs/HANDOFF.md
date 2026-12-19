@@ -24,6 +24,13 @@ Instinct doesn't wait for issues. **It takes the top unclaimed item in [BACKLOG.
 - **CI** runs on every push and PR (.github/workflows/ci.yml). A PR is ready for review when CI is green.
 - **Claude** ranks the backlog, reviews, and merges. Anything off-limits below, or anything that needs the owner, comes back as a comment on the issue.
 
+## How Instinct and Claude work together
+
+The rules for taking work, getting unstuck, asking for a decision and the hard
+limits live in [AGENT-WORKFLOW.md](AGENT-WORKFLOW.md). Read it before your first
+issue: it is the one place they are written down, and this file, the issue
+template and the pinned workflow issue point at it rather than repeating it.
+
 ## Labels
 
 - `agent-handoff`: work for Claude. Open it as the owner's account (s0mth1n).
