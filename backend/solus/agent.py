@@ -2872,21 +2872,6 @@ class Solus:
             text = str(row["result"] or "")
             if not text.strip() and not files:
                 continue        # the silence sweep speaks for an empty row
-            # A SEND WHOSE OUTCOME WAS NEVER RECORDED IS NOT RETRIED
-            # (main 12-19). The marker is written before the send and cleared
-            # with the delivered mark, so its presence means the line may
-            # already be on his phone: retrying is how one report became five,
-            # and the record then called it undelivered. It is set aside once,
-            # with the sentence the record can support - that it cannot tell.
-            if self._delivery_started(row["id"]):
-                await self._dead_letter(
-                    row, self._delivery_attempt(row["id"]),
-                    "a send began and its outcome was never recorded",
-                    uncertain=True)
-                continue
-            _r = {"task_id": row["id"],
-                  "ok": row["status"] == "done", "text": text,
-                  "files": files, "caveat": "", "verbatim": False}
             # THE PASS THAT SPOKE AND NEVER CAME BACK (12-17). _deliver sends
             # the text and then the files, so a raise in the second half
             # leaves the words out and the row still undelivered: the next
