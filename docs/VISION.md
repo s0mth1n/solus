@@ -95,7 +95,7 @@ done, this file is the only place they live.
 - **A standing rule is stated once when it is made,** then applied without asking again.
 - **It touches only what was named.**
 - **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
-- **Nothing streams:** only the final text is ever sent.
+- **Nothing streams to the chat:** one whole answer is sent, never a partial one. The app sees the text as it lands - that is what makes a long turn feel alive - and it is the one place deltas are allowed. <!--claim: rule_63_the_chat_gets_one_whole_answer | test=tests/test_one_ask_one_reply.py --><!--claim: rule_63_the_app_sees_deltas | code=solus/agent.py::_stream_app: bool = False | test=tests/test_stream_text_display.py -->
 - **A provider in a cooldown is skipped until the cooldown ends.**
 - **The same tool call twice in one job returns "already ran"** rather than running again.
 - **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
