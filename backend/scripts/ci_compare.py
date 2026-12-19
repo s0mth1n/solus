@@ -7,9 +7,17 @@ tests/ci_known_red.txt. A PR must not add to that list by accident: a new
 failure fails the job; a known one that passes now is printed so the list can
 shrink. Reads the JUnit XML pytest writes.
 """
+import os
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+#: The suite collects this many tests at 72e472dc (12,421 measured with
+#: `pytest --collect-only -q tests`). A run that collects fewer than this did
+#: not run the suite - a collection crash, a missing file, a broken import - and
+#: must not read as "no new failures". Lower this deliberately, in its own
+#: commit, when the suite really shrinks.
+COLLECTED_FLOOR = int(os.environ.get("CI_COLLECTED_FLOOR", "12000"))
 
 
 def failures(junit: str) -> set:
@@ -25,13 +33,25 @@ def failures(junit: str) -> set:
 def known(path: str) -> set:
     p = Path(path)
     if not p.exists():
-        return set()
+        raise SystemExit(f"the known-red list is missing: {path} - refusing to compare against nothing")
     return {ln.strip() for ln in p.read_text().splitlines()
             if ln.strip() and not ln.startswith("#")}
 
 
+def counted(junit: str) -> int:
+    return sum(1 for _ in ET.parse(junit).getroot().iter("testcase"))
+
+
 def main(argv: list) -> int:
     junit, listed = argv[1], argv[2]
+    if not Path(junit).exists():
+        print(f"no junit report at {junit}: the suite did not run, so there is nothing to compare")
+        return 2
+    n = counted(junit)
+    if n < COLLECTED_FLOOR:
+        print(f"only {n} tests in the report, below the floor of {COLLECTED_FLOOR}:"
+              " this run did not exercise the suite and cannot pass")
+        return 2
     red, ok_red = failures(junit), known(listed)
     new = sorted(red - ok_red)
     fixed = sorted(ok_red - red)
