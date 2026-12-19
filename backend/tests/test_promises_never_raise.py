@@ -10,9 +10,9 @@ import json
 from solus import egress, memfiles
 
 
-def test_a_why_that_cannot_be_serialised_does_not_break_the_record(tmp_path):
+def test_a_why_that_cannot_be_serialised_does_not_break_the_record(tmp_path, monkeypatch):
     egress.configure_log(str(tmp_path))
-    egress._LOG_BROKEN = False
+    monkeypatch.setattr(egress, "_LOG_BROKEN", False)
     entry = egress.record("GET", "https://example.com/x", "allowed",
                           why=object())          # json cannot encode this
     assert entry["url"].endswith("/x")             # the record still exists
@@ -25,10 +25,10 @@ def test_a_why_that_cannot_be_serialised_does_not_break_the_record(tmp_path):
     assert "why" not in got
 
 
-def test_an_ordinary_record_is_written_whole(tmp_path):
+def test_an_ordinary_record_is_written_whole(tmp_path, monkeypatch):
     """The guard must not cost the fields a normal record carries."""
     egress.configure_log(str(tmp_path))
-    egress._LOG_BROKEN = False
+    monkeypatch.setattr(egress, "_LOG_BROKEN", False)
     egress.record("POST", "https://example.com/y", "refused", why="no key")
     got = json.loads((tmp_path / "egress.jsonl").read_text(
         encoding="utf-8").splitlines()[-1])
