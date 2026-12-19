@@ -396,6 +396,8 @@
       "cooldown_minutes": "integer",
       "every_minutes": "integer",
       "fire_each": "boolean",
+      "focus": "string",
+      "ignore": "string",
       "mode": "string",
       "pattern": "string",
       "topic": "string",

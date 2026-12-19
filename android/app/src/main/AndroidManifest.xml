@@ -12,6 +12,11 @@
          that the wake may land late rather than pretending it will not. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- B18 (12-19): the agent's 127.0.0.1:8787 stops answering in deep Doze unless
+         the app is on the device-idle whitelist; the foreground service and wake
+         lock are not enough. This lets the Services screen fire the system's own
+         exemption dialog, and only when the owner taps "Allow in background". -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- A reboot drops every alarm: the boot receiver re-arms from prefs. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- a capture session has to live in a foreground service of this type -->

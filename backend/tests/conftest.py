@@ -233,6 +233,22 @@ def _no_inherited_umask():
 
 
 @_pytest.fixture(autouse=True)
+def _no_inherited_page_cache():
+    """No test reads a page another test fetched (12-19).
+
+    web_fetch keeps the pages of one ask for a few minutes (tools._FETCH_CACHE,
+    keyed on the URL and the owner's ask). Tests fake the GET per test and
+    reuse the same URLs and an empty ask, so without this a test is handed
+    its neighbour's fake page and never calls its own fake."""
+    from solus import tools as _t
+    for name in ("_FETCH_CACHE", "_FETCH_INFLIGHT"):
+        getattr(_t, name, {}).clear()
+    yield
+    for name in ("_FETCH_CACHE", "_FETCH_INFLIGHT"):
+        getattr(_t, name, {}).clear()
+
+
+@_pytest.fixture(autouse=True)
 def _restore_tool_impls():
     """Some tests stub tools._IMPLS entries; never let that leak."""
     from solus import tools as _t
@@ -396,5 +412,9 @@ def proven_sandbox(monkeypatch):
     tests/test_egress.py.
     """
     from solus import shellrun as _sr
-    monkeypatch.setattr(_sr, "network_needs_a_sandbox", lambda: False)
+    # it takes the loaded config since 12-19 (limits.shell_network_unsandboxed
+    # reaches the card gate); a stub without the argument raised TypeError,
+    # which the gate reads as "unmeasurable", and refused the card again
+    monkeypatch.setattr(_sr, "network_needs_a_sandbox",
+                        lambda cfg=None: False)
     yield
