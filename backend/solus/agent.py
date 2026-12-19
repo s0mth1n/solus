@@ -47454,6 +47454,20 @@ _PLACE = re.compile(
     r"(?i)\b(?:is|are|was|were)\s+(?:on|in|at|inside|under|behind|near|"
     r"next to)\s+(?:the\s+|a\s+|an\s+|my\s+)?[a-z]")
 
+# A STANDING FACT ABOUT HIM IS SOMETHING HE HOLDS (12-19). "i work at zepto as
+# a backend engineer" carries no when, no amount, no relationship word and no
+# place the list knows, so _holds_something called it a mood and the
+# self-fallback dropped it - the plainest fact he owns, dropped by the rule
+# written to catch "we should grab lunch sometime". The cue below is about the
+# verb, so what he does, where he lives and what he studies are facts, while a
+# proposal ("we should", "let's") and a mood ("i'm heading out now") still fall
+# to the extractor's judgement.
+_STANDING_SELF = re.compile(
+    r"(?i)\bi\s+(?:work|worked|study|studied|live|lived)\s+"
+    r"(?:at|for|in|as|with|near|on)\b|"
+    r"\bmy\s+(?:job|work|employer|company|office|role|title|degree|course|"
+    r"shift|salary|notice period)\b")
+
 def _row_holds_fact(store, fact: str) -> bool:
     """True when a live row already says this fact, in these words or a
     fuller wording of them.
@@ -47490,7 +47504,7 @@ def _holds_something(sent: str) -> bool:
     cannot disagree about which sentences are facts (row 17)."""
     t = sent or ""
     return bool(_HELD_SIGNAL.search(t) or _RELATION.search(t)
-                or _PLACE.search(t))
+                or _PLACE.search(t) or _STANDING_SELF.search(t))
 
 
 def _held_fact_sentences(text: str, limit: int = 2) -> list:
