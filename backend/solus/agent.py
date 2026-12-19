@@ -49,7 +49,7 @@ import types
 from . import (docread, lookup, memfiles, photo_doc, photo_pdf,
                prompts, reacts,
                risk,
-               rows as rowsmod, summ, tools, vision)
+               rows as rowsmod, sources, summ, tools, vision)
 from .redact import redact, scrub_log_obj
 from .llm import (AllProvidersDown, BudgetPaused, LLM, NoVisionProvider,
                   VisionUnavailable, _ContextTooLong, _finite_secs,
@@ -12099,6 +12099,12 @@ class Solus:
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
+            # ROW 66, LAST ON PURPOSE: the receipt is written after every
+            # guard, so nothing edits it. Front lane only - a worker's answer
+            # carries its own Sources line, written by the run that read the
+            # pages, and this ledger is the turn's.
+            ("sources_footer", lambda r: (self._sources_footer(r)
+                                          if where == "front" else r)),
         )
         out = reply
         try:
@@ -12320,6 +12326,28 @@ class Solus:
             return ""
         return self._local_now().fromtimestamp(
             newest, self._local_now().tzinfo).strftime("%-d %b %Y")
+
+    def _sources_footer(self, reply: str) -> str:
+        """The answer's Sources footer, built from the pages this turn read.
+
+        ROW 66 (docs/COMPARISON.md). The model is not asked to write this:
+        a model that forgets leaves a page uncited and a model that guesses
+        cites a page nobody opened. The ledger holds only pages whose text
+        reached this turn, so a failed fetch, a wall, a page the research
+        budget dropped and a page from an earlier turn cannot appear - and a
+        turn that read nothing gets no footer at all, because a footer on
+        every answer is one he learns to skip.
+        """
+        fc = getattr(self, "_front_ctx", None)
+        try:
+            out = sources.apply(reply, fc)
+        except Exception as e:                            # noqa: BLE001
+            self.trace("sources_footer_failed", err=type(e).__name__)
+            return reply
+        if out != reply:
+            self.trace("sources_footer", pages=len(sources.ledger(fc)),
+                       chars=len(out) - len(reply or ""))
+        return out
 
     def _back_unread_pages(self, reply: str) -> str:
         """A page this run fetched and got nothing usable from is not a page
@@ -30638,6 +30666,16 @@ class Solus:
                 and not out.startswith("error"):
             fc.fetched_urls = (getattr(fc, "fetched_urls", None) or []) \
                 + [str(args.get("url", ""))]
+        if fc is not None and name in ("web_fetch", "web_research"):
+            # ROW 66: the pages this call handed the model, carried onto the
+            # turn so the footer can cite them. The tool context is made per
+            # call, so a page recorded only there is a page the turn cannot
+            # see - and a footer built from a ledger it cannot see is empty.
+            try:
+                from . import sources as _sources
+                _sources.absorb(fc, ctx)
+            except Exception:
+                pass
         return out
 
     # ---------- workers ----------

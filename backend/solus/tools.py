@@ -5896,7 +5896,16 @@ def _fetched_urls(ctx) -> list:
     return got
 
 
-def _fetched_add(ctx, url: str) -> None:
+def _fetched_add(ctx, url: str, *, title: str = "",
+                 quoted: bool = True) -> None:
+    """Record a page this run read.
+
+    `quoted` is False for a page whose text never reached the model - a page
+    the research budget dropped after reading it. It belongs in the evidence
+    record (the run did open it) and not in the Sources footer (the answer
+    never saw it), so the two records are kept apart here rather than
+    re-derived at the footer.
+    """
     from . import runstate
     got = _fetched_urls(ctx)
     if url and url not in got:
@@ -5909,6 +5918,14 @@ def _fetched_add(ctx, url: str) -> None:
         ctx.fetched_urls = got
     except Exception:
         pass
+    if quoted:
+        # ROW 66: the page the answer can cite. Only a page whose text was
+        # handed over gets here, which is what makes the footer a receipt.
+        try:
+            from . import sources
+            sources.note(ctx, url, title=title, route="read")
+        except Exception:
+            pass
 
 
 def _seen_urls(ctx) -> set:
@@ -7097,7 +7114,7 @@ async def _web_fetch(args, ctx, app):
                 "it: use another source, or say plainly that you could not "
                 "check it.")
     if ctx is not None:
-        _fetched_add(ctx, args.get("url", ""))
+        _fetched_add(ctx, args.get("url", ""), title=title)
         # the page text is the receipt for every row read from it. A span can
         # only be checked against the text it came from, and a run that keeps
         # a URL and discards the body cannot check anything (live 12-10,
@@ -7109,7 +7126,10 @@ async def _web_fetch(args, ctx, app):
             _final = str(getattr(r, "url", "") or "")
             if _final and _norm_url(_final) != _norm_url(args.get("url", "")):
                 _page_text_put(ctx, _final, text, route="fetch")
-                _fetched_add(ctx, _final)
+                # the footer cites the address the model was given, once:
+                # the redirect target is the same page under another
+                # spelling, and two lines for one page is not a receipt
+                _fetched_add(ctx, _final, title=title, quoted=False)
         except Exception:
             pass
     budget = ctx.cfg.fetch_extract_chars if ctx is not None else 15000
@@ -7152,7 +7172,10 @@ async def _web_research(args, ctx, app):
     if ctx is not None:
         for src in brief.sources:
             if src.ok:
-                _fetched_add(ctx, src.url)
+                # quoted, not merely read: a page the budget dropped was
+                # opened and never handed over, so it is not a source
+                _quoted = any(e.url == src.url for e in brief.excerpts)
+                _fetched_add(ctx, src.url, title=src.title, quoted=_quoted)
                 _page_text_put(ctx, src.url,
                                next((e.text for e in brief.excerpts
                                      if e.url == src.url), ""),
