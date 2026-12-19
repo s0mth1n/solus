@@ -21963,7 +21963,11 @@ def test_a_read_with_2_dev_null_or_a_fd_duplication_is_still_a_read(
     root.mkdir()
     ctx, app = _confined_ctx(tmp_path, monkeypatch, root)
 
-    for cmd in ('find /usr -name "*.py" 2>/dev/null',
+    # /usr/bin, not all of /usr (main 12-19): a host can keep a folder under
+    # /usr that its own users cannot read, and find then exits 1 with or
+    # without a sandbox - which says nothing about whether 2>/dev/null
+    # flipped the command to a write.
+    for cmd in ('find /usr/bin -maxdepth 1 -name "*.py" 2>/dev/null',
                 "head -3 /etc/passwd 2>&1",
                 "echo x > /dev/null"):
         out = run(tools._shell({"command": cmd}, ctx, app))

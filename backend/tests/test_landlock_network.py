@@ -38,6 +38,10 @@ def _shell(ctx, command, cwd):
         {"command": command, "cwd": str(cwd)}, ctx, None)))
 
 
+# THE MARKER IS BUILT AT RUN TIME (main 12-19): python 3.13 prints the source
+# line of a `-c` program in its traceback, so a refused connect echoed
+# "print('CONNECTED')" back and `"CONNECTED" not in out` went red on a
+# command that never connected. Only a connect that succeeded prints the word.
 def _built(text):
     return "".join("chr(%d)+" % ord(c) for c in text)[:-1]
 
@@ -58,7 +62,7 @@ def test_a_socket_the_floor_cannot_see_is_refused_by_the_kernel(
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     out = _shell(ctx, 'python3 -c "import socket; '
                       'socket.create_connection((\'1.1.1.1\',80),timeout=3); '
-                      'print(\'CONNECTED\')"', data / "out")
+                      'print(\'CONN\'+\'ECTED\')"', data / "out")
     assert "CONNECTED" not in out, out
     assert "Permission denied" in out, out
 
@@ -67,7 +71,7 @@ def test_a_host_built_at_run_time_is_refused_too(tmp_path, monkeypatch, wall):
     cfg, ctx, data = _app(tmp_path, monkeypatch)
     out = _shell(ctx, 'python3 -c "import socket; '
                       'socket.create_connection((' + _built("1.1.1.1") +
-                  ',80),timeout=3); print(\'CONNECTED\')"', data / "out")
+                  ',80),timeout=3); print(\'CONN\'+\'ECTED\')"', data / "out")
     assert "CONNECTED" not in out, out
     assert "Permission denied" in out, out
 
@@ -85,7 +89,7 @@ def test_the_flag_is_what_decides_it(tmp_path, monkeypatch, wall):
     port = srv.getsockname()[1]
     cmd = ('python3 -c "import socket; '
            's=socket.create_connection((\'127.0.0.1\',' + str(port) +
-           '),timeout=3); print(\'CONNECTED\')"')
+           '),timeout=3); print(\'CONN\'+\'ECTED\')"')
     work = tmp_path / "work"
     work.mkdir()
     rules = landlock.allow_list(None, str(work))
