@@ -45685,6 +45685,15 @@ def _reminder_object(text: str) -> str:
     # behind it comes out too.
     for _ in range(3):
         t = re.sub(r"(?i)^\s*(?:to|about|that|for|on|at|again)\b", " ", t)
+    # THE NOTE BESIDE THE ASK IS NOT THE REMINDER (IC-H3, 12-19). "remind me
+    # at 5 to call the plumber and note that the boiler is making a noise"
+    # set a reminder whose text was the whole message, so the fire line read
+    # "Reminder: 5 to call the plumber and note that the boiler is making a
+    # noise". The reminder is what comes before his note cue; the note itself
+    # belongs to the memory lane, which keeps it.
+    _n = _NOTE_CUE.search(t)
+    if _n and len(t[:_n.start()].split()) >= 2:
+        t = re.sub(r"(?i)\s*(?:,|and|also|plus)?\s*$", " ", t[:_n.start()])
     t = re.sub(r"\s+", " ", t).strip(" .,!")
     return t
 

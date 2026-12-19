@@ -2834,6 +2834,69 @@ async def _react(args, ctx, app):
     return f"reacted {emoji} to {mid}"
 
 
+def _note_beside_the_ask(own: str, text: str) -> str:
+    """The note he dictated in a message that also asks for a reminder.
+
+    "" when what the model offered to save is not that note. A schedule
+    operation is still not a fact, and the reminder ask beside a note is
+    never the thing worth keeping - only the words after his note cue are.
+    """
+    try:
+        from .agent import _NOTE_CUE, _schedule_imperative
+    except Exception:            # noqa: BLE001 - no agent, no dictation
+        return ""
+    m = _NOTE_CUE.search(own or "")
+    if not m:
+        return ""
+    note = " ".join((own or "")[m.end():].split()).strip(" .!:;-")
+    if len(note.split()) < 2:
+        return ""
+    t = " ".join(str(text or "").split()).strip(" .!:;-")
+    if not t:
+        return ""
+    low_n, low_t = note.lower(), t.lower()
+    if low_n in low_t or low_t in low_n:
+        # the note itself, or his whole message offered as one fact: either
+        # way the row is the note, never the ask that carried it
+        return note
+    if _schedule_imperative(t):
+        return ""
+    # a paraphrase still has to share the note's substance
+    tw = set(re.findall(r"[a-z0-9]+", low_t))
+    nw = set(re.findall(r"[a-z0-9]+", low_n))
+    if tw and len(tw & nw) / len(tw) >= 0.6:
+        return note
+    return ""
+
+
+def _keep_the_note(note: str, ctx, app) -> bool:
+    """Keep a note he dictated beside a reminder, and say whether it is kept.
+
+    THE ACK NAMES WHAT IT DID (IC-H3). The clause it adds comes from his own
+    words - "and note that ..." - and it goes out before the turn's reply,
+    so the write has to happen here or not at all. It goes through the same
+    store, trust and source the remember tool uses for his dictation, so the
+    two routes cannot disagree about what a kept note is.
+    """
+    text = " ".join(str(note or "").split())[:200]
+    if len(text.split()) < 2:
+        return False
+    try:
+        from .store import looks_injection as _looks_inj
+        if looks_secret(text) or _looks_inj(text):
+            return False
+        rid = ctx.store.remember("fact", text, status="confirmed",
+                                 source="tool", trust="owner",
+                                 source_message_id=_origin_msg(ctx, app))
+    except Exception as e:       # noqa: BLE001 - the ack simply omits it
+        if app is not None and hasattr(app, "trace"):
+            app.trace("note_beside_reminder_not_kept", err=type(e).__name__)
+        return False
+    # None is the store's "a live row already says this", which is kept; 0 is
+    # a group turn, where nothing reaches his private memory
+    return rid != 0
+
+
 def _remember(args, ctx, app):
     text = _strip_imperative(args["text"]).strip()
     # A GROUP'S NOTES STAY IN THE GROUP (solus/groups): what it learns there
@@ -2897,9 +2960,20 @@ def _remember(args, ctx, app):
             # reminder. What he asks the product to do is not a fact about
             # him; the schedule lanes own it, and the reply says what they
             # did.
-            return ("refused: his message is an instruction about a "
-                    "reminder or a schedule, not a fact to keep. Do not save "
-                    "it; the schedule lane answers this message.")
+            #
+            # A BUNDLED ASK IS TWO ASKS (12-19, IC-H3). "remind me at 5 to
+            # call the plumber and note that the boiler is making a noise" is
+            # a reminder AND a fact he dictated. This guard read the whole
+            # message, so the note half was refused with the ask - while the
+            # reminder's own ack still said "and noted that ...", a note
+            # nothing kept. Only the dictation survives the guard, and the row
+            # is the note itself, never the ask beside it.
+            _dictated = _note_beside_the_ask(_own, text)
+            if not _dictated:
+                return ("refused: his message is an instruction about a "
+                        "reminder or a schedule, not a fact to keep. Do not "
+                        "save it; the schedule lane answers this message.")
+            text = _dictated
     if _from_own_reply(ctx.store, text):
         # never file our own sentence as his fact, whatever the model
         # decided to save
@@ -11094,14 +11168,21 @@ async def _set_reminder(args, ctx, app):
             # sent here, so it is the only place that can name the second
             # half before the reply does - and the reply may never come.
             _line = f"Reminder set for {clock} (in {minutes:g} {unit}): {what}"
+            # THE NOTE HALF IS KEPT BEFORE IT IS NAMED (IC-H3, 12-19). This
+            # clause used to come from the cue in his message alone, so a
+            # bundled ask was answered "and noted that invoice 4471 is
+            # october" while the memory writer refused the note - an ack that
+            # named a note nothing kept. The ack's own composer keeps it now,
+            # through the store the remember tool uses, and says it only when
+            # the row is there.
             try:
                 from .agent import _TURN_TEXT as _TT, _NOTE_CUE as _NC
                 _turn = _TT.get() or ""
                 _m = _NC.search(_turn)
-                if _m:
-                    _noted = _turn[_m.end():].strip(" .!:;-")
-                    if _noted:
-                        _line += f", and noted that {_noted[:120]}"
+                _noted = (" ".join(_turn[_m.end():].split()).strip(" .!:;-")
+                          if _m else "")
+                if _noted and _keep_the_note(_noted, ctx, app):
+                    _line += f", and noted that {_noted[:120]}"
             except Exception:
                 pass
             # THE FUNNEL, LIKE EVERY OTHER LINE HE GETS (main 12-16): this
