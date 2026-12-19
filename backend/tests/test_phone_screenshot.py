@@ -204,3 +204,55 @@ def test_a_turn_with_no_task_lands_in_the_base_out_dir(tmp_path):
     out, _ = shot_through_register(tmp_path, {"png": base64.b64encode(png()).decode()})
     path = out[len("screenshot: "):]
     assert os.path.dirname(path) == os.path.join(str(tmp_path), "out"), path
+
+
+def _private_fallback(tmp_path, monkeypatch):
+    """Point the temp dir at tmp_path and forget any dir this process made,
+    so the fallback is created fresh where the test can see it."""
+    import tempfile
+    from solus import phone
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(phone, "_PRIVATE_SHOTS", None)
+
+
+def test_an_unwritable_dir_at_the_old_shared_name_does_not_break_it(
+        tmp_path, monkeypatch):
+    # what a root run (or another user) leaves behind: the old fixed name,
+    # owned by someone else. It used to raise PermissionError here.
+    _private_fallback(tmp_path, monkeypatch)
+    old = tmp_path / "solus-phone-shots"
+    old.mkdir()
+    old.chmod(0o500)
+    try:
+        out = shot({"png": base64.b64encode(png()).decode()})
+    finally:
+        old.chmod(0o700)
+    assert out.startswith("screenshot: "), out
+    path = out[len("screenshot: "):]
+    assert os.path.isfile(path), path
+    assert os.path.dirname(path) != str(old), path
+    assert list(old.iterdir()) == []
+
+
+def test_a_symlink_planted_at_the_old_name_does_not_get_the_pixels(
+        tmp_path, monkeypatch):
+    _private_fallback(tmp_path, monkeypatch)
+    theirs = tmp_path / "theirs"
+    theirs.mkdir()
+    (tmp_path / "solus-phone-shots").symlink_to(theirs)
+    out = shot({"png": base64.b64encode(png()).decode()})
+    assert out.startswith("screenshot: "), out
+    assert list(theirs.iterdir()) == [], "a planted link got his screen"
+
+
+def test_the_fallback_dir_is_this_processs_own_and_private(
+        tmp_path, monkeypatch):
+    _private_fallback(tmp_path, monkeypatch)
+    a = shot({"png": base64.b64encode(png()).decode()})
+    b = shot({"png": base64.b64encode(png()).decode()})
+    d = os.path.dirname(a[len("screenshot: "):])
+    assert d == os.path.dirname(b[len("screenshot: "):]), (a, b)
+    st = os.stat(d)
+    assert st.st_mode & 0o777 == 0o700, oct(st.st_mode)
+    assert st.st_uid == os.getuid()
+    assert os.path.basename(d) != "solus-phone-shots", d
