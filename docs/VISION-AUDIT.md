@@ -1,12 +1,14 @@
 # VISION audit: every rule against the code
 
-**Audited commit:** `586d57013b4f8bc6cead6fbec7b167f9cb9c5f73`, the base of the rebuilt main, which resolves on `main` today. The audit was read at `f7b7c18fb` on branch `docs/vision-5-continuity-and-design`, the head of the #63-#67 stack; that branch no longer exists, because the repository was rebuilt while this landed and the same tree now carries a different commit id. `backend/solus/agent.py` is 48,682 lines at that commit, `backend/tests/` holds 1,099 test files.
+**Audited commit:** `f7b7c18fb`, branch `docs/vision-5-continuity-and-design` (the head of the #63-#67 stack). `backend/solus/agent.py` is 48,682 lines there and `backend/tests/` holds 1,099 test files.
+
+**Every count, rule number and line number in this file is as of `f7b7c18fb`, and only of it.** VISION.md is 86 bullets at that commit and 18 bullets on main at `586d5701`, because the fold is not merged: the counts below describe the folded file, and the same rule sits at a different place in the shorter one. The code line numbers are as of `f7b7c18fb` too, and they drift as main moves: re-checked against main at `dbc14afd`, the chain's step tuple is at `12608` (was `12630`) and the delivery bounce at `11916` (was `11919`), while VISION.md's own numbering differs far more because the file is much shorter there. So a reader on main should search for the symbol named beside the number rather than trust the number.
 
 **What this is.** Each bullet in `docs/VISION.md` is checked against the code at that commit: the rule quoted short, whether the code does it, the line that does it, and the test that would go red if the line stopped doing it. A rule is not credited because something adjacent exists.
 
 **How a test counts.** A test is named only where it exercises the rule's own path. Where a mutation in `backend/scripts/canfail_registry.json` proves the test goes red when the guard is broken, that is said. Where no test was found, it says "no test" - that is a gap in the proof, not a pass.
 
-**Counts.** 86 bullets in the file: 5 statements of scope, 73 behaviour rules, 5 "decided not to guard" decisions, 3 "not built yet" items.
+**Counts (at `f7b7c18fb`).** 86 bullets in the file: 5 statements of scope, 73 behaviour rules, 5 "decided not to guard" decisions, 3 "not built yet" items.
 
 | bucket | count |
 |---|---|
@@ -22,7 +24,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 
 ## The worst gaps
 
-1. **VISION.md has no guard at all** (issue #119). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges solus by is checked; the spec they are all measured against is not.
+1. **VISION.md has no guard at all** (issue #23, carried over from the archive's #119 during the rebuild). 86 bullets, zero claim markers, and `docs_truth.py` does not open the file. Every other doc the owner judges solus by is checked; the spec they are all measured against is not.
 2. **"Nothing streams" is false** (rule 63). `agent.py:24345` streams model deltas to the app on every ordinary turn, and `tests/test_stream_text_display.py` pins that it does. The chat channel still sends one whole answer, so the rule is half true and stated as whole.
 3. **"Never a phone app" is false** (rule 78). The tree ships `android/` (78 files, `MainActivity.kt`, `AgentApi.kt`), `solus/phone.py`, and two open PRs on it. The file also says the app is a front door (rule 02) and that phone control is left out (rule 05): three bullets that cannot all be true.
 4. **"A row is done only when its text holds something the ask can use"** (rule 09) is implemented as "not empty and not a bare done". No figure and no completed action are checked; a long paragraph that answers nothing passes.
@@ -166,7 +168,7 @@ The five partials and three absences are filed as issues; the stale "not built" 
 
 ## Checks that cannot fail, and checks that pass because they found nothing
 
-- **VISION.md has no claim markers and is outside `docs_truth.py`'s `DOCS` list** (`backend/scripts/docs_truth.py:58`). The checker's own header says why that matters: an unlisted doc makes coverage "read as complete when it is not". Filed as issue #119.
+- **VISION.md has no claim markers and is outside `docs_truth.py`'s `DOCS` list** (`backend/scripts/docs_truth.py:58`). The checker's own header says why that matters: an unlisted doc makes coverage "read as complete when it is not". Filed as issue #23 (the archive's #119, renumbered by the rebuild).
 - **`test_stream_text_display.py` is a real test proving the opposite of rule 63.** It is not vacuous; the rule is wrong.
 - **Rules with no test at all:** 27, 35, 40, 44, 65, 74. For 35 and 40 the code exists and the test does not; for 27 and 44 neither exists.
 - **`tests/test_pdf_gate.py` is parked** (`docs/REGRESSIONS.md` header: taken off the trunk in `22056b65`), so rows citing it are parked rather than green. None of them carry a VISION rule.
