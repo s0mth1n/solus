@@ -140,7 +140,18 @@ def test_pdf_without_font_falls_back_with_one_log_line(tmp_path):
 
 def test_scanned_pdf_says_so(tmp_path):
     """Survey 9.3: under ~10 chars/page of text the read says the PDF
-    looks scanned instead of returning a near-empty string."""
+    looks scanned instead of returning a near-empty string.
+
+    THE PROPERTY, NOT THE SENTENCE (12-19). This line has been two different
+    things in two days: at afbdc503 a scan came back as "(refused: scan.pdf:
+    looks scanned. Nothing was extracted.)" - a refusal, the same shape a
+    damaged file gets - and 881ec22d made it a note with advice of its own.
+    Pinning the sentence reds on either change and says nothing about which
+    of the two the reader is doing. So the test asks what the line must do:
+    name the file as a scan, not as a refusal, say what to do instead, and
+    not be the damaged-file line.
+    """
+    import re
     pytest.importorskip("pypdf")
     from pypdf import PdfWriter
     w = PdfWriter()
@@ -149,9 +160,27 @@ def test_scanned_pdf_says_so(tmp_path):
     p = str(tmp_path / "scan.pdf")
     with open(p, "wb") as f:
         w.write(f)
-    assert docread.extract_text(p) == (
-        "(this PDF looks scanned: no text layer; "
-        "photograph the pages instead)")
+    out = docread.extract_text(p)
+    assert out, "a scan came back as nothing at all"
+    assert "scann" in out.lower(), out              # named as a scan
+    assert "refused" not in out.lower(), out        # not the damaged shape
+    assert re.search(r"photograph|send (?:me )?the text|paste|type it",
+                     out, re.I), out                # and what to do instead
+
+    # AND IT IS NOT THE DAMAGED-FILE LINE. A scan and a file the reader
+    # cannot open are two different problems for the person holding the
+    # phone: one is answered with a note, the other with a refusal, and
+    # neither may read as the other.
+    from solus import untrusted
+    broken = tmp_path / "broken.pdf"
+    broken.write_bytes(b"%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >>")
+    scan_text, scan_refusal = untrusted.extract(p)
+    _broken_text, broken_refusal = untrusted.extract(str(broken))
+    assert not scan_refusal, scan_refusal
+    assert broken_refusal, "a damaged PDF was not refused"
+    assert "scann" in scan_text.lower(), scan_text
+    assert "scann" not in broken_refusal.lower(), broken_refusal
+    assert scan_text.strip("()") != broken_refusal.strip("()")
 
 
 def test_scanned_pdf_note_and_corrupt_pdf_refusal_are_different(tmp_path):
