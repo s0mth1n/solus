@@ -205,6 +205,37 @@ _NEED_ACCESS_FN = _fn(
      "why": {"type": "string"}}, ["kind", "label"])
 
 
+# TOOLS THE FRONT MUST NOT RUN ITSELF (12-19, rule 1 of docs/plans/workers.md:
+# "the front turn answers and delegates, and never does a slow thing itself").
+#
+# The front bounds a call at `cap_t = max(5, min(120, front_timeout/2))`
+# (agent._front_tool). A tool whose own bound is far past that cannot be run
+# inside it honestly: the cap cuts a legitimate run and, because the work
+# carries on in a thread, tells the model the result is unknown. Being capped
+# is therefore not the fix - the call is handed to a worker instead, which is
+# the other half of what the plan allows ("moves to the worker, or runs on the
+# front with a hard cap and a hand-off").
+#
+# execute_code clamps itself at 600s (tools.py:4372, cited by _SELF_BOUNDED in
+# agent.py). shell is not here on purpose: it parks on an approval card whose
+# own ten-minute clock governs, and that is the exemption #291 owns.
+FRONT_SLOW = frozenset({"execute_code"})
+
+
+def slow_handoff_line(name: str) -> str:
+    """What the model is told when a front call belongs to a worker.
+
+    It has to be plain and actionable - the front answers in words and starts
+    the job - and it must not read as a failure, because nothing failed: the
+    call was never run.
+    """
+    what = {"execute_code": "run code"}.get(name, "do that work")
+    return (f"not run here: {what} can take longer than a front turn can "
+            "hold, so it is a job and not a quick answer. Start it with "
+            "delegate_task (say plainly what to do) and answer him in one "
+            "line; the result comes back into the chat when it is done.")
+
+
 FRONT_TOOLS = [
     _fn("tool_search",
         "Find a tool this build has that you were not offered this turn. "

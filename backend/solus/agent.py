@@ -31220,6 +31220,16 @@ class Solus:
                 getattr(self, "_front_ctx", None)):
             self.trace("tool_not_offered", tool=name)
             return tools._not_offered(name, getattr(self, "_front_ctx", None))
+        if origin == "model" and name in tools.FRONT_SLOW:
+            # THE FRONT ANSWERS AND DELEGATES (rule 1, 12-19). A tool whose
+            # own bound runs past the front's per-call cap cannot be run
+            # inside that cap honestly: the cap either cuts a legitimate run
+            # or the front sits on it and the turn stops being a turn. So it
+            # is not run here at all - the model is told to start it as a job
+            # and answer in one line, which is the hand-off the plan asks for.
+            # The cap itself and the exemption list are unchanged (#291).
+            self.trace("front_slow_handed_off", tool=name)
+            return tools.slow_handoff_line(name)
         if name == "device_status":
             self._front_live_tool = True    # battery etc: a real read
         if name in ("write_file", "pdf"):
