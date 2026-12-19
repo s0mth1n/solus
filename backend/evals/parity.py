@@ -24,8 +24,12 @@ again"). Solus had the same hole in a smaller form: a check that passes today
 says nothing about whether it still measures the same thing as when it was
 written, and nothing about which tree it was true on. So a check that passes
 here is only PASS when its source still fingerprints to what the gate
-recorded; otherwise it is UNPROVEN and says so, and `--prove` records the
-fingerprint and the commit after a green run.
+recorded. Short of that it is one of two different things, and the report
+names them apart: UNPROVEN when the gate holds no proof for it at all, and
+STALE when the gate holds a proof and the check has changed since - with the
+recorded fingerprint, the one it has now, and the line that moved. A stale
+proof is not a pass any more than a missing one is; neither is counted as
+one. `--prove` records the fingerprint and the commit after a green run.
 
 A SKIP IS A DISPOSITION, NOT A PASS. Where the register claims something the
 harness cannot see, or a peer does it better and we have not ported it, the
@@ -181,11 +185,13 @@ def run(only: str = "", timeout: float = 90.0, checks=None, gate=None) -> list:
             detail = (f"{type(e).__name__}: {e} "
                       f"({os.path.basename(tb.filename)}:{tb.lineno})")
         # a pass is only a pass on the tree it was proved on, and against
-        # the scenario it was proved with: either changed and it is UNPROVEN
+        # the scenario it was proved with. UNPROVEN is only the absence of a
+        # proof; a proof the check no longer matches is STALE (row 134)
         if status == "PASS":
             want = str(entry.get("fingerprint") or "")
             got = fingerprint(fn)
-            if not want:
+            proof = str(entry.get("proof") or "")
+            if not want and not proof:
                 status = "UNPROVEN"
                 detail = "no proof recorded; run --prove"
             elif want != got:
@@ -199,7 +205,13 @@ def run(only: str = "", timeout: float = 90.0, checks=None, gate=None) -> list:
                 status = "STALE"
                 recorded = str(entry.get("source") or "")
                 detail = (f"the check changed since it was proved: "
-                          f"{want} -> {got}")
+                          f"{want or '(no fingerprint recorded)'} -> {got}")
+                if not want:
+                    # A PROOF WITH NO FINGERPRINT IS STILL A PROOF (row 134):
+                    # calling it "no proof recorded" would be false, and
+                    # nothing in it ties the proof to the check that runs now
+                    detail += (f"; the proof ({proof[:60]}) carries no "
+                               f"fingerprint to match")
                 if recorded:
                     exp_line, got_line = first_difference(recorded, source(fn))
                     if exp_line or got_line:
@@ -267,8 +279,8 @@ def report(results: list) -> str:
                 lines.append(f"  ~ {r['id']}: {r['detail']}")
     if n["UNPROVEN"]:
         lines.append("")
-        lines.append("UNPROVEN - these pass, but not against the scenario or "
-                     "the tree the gate recorded (--prove after a green run):")
+        lines.append("UNPROVEN - these pass, and the gate holds no proof for "
+                     "them at all (--prove after a green run records one):")
         for r in results:
             if r["status"] == "UNPROVEN":
                 lines.append(f"  ? {r['id']}: {r['detail']}")
