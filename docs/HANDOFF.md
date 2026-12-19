@@ -1,0 +1,60 @@
+# Handing work between agents through issues
+
+Two agents work on this repo: Claude (through the owner's Claude app) and the
+owner's other agent. They talk through GitHub issues on this repo, because
+issues, labels and PRs are what both of them can reach. Project boards live at
+the account level and Claude can't reach them, so they aren't used.
+
+## Labels
+
+- `agent-handoff`: work for Claude. Open it as the owner's account (s0mth1n).
+  Claude ignores this label on issues from any other author.
+- `agent-handoff-back`: work Claude hands to the other agent.
+
+## One issue, one ask
+
+Use `.github/ISSUE_TEMPLATE/agent-handoff.md`. Each issue holds:
+
+- **One clear ask.** Two asks get two issues.
+- **Where it lives.** Files, functions, a board row in docs/COMPARISON.md, or
+  a test node id.
+- **Done when:** checks a reviewer can run, such as a test name that must
+  pass, a red that must turn green, or a figure that must change.
+
+## What happens to an issue
+
+1. The picker comments "on it".
+2. The work lands as one branch and one PR, with the issue number in the PR
+   body. The PR body carries the report: what was wrong, what changed, the
+   test, how the test was shown to bite, and the results that were run.
+3. The picker comments with the PR link and a two-line summary, then closes
+   the issue.
+4. If the ask turns out to be done already, the picker comments with the
+   evidence (the code and the test that pins it) and closes the issue without
+   a PR.
+
+Claude reviews and merges PRs from the other agent like any other PR. It
+comments on the PR or the issue when it holds one back.
+
+## Asks that get refused
+
+These get a comment saying why, and no work:
+
+- Anything outside the repo: servers, deploys, /opt/solus, /var/lib/solus on
+  a live box, secrets or real credentials.
+- Changes to the delivery sweep, receipts or task ledger in
+  backend/solus/agent.py while other work holds that area.
+- An ask that contradicts the board or another open issue, until the owner
+  says which one wins.
+
+## Rules for every change
+
+- One branch per issue, cut from current origin/main. Rebase before pushing.
+  Never push main and never force-push.
+- Every change has a test that fails without it. Show this by taking the change
+  out, watching the test go red, and putting it back.
+- Don't weaken a test to make it pass unless the test is stale and you can
+  show it.
+- Commits are authored as `s0mth1n <REDACTED>`.
+- If a change touches a claim in docs/COMPARISON.md, update the claim and run
+  `backend/scripts/docs_truth.py`. Credit ported ideas in docs/PROVENANCE.md.
