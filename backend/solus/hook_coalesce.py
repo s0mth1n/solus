@@ -86,9 +86,10 @@ class Coalescer:
         self._closed = False
         if self._wake is None:
             self._wake = asyncio.Event()
-        self._task = asyncio.get_running_loop().create_task(self._loop())
+        self._task = asyncio.get_running_loop().create_task(
+            self._coalesce_window_loop())
 
-    async def _loop(self) -> None:
+    async def _coalesce_window_loop(self) -> None:
         while not self._closed:
             try:
                 await asyncio.wait_for(self._wake.wait(), timeout=self.window)

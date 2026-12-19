@@ -2577,6 +2577,14 @@ class Solus:
                 await self.appapi.start()
             except Exception as e:
                 self.trace("appapi_early_start_failed", err=type(e).__name__)
+        # the hook endpoint was registered in __init__ and must be bound here:
+        # registering builds the server, only start() makes it listen (#158)
+        if getattr(self, "hooks", None) is not None:
+            try:
+                from . import hooks as _hooks
+                await _hooks.start(self)
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.trace("hook_start_failed", err=type(e).__name__)
         self._jobs_spec()
         if getattr(self, "plugins", None) is not None:
             await self.plugins.fire("boot")
