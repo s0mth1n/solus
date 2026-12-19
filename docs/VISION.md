@@ -113,7 +113,7 @@ done, this file is the only place they live.
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
 - **The owner's word wins over any record,** and the record is still checked against the world before it is used.
 - **Only the allowed users get answers;** everyone else is ignored.
-- **It is chat only:** one VPS and Telegram, never a phone app.
+- **The app stays, and it is last:** chat on one VPS and Telegram is what is built, and the phone app is built only after everything else is implemented - "Keep the app but at the last priority after all is implemented then work on it should be done" (his words, 19 Dec 2026). It is not removed, and it does not compete with the chat path: it is the last item in the queue. That is how this rule and rules 02 and 05 hold together - the app is a front door that comes last, and phone and desktop control stay off until he says otherwise.
 
 ### Decided not to guard
 
@@ -126,6 +126,7 @@ re-opening it by accident.
 - **Long prose with no figure, no completed action and no promise is not bounced,** because pattern alone cannot tell it from a real explanation.
 - **Asking which of several running jobs to stop is a legitimate question,** not a guard that failed: the answer needs a name only he can give.
 - **A follow-up about a delivered document needs no second check where a job's own text is delivered,** because the ask is answered from the document's rows before it can reach a job at all.
+- **A priority is prose a person judges, not a marker.** Rule 78 orders the work - the app last, after everything else is implemented - and an order of work is not a behaviour a test can hold: nothing goes red if the queue is read wrongly. A person reads the queue and judges it, and no test is invented to stand in for that judgement.
 
 ### Learning
 
