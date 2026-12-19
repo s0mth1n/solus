@@ -1097,6 +1097,9 @@ def test_turn_events_carry_ms_timestamps_and_turn_ms():
     # instead of on the events this test is about
     fake._generation_open = lambda item: Solus._generation_open(fake, item)
     fake._generation_close = lambda: Solus._generation_close(fake)
+    # the post-turn review spawn _end_turn now ends on (row 17), the real
+    # method: with no auto_memory on this fake config it spawns nothing
+    fake._spawn_turn_review = lambda: Solus._spawn_turn_review(fake)
 
     async def go():
         await Solus._turn(fake, {"text": "hi"})
@@ -1134,6 +1137,9 @@ def test_events_of_one_owner_message_carry_its_msg_id(tmp_path):
         fake._generation_close = lambda: A.Solus._generation_close(fake)
         fake.cfg = SimpleNamespace(_loaded_from="")
         fake.trace = lambda *a, **kw: None
+        # the real post-turn review spawn (row 17); no auto_memory here, so
+        # it spawns nothing and the events are the only thing under test
+        fake._spawn_turn_review = lambda: A.Solus._spawn_turn_review(fake)
 
         async def inner(item):
             fake._emit_app("tool_call", name="shell", ok=True)
