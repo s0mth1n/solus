@@ -44123,7 +44123,9 @@ def _run_has_something_to_say(ctx, text: str = "") -> bool:
     return False
 
 
-_LAST_TOOL_SLOT = re.compile(r"(?i),?\s*last tool ([^.,;]{1,60})")
+# "last tool shell" and the stop line's own "The last tool was shell."
+# are the same clause: the "was" belongs to the sentence, not the slot
+_LAST_TOOL_SLOT = re.compile(r"(?i),?\s*last tool (?:was\s+)?([^.,;]{1,60})")
 
 
 _ACCESS_WALL = re.compile(
@@ -44210,17 +44212,35 @@ def _scrub_tool_slot(text: str) -> str:
     "last tool a tool" - a model's phrase sitting in an identifier slot. The
     composer refuses it now, but a stored result written before that can
     still carry it, and what is stored reaches him: the clause goes, the
-    sentence stays."""
+    sentence stays.
+
+    A CLAUSE THAT OPENS A SENTENCE TAKES ITS OPENER WITH IT (12-19). The
+    stop line names its tool in a sentence of its own - "...so I stopped.
+    The last tool was shell." - and the slot after "was" read as a phrase
+    rather than a name, so the clause was cut and the word that opened it
+    stayed: he read "Couldn't finish: it kept repeating one step after 3
+    steps, so I stopped. The." The opener and the full stop go with the
+    clause, and a real tool name in that shape is kept."""
     if not text:
         return text
-    out = text
+    out, pos = [], 0
     for m in list(_LAST_TOOL_SLOT.finditer(text)):
         word = m.group(1).strip()
         if _tool_name_slot(word) and word.lower() not in (
                 "a", "the", "tool", "one", "it", "this", "that"):
             continue
-        out = out.replace(m.group(0), "")
-    return re.sub(r"\s+([.,;])", r"\1", out)
+        start, end = m.start(), m.end()
+        opener = re.search(r"(?i)(?:^|(?<=[.!?])\s+)(?:the|it)\s*$",
+                           text[pos:start])
+        if opener:
+            start = pos + opener.start()
+            full_stop = re.match(r"\s*[.!?]", text[end:])
+            if full_stop:
+                end += full_stop.end()
+        out.append(text[pos:start])
+        pos = end
+    out.append(text[pos:])
+    return re.sub(r"[ \t]+$", "", re.sub(r"\s+([.,;])", r"\1", "".join(out)))
 
 
 def _tool_name_slot(raw: str) -> str:

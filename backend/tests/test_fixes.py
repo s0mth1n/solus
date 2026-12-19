@@ -17058,6 +17058,19 @@ def test_a_stop_line_names_its_tool_or_leaves_the_slot_out():
     assert out.endswith("after 13 steps."), out
     good = "It ran out of steps after 13 steps, last tool shell."
     assert _scrub_tool_slot(good) == good
+    # THE STOP LINE'S OWN SENTENCE (12-19). The line names its tool in a
+    # sentence of its own, and the slot after "was" read as a phrase, so the
+    # clause was cut and the word that opened it stayed: he read "...so I
+    # stopped. The." A real tool name in that shape stays, a phrase takes
+    # the whole sentence with it.
+    sentence = ("Couldn't finish: it kept repeating one step after 3 steps, "
+                "so I stopped. The last tool was shell.")
+    assert _scrub_tool_slot(sentence) == sentence
+    phrase = ("Couldn't finish: it kept repeating one step after 3 steps, "
+              "so I stopped. The last tool was a tool.")
+    out = _scrub_tool_slot(phrase)
+    assert "last tool" not in out and not out.endswith("The."), out
+    assert out.endswith("so I stopped."), out
 
 
 def test_a_wall_with_a_grant_route_names_the_route():
