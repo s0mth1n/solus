@@ -2407,6 +2407,8 @@ class Solus:
             await _hooks.stop(self)
         except Exception:       # noqa: BLE001 - a stop never blocks a stop
             pass
+        if getattr(self, "plugins", None) is not None:
+            await self.plugins.fire("shutdown")
         # the bot's profile says Offline on a clean stop, never on a crash
         # (find 37): the last thing a person can see before the box goes away
         _off = getattr(self.tg, "status_offline", None)
@@ -2544,6 +2546,8 @@ class Solus:
             except Exception as e:
                 self.trace("appapi_early_start_failed", err=type(e).__name__)
         self._jobs_spec()
+        if getattr(self, "plugins", None) is not None:
+            await self.plugins.fire("boot")
         try:        # the renderer is a known condition, checked once
             from . import docgen as _dg
             self.trace("pdf_renderer", available=bool(_dg.available()))
@@ -3759,6 +3763,20 @@ class Solus:
                 self.hooks = _hooks.register(self)
             except Exception as e:      # noqa: BLE001 - never block the boot
                 self.trace("hook_register_error", err=type(e).__name__)
+        # PLUGINS (row 75): nothing is imported unless plugins.enabled names
+        # it, so the default config never reaches solus/plugins.py. A plugin
+        # that will not load is reported by name inside the host and the boot
+        # goes on; its tools join the worker catalog through the registry.
+        self.plugins = None
+        if getattr(cfg, "plugins_enabled", None) \
+                and not getattr(self, "_worker_child", False):
+            try:
+                from . import plugins as _plugins
+                if _plugins.register(self) is not None:
+                    self._extra_tools += self.plugins.tool_schemas()
+            except Exception as e:      # noqa: BLE001 - never block the boot
+                self.plugins = None
+                self.trace("plugins_register_error", err=type(e).__name__)
         self.appapi = None
         if cfg.app_api and not getattr(self, "_worker_child", False):
             self.app_approval = self._app_approval
@@ -17756,6 +17774,9 @@ class Solus:
             self._turn_open = True
             self.__dict__["_turn_acks"] = []
             self.__dict__["_turn_said"] = 0
+            if owner_turn and getattr(self, "plugins", None) is not None:
+                await self.plugins.fire("turn_start",
+                                        message_id=item.get("message_id"))
             await self._handle_inner(item)
         finally:
             # the turn has spoken (or ended without speaking): every result
@@ -17785,6 +17806,12 @@ class Solus:
                 self._mark(item, "model")
             if hist_tok is not None:
                 _TURN_HIST.reset(hist_tok)
+            # last, so a hook that is slow or cancelled cannot hold back
+            # anything the turn's own close does above
+            if owner_turn and getattr(self, "plugins", None) is not None:
+                await self.plugins.fire(
+                    "turn_end", message_id=item.get("message_id"),
+                    seconds=round(time.time() - t0, 3))
 
     @staticmethod
     def _origin_key(origin):

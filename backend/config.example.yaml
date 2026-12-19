@@ -317,6 +317,14 @@ paths:
   # a path; a tool call that names one is refused with the reason.
   deny: []
 
+# Optional, off by default: your own plugins (solus/plugins.py). A plugin is a
+# Python file at <data>/plugins/<name>.py (or <name>/__init__.py) with a
+# register(app) function, and NOTHING is imported unless its name is listed
+# here. A plugin runs with this process's privileges; its tools still go
+# through tools.policy.deny and the toolset switches like every other tool.
+# plugins:
+#   enabled: [my_plugin]
+
 timezone: Asia/Calcutta
 
 # Memory and summary knobs (all optional, defaults shown)

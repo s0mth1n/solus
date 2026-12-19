@@ -1585,10 +1585,14 @@ TOOLSETS = {
     "browser": set(),
     "phone": set(),
     "mcp": set(),
+    # owner-installed plugins (row 75, solus/plugins.py): every tool a plugin
+    # registers is named plugin__<plugin>__<tool>, so this group, the deny
+    # list and a per-task pin all reach it by the prefix below
+    "plugins": set(),
 }
 
 _PREFIX_GROUPS = (("browser_", "browser"), ("phone_", "phone"),
-                  ("mcp__", "mcp"))
+                  ("mcp__", "mcp"), ("plugin__", "plugins"))
 
 
 def front_default_toolsets() -> set:
@@ -2129,6 +2133,45 @@ class ToolContext:
 _REQUIRED = {t["function"]["name"]: tuple(
     t["function"]["parameters"].get("required", ()))
     for t in (FRONT_TOOLS + WORKER_TOOLS + GOOGLE_TOOLS)}
+
+
+# A PLUGIN'S TOOL GOES THROUGH THE SAME DOOR AS EVERY OTHER TOOL (row 75).
+# The name is fixed to plugin__<plugin>__<tool>, so a plugin cannot take a
+# built-in name and inherit its group, its approvals or its place in the
+# front's schema; it lands in the "plugins" group by prefix, and run_tool then
+# asks deny_reason, tool_allowed and tool_offered about it exactly as it asks
+# about shell. The function gets the arguments and nothing else: no context,
+# no store, no app, so the registry is the only authority it is handed.
+_PLUGIN_TOOL_NAME = re.compile(r"^plugin__[a-z][a-z0-9_]{0,31}__[a-z][a-z0-9_]{0,40}$")
+
+
+def register_plugin_tool(name: str, description: str, parameters: dict,
+                         fn) -> dict:
+    """Put one plugin tool in the registry and return its schema.
+
+    Raises ValueError for a name outside the plugin__ shape or one that is
+    already a tool, so the loader can report the plugin as broken rather than
+    let it replace something the owner already trusts."""
+    if not isinstance(name, str) or not _PLUGIN_TOOL_NAME.match(name):
+        raise ValueError(f"a plugin tool must be named plugin__<plugin>__<tool>, "
+                         f"not {name!r}")
+    if name in _IMPLS:
+        raise ValueError(f"{name} is already a tool")
+    if not callable(fn):
+        raise ValueError(f"{name} has no function to run")
+    params = parameters if isinstance(parameters, dict) else {}
+    props = params.get("properties") if "properties" in params else params
+    required = [str(r) for r in (params.get("required") or [])] \
+        if "properties" in params else []
+    schema = _fn(name, str(description or name)[:600], dict(props or {}),
+                 required)
+
+    def _impl(args, ctx, app):
+        return fn(dict(args or {}))
+
+    _IMPLS[name] = _impl
+    _REQUIRED[name] = tuple(required)
+    return schema
 
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
