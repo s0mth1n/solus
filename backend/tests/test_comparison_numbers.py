@@ -237,3 +237,48 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
     assert after["built_unpinned"] == before["built_unpinned"] - 1
     # and the weighted score is untouched by that edit
     assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 224
+
+
+def _completion_at(rev: str):
+    """The completion figures from the table as it stood at a commit."""
+    import subprocess
+    out = subprocess.run(["git", "-C", A.REPO, "show",
+                          f"{rev}:docs/COMPARISON.md"],
+                         capture_output=True, text=True)
+    assert out.returncode == 0, f"no docs/COMPARISON.md at {rev}"
+    text = out.stdout
+    raw = {}
+    for line in text.splitlines():
+        c = A.cells(line)
+        if len(c) == 9 and c[0].isdigit():
+            raw[c[0]] = line
+    return A.completion(A.rows_of(text), raw)
+
+
+def test_the_completion_sentence_names_the_head_it_was_computed_at():
+    """The sha in that sentence is generated, and it has to be true.
+
+    A NUMBER THAT NAMES THE WRONG HEAD IS THE SAME DEFECT AS A NUMBER THAT
+    MEASURES THE WRONG THING, just quieter: the line said "at 973f876a" while
+    main had moved on, and the figures were still right, so nothing failed and
+    nothing pointed at it. The line is written by scripts/score_audit.py
+    --completion now, and this test recomputes the figures at the commit it
+    names and refuses the line when the table has moved since.
+    """
+    doc = _doc()
+    m = re.search(r"completion count at `([0-9a-f]{7,40})`", doc)
+    assert m, "the completion sentence does not name the head it was computed at"
+    at = m.group(1)
+    here = A.completion(A.rows_of(doc), {c[0]: ln for ln in doc.splitlines()
+                                         for c in [A.cells(ln)]
+                                         if len(c) == 9 and c[0].isdigit()})
+    there = _completion_at(at)
+    assert there == here, (
+        f"the sentence names {at}, but the table at {at} counts "
+        f"{there} while this tree counts {here}: regenerate it with "
+        f"scripts/score_audit.py --completion")
+    # and the head it names has to be a commit this tree still contains
+    import subprocess
+    anc = subprocess.run(["git", "-C", A.REPO, "merge-base", "--is-ancestor",
+                          at, "HEAD"], capture_output=True)
+    assert anc.returncode == 0, f"{at} is not an ancestor of HEAD"
