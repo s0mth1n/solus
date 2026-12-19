@@ -191,6 +191,12 @@ REGISTRY = {
         "a one-time backfill that marks rows already finished before this "
         "store existed as delivered; it ends nothing at run time, and the "
         "rows it touches were answered by the version that finished them"),
+    "agent.py:delegate:task_finish:2": _c(
+        "the row is written cancelled because the file for the task could not "
+        "be staged, and the _StageError raised on the next line is the "
+        "speaker: the caller that asked for the task catches it and tells "
+        "him the file could not be staged, so the row ending here is not a "
+        "silent end - it is the record the refusal is read from"),
     "agent.py:_silence_sweep:task_finish:1": _c(
         "the same sweep speaks for the row in the next lines: the answer it "
         "holds, or 'finished without an answer' with the last step and a "

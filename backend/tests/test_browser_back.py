@@ -104,7 +104,7 @@ class _FakeCDP:
         return {}
 
     def expect(self, event):
-        f = asyncio.get_event_loop().create_future()
+        f = asyncio.get_running_loop().create_future()
         f.set_result({})
         return f
 

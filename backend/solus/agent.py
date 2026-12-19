@@ -43984,7 +43984,7 @@ def _split_two_facts(fact: str) -> list:
 # clause of its own - three words or a digit, and a subject word to open it -
 # so "me and my brother went to pune" stays one fact instead of becoming "me"
 # and "my brother went to pune".
-_CLAUSE_SPLIT = re.compile(r"(?i)\s*(?:,\s*)?\band\b\s*|\s*;\s*")
+_FACT_CLAUSE_SPLIT = re.compile(r"(?i)\s*(?:,\s*)?\band\b\s*|\s*;\s*")
 _CLAUSE_START = re.compile(
     r"(?i)^(?:i|i'm|i've|i'd|my|the|his|her|their|our|a|an|there|it|"
     r"he|she|they|we)\b")
@@ -44028,7 +44028,7 @@ def _fact_clauses(fact: str, limit: int = 4) -> list:
     two = _split_two_facts(fact)
     if len(two) > 1:
         return two
-    parts = [p.strip(" ,.") for p in _CLAUSE_SPLIT.split(fact or "")]
+    parts = [p.strip(" ,.") for p in _FACT_CLAUSE_SPLIT.split(fact or "")]
     if len(parts) < 2 or len(parts) > limit or not all(parts):
         return [fact]
     for p in parts:
