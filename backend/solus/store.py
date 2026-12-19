@@ -842,6 +842,19 @@ CREATE TABLE IF NOT EXISTS watches (
   ignore_text TEXT,               -- phrases whose lines are skipped, ';'-joined
   focus_text TEXT                 -- only the lines around this phrase count
 );
+-- AN OUTCOME CARRIES THE REQUEST IT CAME FROM (12-19, #313). A new table
+-- beside the task rather than a column on it: the ruled option A, so the close
+-- rule that the ledger fence protects is untouched. Nothing reads this yet;
+-- the PR that needs it reads it.
+CREATE TABLE IF NOT EXISTS outcomes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request TEXT NOT NULL,          -- his words, the ask this work answers
+  origin_msg INTEGER,             -- the message row the request came from
+  task_id INTEGER,                -- the part created for that request
+  status TEXT NOT NULL DEFAULT 'open',   -- open | met | dropped
+  created REAL NOT NULL DEFAULT 0,
+  closed REAL NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS search_cache (
     qkey TEXT PRIMARY KEY,
     ts REAL,
@@ -11601,6 +11614,35 @@ class Store:
         return [dict(r) for r in rows]
 
     # ---- watches ----
+
+    # ---- outcomes: the request a piece of work came from ----
+
+    def outcome_add(self, request: str, origin_msg=None,
+                    task_id=None) -> int:
+        """Record what this work was for, in the owner's own words.
+
+        ADDITIVE BY RULING (12-19, #313 option A): a row beside the task, no
+        change to how a task closes. The request is copied at creation rather
+        than joined at read time, so an outcome still says what it was for
+        after the chat that asked has been folded.
+        """
+        cur = self.db.execute(
+            "INSERT INTO outcomes(request, origin_msg, task_id, created)"
+            " VALUES (?,?,?,?)",
+            (str(request or "").strip(), origin_msg, task_id, time.time()))
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def outcome_get(self, outcome_id: int):
+        row = self.db.execute("SELECT * FROM outcomes WHERE id=?",
+                              (outcome_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def outcomes_open(self) -> list:
+        rows = self.db.execute(
+            "SELECT * FROM outcomes WHERE status='open' ORDER BY id"
+        ).fetchall()
+        return [dict(r) for r in rows]
 
     def watch_add(self, url: str, mode: str, pattern, every_seconds: int,
                   next_due: float, action=None, cooldown_seconds: int = 0,
