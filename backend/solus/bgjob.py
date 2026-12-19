@@ -54,13 +54,82 @@ def _registry_path(data_dir: str) -> str:
     return os.path.join(str(data_dir), "bg_jobs.json")
 
 
-def _read_registry(data_dir: str) -> dict:
+def _log_line(data_dir: str, event: str, **fields) -> None:
+    """One JSON line in data/log.jsonl, the same shape the agent and the store
+    write.
+
+    A COPY ON PURPOSE, the same choice store._log_line makes: this file has to
+    be able to say something before an app exists, and a trace never breaks
+    the thing it traces.
+    """
+    from .redact import scrub_log_obj
+    path = os.path.join(str(data_dir), "log.jsonl")
     try:
-        with open(_registry_path(data_dir), encoding="utf-8") as f:
+        try:
+            if os.path.getsize(path) > 4 * 1024 * 1024:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        body, _n = scrub_log_obj({"ts": time.time(), "event": event,
+                                  **fields})
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(body)[:1400] + "\n")
+    except OSError:
+        pass
+
+
+def _read_registry(data_dir: str) -> dict:
+    """Every row on record, or {} when there is no registry to read.
+
+    A RECORD THAT CANNOT BE READ IS NOT A RECORD THAT IS EMPTY (issue #236).
+    This caught (OSError, ValueError) and returned {}, so a registry cut off
+    mid-write was indistinguishable from a brand-new data dir: listing,
+    status, reconcile and overview all answered "no jobs have ever run", with
+    no exception, no trace line and no copy kept - and the next write replaced
+    the only evidence of what had been there. A missing file is still a plain
+    {} and says nothing: that is a fresh box, not a lost record.
+    """
+    path = _registry_path(data_dir)
+    try:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return {}
+    except (OSError, ValueError) as e:
+        _keep_unreadable(data_dir, path, e)
+        return {}
+    if isinstance(data, dict):
+        return data
+    # valid JSON that is not a registry at all: the same answer, and the same
+    # evidence kept, because a list of rows nobody can read is the same loss
+    _keep_unreadable(data_dir, path, ValueError(
+        "the registry holds a %s, not an object of rows"
+        % type(data).__name__))
+    return {}
+
+
+def _keep_unreadable(data_dir: str, path: str, why) -> None:
+    """Set an unreadable registry aside, and write the failure down.
+
+    THE DAMAGED FILE IS KEPT, NOT OVERWRITTEN (issue #236). The store answers a
+    torn database with a `.corrupt-<stamp>` copy, and a registry nobody can
+    read is the same kind of thing: the only record of what this box had been
+    doing. Renaming it also lets the next write start a fresh registry instead
+    of erasing the bytes that would have explained the loss.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    aside = f"{path}.corrupt-{stamp}"
+    n = 1
+    while os.path.exists(aside):        # two in one second keep both
+        n += 1
+        aside = f"{path}.corrupt-{stamp}-{n}"
+    try:
+        os.replace(path, aside)
+        kept = os.path.basename(aside)
+    except OSError:
+        kept = ""
+    _log_line(data_dir, "bg_registry_unreadable",
+              path=os.path.basename(path), kept=kept, err=str(why)[:160])
 
 
 #: one writer at a time: the process watch loop writes the registry while a
