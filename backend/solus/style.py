@@ -9,6 +9,22 @@ _OPENER = re.compile(
     r"of course|sure thing|sure|definitely|no problem|happy to help|"
     r"i'?d be happy to help|i'?d be glad to help|great|awesome|perfect)"
     r"\s*[!.,:\-]+\s*", re.I)
+#: A reply that opens with a link must not be re-cased. Most clients cope
+#: with "Http://" and some do not, and a one-time link that will not open is
+#: a dead end for him (issue #63). The schemes are matched, not the host, so
+#: a sentence opening with an ordinary word is still capitalised.
+_URL_LEAD = re.compile(r"(?i)^(?:https?|ftp|mailto|tel|sms):|^www\.")
+
+
+def case_lead(text: str) -> str:
+    """The first letter of a sentence is upper-cased, unless the sentence
+    opens with a link: a URL is case-sensitive in its scheme and in its
+    path, so re-casing one breaks it."""
+    if text and text[0].islower() and not _URL_LEAD.match(text):
+        return text[0].upper() + text[1:]
+    return text
+
+
 _EMOJI = re.compile(
     "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F000-\U0001F2FF"
     "\U0000FE0F\U0000200D]")
@@ -184,8 +200,8 @@ def clean_reply(reply: str, user_text: str = "") -> str:
         if new == out or not new.strip():
             break
         out = new
-    if out and out[0].islower() and out is not reply:
-        out = out[0].upper() + out[1:]
+    if out is not reply:
+        out = case_lead(out)
     if user_text:
         out = _drop_restated_opening(out, user_text)
     if not _EMOJI.search(user_text or ""):
