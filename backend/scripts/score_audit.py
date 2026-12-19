@@ -26,6 +26,7 @@ What a row's Solus cell can name, and how each is checked:
 Tests run one file at a time, serially, because the box is shared.
 """
 import argparse
+import atexit
 import importlib
 import json
 import os
@@ -2331,6 +2332,21 @@ def main() -> int:
         open(DOC, "w", encoding="utf-8").write(body2)
         print(want)
         return 0
+    lock_dir = ""
+    if a.resolve:
+        # THE AUDIT TAKES THE LOCK BEFORE IT WRITES (main 12-19): the app
+        # reserved the lock for the child it spawned, but a pass run straight
+        # from the shell took nothing, so two of them wrote the same artifact
+        # over each other. The reservation the app writes carries this
+        # process's own pid, so a child started that way proceeds.
+        sys.path.insert(0, BACKEND)
+        from solus import scoreboard as _scoreboard
+        lock_dir = os.path.dirname(os.path.abspath(a.resolve))
+        held, why = _scoreboard.take_lock(lock_dir)
+        if not held:
+            print(f"not writing the artifact: {why}", file=sys.stderr)
+            return 1
+        atexit.register(_scoreboard.release_lock, lock_dir)
     dirty_before = tree_dirty()
     text = open(DOC, encoding="utf-8").read()
     global _TEST_CACHE_FILE
@@ -2411,6 +2427,9 @@ def main() -> int:
             pickle.dump({"head": _git_head(), "audited": audited,
                          "proofs": proofs, "claimed": claimed,
                          "named": named}, fh)
+        if lock_dir:
+            _scoreboard.release_lock(lock_dir)
+            lock_dir = ""
         print(f"resolved {len(audited)} rows at {_git_head()} into {a.resolve}"
               f"; write it with --from-resolve {a.resolve} --write PATH")
         return 0
