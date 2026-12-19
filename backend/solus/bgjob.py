@@ -213,6 +213,37 @@ def _alive(pid: int, token: str) -> bool:
         return False
 
 
+def _carriers(token: str) -> list:
+    """Every live process whose command line carries this job's token.
+
+    THE SANDBOX'S INIT IS IN A SESSION OF ITS OWN (12-20, #271). bwrap is
+    started with --new-session, and the init it re-execs inside the sandbox
+    calls setsid itself, so the process that actually runs the command sits in
+    a session of its own: killing the registered pid's group left it running,
+    reparented to init, with the command still going. Measured with a
+    `sleep 30` job: the token was on 1417 before the stop and on 1418 and 1439
+    after it, both in pgrp 1418, and the sleep ran to the end. The token is
+    already in every one of those command lines - that is what _alive reads -
+    so the same scan finds them all.
+    """
+    if not token:
+        return []
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return []
+    found = []
+    for name in names:
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        if pid == os.getpid():
+            continue
+        if _alive(pid, token):
+            found.append(pid)
+    return found
+
+
 def _head(path: str, limit: int = 4096) -> str:
     """The first bytes of a job's log: where the wrapper's start mark and the
     sandbox's own refusal are. The tail is the wrong end for both."""
@@ -704,7 +735,25 @@ def stop_many(jids, *, data_dir: str, grace: float = 3.0) -> int:
         if not left:
             break
         time.sleep(0.05)
-    gone = {j for j, p, t in live if not _alive(p, t)}
+    # THEN THE REST OF EACH SANDBOX (12-20, #271): the init bwrap re-execs
+    # inside the sandbox has a session of its own (see _carriers), so the
+    # registered pid's group is not the whole job. Killing only the registered
+    # pid reported "stopped" while the command kept running to the end, which
+    # is a stop that lies. Sweep by token, group first, and count a job as
+    # gone only when nothing carries its token any more.
+    for sig, wait in ((signal.SIGTERM, 1.0), (signal.SIGKILL, 1.0)):
+        strays = [(j, t) for j, _p, t in live if _carriers(t)]
+        if not strays:
+            break
+        for _j, token in strays:
+            for pid in _carriers(token):
+                _signal(pid, sig)
+        deadline = time.monotonic() + wait
+        while time.monotonic() < deadline:
+            if not any(_carriers(t) for _j, t in strays):
+                break
+            time.sleep(0.05)
+    gone = {j for j, p, t in live if not _alive(p, t) and not _carriers(t)}
     if gone:
         with _REG_LOCK:
             rows = _read_registry(data_dir)

@@ -1,0 +1,128 @@
+"""A stop takes the whole sandbox, not only the pid it tracks (12-20, #271).
+
+bgjob.start records one pid. That process runs with --new-session, and the
+sandbox's own init sits in a session of its own, so a stop that kills only the
+recorded pid can report "stopped" while the command keeps running: measured
+with a `sleep 30` job, the token was on pid 1417 before the stop and on 1418
+and 1439 after it, both in pgrp 1418, and the row said stopped throughout.
+
+That shape is intermittent - two runs in a row showed it and twenty later runs
+did not - which is exactly why the fix is a sweep rather than a tighter kill:
+the token is in every one of those command lines (it is what bgjob._alive
+reads), so scanning /proc for it makes the outcome independent of the timing
+that decides which process is left holding the sandbox.
+
+Two tests, and the second is the canfail. The middle one is deterministic on
+purpose: it puts a process in its own session carrying the job's token, which
+is what the sandbox's init is, and asserts the stop takes it. Waiting on the
+real one to appear would be waiting on a race.
+"""
+import os
+import signal
+import subprocess
+import time
+
+from solus import bgjob
+
+
+def _scan(token: str) -> list:
+    """Every pid on the box whose command line carries this job's token.
+
+    Written here rather than borrowed from the module under test: the canfail
+    neuters the module's own scan, and a check that used it would agree with
+    the thing it is checking.
+    """
+    found = []
+    for name in os.listdir("/proc"):
+        if not name.isdigit():
+            continue
+        try:
+            with open("/proc/" + name + "/cmdline", "rb") as f:
+                if token.encode() in f.read():
+                    found.append(int(name))
+        except OSError:
+            continue
+    return found
+
+
+def _kill(pid: int) -> None:
+    try:
+        os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _start(tmp_path):
+    data = tmp_path / "data"
+    work = tmp_path / "work"
+    data.mkdir(exist_ok=True)
+    work.mkdir(exist_ok=True)
+    rec = bgjob.start("sleep 30", data_dir=str(data), cwd=str(work))
+    jid = rec["id"]
+    deadline = time.time() + 15
+    st = {}
+    while time.time() < deadline:
+        st = bgjob.status(jid, data_dir=str(data))
+        if st.get("status") == "running" and st.get("pid"):
+            return jid, str(data), str(st.get("token") or ""), int(st["pid"])
+        time.sleep(0.05)
+    raise AssertionError("the job never started: " + repr(st))
+
+
+def test_a_stop_leaves_nothing_carrying_the_token(tmp_path):
+    jid, data, token, pid = _start(tmp_path)
+    try:
+        assert _scan(token), "nothing was running to stop"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert _scan(token) == [], "the stop reported stopped with the job alive"
+        assert not bgjob._alive(pid, token), "the registered pid is still there"
+    finally:
+        for stray in _scan(token):
+            _kill(stray)
+
+
+def test_a_stop_takes_a_process_that_carries_the_token_in_its_own_session(
+        tmp_path):
+    """The sandbox's init, as a stand-in that does not race.
+
+    A process in its own session carrying the token is what is left behind
+    when the recorded pid is killed, so the stop has to reach it. It is
+    started here rather than waited for, because the real one appears on some
+    runs and not others.
+    """
+    jid, data, token, _pid = _start(tmp_path)
+    stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
+                             start_new_session=True)
+    try:
+        assert stray.pid in _scan(token), "the stand-in does not carry the token"
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert _scan(token) == [], (
+            "a process in its own session carrying the token outlived the "
+            "stop: the sandbox's own init is that shape")
+    finally:
+        _kill(stray.pid)
+        stray.wait(timeout=10)
+        for left in _scan(token):
+            _kill(left)
+
+
+def test_without_the_token_sweep_it_outlives_the_stop(tmp_path, monkeypatch):
+    """The canfail: neuter the sweep and the same process keeps running."""
+    jid, data, token, _pid = _start(tmp_path)
+    stray = subprocess.Popen(["/bin/sh", "-c", "sleep 30", token],
+                             start_new_session=True)
+    monkeypatch.setattr(bgjob, "_carriers", lambda tok: [])
+    try:
+        bgjob.stop(jid, data_dir=data, grace=1.0)
+        assert _scan(token), (
+            "the process died with the sweep neutered, so the test above is "
+            "not measuring the sweep")
+    finally:
+        monkeypatch.undo()
+        _kill(stray.pid)
+        stray.wait(timeout=10)
+        for left in _scan(token):
+            _kill(left)
