@@ -310,7 +310,6 @@ class Config:
     mem_resume_percent: int = 70  # and resume under this one
     key_setaside_after: int = 3  # a key that keeps being rate limited is
     # set aside rather than retried forever (llm.py)
-    key_setaside_minutes: int = 30  # for this long, then it is tried again
     disk_warn_percent: int = 85  # the disk warning he sets: percent of the
     # filesystem in use before the box says anything (diskguard.py)
     budget_minutes: int = 360  # 0 = off; how often the stores are held to
@@ -881,7 +880,6 @@ def load(path: str) -> Config:
         key_setaside_after=int(raw.get("key_setaside_after", 3)),
         mem_pause_percent=int(raw.get("mem_pause_percent", 85)),
         mem_resume_percent=int(raw.get("mem_resume_percent", 70)),
-        key_setaside_minutes=int(raw.get("key_setaside_minutes", 30)),
         album_debounce=float(raw.get("album_debounce", 1.5)),
         loop_guard=bool(raw.get("loop_guard", False)),
         burst_debounce=float(raw.get("burst_debounce", 5.0)),
