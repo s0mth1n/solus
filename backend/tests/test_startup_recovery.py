@@ -55,12 +55,17 @@ def test_truncated_db_opens_or_is_set_aside_never_crashes(tmp_path):
     st.close()
     assert opened or aside, (
         "the truncated store neither opened nor was set aside")
-    if not opened:
-        # damage showed up on first use: the next boot recovers, and it has
-        # to actually answer this time rather than fail again quietly
-        st = Store(d)
-        st.db.execute("SELECT count(*) AS n FROM memory").fetchone()
-        st.close()
+    # WHAT THIS TEST GUARDS, SAID PLAINLY (#167): on this box SQLite opens a
+    # half-truncated database and answers, so the branch below is the one
+    # that runs and the one this test pins - a truncation that started
+    # raising or losing the store reds here. The set-aside path is guarded
+    # by test_zeroed_header_is_set_aside, which produces damage SQLite cannot
+    # open and asserts recovered_from. If a box ever takes the set-aside
+    # branch here, the assert below says so instead of passing quietly.
+    assert opened, (
+        "this box set the truncated store aside rather than opening it: "
+        "check recovered_from here before trusting the branch this test "
+        "pins")
 
 
 def test_zeroed_header_is_set_aside(tmp_path):
