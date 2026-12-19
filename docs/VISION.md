@@ -73,7 +73,6 @@ done, this file is the only place they live.
 - **A stored copy whose origin cannot answer the question is not evidence.**
 - **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
 - **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.
-- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided.
 - **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.
 - **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.
 
@@ -142,6 +141,7 @@ today, and they are kept here so the work has something to build against.
 
 - **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
 - **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
+- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided: the decision, why, when, and the message it came from. <!--claim: rule_44_no_decisions_ledger | missing=solus/store.py::CREATE TABLE IF NOT EXISTS decisions -->
 
 ## Design rules
 
