@@ -12696,6 +12696,8 @@ class Solus:
             ("expired_offers", lambda r: self._back_expired_offers(r)),
             ("price_asof", lambda r: self._back_price_asof(r)),
             ("rule_clash", lambda r: self._back_rule_clash(r, text)),
+            ("figure_correction",
+             lambda r: self._back_figure_correction(r)),
             # ROW 66, LAST ON PURPOSE: the receipt is written after every
             # guard, so nothing edits it. Front lane only - a worker's answer
             # carries its own Sources line, written by the run that read the
@@ -12718,6 +12720,17 @@ class Solus:
                                before=len(before), after=len(out))
         finally:
             self._guard_ctx = prev
+        # WHAT HE WAS TOLD, FOR THE NEXT RE-CHECK (issue #305): the figures of
+        # the answer he is about to read, so a later "are you sure?" can say
+        # which of them changed instead of swapping one silently.
+        try:
+            _figs = self.__dict__.pop("_answer_figs_this_call", None)
+            if _figs is None:
+                _figs = _doc_numbers(out)
+            self._answer_figs = {"figs": _figs,
+                                 "turn": str(text or "")[:200]}
+        except Exception:           # noqa: BLE001 - the record is best-effort
+            pass
         return out
 
     def _run_evidence(self, task_id) -> tuple:
@@ -27468,6 +27481,48 @@ class Solus:
             line = line + " (" + self._ago(act.get("ts")) + ")"
         return line
 
+    def _back_figure_correction(self, reply: str) -> str:
+        """A figure that changed after a re-check is said to have changed.
+
+        The rule is prompt text (prompts.py rule 2): on "are you sure?" the
+        same figures are checked again, and a fresh check that changes one
+        says the first was unverified rather than swapping it silently. Only
+        the prompt asked for it, so a reply could give 1299 and then 799 with
+        nothing marking the change - he reads the second as if it had always
+        been the answer, and never learns the first was unchecked.
+
+        What the check knows: the figures of the last answer this process
+        gave (_answer_figs, recorded at the end of the chain) and the figures
+        of this reply. A challenge turn whose reply drops or replaces one of
+        those figures gets one sentence naming the earlier figure. It appends
+        and never rewrites, so nothing he wrote or read is removed.
+        """
+        if not reply:
+            return reply
+        turn = str(getattr(self, "_live_turn_text", "") or "")
+        if not _CHALLENGE.search(turn):
+            return reply
+        prev = self.__dict__.get("_answer_figs") or {}
+        was = [str(f) for f in (prev.get("figs") or [])]
+        if not was:
+            return reply
+        now = _doc_numbers(reply)
+        changed = [f for f in was if f not in now]
+        if not changed:
+            return reply
+        line = ("Correction: the figure I gave earlier (" + changed[0]
+                + ") was not checked when I gave it, so treat it as "
+                  "unverified")
+        if now:
+            line += "; what I checked this time says " + now[0]
+        line += "."
+        self.trace("figure_correction_said", was=changed[:3], now=now[:3])
+        # the next baseline is THIS answer's figures, not the sentence just
+        # added: its own words carry the earlier figure, and a baseline that
+        # counted it would announce the same correction on every re-check
+        self.__dict__["_answer_figs_this_call"] = now
+        return reply.rstrip() + "\n\n" + line
+
     def _back_unverified_limits(self, reply: str) -> str:
         """Layer 2 of lookup routing (design 12-10): what the reply asserts,
         against what this turn actually did.
@@ -42109,6 +42164,11 @@ def _derived_times(source: str) -> list[str]:
             if v not in out:
                 out.append(v)
     return out
+
+
+_CHALLENGE = re.compile(
+    r"(?i)\b(are (you|u) sure|you sure|really\?|sure\?|check (that |it )?again"
+    r"|double[- ]check|re-?check|is that (right|correct|true)|verify that)\b")
 
 
 def _doc_numbers(text: str) -> list[str]:
