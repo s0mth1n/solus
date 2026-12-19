@@ -1,0 +1,62 @@
+# Every name here is a function or method with no caller anywhere in backend/.
+# One name per line, and every line carries a reason after # - a line without
+# one is an error, not a pass, so this file cannot quietly fill up with names
+# nobody defended.
+#
+# There are two kinds of line, and they are kept apart on purpose.
+
+# ---- no in-tree caller by design ----
+# A callback the standard library or a third-party library calls, or a method a
+# protocol requires. The tree never names these, and a tree that did would be
+# doing the library's job.
+
+handle_data  # HTMLParser callback: the parser calls it, no code in the tree does
+handle_startendtag  # HTMLParser callback, same reason
+find_class  # pickle.Unpickler callback: called by load(), never by name
+connect_tcp  # httpcore network backend method, called by httpcore itself
+connect_unix_socket  # httpcore network backend method, same reason
+
+# ---- found with no caller on 2026-12-19, tracked on #82 ----
+# Each of these is a real find from the first run of scripts/no_caller.py. One
+# PR each: wire it into the path that should call it, or delete it saying why.
+# This list only shrinks - a line comes out when its PR lands, and nothing new
+# is added to it. A new name here is the failure this check exists to catch.
+
+_reminder_loop  # #82: docstring says "kept for tests", and no test calls it
+_duplicate_cells  # #82
+_body_is_empty  # #82
+_strip_imperative_old  # #82
+_first_person_fact_old  # #82
+_asks_about_a_held_fact  # #82
+snapshots  # #82
+in_quiet_window  # #82
+is_context_loss  # #82
+sanitize_command_for_display  # #82
+is_out_of_band  # #82
+_why_introduced  # #82
+resolve_verdict  # #82
+_pin_of  # #82
+nearest  # #82
+needed  # #82
+_is_file  # #82
+_entry_text  # #82
+still_referenced  # #82
+offer_text  # #82
+literal_args  # #82
+has_opaque_args  # #82
+heredoc_body_spans  # #82
+strip_inert_heredoc_bodies  # #82
+scope_stopped  # #82
+scopes_of  # #82
+mount_real  # #82
+still_there_after  # #82
+_pure_reader  # #82
+_corrupt_file  # #82
+people_delete  # #82
+delivery_pending  # #82: inside the delivery ledger, so listed on the issue, not touched
+_say_late  # #82: two of them, telegram.py and whatsapp.py, neither called
+record_previous  # #82
+set_client_factory  # #82
+page_recall  # #82: a vault-aware recall fallback that no recall path asks for
+data_url_bytes  # #82
+_chunks  # #82

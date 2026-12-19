@@ -16168,25 +16168,6 @@ class Solus:
             self.trace("steer_judge_error", task=task["id"])
             return False
 
-    async def _retitle(self, task: dict, note: str) -> str:
-        """A steer that changes the subject renames the task ("make it
-        two trillion" retitles the one-trillion task). Light model, one
-        capped call off the ladder; on any doubt the old title stays."""
-        try:
-            out = await self.llm.chat(
-                [{"role": "user", "content":
-                  f'Task title: "{task["title"][:80]}". The owner amends '
-                  f'the task: "{note[:200]}". Write the updated title, '
-                  "under 8 words, no punctuation, reflecting the "
-                  "amendment. If the title needs no change, write SAME."}],
-                max_tokens=20, light=True, task="steering", background=True)
-            t = (out.get("content") or "").strip().strip('"').strip()
-            if not t or t.upper() == "SAME" or len(t) > 80:
-                return ""
-            return t
-        except Exception:
-            return ""
-
     async def _park(self, task: dict, text: str, msg_id) -> None:
         """Park really pauses: the worker is cancelled and the brief kept
         so a later 'resume' starts it again. 'Parked' is only said once
@@ -37278,11 +37259,6 @@ def _owner_str(cfg, ts: float, fmt: str = "%H:%M") -> str:
         return _dt.fromtimestamp(ts, zone).strftime(fmt)
     except Exception:             # noqa: BLE001 - fall back to box time
         return time.strftime(fmt, time.localtime(ts))
-
-
-def _owner_hm(cfg, ts: float) -> str:
-    """The time of day, in his zone."""
-    return _owner_str(cfg, ts, "%H:%M")
 
 
 def _word_clock_to_hm(text: str):
