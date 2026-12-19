@@ -129,14 +129,22 @@ _PASSWORD_ASSIGN_RE = re.compile(
     r"(?P<val>[^\s\"',;]{1,})")
 
 
-def _redact_assignments(text: str) -> str:
+def _redact_assignments(text: str, marker: str = "[redacted]",
+                        label_ok=None, count=None) -> str:
     """Mask the value of a key=value pair the judgement agrees about. A bare
     colon in prose is not an assignment: the colon form needs both sides
-    quoted, so a sentence containing "password:" stays readable."""
+    quoted, so a sentence containing "password:" stays readable.
+
+    label_ok narrows which keys count (scrub_ingest passes the key-class
+    test), count is a one-item list the number of masked values is added
+    to, and marker is what stands in for a value."""
     def _eq(m: re.Match) -> str:
         key, val = m.group("key"), m.group("val")
         if not (_KEY_KEYWORD.search(key) or _PW_KEYWORD.search(key)
                 or _STRONG_KEYWORD.search(key) or _GLUED_ENV.match(key)):
+            return m.group(0)
+        if label_ok is not None and (not label_ok(key) or marker in val
+                                     or val.lstrip("\"'").startswith(marker[:7])):
             return m.group(0)
         # IN A QUERY STRING THE VALUE HAS TO LOOK LIKE A CREDENTIAL (12-18):
         # ?auth=1 and ?sid=42 are flow flags, and a labelled key was enough to
@@ -149,16 +157,22 @@ def _redact_assignments(text: str) -> str:
         elif not _should_redact_assignment(key, val.strip("\"'")):
             return m.group(0)
         q = val[0] if val[:1] in "\"'" else ""
-        return f"{key}={q}[redacted]{q}"
+        if count is not None:
+            count[0] += 1
+        return f"{key}={q}{marker}{q}"
 
     def _colon(m: re.Match) -> str:
         key, val, q = m.group("key"), m.group("val"), m.group("vq")
         if not (_PW_KEYWORD.search(key) or _KEY_KEYWORD.search(key)
                 or _STRONG_KEYWORD.search(key)):
             return m.group(0)
+        if label_ok is not None and (not label_ok(key) or marker in val):
+            return m.group(0)
         if not _should_redact_assignment(key, val):
             return m.group(0)
-        return f"{m.group('kq')}{key}{m.group('kq')}: {q}[redacted]{q}"
+        if count is not None:
+            count[0] += 1
+        return f"{m.group('kq')}{key}{m.group('kq')}: {q}{marker}{q}"
 
     return _ASSIGN_COLON.sub(_colon, _ASSIGN_EQ.sub(_eq, text))
 
@@ -737,10 +751,50 @@ def scrub_ingest(text: str) -> tuple[str, int]:
     credentials are replaced with SECRET_MARKER so the chat row, the
     history API, the model lane and the memory extractor never see the
     value (S8 canary: a pasted sk-... sat in plaintext in the app db
-    and /v1/history). Returns (scrubbed, count)."""
+    and /v1/history). Returns (scrubbed, count).
+
+    THE NOTICE SEES WHAT THE ROW HIDES (12-19): this read _KEY_SHAPES alone,
+    while the stored-row redaction (store.add_message -> redact) also knew
+    the named issuer prefixes and labelled values. So an hf_, glpat- or npm_
+    token, or an OPENAI_API_KEY=... line with no known prefix, was hidden in
+    the row with no word to him and went to the model in the turn it arrived
+    in. The count here is what the "that looked like an API key" notice
+    reads, so it now reads the same issuer shapes the chat scrub does
+    (_CHAT_SHAPES) and the labelled values the row redaction masks, through
+    the same assignment judgement - for keys only. A password-class label
+    (password=, pwd:) is left to the row redaction as before: the notice
+    says "API key", and a password he types to have something done is not
+    one."""
     if not text:
         return text, 0
-    return _sub_shapes(text, _KEY_SHAPES, SECRET_MARKER)
+    text, held = hold_placeholders(text)
+    text, n = _sub_shapes(text, _CHAT_SHAPES, SECRET_MARKER)
+    count = [n]
+    text = _redact_assignments(text, SECRET_MARKER, _ingest_key_label, count)
+
+    def _labelled(m: re.Match) -> str:
+        label, val = m.group(1), m.group("val")
+        if not _ingest_key_label(label) or SECRET_MARKER[:7] in val:
+            return m.group(0)
+        if _password_assign_sub(m) == m.group(0):
+            return m.group(0)
+        count[0] += 1
+        return label + SECRET_MARKER
+    text = _PASSWORD_ASSIGN_RE.sub(_labelled, text)
+    return release_placeholders(text, held), count[0]
+
+
+def _ingest_key_label(label: str) -> bool:
+    """A key-class label (key, token, secret, credential, auth, bearer,
+    session) that is not a password-class one."""
+    label = label.strip().rstrip(":=\"' ")
+    if _PW_KEYWORD.search(label) or re.search(r"(?i)pass(?:word|wd|phrase)?\b"
+                                              r"|pwd", label):
+        return False
+    return bool(_KEY_KEYWORD.search(label)
+                or re.search(r"(?i)\b(?:api[_-]?key|access[_-]?token"
+                             r"|auth[_-]?token|secret|token|credential)\b",
+                             label))
 
 
 # A payload string that is an inline data URI is bytes in a string, not text
