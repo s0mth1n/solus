@@ -36,6 +36,15 @@ done, this file is the only place they live.
 ### Delegation
 
 - **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
+- **The conversation never blocks on a job.** A message that starts work is answered, and the work runs behind it.
+- **A handoff is acknowledged in words, at once,** saying what it is taking on.
+- **Several jobs run at once,** and asking for status lists them by name, one line each.
+- **A job's result comes back when it is ready, without being asked for,** one per job.
+- **A job that is stuck or waiting says so, with the cause.**
+- **A message during a job steers that job,** in the same turn, rather than starting a second one.
+- **An ambiguous steer gets a scope question,** not a guess.
+- **Redirecting stops the old job and starts the new one,** and both are confirmed.
+- **A parked job is never described as running,** and a resumed job says it resumed.
 
 ### Outcomes
 
@@ -60,6 +69,9 @@ done, this file is the only place they live.
 - **A page that came back with content beats any stored copy,** and a marker cannot survive a successful fetch.
 - **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.
 - **A stored copy whose origin cannot answer the question is not evidence.**
+- **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
+- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.
+- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided.
 
 ### Doing
 
@@ -75,6 +87,10 @@ done, this file is the only place they live.
 - **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.
 - **Nothing outside the working folder is sent,** and no path reaches a spoken line.
 - **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.
+- **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.
+- **A standing rule is stated once when it is made,** then applied without asking again.
+- **It touches only what was named, and says what it did not touch.**
+- **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
 
 ### Trust
 
@@ -85,6 +101,7 @@ done, this file is the only place they live.
 - **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
 - **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
 - **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
+- **The owner's word wins over any record,** and the record is still checked against the world before it is used.
 
 ### Decided not to guard
 
