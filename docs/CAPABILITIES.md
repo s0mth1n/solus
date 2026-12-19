@@ -23,7 +23,7 @@ it on in the config; the key is named.
 | --- | --- | --- |
 | chat | talks to him on Telegram, one process, long polling, no inbound port | `<!-- check: solus.telegram:Telegram -->` |
 | app | a local API and a phone app talk to the same process; off by default (`app_api`) <!--claim: cap_app_off \| config=app_api=False --> | `<!-- check: solus.appapi:AppAPI -->` |
-| android | Android app: chat, approval cards, alarms, keep-alive, and it can host the agent on the phone | `<!-- check: file:android/app -->` `<!-- check: solus.embed -->` |
+| android | Android app: chat with the reply shown as it is written, approval cards, alarms, keep-alive, and it can host the agent on the phone | `<!-- check: file:android/app -->` `<!-- check: solus.embed -->` |
 | app-mirror | everything sent on Telegram also lands in the app's event stream | `<!-- check: solus.mirror -->` |
 | whatsapp | WhatsApp Cloud API as a second channel; off by default (`whatsapp.enabled`) <!--claim: cap_whatsapp_off \| config=whatsapp_on=False --> | `<!-- check: solus.whatsapp -->` `<!-- check: solus.waonboard -->` |
 | userbot | sends from his own Telegram account; off by default (`userbot.enabled`) <!--claim: cap_userbot_off \| config=userbot_on=False --> | `<!-- check: solus.userbot -->` |
@@ -93,7 +93,7 @@ it on in the config; the key is named.
 | code-review | ranked review of a file or a diff, one-finding fixes, a fix branch, a pre-push hook | `<!-- check: solus.review -->` `<!-- check: solus.diffreview -->` `<!-- check: solus.reviewfix -->` `<!-- check: solus.fixbatch -->` `<!-- check: solus.prepush -->` |
 | repo-hygiene | dead code and duplicate helpers, and a gate on what a change adds | `<!-- check: solus.hygiene -->` `<!-- check: solus.hygienegate -->` |
 | conventions | checks a repo's written rules, or derives a conventions file from the code | `<!-- check: solus.conventions -->` `<!-- check: solus.conventionsfile -->` `<!-- check: solus.repo -->` |
-| file-undo | keeps the copy of a file from before a tool overwrote it | `<!-- check: solus.checkpoints -->` |
+| file-undo | keeps the copy of a file from before a tool overwrote it, and lists or undoes every file one task changed | `<!-- check: solus.checkpoints -->` `<!-- check: solus.tools:_task_changes -->` |
 | file-links | a short-lived link for a file too big for the channel | `<!-- check: solus.filelinks -->` |
 | downloads | a file the browser finishes on its own still reaches him | `<!-- check: solus.downloads -->` |
 
