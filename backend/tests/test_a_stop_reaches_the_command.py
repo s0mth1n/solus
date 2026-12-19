@@ -162,7 +162,7 @@ def test_a_cancelled_schedule_stops_the_run_that_is_going(tmp_path):
         srv.stop()
 
 
-def test_a_watch_cancelled_mid_check_does_not_speak(tmp_path):
+def test_a_watch_cancelled_mid_check_does_not_speak(tmp_path, monkeypatch):
     """The fetch is where the seconds go; a cancel during it must not be
     followed by one more message."""
     from solus import egress
@@ -179,21 +179,29 @@ def test_a_watch_cancelled_mid_check_does_not_speak(tmp_path):
                                   300, time.time())
         row = next(r for r in app.store.watch_list() if r["id"] == wid)
         # first check stores the baseline and says nothing
-        egress.guarded_get = lambda *a, **k: _Resp("one")
+        calls = []
+
+        async def fetch_baseline(*a, **k):
+            calls.append("baseline")
+            return _Resp("one")
+
+        monkeypatch.setattr(egress, "guarded_get", fetch_baseline)
         await app._check_watch(dict(row), now=time.time())
         before = len(app.tg.sent)
 
-        def fetch_then_cancel(*a, **k):
+        async def fetch_then_cancel(*a, **k):
+            calls.append("cancelled fetch")
             app.store.watch_cancel(wid)     # he says "stop watching" mid-fetch
             return _Resp("two")
 
-        egress.guarded_get = fetch_then_cancel
+        monkeypatch.setattr(egress, "guarded_get", fetch_then_cancel)
         row = next(r for r in app.store.watch_list() if r["id"] == wid)
         await app._check_watch(dict(row), now=time.time() + 400)
-        return before
+        return before, calls
 
     try:
-        before = asyncio.run(flow())
+        before, calls = asyncio.run(flow())
+        assert calls == ["baseline", "cancelled fetch"], calls
         assert len(app.tg.sent) == before, "a cancelled watch still spoke"
     finally:
         srv.stop()
