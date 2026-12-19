@@ -29,7 +29,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_core import make_app, run  # noqa: E402
 
-BUNDLED = ("remind me at 5 to call the plumber and note that the boiler is "
+# THE TIME IS NAMED (12-19): "at 5" is an hour nobody chose - 5am or 5pm -
+# and set_reminder now refuses it and asks instead (owner ruling 12-17). The
+# fixture names a time the product accepts, so what these tests pin is the
+# note and the ack, not a parser that used to guess.
+BUNDLED = ("remind me at 5pm to call the plumber and note that the boiler is "
            "making a noise")
 NOTE = "the boiler is making a noise"
 DENTIST = "cancel the reminder that says to call the dentist"
