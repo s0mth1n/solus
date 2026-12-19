@@ -1,6 +1,8 @@
 name: ci
 
 on:
+  workflow_dispatch:   # a push is not the only way to start a run: a flaky failure
+                       # or a billing outage leaves nobody able to re-run it otherwise
   push:
     branches: [main]
   pull_request:
