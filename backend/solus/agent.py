@@ -20332,6 +20332,10 @@ class Solus:
         WHAT IT DOES: archives the exchange - his message and the reply - so
         the next turn and the fold do not see it. Nothing is deleted, files
         and outside actions are untouched, and the reply says both plainly.
+
+        AND SAYS THE WAY BACK (12-19, review): the reply names the plain words
+        that put it back, and `_restore_plain` is what answers them. An undo
+        whose only exit is remembering what was there is not an undo.
         """
         if not isinstance(text, str):
             return False
@@ -20364,10 +20368,44 @@ class Solus:
             out = (f"Archived the last {n} message{'s' if n != 1 else ''} - "
                    "I will not see them again, and the summary will not "
                    "carry them. Nothing on your files or outside the chat "
-                   "was undone.")
+                   "was undone. Say \"bring that back\" if you did not "
+                   "mean it.")
         self.store.add_message(CHAT_SESSION, "assistant", out)
         await self._send_and_record(out, reply_to=mid, path="undo_plain")
         self.trace("undo_plain", rows=n, words=where[:40])
+        return True
+
+    async def _restore_plain(self, text: str, item: dict) -> bool:
+        """ "bring that back", "unforget the last one" - the way out of an undo.
+
+        THE REVIEW'S POINT (12-19): "forget it" and "drop that" can mean "drop
+        the topic", and the undo used to read them as the last exchange, so an
+        archive happened that he did not ask for and nothing put it back. The
+        phrases are narrowed now, and this is the other half: whatever an undo
+        took out of the next turn, plain words can put back.
+
+        WHAT IT TOUCHES: only the rows the LAST undo archived, which the store
+        remembers as a batch. A second undo is not swept up by it, and once it
+        is back the batch is forgotten, so asking twice says there is nothing
+        to bring back rather than doing it twice.
+        """
+        if not isinstance(text, str) or not _RESTORE_EXCHANGE.match(text):
+            return False
+        mid = item.get("message_id")
+        n = self.store.restore_last_exchange(CHAT_SESSION)
+        self.store.add_message(CHAT_SESSION, "user", text)
+        if n:
+            out = (f"Brought back the last {n} message"
+                   f"{'s' if n != 1 else ''} - I will see "
+                   f"{'them' if n != 1 else 'it'} again from this turn on, "
+                   "and the summary will carry "
+                   f"{'them' if n != 1 else 'it'} again.")
+        else:
+            out = ("There is nothing archived in this chat to bring back - "
+                   "nothing was undone, so there is nothing to put back.")
+        self.store.add_message(CHAT_SESSION, "assistant", out)
+        await self._send_and_record(out, reply_to=mid, path="restore_plain")
+        self.trace("restore_plain", rows=n)
         return True
 
     async def _plain_command_inner(self, text: str, item: dict) -> bool:
@@ -20379,6 +20417,10 @@ class Solus:
         # the stop branch would end the running tasks instead; and first in
         # this function, because "carry on with the schedules" would otherwise
         # be read as a continuation of a running task.
+        # THE WAY BACK COMES FIRST: "bring that back" must not be read as an
+        # undo, and it has to work on the turn right after the undo.
+        if await self._restore_plain(text, item):
+            return True
         # "ALWAYS RUN THAT ONE WITHOUT ASKING" IS THE SAME ANSWER AS THE
         # BUTTON (#233). The Always tap writes a rule; saying it in plain
         # words writes the same rule, for the tool he was last asked about.
@@ -39856,13 +39898,37 @@ _AUTO_WORK = (r"(?:everything|all(?: of it)?|all (?:the )?(?:automatic|"
               r"background|scheduled) (?:work|jobs|stuff)|(?:the )?(?:automatic|"
               r"background|scheduled) (?:work|jobs|stuff)|(?:the |all )?"
               r"schedules?|(?:the )?check-?ins|(?:the )?watches)")
-#: "undo that", "scratch my last message", "forget the last bit" - row 143 in
-#: plain words (12-19). A slash form may exist beside these; these are the way
-#: in that has to work.
+#: "scratch my last message", "forget the last bit", "take back my last ask" -
+#: row 143 in plain words (12-19). A slash form may exist beside these; these
+#: are the way in that has to work.
+#:
+#: NARROWED 12-19 AFTER REVIEW, and why: the first cut also fired on a bare
+#: "that", "this" or "it", so "forget it" and "drop that" archived the last
+#: exchange - and "forget it" is at least as often "drop the topic". An
+#: archive he did not mean is a deletion he did not choose. Every phrase here
+#: names the last exchange in words that cannot mean anything else; "scratch
+#: that" and "take back what I said" stay because they are corrections of what
+#: was just said, not topic changes. Anything dropped here is ordinary text
+#: again, and _RESTORE_EXCHANGE below is the other half of the answer.
 _UNDO_EXCHANGE = re.compile(
-    r"(?i)^\s*(?:please\s+)?(?:scratch|forget|drop|take back)\s+"
-    r"(?:that|this|it|my last (?:message|bit|ask)|the last (?:bit|message|"
-    r"exchange|turn))\b")
+    r"(?i)^\s*(?:please\s+)?(?:"
+    r"(?:scratch|forget|drop|take back|unsend)\s+(?:my|the)\s+last\s+"
+    r"(?:message|bit|ask|question|exchange|turn|thing(?: i said)?)"
+    r"|(?:scratch|take back)\s+(?:that|what i (?:just )?said)"
+    r")\b")
+#: "bring that back", "put the last message back", "unforget the last one" -
+#: the way out of an undo (12-19, review of row 143). An archive with no
+#: plain-words way back is a delete in a softer word, and the phrase that
+#: caused it can be ambiguous, so there is always a way back.
+_RESTORE_EXCHANGE = re.compile(
+    r"(?i)^\s*(?:please\s+)?(?:"
+    r"(?:bring|put)\s+(?:that|it|them)\s+back"
+    r"|(?:bring|put)\s+back\s+(?:my|the)\s+last\s+(?:message|bit|ask|"
+    r"question|exchange|turn)"
+    r"|unforget\s+(?:that|the last (?:one|message|bit|exchange))"
+    r"|restore\s+(?:that|what i said|the last (?:one|message|bit|exchange))"
+    r"|undo\s+the\s+undo"
+    r")\b")
 #: "go back to before I said X" - the same undo, pointed at a place.
 _UNDO_BEFORE = re.compile(
     r"(?i)\b(?:go back to|take me back to|rewind to|undo back to)\s+before"

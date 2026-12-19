@@ -8,6 +8,12 @@ WHAT IT DOES. The rows are archived, not deleted: the next turn's history and
 the fold stop reading them, `chat_row` still returns them, and nothing on his
 files or outside the chat is touched. The reply says both plainly.
 
+THE REVIEW ADDED TWO THINGS (12-19). The undo phrases were narrowed to ones
+that can only mean the last exchange - "forget it" and "drop that" are at
+least as often "drop the topic" - and there is a plain-words way back
+("bring that back"), because an archive nobody can undo is a delete in a
+softer word. Both are tested here, including through the plain-command entry.
+
 WHAT IS DELIBERATELY NOT TOUCHED: "undo that" already means the ACTION undo
 (`_UNDO_PLAIN` -> `_undo_action`), and that stays exactly as it is. The
 exchange phrases are separate words, so the tested meaning of "undo that" does
@@ -117,3 +123,121 @@ def test_undo_that_still_belongs_to_the_action_undo(tmp_path):
 
     assert A._UNDO_PLAIN.match("undo that")
     assert not A._UNDO_EXCHANGE.match("undo that")
+
+
+# ---- the review's two answers: narrower phrases, and a way back (12-19) ----
+
+
+def test_an_ambiguous_phrase_is_not_an_undo(tmp_path):
+    """"forget it" and "drop that" are at least as often "drop the topic" as
+    they are an undo, so they are ordinary text now (12-19, review of row
+    143). An archive he did not mean is a deletion he did not choose."""
+    app = _app(tmp_path)
+    _seed(app.store)
+    for phrase in ("forget it", "drop that", "forget that", "drop it",
+                   "never mind, forget it"):
+        assert asyncio.run(Solus._undo_plain(
+            app, phrase, {"message_id": 1})) is False, phrase
+    assert app.said == []
+    assert len(app.store.history("chat", 10)) == 4
+
+
+def test_the_phrases_that_name_the_exchange_still_work():
+    """The narrowing is a rule about meaning, not a shorter list of verbs."""
+    from solus import agent as A
+
+    for phrase in ("scratch my last message", "forget the last bit",
+                   "take back my last ask", "unsend my last message",
+                   "scratch that", "take back what I said"):
+        assert A._UNDO_EXCHANGE.match(phrase), phrase
+    for phrase in ("forget it", "drop that", "forget that", "drop it"):
+        assert not A._UNDO_EXCHANGE.match(phrase), phrase
+
+
+def test_the_reply_names_the_way_back(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    assert "bring that back" in app.said[-1], app.said[-1]
+
+
+def test_bringing_it_back_restores_the_exchange(tmp_path):
+    store = _store(tmp_path)
+    _seed(store)
+    store.archive_last_exchange("chat")
+    assert "what is the weather" not in [r["content"]
+                                         for r in store.history("chat", 10)]
+    n = store.restore_last_exchange("chat")
+    assert n == 2, n
+    contents = [r["content"] for r in store.history("chat", 10)]
+    assert "what is the weather" in contents
+    assert any("what is the weather" in r["content"]
+               for r in store.chat_rows_after(0, "chat")),         "the fold still does not carry it"
+
+
+def test_restore_brings_back_only_the_last_undo(tmp_path):
+    """A second undo is not swept up by the way back: the batch is the ids
+    that one undo archived, not everything archived."""
+    store = _store(tmp_path)
+    store.add_message("chat", "user", "first ask")
+    store.add_message("chat", "assistant", "first reply")
+    store.add_message("chat", "user", "second ask")
+    store.add_message("chat", "assistant", "second reply")
+    assert store.archive_last_exchange("chat") == 2      # the second exchange
+    assert store.archive_last_exchange("chat") == 2      # the first exchange
+    assert store.history("chat", 10) == []
+    assert store.restore_last_exchange("chat") == 2
+    contents = [r["content"] for r in store.history("chat", 10)]
+    assert contents == ["first ask", "first reply"], contents
+
+
+def test_the_restore_runs_through_the_plain_path(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    ok = asyncio.run(Solus._restore_plain(app, "bring that back",
+                                          {"message_id": 2}))
+    assert ok is True
+    assert "Brought back the last 2 messages" in app.said[-1], app.said[-1]
+    assert "what is the weather" in [r["content"]
+                                     for r in app.store.history("chat", 10)]
+
+
+def test_a_second_restore_says_there_is_nothing_to_bring_back(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    asyncio.run(Solus._restore_plain(app, "bring that back",
+                                     {"message_id": 2}))
+    asyncio.run(Solus._restore_plain(app, "unforget the last one",
+                                     {"message_id": 3}))
+    assert "nothing archived" in app.said[-1], app.said[-1]
+
+
+def test_an_ordinary_message_is_not_a_restore(tmp_path):
+    app = _app(tmp_path)
+    _seed(app.store)
+    assert asyncio.run(Solus._restore_plain(
+        app, "bring the weather", {"message_id": 1})) is False
+    assert app.said == []
+
+
+def test_the_way_back_is_reachable_from_the_plain_path(tmp_path):
+    """The words have to reach it, not just the method: this drives the same
+    plain-command entry the chat uses, so an unwired restore is caught."""
+    app = _app(tmp_path)
+    _seed(app.store)
+    asyncio.run(Solus._undo_plain(app, "scratch my last message",
+                                  {"message_id": 1}))
+    # the plain path calls these on `self`, so bind them to the stand-in
+    app._restore_plain = lambda t, i: Solus._restore_plain(app, t, i)
+    app._undo_plain = lambda t, i: Solus._undo_plain(app, t, i)
+    ok = asyncio.run(Solus._plain_command_inner(
+        app, "bring that back", {"message_id": 2}))
+    assert ok is True
+    assert "Brought back" in app.said[-1], app.said[-1]
+    assert "what is the weather" in [r["content"]
+                                     for r in app.store.history("chat", 10)]

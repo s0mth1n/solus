@@ -25,6 +25,10 @@ from . import dates as _ds
 
 _UNTRUSTED_TAG = re.compile(r"<\s*/?\s*untrusted\b[^>]*>", re.I)
 
+#: Where an undo keeps the ids it archived, so plain words can bring them
+#: back (12-19, review of row 143). One key per session: the last batch only.
+_UNDO_BATCH = "undo_batch:{session}"
+
 
 _ACCESS_FILLER = re.compile(
     r"(?i)^(?:credentials?|passwords?|passcodes?|logins?|missing|needs?|"
@@ -3798,11 +3802,47 @@ class Store:
         return dict(row) if row else None
 
     def archive_after(self, row_id: int, session: str = "chat") -> int:
-        """Archive every message in the session after `row_id`."""
-        cur = self.db.execute(
+        """Archive every message in the session after `row_id`.
+
+        THE BATCH IS REMEMBERED (12-19, review of row 143): the ids it
+        archived are kept under one key, so `restore_last_exchange` can bring
+        back exactly this exchange and not a different one. An archive with
+        no way back is a delete wearing a softer word."""
+        ids = [int(r[0]) for r in self.db.execute(
+            "SELECT id FROM messages WHERE session=? AND id>? AND archived=0"
+            " ORDER BY id", (session, int(row_id))).fetchall()]
+        if not ids:
+            return 0
+        self.db.execute(
             "UPDATE messages SET archived=1 WHERE session=? AND id>?"
             " AND archived=0", (session, int(row_id)))
         self.db.commit()
+        self.kv_set(_UNDO_BATCH.format(session=session),
+                    "%d:%d:%d" % (min(ids), max(ids), len(ids)))
+        return len(ids)
+
+    def restore_last_exchange(self, session: str = "chat") -> int:
+        """Bring back the exchange the last undo archived. Returns the rows.
+
+        THE WAY BACK (12-19, review of row 143): "forget it" can mean "drop
+        that topic", and the undo reads that as the last exchange, so there
+        has to be plain words that put it back. Only the ids the last undo
+        archived are touched - a second undo is not swept up by this - and
+        the batch is forgotten once it is back, so a second restore says
+        there is nothing to bring back rather than restoring it twice."""
+        raw = self.kv_get(_UNDO_BATCH.format(session=session))
+        if not raw:
+            return 0
+        try:
+            first, last = (int(x) for x in str(raw).split(":")[:2])
+        except (TypeError, ValueError):
+            self.kv_del(_UNDO_BATCH.format(session=session))
+            return 0
+        cur = self.db.execute(
+            "UPDATE messages SET archived=0 WHERE session=? AND id BETWEEN ?"
+            " AND ? AND archived=1", (session, first, last))
+        self.db.commit()
+        self.kv_del(_UNDO_BATCH.format(session=session))
         return int(cur.rowcount or 0)
 
     def last_assistant(self, session: str) -> str | None:
