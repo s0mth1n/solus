@@ -8736,8 +8736,14 @@ def _cond_app(tmp_path, verdicts, **kw):
             raise v
         return {"content": v, "tool_calls": []}
     app.llm.chat = chat
+    # WORDS ONLY THE MODEL CAN JUDGE (12-19). "price below 5000" now reads
+    # as a rule and is settled on the page itself ("Price 4999" is below),
+    # so the scripted verdicts below would never be asked for. These tests
+    # pin the model path's fire / cooldown / retry logic, so they give it a
+    # condition the rule cannot read (tests/test_watch_noise_conditions.py
+    # pins the rule path).
     wid = app.store.watch_add("https://shop.example/p", "condition",
-                              "price below 5000", 1800, 0, **kw)
+                              "the sale has started", 1800, 0, **kw)
     return app, srv, wid
 
 
