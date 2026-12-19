@@ -44,12 +44,16 @@ def counted(junit: str) -> int:
 
 def main(argv: list) -> int:
     junit, listed = argv[1], argv[2]
+    # THE FLOOR IS AN ARGUMENT SO IT CAN BE TESTED (12-19). The workflow uses
+    # the default; a test that builds a three-case report has to say which
+    # floor it means, or it is testing the floor instead of the comparison.
+    floor = int(argv[3]) if len(argv) > 3 else COLLECTED_FLOOR
     if not Path(junit).exists():
         print(f"no junit report at {junit}: the suite did not run, so there is nothing to compare")
         return 2
     n = counted(junit)
-    if n < COLLECTED_FLOOR:
-        print(f"only {n} tests in the report, below the floor of {COLLECTED_FLOOR}:"
+    if n < floor:
+        print(f"only {n} tests in the report, below the floor of {floor}:"
               " this run did not exercise the suite and cannot pass")
         return 2
     red, ok_red = failures(junit), known(listed)

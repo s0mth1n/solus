@@ -27,6 +27,35 @@ def test_a_new_failure_fails_and_a_known_one_does_not(tmp_path):
         '</testsuite>')
     listed = tmp_path / "k.txt"
     listed.write_text("# box reds\ntests/test_a.py::t1\n")
-    assert ci_compare.main(["x", str(junit), str(listed)]) == 1
+    # the comparison itself, with the floor set to this report's size: the
+    # floor is a separate claim and has its own test below
+    assert ci_compare.main(["x", str(junit), str(listed), "3"]) == 1
     listed.write_text("tests/test_a.py::t1\ntests/test_b.py::t2\n")
-    assert ci_compare.main(["x", str(junit), str(listed)]) == 0
+    assert ci_compare.main(["x", str(junit), str(listed), "3"]) == 0
+
+
+def test_a_report_below_the_floor_cannot_pass(tmp_path):
+    """A compare step that passes on a report with three tests in it proves
+    nothing ran: the floor is what makes "no new failures" mean "the suite
+    ran and had no new failures" (12-19)."""
+    junit = tmp_path / "j.xml"
+    junit.write_text(
+        '<testsuite><testcase classname="tests.test_a" name="t1"/>'
+        '</testsuite>')
+    listed = tmp_path / "k.txt"
+    listed.write_text("")
+    assert ci_compare.main(["x", str(junit), str(listed)]) == 2
+
+
+def test_a_report_at_the_floor_is_compared(tmp_path):
+    """The floor is a minimum, not a target: a report with exactly the floor
+    many cases is compared like any other."""
+    junit = tmp_path / "j.xml"
+    junit.write_text(
+        '<testsuite>'
+        '<testcase classname="tests.test_a" name="t1"/>'
+        '<testcase classname="tests.test_a" name="t2"/>'
+        '</testsuite>')
+    listed = tmp_path / "k.txt"
+    listed.write_text("")
+    assert ci_compare.main(["x", str(junit), str(listed), "2"]) == 0
