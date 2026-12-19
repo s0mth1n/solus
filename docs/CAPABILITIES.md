@@ -45,7 +45,7 @@ it on in the config; the key is named.
 
 | id | what it does | backed by |
 | --- | --- | --- |
-| memory | remembers across sessions: layered memory files plus a searchable store | `<!-- check: solus.store:Store -->` `<!-- check: solus.memfiles -->` |
+| memory | remembers across sessions: layered memory files plus a searchable store; recall finds a fact he typed differently, and a reworded repeat stays one fact | `<!-- check: solus.store:Store -->` `<!-- check: solus.memfiles -->` |
 | vault | one markdown page per person, place or thing, which he can read | `<!-- check: solus.vault -->` |
 | people | who people are to him and what he owes them; a weekly owed-threads review | `<!-- check: solus.people -->` `<!-- check: solus.threads -->` |
 | fact-history | what a fact says now and what it used to say | `<!-- check: solus.facthistory -->` |
@@ -107,7 +107,7 @@ it on in the config; the key is named.
 | sources | answers from pages end with the pages they came from | `<!-- check: solus.sources -->` |
 | browser | drives a real browser for sites with no API; off by default (`browser_enabled`) <!--claim: cap_browser_off \| config=browser_enabled=False --> | `<!-- check: solus.browser -->` `<!-- check: solus.browser_ax -->` `<!-- check: solus.browser_ops -->` |
 | page-values | flight times and fares parsed by the tool, never written by the model | `<!-- check: solus.pageparse -->` |
-| watches | watches a page or topic and tells him when it changes | `<!-- check: solus.tools:_watch_add -->` |
+| watches | watches a page or topic, ignores clocks and counters, can watch one part or a rule like "drops below 2000", and names what changed | `<!-- check: solus.tools:_watch_add -->` `<!-- check: solus.pagewatch -->` |
 | net-policy | domain allow and deny lists for everything it fetches | `<!-- check: solus.netpolicy -->` |
 | world-facts | weather, unit conversion and date arithmetic without a model | `<!-- check: solus.world -->` `<!-- check: solus.dates -->` |
 
@@ -176,7 +176,7 @@ it on in the config; the key is named.
 | redaction | scrubs secrets from what reaches the model and the logs, and audits stores for them | `<!-- check: solus.redact -->` `<!-- check: solus.audit -->` |
 | protected-paths | paths no tool may touch, and files a worker must not write | `<!-- check: solus.deny -->` `<!-- check: solus.protect -->` |
 | egress | outbound calls checked for credentials and allowed destinations | `<!-- check: solus.egress -->` |
-| injection-guard | injected instructions in pages and files are flagged | `<!-- check: solus.threatscan -->` |
+| injection-guard | injected instructions in pages, mail, documents and forwarded messages are flagged, also when disguised or encoded | `<!-- check: solus.threatscan -->` |
 | leak-guard | a tool call written as prose is never sent; internal ids are never shown | `<!-- check: solus.leakguard -->` `<!-- check: solus.visible -->` |
 | private-files | everything it writes for him is readable only by him | `<!-- check: solus.privatefs -->` `<!-- check: solus.modes -->` |
 

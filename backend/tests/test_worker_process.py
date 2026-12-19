@@ -568,3 +568,66 @@ def test_a_front_delegate_runs_the_job_as_its_own_process(tmp_path):
     srv.stop()
     assert any("echo said hello" in t.lower() for t in texts), texts
     assert not any("did not report whether" in t for t in texts), texts
+
+
+def _alive(pattern):
+    out = subprocess.run(["pgrep", "-f", pattern], capture_output=True,
+                         text=True)
+    return [p for p in out.stdout.split() if p.strip()]
+
+
+def test_a_command_dies_with_the_process_that_ran_it(tmp_path):
+    """WHY (main 12-19): bwrap's --die-with-parent took a SIGKILLed worker's
+    commands with it; with no bubblewrap the command sat in a session of its
+    own and outlived the worker. The shell now sets the parent-death signal
+    itself. Driven with sandbox=False so the setsid path is the one measured
+    on every box, bwrap or not."""
+    import time
+    # anchored, so the python -c line that names the command is not a match
+    # for it: only a process whose own command line IS the sleep counts
+    pattern = "^sleep 31338"
+    work = tmp_path / "work"
+    work.mkdir()
+    data = tmp_path / "data"
+    data.mkdir()
+    backend = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    code = ("import sys, tempfile; sys.path.insert(0, %r)\n"
+            "from solus import shellrun\n"
+            "f = tempfile.TemporaryFile()\n"
+            "shellrun.run('sleep ' + '31338', %r, 600, f, sandbox=False,"
+            " data_dir=%r)\n"
+            % (backend, str(work), str(data)))
+    p = subprocess.Popen([sys.executable, "-c", code])
+    try:
+        deadline = time.time() + 15
+        while time.time() < deadline and not _alive(pattern):
+            time.sleep(0.1)
+        assert _alive(pattern), "the command never started"
+        p.kill()
+        p.wait()
+        deadline = time.time() + 5
+        while time.time() < deadline and _alive(pattern):
+            time.sleep(0.1)
+        assert not _alive(pattern), "the command outlived its parent"
+    finally:
+        p.kill()
+        subprocess.run(["pkill", "-f", pattern], capture_output=True)
+
+
+def test_setpriv_keeps_the_parent_death_signal_across_the_drop(monkeypatch):
+    """The kernel clears the parent-death signal on a uid change, so on a box
+    that drops to the shell user setpriv has to set it again - and an old
+    setpriv that does not know the flag is left alone."""
+    from solus import shellrun
+    drop = ["setpriv", "--reuid=997", "--regid=997", "--clear-groups",
+            "--ambient-caps=-all", "--inh-caps=-all", "--", "/bin/sh", "-c",
+            "x"]
+    monkeypatch.setattr(shellrun, "_PDEATHSIG_FLAG", True)
+    got = shellrun._keep_parent_death(list(drop))
+    assert got[:2] == ["setpriv", "--pdeathsig=KILL"], got
+    assert got[2:] == drop[1:]
+    # no uid change, nothing to restore
+    plain = ["setpriv", "--ambient-caps=-all", "--inh-caps=-all", "--", "sh"]
+    assert shellrun._keep_parent_death(list(plain)) == plain
+    monkeypatch.setattr(shellrun, "_PDEATHSIG_FLAG", False)
+    assert shellrun._keep_parent_death(list(drop)) == drop
