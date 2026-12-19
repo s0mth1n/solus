@@ -6,6 +6,8 @@ import os
 import re
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(__file__))
 from test_fixes import make_app, run  # noqa: E402
 
@@ -33,11 +35,17 @@ def _script():
         "briefs": [{"content": "b"}]}
 
 
-def test_dg1_thanks_during_a_turn_gets_an_instant_reaction(tmp_path):
-    """'thanks' mid-turn sat in the burst and chain windows; the only
-    line the owner saw was the running turn's stall notice 48s on. A
-    thanks bypasses the burst like a command: an instant reaction, no
-    text, never the stall line."""
+@pytest.mark.parametrize("ack", ["thanks", "ok", "got it"])
+def test_dg1_thanks_during_a_turn_gets_an_instant_reaction(tmp_path, ack):
+    """An ack mid-turn sat in the burst and chain windows; the only line the
+    owner saw was the running turn's stall notice 48s on. A thanks bypasses
+    the burst like a command: an instant reaction, no text, never the stall
+    line.
+
+    The whole ack family is the same shape (12-19): the gate that asks the
+    steer judge first excluded "thanks" and not "ok" or "got it", and this was
+    the only test on that path, so the family had no test at all. Each ack is
+    a case here now."""
     app, srv = make_app(tmp_path, _script())
     app.cfg.burst_debounce = 1
     app.cfg.chain_hold = 0
@@ -46,7 +54,7 @@ def test_dg1_thanks_during_a_turn_gets_an_instant_reaction(tmp_path):
     async def go():
         await app.handle({"text": ESSAY, "message_id": 1})
         await asyncio.sleep(4)          # the long turn is in flight
-        await app.handle({"text": "thanks", "message_id": 2})
+        await app.handle({"text": ack, "message_id": 2})
         for _ in range(100):            # 5s: it must be instant
             if any(m == 2 for m, _ in app.tg.reacts):
                 break
