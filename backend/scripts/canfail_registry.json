@@ -151,7 +151,7 @@
     "file": "backend/solus/agent.py",
     "find": "        tid = row[\"id\"]\n        try:\n            if self.store.kv_get(f\"dead_letter:{tid}\"):\n                self.trace(\"dead_letter_repeat_skipped\", id=tid)\n                return",
     "replace": "        tid = row[\"id\"]\n        try:\n            if False and self.store.kv_get(f\"dead_letter:{tid}\"):\n                self.trace(\"dead_letter_repeat_skipped\", id=tid)\n                return",
-    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_one_lost_outcome_is_one_notice_and_one_entry"
+    "test": "tests/test_one_row_per_send_one_notice_per_failure.py::test_a_failure_is_set_aside_once_however_often_it_is_asked"
   },
   {
     "name": "a delivery that keeps failing is set aside instead of swept forever",

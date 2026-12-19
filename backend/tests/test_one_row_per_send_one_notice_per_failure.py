@@ -240,3 +240,23 @@ def test_a_refused_send_is_a_retry_not_an_unknowable_one(tmp_path):
         assert len(_dead_letters(app)) == 1, _dead_letters(app)
     finally:
         srv.stop()
+
+def test_a_failure_is_set_aside_once_however_often_it_is_asked(tmp_path):
+    """THE CAP IS THE RECORD'S, NOT THE CALLER'S MEMORY. A second telling of
+    the same failure is a second message to a real person, so the record
+    refuses it whoever asks and however often - a counter someone remembers to
+    check is not a cap, it is a convention."""
+    app, srv = make_app(tmp_path, {})
+    try:
+        tid = _app_origin_task(app)
+        row = app.store.task_get(tid)
+        for n in (1, 2, 3):
+            run(app._dead_letter(
+                row, n, "a send began and its outcome was never recorded",
+                uncertain=True))
+        run(app._dead_letter(row, 4, "the send did not reach him"))
+        said = [t for t in _texts(app) if APOLOGY in t or GAVE_UP in t]
+        assert len(said) == 1, said
+        assert len(_dead_letters(app)) == 1, _dead_letters(app)
+    finally:
+        srv.stop()
