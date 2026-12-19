@@ -684,31 +684,25 @@ def _drop_hedge(sentence: str) -> str:
     return out or sentence
 
 
-_FIGURE = re.compile(r"\d[\d,._]*")
-
-
-def _figures(text: str) -> set:
-    """Every number in a piece of text, as bare digits, so ₹5,000 and 5000
-    are the same figure."""
-    out = set()
-    for m in _FIGURE.finditer(str(text or "")):
-        digits = re.sub(r"\D", "", m.group(0))
-        if digits:
-            out.add(digits.lstrip("0") or "0")
-    return out
-
-
 def from_user(sentence: str, user_text: str = "") -> bool:
     """True when every figure the sentence asserts is one the user gave us.
 
     His own budget, deadline or headcount is his record, not a live claim: it
     cannot go stale behind our back and no page carries it. A sentence that
     rewrites his number, or asserts one he never gave, is not covered.
+
+    THE FIGURE IS COMPARED AS A VALUE (12-19): the numbers were reduced to
+    bare digits, so "1.5 million" and "15 million" were one figure and
+    "1,299" and "1299" were two. They are compared the way the documents and
+    the web check compare them (figures.py): by value and unit, so a decimal
+    stays a decimal and a currency stays a currency.
     """
+    from . import figures as _figures
     if not user_text:
         return False
-    mine = _figures(sentence)
-    return bool(mine) and mine <= _figures(user_text)
+    mine = _figures.figures(sentence)
+    return bool(mine) and not _figures.missing(mine,
+                                               _figures.figures(user_text))
 
 
 def back_claims(reply: str, *, fetched_ok: bool, searched: bool = False,
