@@ -9,6 +9,12 @@ Solus is a personal agent for one person, living on their own small VPS. It shou
 - **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
 - **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
 
+**It is one chat agent that does everything itself.**
+
+- **One continuous conversation.** There are no sessions, side chats, modes, profiles or "new conversation" for the owner to manage. Deciding what to keep, summarise, recall or forget is Solus's own job, done out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
+- **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
+- **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+
 ## What it is, and what it isn't
 
 - **One owner.** It is not a team product, a bot platform or a framework. Profiles, multi-user routing and plugin marketplaces are not the goal.
