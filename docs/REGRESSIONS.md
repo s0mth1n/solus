@@ -7,7 +7,7 @@ did then, not what it does now: where a row and the code disagree, the test it
 names is the authority, and a row whose test no longer exists is a row to delete
 rather than to believe. Nothing here is a promise about the current build - the
 promises live in the specification docs (APP_INTERFACE, LOOKUP-ROUTE-CONTRACT,
-SHELL-IDENTITY, FILE-DELIVERY), which is where a claim about the current build
+SHELL-IDENTITY), which is where a claim about the current build
 belongs.
 
 **Parked receipts.** `backend/tests/test_pdf_gate.py` was taken off the trunk in

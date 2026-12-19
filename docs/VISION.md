@@ -36,14 +36,29 @@ done, this file is the only place they live.
 ### Delegation
 
 - **It splits up work by itself.** Long or parallel work runs in the background as Solus's own sub-tasks, and the results come back into the same chat. The owner never sets up workers.
+- **The conversation never blocks on a job.** A message that starts work is answered, and the work runs behind it.
+- **A handoff is acknowledged in words, at once,** saying what it is taking on.
+- **Several jobs run at once,** and asking for status lists them by name, one line each.
+- **A job's result comes back when it is ready, without being asked for,** one per job.
+- **A job that is stuck or waiting says so, with the cause.**
+- **A message during a job steers that job,** in the same turn, rather than starting a second one.
+- **An ambiguous steer gets a scope question,** not a guess.
+- **Redirecting stops the old job and starts the new one,** and both are confirmed.
+- **A parked job is never described as running,** and a resumed job says it resumed.
 
 ### Outcomes
 
 - **It carries work through to done.** It doesn't stop at the first step or hand the work back half-finished.
+- **Usable features come first and polish later,** with one exception: shell sandbox enforcement is never deferred.
+- **It is judged by behaviour, not by architecture:** the goal is an agent that behaves like the assistant he already has, compared by what it does.
 
 ### Memory
 
 - **It decides what to keep, summarise, recall or forget itself,** out of sight. Long history stays usable through automatic compaction and recall, and the owner never notices a reset.
+- **Two statements about one subject with different numbers are a correction only when a quantity word comes before the number, or the number carries its own currency or unit.** Otherwise they are two things.
+- **The safe side is the default:** a duplicate row he can see beats silently retiring a real fact.
+- **An undated standing fact that carries money, a quantity or an obligation is marked standing at write** and does not fade; everything else fades. It is standing, not pinned: a pinned row is excluded from the query that retires a corrected fact, so pinning a debt would make the debt impossible to correct.
+- **The memory floor refuses to store an instruction, small talk about the world, a tag question, and a conditional instruction.** An instruction stored as a fact comes back later as something he never claimed.
 
 ### Grounding
 
@@ -52,18 +67,53 @@ done, this file is the only place they live.
 - **The order of those checks is a rule:** shape before content, a withdrawal before an annotation, specific before general, one source of truth per fact, and nothing added may be withdrawn by a check that runs after it.
 - **A sentence crediting a page whose fetch came back unusable** is removed, and the address is named instead.
 - **A refusal or a report about a condition is composed from the value that was tested,** never from an argument name or the exception type that happened to be nearby.
+- **A marker sentence is composed from the record of what this turn actually did:** never a constant, and never written at a call site.
+- **A page that came back with content beats any stored copy,** and a marker cannot survive a successful fetch.
+- **A delegated answer carries no "I checked" marker:** the job's own rows and citations own that claim.
+- **A stored copy whose origin cannot answer the question is not evidence.**
+- **Research is presented as what was actually read, one pick, why, and the sources** - not as a list of everything found.
+- **A vague or typo-heavy order is acted on at its likeliest reading,** with that reading named and an easy way to correct it.
+- **A decision is kept as a ledger entry,** not as a remembered impression of what was decided.
+- **A result word prints only inside the branch that knows the thing happened.** Delivered, saved, completed, reachable, checked and later are the six things a sentence can claim, and a sentence is built from the record of what the run did, never from its input or from a call that was merely made.
+- **A tentative fact that reaches a prompt by any route other than the recall tool does not set the trust mark,** and an action resting on it is covered by the ordinary approval gates only.
 
 ### Doing
 
 - **Upkeep happens on its own.** Compaction, context management, memory tidying, backups, health checks and retries all run without being asked. The owner never triggers them, the way nobody tells Claude to compress.
 - **Stop and pause are caught instantly.** "Stop", "never mind" and "pause everything" are read deterministically, before any model call, so they can't be missed or talked around.
 - **Everything else is automatic too.** That covers choosing a model, retrying, falling back, picking tools, saving memories and cleaning up. Settings exist only for safety limits and the owner's own preferences, and those change in plain words.
+- **It pauses new work before the box runs out of memory,** says so once, names what is held back, and resumes on its own without a restart.
+- **The memory limit it watches is the box's own,** and the line it says always names where that limit came from.
+- **A tool can be switched off by name or by glob,** and the refusal names the pattern that did it.
+- **A deny list only ever takes capability away.** There is no allow list unless the owner asks for one, because an empty allow list opens on an edit.
+- **Each job writes in its own folder,** so two jobs running at once cannot see each other's files.
+- **A file keeps the name it has on disk.** Only a junk scratch name takes the job's title.
+- **A file message always carries its own text,** documents go one per message, photos as one album, and a zip only when he asked for one.
+- **Nothing outside the working folder is sent,** and no path reaches a spoken line.
+- **A file that cannot be sent says why in plain words,** and a failed delivery is never recorded as delivered.
+- **A keep-going loop runs until it is told to stop,** and leaves a checkpoint behind so a restart does not lose the thread.
+- **A standing rule is stated once when it is made,** then applied without asking again.
+- **It touches only what was named.**
+- **A cap, a quota or a reset time is stated as a fact with its date,** never as a rough sense of how much is left.
+- **Nothing streams:** only the final text is ever sent.
+- **A provider in a cooldown is skipped until the cooldown ends.**
+- **The same tool call twice in one job returns "already ran"** rather than running again.
+- **A job that runs out of steps writes its final report** with whatever it produced, and says what is missing, instead of stopping at the limit.
+- **It costs nothing to run:** free providers first, keys from the vault, never in code, in logs or in chat.
+- **Nothing regresses:** every existing test stays green, and a failure that predates a change is named rather than ignored.
 
 ### Trust
 
 - **It asks only when the choice is really the owner's.** That means money, messages to other people, things that can't be undone, or a genuine preference. Small choices it settles itself and mentions.
 - **Destructive actions confirm with a button.** Restoring a backup, updating itself, deleting, and sending to someone else all wait for a tap on a card.
 - **Setup is a first-run conversation.** Pairing and configuration happen by talking it through, not by typed commands.
+- **A missing access is reported precisely:** what is missing, what is already done and waiting, and what would unblock it. The job never guesses, fakes, or silently skips the locked part.
+- **A blocked job resumes as soon as the access it asked for is granted,** says so in one line, and its result covers the whole original ask rather than the part after the grant.
+- **One job being locked out does not stop the others:** the report names which job is blocked and why, and the jobs that are not blocked keep going.
+- **Secrets are redacted everywhere:** before anything reaches the model, in the logs, and in commits.
+- **The owner's word wins over any record,** and the record is still checked against the world before it is used.
+- **Only the allowed users get answers;** everyone else is ignored.
+- **It is chat only:** one VPS and Telegram, never a phone app.
 
 ### Decided not to guard
 
@@ -80,6 +130,17 @@ re-opening it by accident.
 ### Learning
 
 Nothing is filed here yet.
+
+### Not built yet
+
+These are behaviour solus is supposed to have and does not have yet. The
+owner's instruction behind them: everything Instinct can do, solus should be
+able to do as well. They are the target, not a description of the product
+today, and they are kept here so the work has something to build against.
+
+- **A secret is asked for through a secure form,** sent as its own message, never as chat text; where several logins need approving, each gets its own link.
+- **A job that needs a power its role does not have produces its part and hands off;** the action happens only through the role that holds it, and the record shows who did what.
+- **When a shared key is exhausted,** the report names the key by label, which job loses what, the reset time and the fallback in effect, and use of that key stops.
 
 ## Design rules
 

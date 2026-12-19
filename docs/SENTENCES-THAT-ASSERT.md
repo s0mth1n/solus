@@ -1,3 +1,5 @@
+**The rule this records is in [VISION.md](VISION.md) under Grounding.** What stays here is the sweep: the six classes of sentence, the defects found under each, and the owner's rulings on them.
+
 # Sentences that assert
 
 Read at main a719b10e on 2026-12-19, after four sentences Solus said to him in

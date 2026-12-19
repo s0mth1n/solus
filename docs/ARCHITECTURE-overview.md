@@ -1,3 +1,5 @@
+**The behaviour rules this lists are in [VISION.md](VISION.md).** What stays here is the map: what the files are, what was studied, and the limits of this version.
+
 # solus architecture
 
 One Python asyncio process. SQLite for all state. Three pip dependencies.
