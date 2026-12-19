@@ -52,6 +52,18 @@ import re
 # (figures.py) on top of the word rule - the same comparison research.check
 # makes for a web claim and receipt.check makes for a printed total.
 #
+# WHAT THIS STILL DOES NOT CATCH (12-19), measured on the same reproduction:
+# a number spelled as a word. "Payment is due within two days" against a page
+# saying thirty days is grounded today, because one/two/three are in STOP and
+# figures.py reads digits, so "two" is in neither comparison. The word rule
+# does catch sixty against ninety - that is the example above - but not the
+# small spellings. And a question that is only a number finds no passage at
+# all, because fts_query is built from words(): passages("4471") is empty
+# while store.search_documents("4471") returns the row. Both are the same
+# root cause as the defect this fixes (a number that cannot enter the
+# comparison) and neither is fixed here; they are reported rather than
+# widened into this change.
+#
 # There is no threshold constant here on purpose. The rule is the condition in
 # ground(), and a leftover number would read as if it were still doing the
 # work. MIN_WORDS is the only floor: one shared word is a coincidence, not
