@@ -30,11 +30,32 @@ def test_every_entry_names_a_test_that_exists():
             e.get("name"))
 
 
+def _committed(rel: str) -> str:
+    """The file as it is COMMITTED, not as it happens to be on disk now.
+
+    A canfail entry mutates its own file in the tree and puts it back in a
+    finally. Under `pytest -n 4` a sibling worker can read the file in the
+    middle of that, and the count below then measures the mutation instead of
+    the code - two of these flaked that way on 12-19, against a tree another
+    worker was mutating, on a checkout where nothing was wrong. The question
+    here is whether the registry entry still matches the source that is
+    committed, so it is asked of git. A tree with no git (a tarball, a box
+    without it) falls back to the file on disk: that is weaker, and it is the
+    old behaviour rather than a new way to fail.
+    """
+    import subprocess as _sp
+    got = _sp.run(["git", "-C", ROOT, "show", "HEAD:" + rel],
+                  capture_output=True, text=True)
+    if got.returncode == 0:
+        return got.stdout
+    return open(os.path.join(ROOT, rel), encoding="utf-8").read()
+
+
 def test_every_automated_mutation_still_applies_exactly_once():
     for e in entries():
         if e.get("manual"):
             continue
-        src = open(os.path.join(ROOT, str(e["file"])), encoding="utf-8").read()
+        src = _committed(str(e["file"]))
         assert src.count(e["find"]) == 1, (
             "%s: the mutation matches %d places in %s, so it no longer covers "
             "what it claims" % (e.get("name"), src.count(e["find"]),

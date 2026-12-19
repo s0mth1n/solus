@@ -12,7 +12,6 @@ The fourth (on by one config block) is the example config asserted here.
 """
 import os
 import socket
-import sys
 
 import yaml
 
@@ -20,7 +19,7 @@ from solus.agent import Solus
 from solus.config import Provider
 from solus.llm import LLM, _gateway_entry
 from solus.store import Store
-from test_core import FakeTG, make_app, make_cfg, run
+from test_core import FakeTG, make_app, make_cfg, make_unimportable, run
 
 
 def _free_port() -> int:
@@ -48,7 +47,18 @@ def test_a_turn_completes_with_the_gateway_module_absent(tmp_path,
     builds and a whole front turn completes on the provider pool. If
     anything on the turn path imported solus.gateway, this would raise
     ModuleNotFoundError instead of answering."""
-    monkeypatch.setitem(sys.modules, "solus.gateway", None)
+    # both halves of "not importable": sys.modules and the attribute
+    # the import machinery leaves on the package (12-19)
+    make_unimportable(monkeypatch, "solus.gateway")
+    try:
+        from solus import gateway  # noqa: F401 - the import IS the test
+        raised = False
+    except Exception:
+        raised = True
+    # without this the test is vacuously green on any box where another file
+    # has already imported the gateway: the stub is bypassed and the turn is
+    # "answered without a gateway" that was in fact loaded (12-19)
+    assert raised, "the fake outage did not take"
     app, srv = make_app(tmp_path, [{"content": "answered without a gateway"}])
     assert app.gateway is None
     try:
