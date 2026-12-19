@@ -31867,8 +31867,22 @@ class Solus:
                 try:
                     self.store.task_finish(task_id, "cancelled",
                                            "could not stage the file", [])
-                except Exception:
-                    pass
+                except Exception as e2:  # noqa: BLE001
+                    # THE ROW MUST NOT STAY RUNNING (main 12-19): the task
+                    # never started, and a row left in "running" is a task he
+                    # can see that will never move. Name the failure, then
+                    # write the same finish again - a first write that fails
+                    # is a locked row far more often than a row that cannot
+                    # be written - so the row says what happened.
+                    self.trace("task_stage_finish_failed", id=task_id,
+                               error=str(e2)[:200])
+                    try:
+                        self.store.task_finish(
+                            task_id, "cancelled",
+                            "could not stage the file", [])
+                    except Exception as e3:  # noqa: BLE001
+                        self.trace("task_stage_row_still_running",
+                                   id=task_id, error=str(e3)[:200])
                 raise _StageError(str(e)) from e
         # __dict__ because a partial Solus (object.__new__, the way several
         # tests build one) never ran __init__: the codebase's convention on
@@ -32076,8 +32090,22 @@ class Solus:
                     "UPDATE tasks SET files=? WHERE id=?",
                     (json.dumps(keep), tid))
                 self.store.db.commit()
-            except Exception:
-                pass
+            except Exception as e:  # noqa: BLE001
+                # THE ROW MUST NOT LIST A FILE THE TASK DOES NOT HAVE (main
+                # 12-19): the copy is withheld, so a files list that still
+                # names it is the app showing him a file he cannot open.
+                # Name the failure and write it again, so the list matches
+                # what the task holds.
+                self.trace("edit_delivery_files_failed", id=tid,
+                           error=str(e)[:200])
+                try:
+                    self.store.db.execute(
+                        "UPDATE tasks SET files=? WHERE id=?",
+                        (json.dumps(keep), tid))
+                    self.store.db.commit()
+                except Exception as e2:  # noqa: BLE001
+                    self.trace("edit_delivery_row_still_lists_file",
+                               id=tid, error=str(e2)[:200])
             return await self._say_edit_end(
                 res, rec, self._no_change_text(rec, tid, line), "failed")
         if line:
