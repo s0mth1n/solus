@@ -408,8 +408,8 @@
   {
     "name": "a stated value that did not land is recorded and only counted",
     "file": "backend/solus/agent.py",
-    "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
-    "replace": "                    if False:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "find": "            if _phrase:\n                await self._say(\n                    f'I did not keep what you told me about \"'\n                    f'{_phrase}\". Say it again and I will.')",
+    "replace": "            if False:\n                await self._say(\n                    f'I did not keep what you told me about \"'\n                    f'{_phrase}\". Say it again and I will.')",
     "test": "tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_named_not_counted"
   },
   {
@@ -646,8 +646,8 @@
   {
     "name": "the dropped value goes back to him unredacted",
     "file": "backend/solus/agent.py",
-    "find": "                        _phrase = (self.store.redact_text(_phrase)\n                                   if _phrase else \"\")",
-    "replace": "                        _phrase = _phrase",
+    "find": "                _phrase = (self.store.redact_text(_phrase)\n                           if _phrase else \"\")",
+    "replace": "                _phrase = _phrase",
     "test": "tests/test_stated_not_stored_speaks.py::test_the_phrase_goes_out_through_redact_text"
   },
   {
@@ -1052,15 +1052,15 @@
   {
     "name": "a stated value that did not land is recorded and only counted",
     "file": "backend/solus/agent.py",
-    "find": "                    if _phrase:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
-    "replace": "                    if False:\n                        await self._say(\n                            f'I did not keep what you told me about \"'\n                            f'{_phrase}\". Say it again and I will.')",
+    "find": "            if _phrase:\n                await self._say(\n                    f'I did not keep what you told me about \"'\n                    f'{_phrase}\". Say it again and I will.')",
+    "replace": "            if False:\n                await self._say(\n                    f'I did not keep what you told me about \"'\n                    f'{_phrase}\". Say it again and I will.')",
     "test": "tests/test_stated_not_stored_speaks.py::test_a_lost_value_is_named_not_counted"
   },
   {
     "name": "the dropped value goes back to him unredacted",
     "file": "backend/solus/agent.py",
-    "find": "                        _phrase = (self.store.redact_text(_phrase)\n                                   if _phrase else \"\")",
-    "replace": "                        _phrase = _phrase",
+    "find": "                _phrase = (self.store.redact_text(_phrase)\n                           if _phrase else \"\")",
+    "replace": "                _phrase = _phrase",
     "test": "tests/test_stated_not_stored_speaks.py::test_the_phrase_goes_out_through_redact_text"
   },
   {
