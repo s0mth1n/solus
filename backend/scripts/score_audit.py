@@ -1620,6 +1620,12 @@ GAP_INFO = {
                   "the exchanges after N and the next turn no longer sees them, "
                   "with a test that drives the command",
          "split": "", "pairs": ""},
+ "144": {"size": "M", "files": ["solus/tools.py", "solus/store.py"],
+         "proof": "a saved approval: the row closes when an approval card can "
+                  "save 'always allow' for one tool, a later call to it skips "
+                  "the card, and a send, payment, delete or device tool refuses "
+                  "to be saved, each with a test",
+         "split": "", "pairs": ""},
  "64": {"size": "M", "files": ["solus/appapi.py"],
         "proof": "an MCP server: the row closes when solus/appapi.py defines "
                  "mcp_server and a test lists one tool over the protocol; "

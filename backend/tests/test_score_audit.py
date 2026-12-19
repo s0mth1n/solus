@@ -880,14 +880,15 @@ def test_the_matrix_keeps_its_rows_and_its_weight():
     # why the constant below stayed at 224.
     # 140 -> 143 on 12-19: the peer currency check added rows 141-143 (what
     # Hermes 1.0 and nanobot 0.5 shipped), weight 2, 1 and 2, so 224 -> 229.
-    assert len(rows) == 143, (
-        f"the matrix parses {len(rows)} rows, 143 expected: a row that loses "
+    # 143 -> 144 the same day: row 144 from the OpenMausBot re-read, weight 2.
+    assert len(rows) == 144, (
+        f"the matrix parses {len(rows)} rows, 144 expected: a row that loses "
         "cells leaves the denominator without anything else noticing")
     # 227 -> 224 on 12-17: row 62 (tool count and breadth) went to weight 0 by
     # the owner's ruling, so a weight-3 row left the denominator. A re-score,
     # not a silent edit, so it is dated here and in the weight distribution.
-    assert out["weight"] == 229, (
-        f"the matrix carries weight {out['weight']}, 229 expected")
+    assert out["weight"] == 231, (
+        f"the matrix carries weight {out['weight']}, 231 expected")
 
 
 def test_every_row_in_the_gap_list_is_a_matrix_row():

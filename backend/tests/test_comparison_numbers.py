@@ -124,8 +124,9 @@ def test_the_weight_distribution_is_the_declared_one():
     # passes by the owner's rulings (row 62 is the dated example above).
     # Declared here so the next change is still a red.
     # 12-19: rows 141 and 143 (weight 2) and 142 (weight 1) added by the peer
-    # currency check, so 2: 48 -> 50 and 1: 23 -> 24.
-    assert n["weights"] == {3: 35, 2: 50, 1: 24, 0: 34}, n["weights"]
+    # currency check, so 2: 48 -> 50 and 1: 23 -> 24; row 144 (weight 2)
+    # from the OpenMausBot re-read the same day, so 2: 50 -> 51.
+    assert n["weights"] == {3: 35, 2: 51, 1: 24, 0: 34}, n["weights"]
 
 
 def test_an_unreadable_verdict_refuses_rather_than_scoring():
@@ -265,7 +266,7 @@ def test_a_row_that_gains_a_test_moves_the_completion_count():
     assert after["built_pinned"] == before["built_pinned"] + 1, (target, before, after)
     assert after["built_unpinned"] == before["built_unpinned"] - 1
     # and the weighted score is untouched by that edit
-    assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 229
+    assert sum(A.weight_of(r[A.FIT]) or 0 for r in rows) == 231
 
 
 def _completion_at(rev: str):
